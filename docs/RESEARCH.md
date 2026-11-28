@@ -98,3 +98,9 @@ accessibility (large targets, full keyboard control, hands-free looper via key/p
 - Preset select + commit works (stock 1981 Lead loaded, name read back "1981", original LeadPiano_b4fd… restored, read back "Orba 2 Lead"); ~30 ms of protocol time + settle. FX values did NOT reset on this swap (200/0/129/100 kept).
 - Default sounds on this unit: Drum Orba2Drums_2baa8a91…, Bass Orba2Bass_1cc6a7f4…, Chord StringSection_2c6abf62… ("Orba 2 Chord"), Lead LeadPiano_b4fd5439… ("Orba 2 Lead").
 
+
+## Firmware on this unit
+- Artiphon Connect's own logs (OneDrive\Documents\Artiphon\Orba\EventLog.txt, 2026-04-10) record **main firmware 1.0.8**, ESP32 `esp32_temari_1_4_269002f`, MIDI mode ChannelPerPart. 1.0.8 is an early (2022) build; the final release was 1.3.1 and no copy of it survives. Features that needed 1.3.x (official 'Select Your Scale') may not exist here — our pad-table method is used instead.
+- The official app moved content with native ArtiComm file operations (group 9: open/close/delete/rename/copy/CRC/list/mkdir) plus bulk-transfer registers — never the 'M' mass-storage toggle. Future sample/preset install should use those (write temp name, verify CRC, rename), not mass storage. Not implemented in v1.
+- Windows port map (from Windows MIDI Services' cached jack names): out 1 'Artiphon Orba 2 USB' = 'Orba 2 Lead' (+ control), MIDIOUT2 = 'Orba 2 Chord', MIDIOUT3 = 'Orba 2 Bass', MIDIOUT4 = 'Orba 2 Drum'.
+

@@ -7,6 +7,8 @@ const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const { pathToFileURL } = require('node:url');
 const library = require('./library');
+const automation = require('./automation');   // Looper Remote, --do relay, named pipe, shortcuts, hotkeys
+const vault = require('./vault');             // Library Vault (verified copy of the Artiphon library)
 
 const argv = process.argv.slice(1);
 const flag = (name) => {
@@ -158,7 +160,14 @@ ipcMain.on('selftest:done', (_e, result) => {
   setTimeout(() => app.exit(result && result.ok ? 0 : 1), 100);
 });
 
+// ---- automation + Library Vault (src/main/automation.js, src/main/vault.js) -------------------
+// Single instance (not for --mock / --selftest / --screenshot runs, which must run in parallel):
+// a second copy started with "--do <actionId>" hands the command to the running app and quits.
+const auto = automation.setup({ app, FLAGS, argv });
+vault.register({ ipcMain, app, shell, mock: FLAGS.mock });
+
 app.whenReady().then(() => {
+  if (!auto.primary) return;   // this copy only forwarded its --do command; no window
   protocol.handle('orbalib', (req) => {
     const u = new URL(req.url);
     const file = library.resolveImage(decodeURIComponent(u.pathname.replace(/^\//, '')));

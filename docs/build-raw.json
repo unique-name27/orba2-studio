@@ -1,0 +1,1481 @@
+{
+  "summary": "Build the Orba 2 Studio feature modules in parallel (each agent owns its own files), then review safety and integration",
+  "agentCount": 10,
+  "logs": [
+    "8/8 builders reported",
+    "Resume: 1 of the journal's 1 saved result served from cache. Call 9 and every call after it run fresh, not from cache: it has no saved result (it or a call before it changed through a script edit, a reorder or different args, an earlier resume re-ran it without finishing, or the earlier run never started it)."
+  ],
+  "result": {
+    "built": [
+      {
+        "key": "sounds",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\library.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\sounds.js"
+        ],
+        "summary": "The Sound browser is finished: the \"library\" engine and the \"sounds\" view. An earlier run (around 00:50, which likely ended in a crash) had already written both files. I reviewed that code against the brief, then fixed and reworked it.\n\nEngine (src/renderer/engines/library.js):\n- Builds one list from store.library (it waits for the library to load) plus stock-library.json. Stock presets that are not in the local library still show, by name only, with generated art.\n- Each preset gets onOrba (stockFiles or settings.confirmedFiles), favorite, loaded, canLoad and a whyNot message.\n- Library-only presets cannot be loaded. The message is exactly the one in the brief.\n- Search uses token prefixes and ranks name > tags > description > artist.\n- API: list(), get(), load(part, fileName) and toggleFavorite(). load() goes only through device.selectPreset, runs one load at a time (the newest request per part wins), saves it to recents (max 30) and shows \"Loaded X into Lead.\".\n- gestures() reads SeekerEntry and TuningEntry from the XML returned by host.readPreset. It never throws and is checked against real factory files. The mapping is Tap / Press / Vibrato / Radiate / Tilt / Spin / Move / Shake, plus Bump, marked \"not confirmed\". Drum kits are detected from type=\"percussion\".\n- \"Loaded\" is found by matching state.<part>Name inside that part. It accepts the name, the stock name or the file-name stem, and if several match it prefers the file this app loaded.\n- Until the user picks a card, the loaded sound is selected and its page is shown.\n- Audition is off by default (settings.audition). It plays a 2-second phrase from the current pad tables through device.sendToPart, sending note-offs, with at least 1 s debounce. It stops when the Orba plays a note, ignoring echoes of the notes it just sent.\n- The engine also holds the browser state (part tab, search, tag, filters, page, selection, tag-strip window), so keys, the pipe, the CLI and the Remote can drive the screen.\n- The tab follows the Orba's active part when that changes.\n\nView (src/renderer/views/sounds.js):\n- Layout at the default 1360x860 window, with no page scroll needed for the main controls:\n  - title line with library counts\n  - row 1: big part tabs in part colors, search box, Clear\n  - row 2: \"On my Orba\" (on by default) and \"Favorites\", then a one-row tag strip with \"All tags\", as many of the top 10 tags as fit, and a \"More tags\" chip that pages through the rest\n  - pager, then a 6x2 grid of cover cards (12 per page)\n  - detail panel on the right\n- Cover cards: cover image from orbalib://img/, or generated art in the part color with initials if it is missing or broken. Each card shows the name, up to 3 tags, a badge (Loaded / On your Orba / Library only) and a 64px star button.\n- Detail panel: big cover, name, artist, badge, a large \"Load into <Part>\" button (disabled with a plain reason when it can't load), Favorite, Preview, description, a \"How to play it\" list, and the Preview-after-loading On/Off setting (labeled as not tested on hardware).\n- Keyboard: arrow keys move focus between cards across pages; Enter loads.\n- Accessibility: every control runs an action, toggles have on/off variants, focus never moves on click, all targets are 64px or larger, and every control has an aria label. View CSS goes in a single <style id=\"snd-style\">.\n\nNothing in these files touches firmware, device storage, serial ports or unlisted registers. Installing sounds onto the Orba is explained in the app as not supported yet.",
+        "actions_added": [
+          {
+            "id": "sound.next",
+            "label": "Next sound (active part)",
+            "keys": "Period (already in input.js DEFAULT_KEYS)"
+          },
+          {
+            "id": "sound.prev",
+            "label": "Previous sound (active part)",
+            "keys": "Comma (already in input.js DEFAULT_KEYS)"
+          },
+          {
+            "id": "sound.load",
+            "label": "Load the chosen sound (args {part,fileName}; no args = chosen card)",
+            "keys": ""
+          },
+          {
+            "id": "sound.favorite",
+            "label": "Favorite on / off (chosen sound; args {fileName})",
+            "keys": ""
+          },
+          {
+            "id": "sound.favoriteOn",
+            "label": "Add the chosen sound to favorites",
+            "keys": ""
+          },
+          {
+            "id": "sound.favoriteOff",
+            "label": "Remove the chosen sound from favorites",
+            "keys": ""
+          },
+          {
+            "id": "sound.audition",
+            "label": "Play a 2-second preview (needs settings.audition on; burstMs 1000)",
+            "keys": ""
+          },
+          {
+            "id": "sound.auditionOn",
+            "label": "Preview after loading: on",
+            "keys": ""
+          },
+          {
+            "id": "sound.auditionOff",
+            "label": "Preview after loading: off",
+            "keys": ""
+          },
+          {
+            "id": "sound.auditionStop",
+            "label": "Stop the preview",
+            "keys": ""
+          },
+          {
+            "id": "sounds.show.drum",
+            "label": "Sounds: show Drum",
+            "keys": ""
+          },
+          {
+            "id": "sounds.show.bass",
+            "label": "Sounds: show Bass",
+            "keys": ""
+          },
+          {
+            "id": "sounds.show.chord",
+            "label": "Sounds: show Chord",
+            "keys": ""
+          },
+          {
+            "id": "sounds.show.lead",
+            "label": "Sounds: show Lead",
+            "keys": ""
+          },
+          {
+            "id": "sounds.pageNext",
+            "label": "Sounds: next page",
+            "keys": ""
+          },
+          {
+            "id": "sounds.pagePrev",
+            "label": "Sounds: previous page",
+            "keys": ""
+          },
+          {
+            "id": "sounds.selectNext",
+            "label": "Sounds: choose the next card",
+            "keys": ""
+          },
+          {
+            "id": "sounds.selectPrev",
+            "label": "Sounds: choose the previous card",
+            "keys": ""
+          },
+          {
+            "id": "sounds.select",
+            "label": "Sounds: choose a card (args {fileName})",
+            "keys": ""
+          },
+          {
+            "id": "sounds.onlyOnOrba.on",
+            "label": "Sounds: only show sounds on my Orba",
+            "keys": ""
+          },
+          {
+            "id": "sounds.onlyOnOrba.off",
+            "label": "Sounds: also show library-only sounds",
+            "keys": ""
+          },
+          {
+            "id": "sounds.onlyFavorites.on",
+            "label": "Sounds: only show favorites",
+            "keys": ""
+          },
+          {
+            "id": "sounds.onlyFavorites.off",
+            "label": "Sounds: show all, not just favorites",
+            "keys": ""
+          },
+          {
+            "id": "sounds.tag",
+            "label": "Sounds: filter by tag (args {tag}; none = all tags)",
+            "keys": ""
+          },
+          {
+            "id": "sounds.moreTags",
+            "label": "Sounds: show more tags",
+            "keys": ""
+          },
+          {
+            "id": "sounds.search",
+            "label": "Sounds: search (args {query})",
+            "keys": ""
+          },
+          {
+            "id": "sounds.clearSearch",
+            "label": "Sounds: clear the search",
+            "keys": ""
+          }
+        ],
+        "verification": "- `node --check` passes on both files, including after the last edit.\n- `npm test`, run once: 8 of 8 pass.\n- A headless Node script (scratchpad libtest.mjs) ran the real engine against the real factory library, with the real store and action registry and a fake device:\n  - 242 presets load. Per part, on a stock Orba / in all: Drum 34/51, Bass 42/60, Chord 53/72, Lead 54/72.\n  - The loaded sound \"Orba 2 Lead\" (LeadPiano_b4fd…) is detected and auto-selected on page 4.\n  - Search works (\"piano\" and \"chill\").\n  - Loading a library-only preset is refused with the brief's message.\n  - sound.next and sound.prev step through on-Orba presets sorted by name, update recents and set the status text.\n  - Turning a favorite off while the Favorites filter is on removes the card.\n  - The gesture sheets are correct for 1981 Lead (8 gestures, \"C Major Pentatonic\") and for a drum kit (Tap / Shake / Bump, kit detected). A stock-only preset gives a clear \"not known\" reason.\n  - moreTags pages the tag strip.\n  - Audition sent note-on/note-off pairs on the lead port and stopped when an incoming note arrived.\n- I ran 3 of the 4 allowed Electron --mock screenshot runs:\n  1. out/sounds.png, existing code: it worked, but only the first card row was above the fold. This led to the layout rework.\n  2. out/sounds.png, after the rework: the whole 12-cover page (Lead, page 4 of 5), pager, tag strip with \"More tags\", \"Loaded\" badge and auto-selected \"Orba 2 Lead\", and \"Load into Lead\" are all visible with real covers.\n  3. out/sounds-drum.png, driven through that run's own named pipe (exact pipe name, so no other builder's run was touched), using sounds.show.drum, sounds.onlyOnOrba.off and sounds.selectNext twice. It shows the Drum tab, \"Library only\" badges, generated \"TT\" art for the stock-only presets \"Taetro: Trinkets\" and \"Tom Thum: Kit\", and Rain Stick chosen with Load disabled and the plain warning text.\n- The last change (hint text shortened to one line, card name font 15px to 14px) was not re-screenshotted.",
+        "known_gaps": [
+          "Audition (sound.audition) has not been tried on a real Orba. It is unknown whether the Orba echoes notes sent to its part ports back on its MIDI input; matching note-ons within 120 ms are ignored as echoes. In --mock, autoplay sends notes every 300 ms, so a preview is cut short almost at once there. The UI labels the feature 'Not tested on a real Orba yet.'",
+          "The gesture cheat sheet is only partly confirmed. 'Secondary Note Source' is assumed to be Bump (shown as 'not confirmed'). The plain-language wording for Radiate, Spin and Move is a best guess from the protocol notes. 'Modifier' note sources are treated as chord taps.",
+          "'Loaded' detection matches the reported name within the part; the stock name and file stem also count. If two presets in a part share a name, it prefers the file this app loaded, then an on-Orba file.",
+          "The pipe and CLI ('do <id>') cannot pass arguments. From outside the app, sound.load/sound.favorite act on the chosen card, sounds.tag clears the tag filter, and sounds.search clears the search.",
+          "On the first device sync the part tab jumps to the Orba's active part. A tab picked before the Orba connected is replaced once.",
+          "The tag strip shows as many of the top 10 tags as fit in one row and pages the rest with 'More tags'. Very long tag names may be clipped at narrow widths.",
+          "When the whole detail panel is shown, its lower part (gesture list, preview setting) may need the main area scrolled at 1360x860. Grid, pager and Load button do not.",
+          "The final small CSS/text tweak (one-line hint, 14px card names) was not re-screenshotted, to stay within the run limit."
+        ],
+        "requests_for_integrator": [
+          "Optional, makes the opt-in default explicit: in src/renderer/app.js, settings defaults (line ~27), change `burstMs: 350, keymap: {}, favorites: [], recents: [], confirmedFiles: [],` to `burstMs: 350, keymap: {}, favorites: [], recents: [], confirmedFiles: [], audition: false,`. The code already treats a missing value as off.",
+          "Optional, for the Settings view owner: a 'Preview after loading' On/Off control can call actions.run('sound.auditionOn'|'sound.auditionOff', {}, {source:'click'}) and read store.get().settings.audition. The same control is already on the Sounds detail panel.",
+          "Optional, for the Looper Remote / bridge owners: 'sound.prev' and 'sound.next' are safe external actions (they load only stock or confirmed presets for the active part) and could be Remote buttons."
+        ]
+      },
+      {
+        "key": "mix",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\mix.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\mix.js"
+        ],
+        "summary": "Mixer is built: the Mix engine plus the Mix screen. Nothing here touches firmware, storage, serial ports or pan. Every device write goes through ctx.device.set, which does the allowlist check, ACK, read-back and undo journal.\n\nENGINE (src/renderer/engines/mix.js). A full draft already existed from an earlier run of this build step. I reviewed it, checked its logic and made one fix: muting a part that is already at 0 now stores 200 instead of 0, so Unmute is never silent.\n- Values: device values are 0-255 and the screen shows 0-100%. Rapid changes are combined per register (150 ms wait, latest value wins).\n- Mute: saves the current volume in settings.mixStash[part], then sets volume to 0. Unmute puts the saved level back (200 if none was saved). Changing the volume while muted only updates the saved level.\n- Solo: mutes the other three parts and records which ones it muted in settings.mixSolo. Switching solo to another part works. A part the user had already muted stays muted after unsolo.\n- Mix Lock: stores the wanted volume/reverb/delay in settings.mixLock[part]. When a sound change (<part>Name change) or a 'synced' event shows the Orba's values have drifted, it writes them back and says so in the status line. Limited to once per 2 s per part: a second reset inside that window waits rather than being dropped. It stops after 3 failed attempts until the user next changes that part.\n- Reset: returns a part to device.baseline.state.\n- Reconnect: if a saved mute or solo exists at connect, the status says e.g. \"Bass was muted when you closed the app. Press Unmute on the Mix screen to hear it.\"\n- Undo (U) of a mute or unmute keeps the saved state in step. Pending writes are cancelled on disconnect.\n- API returned as ctx.engines.mix: shown, busy, isMuted, isLocked, solo, soloMuted, restored, setLevel, step, mute, unmute, soloPart, unsolo, lock, unlock, reset, subscribe, toPct, fromPct, plus PARTS, PARAMS and QUICK.\n\nVIEW (src/renderer/views/mix.js). Keeps id 'mix', title 'Mix', icon '☰'.\n- Top row: title and a short description, a big \"Solo off\" button, and a compact read-only master volume card with a \"Read again\" button.\n- Four channel strips (Drum, Bass, Chord, Lead), each with a part-colored top border and:\n  - the part name, its sound name, and Solo / Muted / Mix Lock badges;\n  - a fixed two-line state message (e.g. \"Muted by the Lead solo. Solo off brings it back at 78%.\" or \"Was muted when you closed the app...\");\n  - Mute/Unmute, Solo/Solo off, Lock mix/Unlock mix and Reset buttons;\n  - for each of volume, reverb and delay: a -/+ stepper (5% steps) and 0/25/50/75/100% quick chips (64 px tall, 3 per row).\n- Footer notes say:\n  - what mute, solo, Mix Lock and Reset do;\n  - pan stays hidden until it is tested on the hardware;\n  - master volume is never set by the app and its range is unconfirmed;\n  - only reverb writes have been tested on a real Orba. Volume, delay, mute and Mix Lock have not.\n\nAccessibility:\n- The swapping buttons change both label and action in place, so focus stays put.\n- Each swapping button ignores a second click within the burst window (default 350 ms), so a double click from an auto-clicker cannot mute and then unmute.\n- Nothing is disabled on reaching a limit, so focus is never moved. Status text goes to ui.status.\n- All controls have aria labels. Chips sit in radio groups.\n- Paints are batched per microtask.\n- At narrower widths or higher zoom the layout drops to 2 columns, then 1.",
+        "actions_added": [
+          {
+            "id": "mix.mute.<part>",
+            "label": "Mute <Part> (part = drum|bass|chord|lead)",
+            "keys": ""
+          },
+          {
+            "id": "mix.unmute.<part>",
+            "label": "Unmute <Part>",
+            "keys": ""
+          },
+          {
+            "id": "mix.muteToggle.<part>",
+            "label": "Mute / unmute <Part>",
+            "keys": ""
+          },
+          {
+            "id": "mix.solo.<part>",
+            "label": "Solo <Part>",
+            "keys": ""
+          },
+          {
+            "id": "mix.soloToggle.<part>",
+            "label": "Solo / unsolo <Part>",
+            "keys": ""
+          },
+          {
+            "id": "mix.unsolo",
+            "label": "Solo off (all parts back)",
+            "keys": ""
+          },
+          {
+            "id": "mix.lock.<part>",
+            "label": "Mix Lock <Part> on",
+            "keys": ""
+          },
+          {
+            "id": "mix.unlock.<part>",
+            "label": "Mix Lock <Part> off",
+            "keys": ""
+          },
+          {
+            "id": "mix.lockToggle.<part>",
+            "label": "Mix Lock <Part> on / off",
+            "keys": ""
+          },
+          {
+            "id": "mix.reset.<part>",
+            "label": "Reset <Part> levels to the original (Original Baseline)",
+            "keys": ""
+          },
+          {
+            "id": "mix.volumeUp.<part> / mix.volumeDown.<part>",
+            "label": "<Part> volume up / down 5%",
+            "keys": ""
+          },
+          {
+            "id": "mix.reverbUp.<part> / mix.reverbDown.<part>",
+            "label": "<Part> reverb up / down 5%",
+            "keys": ""
+          },
+          {
+            "id": "mix.delayUp.<part> / mix.delayDown.<part>",
+            "label": "<Part> delay up / down 5%",
+            "keys": ""
+          },
+          {
+            "id": "mix.set",
+            "label": "Set a mix level (args {part, param, pct 0-100} or {part, param, value 0-255}; burst guard off)",
+            "keys": ""
+          },
+          {
+            "id": "mix.readMaster",
+            "label": "Read master volume again (single GET of the allowlisted masterVolume register)",
+            "keys": ""
+          }
+        ],
+        "verification": "- node --check passes on both owned files, after the final edits.\n- npm test, run once: 8/8 pass.\n- Scratch logic check (a single node process in the session scratchpad, not in the repo) against OrbaDevice + MockTransport, with the real actions.js and the external source 'pipe'. All assertions passed:\n  - 5 quick volume steps produce exactly 1 SET to fx.drum.volume, ending at 100%.\n  - Quick chips work.\n  - Mute stores 200 and sets 0; a step while muted changes only the stored level; unmute restores it.\n  - Muting a part already at 0 unmutes to 200.\n  - Solo mutes the others, switching solo works, and unsolo restores everything except the part the user muted.\n  - Mix Lock re-applies after a name change + readAll; a second drift inside 2 s waits, then is re-applied.\n  - Reset returns to the baseline (200/100/50).\n  - Undo of a mute clears the saved level.\n  - Pan registers are never written.\n- Screenshots (3 of the 4 allowed runs, all --mock), each viewed:\n  - out/mix.png: the default layout. It showed a \"nullnullnull\" badge bug and a top card too tall, so the volume chips fell below the fold. Both fixed.\n  - out/mix-states.png: Bass muted by the user, Lead on solo, Chord locked. Labels, badges and messages are correct, and the volume block fits above the fold. One sub-label was cut off (\"Volume · mut…\"); changed to the short \"Muted\" / \"Sending…\".\n  - out/mix-states-bottom.png: reverb, delay and the footer notes render correctly; the Lead reverb change to 60% shows.\n- The temporary screenshot hook used for the state shots has been removed (grep finds 0 'TEMP'/'screenshot' in the view). The final small edits (sub-label text, hook removal) were checked with node --check, not re-screenshotted.",
+        "known_gaps": [
+          "Nothing here has been tried on hardware. Only fx reverb writes are verified on the real unit. Volume and delay writes, volume 0 as a true mute, and Mix Lock re-apply after a preset change are untested (RESEARCH.md notes FX did NOT reset on a preset swap, so the lock may rarely need to act). The screen says this in its footer.",
+          "Mute and Mix Lock are 'held': after a scene recall that changes a muted or locked part's levels, the next 'synced' (e.g. from selectPreset) writes the held values back, so the lock wins over the scene. This is intended, but the scenes builder may want to mention it or offer to unlock first.",
+          "On reconnect, if a part was saved as muted but the Orba's volume is no longer 0 (e.g. it was power-cycled), the engine re-mutes it automatically once control mode starts and says so in the status line. It does not ask first.",
+          "Master volume is shown as the raw register value. Its 0-100 range is unconfirmed, and the device poll does not re-read it, so it can go stale until 'Read again' is pressed.",
+          "Holding mute or Mix Lock reacts only to name changes and 'synced' events. An FX change made by another module through device.set without a later 'synced' is not caught until the next sync.",
+          "When the user changes the volume while a part is muted, the new level is saved in settings only and nothing is written to the Orba until Unmute. This is by design, and the state message says the new level comes back on unmute."
+        ],
+        "requests_for_integrator": []
+      },
+      {
+        "key": "looper",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\looper.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\looper.js"
+        ],
+        "summary": "Finished the hands-free looper. Both files already held most of the build from an earlier pass that never finished: a temporary screenshot hook was still in the view. I checked them against the brief and the core APIs, fixed what was wrong and removed the hook. Nothing here touches firmware, storage, serial ports or registers. Every device call goes through ctx.device.transport, set, read or pausePolling.\n\nEngine (engines/looper.js), with API { timedRecord(opts), cancel(), overdubPass(), state, subscribe(fn), options(), resolvePart }:\n- Phases: idle, countin, recording, closing, plus overdub.\n- Timed record: sets the active part, optionally snaps quantize to 1 for the take and restores the old value afterwards, and plays a count-in with its own AudioContext clicks (accent on beat 1, scheduled on the audio clock), numerals and optional speech. At the downbeat it sends recordOverdub (setTimeout to 25 ms before, then a busy-wait, polling paused), then runs settings.looperCloseSequence. The default is ['recordOverdub','recordOverdub'], limited to recordOverdub, play and pause; erase steps can never be configured. It ends with \"Loop recorded: N bars of Part. Playing.\"\n- Esc ('orba:escape') or looper.cancel stops a count-in with nothing sent. If recording has started, it closes cleanly with the close sequence.\n- Overdub one pass uses the loop length from the last timed take. If the length is unknown, it starts the overdub and tells the user to stop it by hand.\n- Every transport command is appended to looper/observations.ndjson with the transportState and loopPresent read 300 ms later, plus lateness, ACK time and the number of notes played.\n\nFixes in this pass:\n1. Empty-take guard. RESEARCH.md records that with no notes played, the second record press throws the take away (state 0, loopPresent 0). The default second close press would then start a NEW recording. Before each later record press in a close sequence, the engine now checks: if no notes arrived during the take and the Orba reads state 0 with loopPresent 0, it stops sending, logs the skip and explains in the status line.\n2. The close is now timed from the moment the start press actually went out, not the planned downbeat, so the loop length is exact.\n3. Clearer error text when the start press was sent but not confirmed.\n4. The remembered loop length is cleared when loopPresent drops from 1 to 0, and only while the looper is idle.\n5. Pipe and CLI string args such as 'on' and 'off' are handled for snap.\n\nView (views/looper.js):\n- Top state band: phase, bar X of N, a progress bar, the \"experimental until tested on your Orba\" tag, the Orba's raw state, and 150 px numerals (the Start key when idle, beats during the count-in, the bar while recording).\n- Start (120 px tall), Cancel (Esc) and Overdub one pass buttons, and a line describing the take in progress.\n- Option chips for part, bars, count-in and snap, all running actions.\n- The Orba's own buttons (record/overdub, play, pause, erase part, erase song) and Open Looper Remote, shown only if remote.open exists (the bridge engine defines it).\n- A \"How a timed take ends (experimental)\" section: close-sequence presets, a note about the empty-take guard, a 6-row table of recent observations, and a button that shows the notes file.\n- State labels now follow RESEARCH.md: 0 = stopped; 2 = recording, seen in 1 test; anything else shows \"state N (not learned yet)\".",
+        "actions_added": [
+          {
+            "id": "looper.timedRecord",
+            "label": "Timed record",
+            "keys": "R (already in input.js DEFAULT_KEYS)"
+          },
+          {
+            "id": "looper.cancel",
+            "label": "Cancel timed record",
+            "keys": "Esc (via the orba:escape event, not the keymap)"
+          },
+          {
+            "id": "looper.overdubPass",
+            "label": "Overdub one pass",
+            "keys": "Shift+R"
+          },
+          {
+            "id": "looper.setBars",
+            "label": "Timed record: bars {bars: 1|2|4|8|16; no arg cycles}",
+            "keys": ""
+          },
+          {
+            "id": "looper.setCountIn",
+            "label": "Timed record: count-in {bars: 0|1|2; no arg cycles}",
+            "keys": ""
+          },
+          {
+            "id": "looper.setSnap",
+            "label": "Timed record: snap to grid {on: true/false/'on'/'off'; no arg toggles}",
+            "keys": ""
+          },
+          {
+            "id": "looper.snapOn",
+            "label": "Timed record: snap to grid on",
+            "keys": ""
+          },
+          {
+            "id": "looper.snapOff",
+            "label": "Timed record: snap to grid off",
+            "keys": ""
+          },
+          {
+            "id": "looper.setPart",
+            "label": "Timed record: part {part: active|drum|bass|chord|lead; no arg cycles}",
+            "keys": ""
+          },
+          {
+            "id": "looper.setCloseSequence",
+            "label": "Timed record: how the take ends {preset: rr|r|rp} or {sequence: [...]}",
+            "keys": ""
+          },
+          {
+            "id": "looper.revealObservations",
+            "label": "Show the looper notes file",
+            "keys": ""
+          }
+        ],
+        "verification": "- node --check passes on both files.\n- Flow check (a scratch Node script, not Electron): C:\\Users\\dogtr\\AppData\\Local\\Temp\\claude\\590096c8ae9efdea\\3d6f6568-8de7-4841-978a-9b3ba05c9633\\scratchpad\\looper-flow.mjs runs the real engine against OrbaDevice + MockTransport at 240 BPM, 1 bar, no count-in.\n  - Mock with notes played: phases countin > recording > closing > idle. Bytes 0x01 0x01 0x01 sent. Start press 0.1 ms late, close presses 0.3 ms late. Loop length remembered. Status \"Loop recorded: 1 bar of Lead. Playing.\"\n  - Hardware-like mock with nothing played (second record press drops the take): only 0x01 0x01 sent. The skip was logged, the remembered loop was cleared and the warning status explains why. No third press, so no new recording.\n- npm test, run once: 8 pass, 0 fail.\n- Electron, --mock only, 2 runs this session:\n  - Run 1 (out/looper-rec.png): the hook fired before the simulated Orba was ready, so this shows the idle screen. Looks correct: \"state 0 (stopped)\", R in the numeral box, Cancel disabled.\n  - Run 2 (out/looper-rec.png): shows the count-in. Huge yellow \"4\", meter nearly full, \"Count-in bar 1 of 1 · then 2 bars of Lead\", the new \"This take: … (4.0 s). Esc or Cancel stops it cleanly.\" line, Start and Overdub disabled, Cancel enabled.\n- Screenshot files from the earlier unfinished pass (out/looper-after.png, out/looper-mid.png) show the observations table and option chips, which this pass did not change.\n- The temporary hook was removed afterwards and node --check run again. No further Electron run, to stay inside the budget.",
+        "known_gaps": [
+          "Nothing is confirmed on hardware yet: the transport state numbers, how the record toggle closes a loop (the default 2-press sequence) and what loopPresent means. The empty-take guard rests on one hardware observation in RESEARCH.md.",
+          "The recording phase was not captured in a screenshot this session. It was checked through the node flow test, and its UI code is unchanged from the earlier pass apart from timing and the summary line.",
+          "The engine listens for a device 'transport' event so it can also log presses from Space, Play or the Remote, but device.js never emits one. That logging stays off until the integrator adds the emit (see requests).",
+          "If loopPresent turns out to be per part on hardware, switching to a part with no loop clears the remembered length. Overdub one pass then asks the user to stop by hand, which is the safe fallback.",
+          "Overdub one pass assumes one record press stops overdubbing (settings.looperOverdubStopSequence, default ['recordOverdub']). Not verified.",
+          "The empty-take guard relies on note-ons from the Orba. If the Orba echoes loop playback as MIDI, the guard cannot tell nothing was played and the configured sequence is sent unchanged.",
+          "The screenshot window height is capped near 875 px, so a single shot cannot show the whole page.",
+          "An earlier unfinished pass already made 4 screenshot files (out/looper*.png, 00:50-00:52). I don't know whether those count toward the 4-run budget. This pass used 2 runs."
+        ],
+        "requests_for_integrator": [
+          "src/core/device.js, in `async transport(action)`: right after `await this._setRaw(TRANSPORT.domain, TRANSPORT.addr, [v], { priority: true, retries: 0, timeout: 800 });` add `this.emit('transport', action);`. The looper then logs presses from Space, Play, Pause and the Remote to looper/observations.ndjson, and warns if one happens during a timed take. Its own presses are already ignored through a counter.",
+          "src/renderer/app.js: `const TSTATE = { 0: 'Stopped', 1: 'Recording', 2: 'Playing', 3: 'Overdubbing' };` contradicts docs/RESEARCH.md, which saw 0 = stopped and 2 = recording (armed) on the user's unit. Suggest `const TSTATE = { 0: 'Stopped', 2: 'Recording' };`, which falls back to `State N` for the rest, and `recBtn.classList.toggle('on', ts === 2);`. If you make that change, src/core/mock.js `_transport` should follow too: for v === 0x01, `this.regs.transportState = this.regs.transportState === 0 ? 2 : 0;` (the mock autoplays notes, so keep loopPresent = 1).",
+          "Optional unit test for test/core.test.mjs. The engine module has no DOM use at the top level, so it imports in Node:\nimport { planTake, validSequence } from '../src/renderer/engines/looper.js';\ntest('looper timing plan and close-sequence allowlist', () => {\n  const p = planTake({ bpm: 120, bars: 4, countInBars: 1, now: 1000, lead: 200 });\n  assert.equal(p.beatMs, 500);\n  assert.equal(p.downbeat, 1000 + 200 + 4 * 500);\n  assert.equal(p.loopMs, 16 * 500);\n  assert.deepEqual(validSequence(['recordOverdub', 'eraseSong']), ['recordOverdub', 'recordOverdub']);\n  assert.deepEqual(validSequence(['recordOverdub', 'play']), ['recordOverdub', 'play']);\n  assert.equal(validSequence([], null), null);\n});"
+        ]
+      },
+      {
+        "key": "capture",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\smf.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\capture.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\capture.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\test\\smf.test.mjs"
+        ],
+        "summary": "Built always-on MIDI capture: the SMF writer and reader, the capture engine, the Capture screen and tests. None of it touches firmware, storage, serial ports or registers. The device is used only through ctx.device: on('midi'|'change'|'synced'), state, status, sendToPart and panic.\n\nWhat each file does:\n- **src/core/smf.js** is a pure Standard MIDI File module.\n  - `writeSmf({ppq=480, tempoBpm, keySig:{sf,mi}, timeSig, name, tracks:[{name, channel?, events:[{tick, bytes}]}]}) -> Uint8Array` writes a type-1 file. Track 0 is the conductor track (name, 4/4 time signature, tempo, key signature). Each part track has a name meta event and an end-of-track event.\n  - Events are sorted stably by tick. There is no running status. Bad events are rejected.\n  - It also exports `vlq`/`readVlq`, `readSmf` (which also reads running status), `notesOf`, `msToTicks`/`ticksToMs`, and `keySignature(root, scale)`. Major-type scales give mi=0; minor-type scales give mi=1 with the relative major's sharps or flats. Modes are written as major/minor on the same root.\n- **src/renderer/engines/capture.js** is the capture engine.\n  - **Buffer:** a ring buffer keeps the last 15 minutes or 300k events. Bytes 0xF8 and 0xFE are ignored; only channel messages are kept.\n  - **Journal:** every second, new events are appended as JSON lines to `userData/capture/session-<startISO with : replaced>.jsonl`. The header line holds session, startedAt, tempo, key, keyName, scale, scaleName and midiMode, followed by ctx lines whenever tempo/key/scale/MIDI mode change. On beforeunload it appends `{closed:true}` and writes a small `.closed` side file, so startup only reads unclosed journals.\n  - **Recovery and cleanup:** on install it lists past sessions and offers the newest unclosed ones that contain notes for recovery. It also deletes closed safety journals older than 7 days, keeping at least the newest 10. Unclosed journals are never deleted.\n  - **Takes:** the stream is split at silence longer than `settings.captureGapSec` (default 4 s). Drum hits on channel 10 in per-part mode never hold a take open.\n  - **Tracks:** in per-part mode (midiMode 0) there is one track per part in Lead, Chord, Bass, Drum order (channels 1/16/9/10). Other modes get one track per channel.\n  - **Saving:** files use the tempo, key and scale in effect when the range starts. Controller, bend and pressure values already in effect before the first note are written at the start. A note still held when you save is released at the moment of saving. A note struck again without a release is ended at the new strike. A drum hit with no note-off gets 250 ms. Files are named like \"Orba 2026-11-28 14-05-33 (last 2 min).mid\" and saved with `host.saveAuto({subdir:'Captures', data: base64, encoding:'base64'})`. The status line shows the folder. \"Save as…\" uses `host.saveFile`.\n  - **Replay:** sends a finished take to the Orba's part ports with `device.sendToPart(part, bytes with channel forced to 1, timestamp)`. Events are scheduled in a 25 ms pump with about 100 ms of lookahead, using `performance.now()` timestamps. Stop, or Esc while a replay is running, releases held notes, calls `device.panic()`, and repeats this once the events already sent have played.\n  - **Store:** `store.capture = {on, events, notes, spanMs, retainMs, gapSec, takes (newest first), page, pages, pageSize, replaying, lastSaved, journalOk, sessionFile, recovery, recoveryHidden}`.\n  - **API:** saveLast, saveTake, saveAs, buildLast, buildTake, replay, stopReplay, recover, skipRecovery, takes, stats, isReplaying, close and dispose. Pure helpers are exported: collect, render, parseJournal, oneShotFor, PAGE_SIZE, GAP_CHOICES, RETAIN_MS.\n- **src/renderer/views/capture.js** is the Capture screen.\n  - **Recovery banner:** \"The app closed unexpectedly. Recover what you played?\" with Recover and save, Ask me next time, and Do not recover…. Do not recover is a danger action with a confirm. Once shown, the banner stays in place and changes to a done state, so buttons never move.\n  - **Recording indicator:** a large \"Recording is always on\" band. The dot lights up with every note, and the band shows minutes kept, notes, takes, a fill meter for the 15 minutes, and the safety-copy state.\n  - **Save buttons:** three 104 px buttons for the last 30 s, last 2 min (N) and last 5 min (Shift+N).\n  - **Last saved card:** shows the last saved file, with Show in folder (`host.reveal`), Save last 2 min as… and Open captures folder.\n  - **Takes:** a chip row for the pause that starts a new take (2/4/8/15 s, chips raised to 64 px) and a \"Start a new take now\" button. The take list has 5 fixed rows of 84 px: take number with a \"Recording now\" tag, start time and how long ago, length, notes, and parts as colored dots with names. Each row has Save, Save as…, Replay and Stop. Below the list is a paged Newer/Older pager and a plain-words note that replay has not been tried on the real Orba.\n  - **Focus and accessibility:** row and pager buttons use aria-disabled instead of disabled, so focus never jumps away after a click. Text is only rewritten when it changes, so live regions do not re-announce every second. Every row and button has an aria label.\n- **test/smf.test.mjs** has 17 node:test tests:\n  - 10 SMF tests: header bytes, VLQ edge cases 0/127/128/16383/16384 up to the 4-byte limit, those values as raw delta times in a track, chunk lengths, meta events, sorting, no running status, reading files with running status, note on/off round trip with a forced channel, rejected bad events, key signatures and tick maths.\n  - 7 capture-engine tests with a fake clock, device and host: take splitting and ignored clock bytes, last-30 s file contents, held notes, per-channel tracks, re-struck notes, journal plus closed marker plus crash recovery (including a line cut short by a crash), and replay scheduling, Stop and panic.",
+        "actions_added": [
+          {
+            "id": "capture.saveLast30",
+            "label": "Save the last 30 seconds",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.saveLast2",
+            "label": "Save the last 2 minutes",
+            "keys": "N (from input.js DEFAULT_KEYS)"
+          },
+          {
+            "id": "capture.saveLast5",
+            "label": "Save the last 5 minutes",
+            "keys": "Shift+N"
+          },
+          {
+            "id": "capture.saveLast",
+            "label": "Save the last N seconds (args {seconds})",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.saveTake",
+            "label": "Save a take (args {id}; newest if none)",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.saveAs",
+            "label": "Save as… (args {id} or {seconds}; native save dialog)",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.replay",
+            "label": "Replay a take on the Orba (args {id}; newest finished if none; enabled only when the Orba is connected)",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.replayStop",
+            "label": "Stop the replay (also Esc while a replay is running)",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.openFolder",
+            "label": "Open the captures folder",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.revealLast",
+            "label": "Show the last saved file in its folder",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.takesNewer",
+            "label": "Show newer takes (page back)",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.takesOlder",
+            "label": "Show older takes (page forward)",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.newTake",
+            "label": "Start a new take now",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.setGap",
+            "label": "Set the pause that starts a new take (args {sec}, 1-60)",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.recover",
+            "label": "Recover what you played before the app closed (args {name})",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.recoverLater",
+            "label": "Ask about recovery next time",
+            "keys": "(none)"
+          },
+          {
+            "id": "capture.recoverSkip",
+            "label": "Do not recover that session (danger: confirm, external: false)",
+            "keys": "(none)"
+          }
+        ],
+        "verification": "Commands run:\n- `node --check` on all four owned files: OK, both before and after the final edits.\n- `npm test`, run once: 25/25 pass. That is the 8 existing core tests plus the 17 new ones in test/smf.test.mjs.\n- 3 Electron screenshot runs, all with `--mock`. I never ran `--selftest` or the python tools, and never connected to the real Orba.\n  - `out/capture.png` (`--view=capture --wait=6000`): the recording band showed \"5 s kept · 20 notes · 1 take\". The three yellow save buttons showed their keys (N, Shift+N). The \"Nothing saved yet\" card showed Show in folder dimmed until something is saved. The gap chips showed 4 s selected. The \"30 s\" label sat lower than the other two because it has no key; I fixed that with an invisible spacer.\n  - `out/capture-full.png` (`--wait=8000 --height=1500`; the window height is capped by the display): the three save labels are aligned. Take 1 shows \"● Recording now\", 0:07 long, 29 notes, Lead and Drum dots, and Save, Save as…, Replay and Stop, with Replay and Stop dimmed while the take is still open.\n  - `out/capture-bottom.png`: I added a temporary scroll-to-bottom line, took this screenshot, then removed the line and confirmed it is gone with grep. It shows the take row, 4 dashed placeholder rows keeping the layout fixed, the pager (\"Page 1 of 1 · 1 take\", Newer and Older dimmed), and the replay note.\n- Before the screenshots I tightened the band and save-button heights slightly so the first take row is closer to the fold at the default window size.\n\nOne slip: I once wrapped a text edit in a shell heredoc that started a Python stub and hung. I stopped it with TaskStop; it changed nothing, and I made the edits with the Edit tool instead.",
+        "known_gaps": [
+          "Replay through the Orba's four part ports has not been tested on the real Orba (the screen says so). The part order comes from Windows' cached port names. It is also unknown whether the Orba sends back out the notes it receives on its part inputs; if it does, a replay would be captured as a new take.",
+          "It is unknown whether the real Orba sends note-offs for drum hits. Both cases are handled: drum hits never hold a take open, and a hit with no note-off gets 250 ms in files.",
+          "The mock plays without pauses, so the screenshots show only one open take. Splitting into several takes, crash recovery and replay were checked only by the fake-clock unit tests, not on screen. The recovery banner was not checked visually, because each mock run starts with an empty userData folder.",
+          "Each saved file has a single tempo, taken from the start of the saved range. A tempo change in the middle is not written into the file. Timing uses the Orba's reported tempo, and nothing is quantized.",
+          "At the default 1360x860 window the take list sits below the fold, so you have to scroll down to it. At very large UI scales (200-250%) a take row may need horizontal scrolling.",
+          "At startup the app deletes closed-session safety journals older than 7 days, keeping at least the newest 10. These are internal files under userData, not the user's saved MIDI files. Journals from sessions that closed unexpectedly are never deleted; only the newest 5 of them are offered for recovery.",
+          "capture.setGap and the per-take actions need arguments (sec, id), so the named pipe and CLI can only run their defaults (newest take, or the default gap) unless they pass arguments."
+        ],
+        "requests_for_integrator": [
+          "docs/ARCHITECTURE.md, Default keys line: after `N save last 2 min` add ` · Shift+N save last 5 min` (key declared by capture.saveLast5 via keys:['Shift+KeyN']).",
+          "Optional, src/main/automation.js remote/action list (near line 39, next to `{ id: 'capture.saveLast2', name: 'Save last 2 minutes' }`): add `{ id: 'capture.saveLast30', name: 'Save last 30 seconds' }, { id: 'capture.saveLast5', name: 'Save last 5 minutes' }, { id: 'capture.newTake', name: 'Start a new take' }, { id: 'capture.replayStop', name: 'Stop replay' }` so the Looper Remote, pipe and CLI can list them (all are external-safe).",
+          "Optional, Settings view: the capture gap is stored as settings.captureGapSec (integer 1-60, default 4). Set it with `ctx.actions.run('capture.setGap', { sec }, { source: 'click' })`. The Capture screen already offers 2/4/8/15 s chips, so this is only needed if Settings should show it too.",
+          "Note on the relayed user question about firmware: this capture step does not touch firmware, the bootloader, the Orba's storage or the serial port, as docs/ARCHITECTURE.md and RESEARCH.md require. The orchestrator still needs to answer the user's firmware question directly."
+        ]
+      },
+      {
+        "key": "scenes",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\scenes.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\scenes.js"
+        ],
+        "summary": "Scenes is built: the engine and the screen.\n\nA full scenes engine was already sitting uncommitted in engines/scenes.js, most likely from an earlier run of this step. I reviewed it against the spec, kept it and made these changes:\n- **Name matching:** sound names are now compared loosely (\"All Out\" = \"AllOut\"). Without this, a scene still showed changes after it had been applied.\n- **Mix wording:** the claim that loading a sound resets the mix is gone. RESEARCH.md says the FX values were kept on a real swap.\n- **Undo preview:** added `undoPreview()` to the engine's API.\n- **Progress:** the progress record now carries `done` and a clear finish text. Picking a different scene clears the old progress.\n- **Page sizes:** 8 factory cards and 4 My scenes cards per page, to fit a 2-column grid.\n\nHow applying works (engine):\n- Factory scenes come from `store.library.songs`. A scene is Ready only when all 4 preset files are in `ctx.allowedFiles`.\n- Apply order: each part via `device.selectPreset`, then tempo (clamped to 50–200 BPM, ×100), then `device.setKeyScale`, then quantize per part.\n- Keys like Bb, F# and Db are understood. An unknown key or scale is kept as it is, with a note.\n- The song-select register is never used.\n- Before every recall the engine saves a snapshot (`device.snapshot()` plus preset files from `loadedFiles` or a library name match). Undo recall puts back sounds, then tempo, quantize and mix via `applySnapshot`, then key and scale. It never writes speaker, pan or MIDI settings.\n- My scenes are saved to `host.data` at `scenes/my-scenes.json` and can be applied, renamed and deleted.\n- Each step is shown in the status line. While one is running, the other scene buttons refuse.\n\nThe screen (views/scenes.js) follows the Sounds/Play patterns, with its own `<style id=\"scn-style\">`:\n- **Header:** \"◀ Apply previous\" and \"Apply next ▶\".\n- **My scenes:** a name box pre-filled with \"Scene N\", a Save current as a scene button, and paged cards.\n- **Factory scenes:** \"Ready on my Orba\" / \"All factory scenes\" chips, the top 9 tag chips, and paged cards with the drum preset's cover (or generated art). Cards show Ready, \"Needs sounds that are not on your Orba\", or Applied last.\n- **Side panel (sticky):** Apply scene and Undo recall at the top so they never need scrolling. Below them: a fixed progress line, the \"Will change: X → Y\" list, what is already the same, notes, what Undo would restore, the description, and rename/delete for My scenes. A small note says a whole scene in one go has only been tried on the simulated Orba.\n\nAccessibility:\n- Cards and buttons are updated in place, so focus never jumps.\n- Buttons use aria-disabled instead of disabled, so focus stays put during an apply. Pressing an unavailable button says why in the status line.\n- All targets are at least 64 px. There is no hover-only UI and no drag.\n\nNothing here touches firmware, storage or the serial port. This step does not answer your question about updating the firmware.",
+        "actions_added": [
+          {
+            "id": "scene.recall",
+            "label": "Apply scene ({id}; defaults to the selected scene)",
+            "keys": ""
+          },
+          {
+            "id": "scene.undoRecall",
+            "label": "Undo recall (put back what you had)",
+            "keys": ""
+          },
+          {
+            "id": "scene.saveCurrent",
+            "label": "Save current as a scene ({name})",
+            "keys": ""
+          },
+          {
+            "id": "scene.next",
+            "label": "Next scene (applies it)",
+            "keys": ""
+          },
+          {
+            "id": "scene.prev",
+            "label": "Previous scene (applies it)",
+            "keys": ""
+          },
+          {
+            "id": "scene.delete",
+            "label": "Delete saved scene ({id}; danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "scene.rename",
+            "label": "Rename saved scene ({id, name})",
+            "keys": ""
+          },
+          {
+            "id": "scene.select",
+            "label": "Preview a scene ({id}; no device writes)",
+            "keys": ""
+          },
+          {
+            "id": "scene.factoryPage.next",
+            "label": "Factory scenes: next page",
+            "keys": ""
+          },
+          {
+            "id": "scene.factoryPage.prev",
+            "label": "Factory scenes: previous page",
+            "keys": ""
+          },
+          {
+            "id": "scene.minePage.next",
+            "label": "My scenes: next page",
+            "keys": ""
+          },
+          {
+            "id": "scene.minePage.prev",
+            "label": "My scenes: previous page",
+            "keys": ""
+          },
+          {
+            "id": "scene.filter.readyOnly",
+            "label": "Factory scenes: show only ready ones",
+            "keys": ""
+          },
+          {
+            "id": "scene.filter.all",
+            "label": "Factory scenes: show all",
+            "keys": ""
+          },
+          {
+            "id": "scene.tag",
+            "label": "Factory scenes: filter by tag ({tag}; empty = all)",
+            "keys": ""
+          }
+        ],
+        "verification": "- **Syntax:** `node --check` passes for both files.\n- **Unit tests:** `npm test`, run once: 25 of 25 pass.\n- **Logic check (no Electron):** a scratch Node script in the session scratchpad (`scenes-engine-check.mjs`) loads the engine with the real OrbaDevice + MockTransport, the real store and action registry, and the real library scan of C:\\Users\\Public\\Documents\\Artiphon\\Common (read-only). All 28 checks pass:\n  - 71 factory scenes, 40 Ready. 1981 is parsed as D Natural Minor.\n  - The 1981 preview is: 4 sounds, Tempo 120 → 112 BPM, Key C Major → D Natural Minor, Quantize Chord/Lead Grid → As played, in 8 steps.\n  - After applying 1981, the Orba holds tempo 11200, key D, scale 1, drum \"1981\", chord quantize 0, and the plan is empty.\n  - Undo recall restores tempo, key/scale and quantize.\n  - A scene with spaced sound names (All Out) shows nothing left to change after applying.\n  - Save gives the default name \"Scene 1\", written to `scenes/my-scenes.json`. Rename trims spaces. Applying a My scene restores its mix (reverb 33 → 100).\n  - scene.next and scene.prev cycle. scene.delete is refused from the pipe and works after the confirm.\n  - A not-ready scene (Afrobeat) is refused with \"needs sounds that are not on your Orba\".\n- **Screenshots:** 4 Electron `--mock` runs. The two scripted ones used a temporary hook (keyed to `--wait` 6001 / 6002) that I removed before the final syntax check and `npm test`; grep confirms it is gone.\n  - `out/scenes.png` (first run, then overwritten by a taller run): the 1981 diff and the empty My scenes message. The first layout had Apply below the fold, so I moved Apply and Undo to the top of the panel.\n  - `out/scenes-demo.png`: two saved scenes (\"Evening jam\" selected, \"Scene 2\" from the default name), the input moved on to \"Scene 3\", the diff 1981 → All Out, and Undo enabled.\n  - `out/scenes-factory.png`: the factory grid with real covers and Ready / Needs-sounds badges, plus the panel for not-ready Afrobeat (\"Cannot apply\" and the missing sounds per part).\n  - All renders looked correct.",
+        "known_gaps": [
+          "A whole scene has never been sent to the real Orba as one sequence. Each kind of write (sound select, tempo, quantize, key/scale tables) is verified on its own; the screen says this.",
+          "The song files' quantizationMode (0/1/2) is assumed to use the same values as the quantize register (0 off, 1 grid, 2 swing). This is not checked on hardware.",
+          "The mock reads back sound names as the file stem (\"AllOut\"), so in --mock previews names look slightly different from the real PresetEntry names.",
+          "Sounds the Orba reports by a name that is not in the library or stock list (for example the mock's \"Orba 2 Lead\") cannot be identified. A My scene saved then leaves those parts as they are, and Undo recall cannot restore them. The screen says so.",
+          "Undo snapshots (last 10) are kept in userData/scenes/undo-recall.json and survive a restart. After a restart, Undo recall still puts back the setup from before the last recall, even if things were changed on the Orba since.",
+          "Only the top 9 tags have chips. Other tags work through the scene.tag action with {tag}.",
+          "Not screenshot-tested: the progress meter in the middle of an apply (the logic check covers it), high contrast, and narrow window or high zoom layouts (the panel drops below the lists under 1180px; the grid goes to 1 column under 900px).",
+          "Delete works on the selected My scene; its confirm text names the selected scene."
+        ],
+        "requests_for_integrator": [
+          "Optional: add 'scene.next', 'scene.prev' and 'scene.undoRecall' to the Looper Remote and any automation docs; all three are external-safe. scene.recall from the pipe or CLI applies the currently selected scene, because the bridge passes {} as args.",
+          "Optional, in docs/ARCHITECTURE.md under Engines > scenes: say that apply order is sounds, tempo, key/scale, quantize; that the song-select register is never used; and that My scenes live in userData/scenes/my-scenes.json and undo snapshots in userData/scenes/undo-recall.json."
+        ]
+      },
+      {
+        "key": "live",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\notes.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\live.js"
+        ],
+        "summary": "I built the \"notes\" engine and the \"live\" view. Both only listen to the Orba. The only thing they send is ctx.device.panic(), through allOff().\n\nENGINE: src/renderer/engines/notes.js, available as ctx.engines.notes.\n- It listens to device.on('midi') and ignores SysEx and system messages.\n- It tracks:\n  - held notes, keyed by channel and note\n  - the last note-on, the last velocity overall and per part\n  - the time of each part's last note-on\n  - the latest gesture values, with when each changed and which part sent it: Tilt CC1, Radiate CC74, Spin CC112, Move CC113, Shake CC2, Press (channel pressure), Vibrato (pitch bend, -8192..8191)\n- Part attribution:\n  - In per-part mode (or before midiMode has been read): ch1 Lead, ch16 Chord, ch9 Bass, ch10 Drum. An unknown channel goes to the active part.\n  - In single or MPE mode, everything goes to the active part.\n- Special notes:\n  - Bump: note 39 on a part whose table does not contain 39. It is recorded as a bump time and not counted as held.\n  - Shake: drum note 69 when it is not in the drum tables. It is recorded as a shake time.\n  - Incoming CC123 or CC120 clears that channel's held notes.\n  - Drum hits count as held until their note-off or 400 ms, whichever comes first. This is because the mock never sends drum note-offs.\n  - Held notes are cleared when the device status leaves 'ready'.\n- API:\n  - held(): array of {ch, part, note, vel, at}, lowest note first\n  - count(), gestures(), last(), lastVelocity(part?), activity(), bumpAt(), shakeAt()\n  - tables(): device.padTables merged over the default C tables\n  - padsFor(part, note), partFor(ch)\n  - on(fn): returns an unsubscribe function. fn gets {hits, bump, at}, where hits are the note-ons since the last call. It is throttled to about 60 calls per second.\n  - allOff(): calls device.panic(), then clears held notes.\n  - clearHeld()\n- It also exports pure helpers: noteName, padsFor, chordName, GESTURES, DEFAULT_TABLES, DRUM_ALT, CH_TO_PART.\n\nVIEW: src/renderer/views/live.js. It keeps the stub's id 'live', title 'Live view' and icon.\n- An SVG Orba seen from above:\n  - 8 pads, numbered clockwise, with pads 1 and 2 at the top.\n  - Each pad shows the note it plays for the active part (none for Drum).\n  - The part ring is colored by the active part. The center shows the part name and the last note.\n  - The outer ring flashes on a bump.\n- Pad lighting:\n  - Brightness follows velocity, using the part's color. The brightest part wins.\n  - Lead and Bass use an exact note match, then the nearest pad with the same pitch class.\n  - Chord groups notes that arrive within 40 ms and lights the pad matching the lowest note.\n  - Drum lights every pad in either table: 36,38,42,46,45,50,70,49, plus 49 to pad 4, 43 to pad 5 and 51 to pad 7.\n  - Tables come from device.padTables and update on the 'padTables' event. Otherwise the C defaults are used.\n- Part activity lamps for Drum, Bass, Chord, Lead and Bump.\n- Stats card: Last note (drums show \"Pad N\" plus the note number), Chord (a plain chord name such as \"C major\", \"A minor 7\" or \"C major / E\", shown once 3 or more notes are held), and Notes held.\n- Seven big gesture bars. Each has a role=\"meter\" label and a value; Vibrato is a centered bar. A bar dims when its gesture has not changed for 3 s, and shows \"—\" until it gets data.\n- The Panic button uses the existing 'panic' action (key X). A line shows which MIDI mode is in use.\n- The page text says pad positions are approximate, and that pads follow the key this app last set, or C major.\n- Rendering:\n  - requestAnimationFrame runs only while the view is mounted and the document is visible, and stops when there is nothing left to animate.\n  - Fades and short hits are timed from when the note arrived, so they look the same at any frame rate.\n  - With data-motion=\"reduced\" there are no fades: pads switch straight off, and hits stay lit for at least 160 ms.\n- View CSS is added once, as <style id=\"live-view-css\">. styles.css was not touched.\n- I added no new actions or default keys. The only control is Panic, which already exists.",
+        "actions_added": [],
+        "verification": "- `node --check` passes on both files, run again after the final edits.\n- Engine check: I ran a small Node script in the scratchpad against a fake device. Results:\n  - noteName gives C4, C3, C2 for 60, 48, 36.\n  - chordName gives \"C major\", \"A minor\", \"C major / E\", \"G7\", \"C major, plus other notes\".\n  - padsFor: lead 67 is pad 4, drum 49 is pads 8 and 4, drum 43 is pad 5, bass 72 is pad 8 by pitch class.\n  - Drum notes expire after 400 ms. Note 39 is treated as a bump and not held.\n  - Pitch bend 0x7f/0x7f gives +8191.\n  - Single mode assigns notes to the active part.\n  - allOff() calls panic once and clears held notes.\n  - Listener events are batched.\n- `npm test` ran once: 8 passed, 0 failed.\n- 4 mock screenshot runs (`npx electron . --mock --screenshot=out/live.png --view=live --wait=3000`). Run 1 showed the lamp row wrapping and pads staying lit; both are fixed. In the later runs:\n  - Layout is correct at 1360x860: the drawing, the 5 lamps in one row, the stats, the 7 meters (Tilt, Radiate, Press and Vibrato get data from the mock; Spin, Move and Shake show \"—\"), Panic, and the MIDI mode line.\n  - The ring is lead purple and only the held pad is lit.\n- Hidden screenshot window: it runs only about 3–4 animation frames per second and capturePage returns an older composited frame. So for the last run I injected a simulated chord, bass note, bump and gestures through device.emit (temporary debug code, now removed) and logged the render state rather than relying on the picture. The log showed:\n  - pad 1 at 0.85 (C-major chord root)\n  - pad 5 at 0.74 (bass G3, velocity 80)\n  - pad 7 fading at 0.21\n  - chord text \"C major\"\n- Final screenshot: E:\\desktop\\Documents\\codingprojects\\orba2-studio\\out\\live.png",
+        "known_gaps": [
+          "Pad positions and numbering in the drawing (clockwise, with pads 1 and 2 at the top) are not checked against a real Orba 2. The page labels them as approximate.",
+          "When the app has not set the key this session, pads are matched with the C-major default tables, as the contract says. If the Orba was set to another key by the old app, pad lighting will be off until the key is set here. The page says so.",
+          "Drum hits count as held for at most 400 ms even if the real Orba sends a later note-off. This keeps the mock (which sends no drum note-offs) and the Notes held counter sensible. It is not checked on hardware.",
+          "Not checked on hardware: bump and shake detection (note 39 and drum note 69). They follow RESEARCH.md only.",
+          "Gesture bars show the latest value from any part or channel. In MPE mode, per-note bend and pressure are merged into one bar.",
+          "Panic is sent twice when the 'panic' action runs. app.js calls device.panic() and then notes.allOff(), and allOff() also calls device.panic() as the assignment asks. Sending CC123/CC120 twice does no harm. The integrator request below removes the duplicate.",
+          "The chord, bump and reduced-motion states were not seen in a screenshot. The hidden screenshot window does not composite new frames, so they were checked by a render log and by reading the code. Animated views will look stale in --screenshot runs for every builder."
+        ],
+        "requests_for_integrator": [
+          "Optional, removes the double panic. In src/renderer/app.js, replace the 'panic' action's run with: run: () => { if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic(); ui.status('All notes off.'); }",
+          "Optional, makes screenshots of animated views current. In src/main/main.js screenshot mode, the hidden BrowserWindow (show:false) runs only a few animation frames and capturePage returns an older frame. One option: call win.webContents.invalidate() and wait one tick before capturePage. Another: show the window off-screen (x:-10000, show:true, skipTaskbar:true) when FLAGS.screenshot is set."
+        ]
+      },
+      {
+        "key": "settings",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\earcons.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\settings.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\diagnostics.js"
+        ],
+        "summary": "I built the earcons engine and the Settings and Diagnostics screens. Nothing here touches firmware, storage, the serial port or unlisted registers: all device writes go through ctx.device.set, setKeyScale and applySnapshot, and notes go through sendToPart. That matters for the user's question \"can you update the firmware yourself? should we make new firmware\": the orchestrator should answer it from docs/RESEARCH.md. The main firmware image is encrypted, no 1.3.1 image exists, edited content has bricked units, and the app is designed never to touch firmware. This task did not change any of that.\n\n**earcons.js**\n- One lazy AudioContext with a master gain of 0.25, so all sounds are quiet.\n- play(name, {force, at}) for ok, refused, recordStart, loopClosed, battery, tick and tickAccent. Each is a distinct short tone pattern.\n- It respects settings.earcons; force:true is used for previews.\n- It plays 'refused' when the status level is 'error' (at most once every 250 ms).\n- When the Orba is ready and the battery reads 15% or less, it plays 'battery' once per session and shows the warning: \"Orba battery is low (X%). Plug it in to charge.\"\n- API: { play, enabled, names, labels }.\n- Because it is installed first, it also calls installSettings(ctx, {play}) and installDiagnostics(ctx). So every Settings and Diagnostics control is a registered action from startup, before either screen is opened.\n\n**settings.js**\n- **Appearance:** UI size stepper 100–250% (saves uiScale 1..2.5), plus contrast and motion chips.\n- **Feedback:** on/off chips for earcons, speak and speakAll, and a \"Hear:\" button for each sound.\n- **Input:** repeat-press guard stepper 0–1000 ms in steps of 50.\n- **Keyboard map:** group chips, a paged table of 10 fixed rows, and Previous/Next page.\n  - Each row shows the label, the action id, and its key(s) via prettyKey, with an \"Also used by …\" warning when a key is shared.\n  - Change uses ctx.input.captureNext. Esc cancels. It refuses RESERVED keys, Alt+1–9, Tab, Enter and the Windows key, with a plain explanation.\n  - If the key belongs to another action, ui.confirm asks before moving it; the old action keeps any other keys it had. A cleared key is stored as '' so it overrides the default.\n  - \"Reset all keys\" is a danger confirm. Danger actions and actions marked noKey show \"Click only\".\n- **Orba device settings (Advanced):** a warning box, then MIDI mode, pitch-bend (Off/Small/Medium/Full, raw 0/12/24/48, labelled not fully verified) and haptics.\n  - Each change is a danger-confirm action that is not runnable from the pipe or CLI. The confirm text says the setting is saved on the Orba.\n  - The chips are disabled unless the Orba is connected and in control mode.\n- **Safety:** shows when the baseline was saved and a table of settings that differ from it, saying whether the restore button fixes each one.\n  - Restore applies only tempo, metronome, quantize.* and fx.*.volume/reverb/delay via applySnapshot, then key and scale via setKeyScale(root, scale).\n  - Every write goes into the journal, so each one can be undone.\n- **Library:** each root shows found / not found, its path, and counts per part plus songs. Buttons: vault.create (\"Make a safe copy of the factory library\"), vault.open, and capture.openFolder. I define a fallback capture.openFolder (host.openFolder('Captures')); the capture engine's own definition replaces it later.\n- **Exports:** fmtValue, baselineDiffs, labelOf, isSnapRestorable, MIDI_MODES, PITCH_BEND.\n\n**diagnostics.js**\n- **Connection:** status, control/read-only with the reason, input/control/part output port names, baseline time and last error. Counters from device.t.stats (sent, replies, timeouts, CRC errors) refresh every second.\n- **Port Map Check:**\n  - For each physical output in turn, it finds which part the app currently sends there and sends one note-on (60, vel 80) via sendToPart, with note-off after 400 ms.\n  - It then asks \"Which part did you hear?\" with five big buttons, plus Play again and Stop. Esc also stops it.\n  - Four distinct answers become the new order. If three are distinct and one output played nothing, the missing part is filled in and the message says so.\n  - The result is saved in settings.portMap, and device.t.setPartOrder(order) is called if the order differs from the current one. A saved non-default map is applied at startup.\n- **MIDI monitor:** always on with a 200-message ring buffer, decoded like \"ch10 NoteOn 36 vel 100\" / \"ch1 CC74 64\" with a part tag by channel.\n  - Pause/Resume, Clear, Everything / Notes only, and Newer/Older paging over 20 fixed lines.\n  - It repaints at 4 Hz, or 1 Hz when reduced motion is on.\n- **Change journal:** newest first, 8 per page, with an Undo button bound to the 'undo' action.\n- **Copy diagnostics:** builds a plain-text report and copies it with navigator.clipboard.writeText. It leaves out file paths, user names and sound/song names.\n\n**Test hooks:** both views have mock-only hooks keyed on the screenshot name (settings-keys, settings-audit, settings-lower, diag-portcheck). They follow the looper view's pattern and do nothing in normal runs.",
+        "actions_added": [
+          {
+            "id": "settings.uiScale.set",
+            "label": "Set the screen size (args.percent)",
+            "keys": ""
+          },
+          {
+            "id": "settings.uiScale.up",
+            "label": "Make everything bigger",
+            "keys": ""
+          },
+          {
+            "id": "settings.uiScale.down",
+            "label": "Make everything smaller",
+            "keys": ""
+          },
+          {
+            "id": "settings.uiScale.reset",
+            "label": "Screen size back to 100%",
+            "keys": ""
+          },
+          {
+            "id": "settings.contrast.high",
+            "label": "High contrast: on",
+            "keys": ""
+          },
+          {
+            "id": "settings.contrast.normal",
+            "label": "High contrast: off",
+            "keys": ""
+          },
+          {
+            "id": "settings.motion.reduced",
+            "label": "Reduce motion: on",
+            "keys": ""
+          },
+          {
+            "id": "settings.motion.normal",
+            "label": "Reduce motion: off",
+            "keys": ""
+          },
+          {
+            "id": "settings.earcons.on",
+            "label": "App sounds: on",
+            "keys": ""
+          },
+          {
+            "id": "settings.earcons.off",
+            "label": "App sounds: off",
+            "keys": ""
+          },
+          {
+            "id": "settings.speak.on",
+            "label": "Speak warnings and errors: on",
+            "keys": ""
+          },
+          {
+            "id": "settings.speak.off",
+            "label": "Speak warnings and errors: off",
+            "keys": ""
+          },
+          {
+            "id": "settings.speakAll.on",
+            "label": "Speak every message: on",
+            "keys": ""
+          },
+          {
+            "id": "settings.speakAll.off",
+            "label": "Speak every message: off",
+            "keys": ""
+          },
+          {
+            "id": "earcons.preview",
+            "label": "Play a sample of an app sound (args.name, default ok)",
+            "keys": ""
+          },
+          {
+            "id": "settings.burst.set",
+            "label": "Set the repeat-press guard (args.ms)",
+            "keys": ""
+          },
+          {
+            "id": "settings.burst.up",
+            "label": "Repeat-press guard: longer",
+            "keys": ""
+          },
+          {
+            "id": "settings.burst.down",
+            "label": "Repeat-press guard: shorter",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.change",
+            "label": "Change the key for an action (args.id; external:false, noKey)",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.cancel",
+            "label": "Stop waiting for a new key",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.clear",
+            "label": "Remove the key from an action (args.id; external:false, noKey)",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.resetAll",
+            "label": "Reset all keys to the defaults (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.nextPage",
+            "label": "Keyboard map: next page",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.prevPage",
+            "label": "Keyboard map: previous page",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.showGroup",
+            "label": "Keyboard map: show a group (args.group, noKey)",
+            "keys": ""
+          },
+          {
+            "id": "settings.keys.nextGroup",
+            "label": "Keyboard map: next group",
+            "keys": ""
+          },
+          {
+            "id": "orba.midiMode.perPart",
+            "label": "Orba MIDI mode: Channel per part (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.midiMode.mpe",
+            "label": "Orba MIDI mode: MPE (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.midiMode.single",
+            "label": "Orba MIDI mode: Single channel (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.pitchBend.off",
+            "label": "Orba pitch-bend range: Off (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.pitchBend.small",
+            "label": "Orba pitch-bend range: Small (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.pitchBend.medium",
+            "label": "Orba pitch-bend range: Medium (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.pitchBend.full",
+            "label": "Orba pitch-bend range: Full (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.haptics.on",
+            "label": "Orba haptics (vibration): on (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "orba.haptics.off",
+            "label": "Orba haptics (vibration): off (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "safety.restoreBaseline",
+            "label": "Restore the Orba's original settings (danger confirm, external:false)",
+            "keys": ""
+          },
+          {
+            "id": "capture.openFolder",
+            "label": "Open the captures folder (fallback; the capture engine redefines it)",
+            "keys": ""
+          },
+          {
+            "id": "diag.monitor.pause",
+            "label": "MIDI monitor: pause",
+            "keys": ""
+          },
+          {
+            "id": "diag.monitor.resume",
+            "label": "MIDI monitor: resume",
+            "keys": ""
+          },
+          {
+            "id": "diag.monitor.clear",
+            "label": "MIDI monitor: clear the list",
+            "keys": ""
+          },
+          {
+            "id": "diag.monitor.notesOnly",
+            "label": "MIDI monitor: notes only",
+            "keys": ""
+          },
+          {
+            "id": "diag.monitor.everything",
+            "label": "MIDI monitor: show everything",
+            "keys": ""
+          },
+          {
+            "id": "diag.monitor.older",
+            "label": "MIDI monitor: older messages",
+            "keys": ""
+          },
+          {
+            "id": "diag.monitor.newer",
+            "label": "MIDI monitor: newer messages",
+            "keys": ""
+          },
+          {
+            "id": "diag.journal.older",
+            "label": "Change journal: older entries",
+            "keys": ""
+          },
+          {
+            "id": "diag.journal.newer",
+            "label": "Change journal: newer entries",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.start",
+            "label": "Port map check: start",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.replay",
+            "label": "Port map check: play the note again",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.cancel",
+            "label": "Port map check: stop",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.answer.drum",
+            "label": "Port map check: I heard the Drum part",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.answer.bass",
+            "label": "Port map check: I heard the Bass part",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.answer.chord",
+            "label": "Port map check: I heard the Chord part",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.answer.lead",
+            "label": "Port map check: I heard the Lead part",
+            "keys": ""
+          },
+          {
+            "id": "diag.portCheck.answer.nothing",
+            "label": "Port map check: I heard nothing",
+            "keys": ""
+          },
+          {
+            "id": "diag.copyReport",
+            "label": "Copy the diagnostics report",
+            "keys": ""
+          }
+        ],
+        "verification": "- **Syntax:** node --check passes on all three files, including after the last noKey edit, which was checked by syntax only, not by a new screenshot.\n- **npm test:** run once; 25 pass, 0 fail.\n- **Screenshots:** 4 Electron runs, all with --mock.\n\n1. **out/settings.png** (--view=settings): the window height was clamped to the screen. The top of the page (Appearance, Feedback, Hear buttons) renders correctly.\n2. **out/settings-audit.png** (settings-audit hook, wait 7000). The hook logged:\n   - No buttons under 64 px and no horizontal overflow.\n   - Library text: factory found with 242 sounds (Drum 48, Bass 54, Chord 70, Lead 70) and 71 songs; user root not found.\n   - After setting tempo to 13300 and fx.bass.reverb to 7, the diff table had 2 rows.\n   - Restore went through the real confirm (\"Restore the Orba's original settings?\") and ran true. Afterwards tempo was 12000, bass reverb 100, 0 diffs, 4 journal entries.\n   - Moving the key: captureNext plus a dispatched KeyX keydown opened the \"Move the X key?\" confirm. Result: tempo.tap is KeyX, panic is '', and the saved keymap is {\"tempo.tap\":\"KeyX\",\"panic\":\"\"}.\n   - F8 was refused with the reserved-key message.\n   - The image shows the Input section and keyboard map (Tempo group, key chips, Change/Clear) laid out correctly.\n3. **out/diag-portcheck.png** (diag-portcheck hook). The hook logged:\n   - A full check answered lead, chord, nothing, drum. Saved portMap: ok, order lead/chord/bass/drum, inferred 2, with the right message.\n   - sentToParts held exactly one note-on 60/80 and note-off 60/0 for each of lead, chord, bass and drum.\n   - The report had 99 lines and contained no \"Users\\\\\" path.\n   - No buttons under 64 px and no overflow.\n   - The image shows \"Output 2 of 4: which part did you hear?\" with five part-coloured answer buttons, Play again / Stop, and the MIDI monitor showing decoded lines with part tags.\n4. **out/settings-lower.png** (settings-lower hook): shows the Advanced warning box, the MIDI mode / pitch-bend / haptics chips with the current values selected, and the Safety baseline text. The diff row reads \"Haptics On → Off: No: use Orba device settings above\".\n\nI never ran --selftest or the Python tools, and never connected to the real Orba.",
+        "known_gaps": [
+          "I never heard the earcons: no sound was played during the screenshot runs, so the tone design and loudness are untested by ear. The play() code path was also not executed in a run, since no error status happened.",
+          "Copy diagnostics: buildReport() was verified, but navigator.clipboard.writeText was not exercised (the screenshot window is hidden and has no focus). If the clipboard refuses, the action reports a clear error.",
+          "Port Map Check was only tested against the simulated Orba, whose setPartOrder does nothing. The real OrbaTransport.setPartOrder path (rescan, then reconnect and re-read) is untested on hardware. Drum presets may be silent on note 60; that case is handled by inference when exactly one output plays nothing.",
+          "The pitch-bend step meanings and whether haptics persists after power-off are not verified on hardware. The UI and confirm texts say so.",
+          "Key hints on the nav buttons, dock buttons and other screens' buttons don't update after a remap until those screens are rebuilt; the nav needs a restart. The status message tells the user. An app.js fix is in requests_for_integrator.",
+          "Other builders' actions that need arguments (for example tempo.set, key.set) can still be given a key and will fail with an error when that key is pressed, unless they are marked noKey: true.",
+          "The low-battery warning fires once per session and does not re-arm after charging.",
+          "The baseline diff table is not paged. It is bounded at about 30 rows (one per register), so it is not infinite.",
+          "When MIDI mode is MPE or single channel, the monitor's part tags are hidden (correctly), but other screens' per-channel part logic will not know the parts. The confirm text warns about this."
+        ],
+        "requests_for_integrator": [
+          "src/renderer/app.js: refresh key hints when the keymap changes. Add after the line `store.subscribe(paintChrome, ['device', 'settings']);`:\n```js\nlet lastKeymap = store.get().settings.keymap;\nstore.subscribe(s => {\n  if (s.settings.keymap === lastKeymap) return;\n  lastKeymap = s.settings.keymap;\n  const km = keymap();\n  VIEWS.forEach((v, i) => {\n    const kb = nav.querySelector(`button[data-view=\"${v.id}\"] .kb`);\n    const k = [].concat(km[`view.${v.id}`] ?? []).filter(Boolean);\n    if (kb) kb.textContent = k.length ? prettyKey(k) : `Alt+${i + 1}`;\n  });\n  for (const b of document.querySelectorAll('button[data-action]')) {\n    const kb = b.querySelector('.kb');\n    if (kb) kb.textContent = prettyKey([].concat(km[b.dataset.action] ?? []).filter(Boolean));\n  }\n}, ['settings']);\n```",
+          "src/renderer/app.js: mark the actions that only work with arguments so the keymap shows them as click-only. Add `noKey: true` to the `tempo.set` def (`def({ id: 'tempo.set', ..., noKey: true, run: ... })`) and to the `key.set` def. Other builders can do the same for their argument-only actions. The keymap already honors `def.noKey` and `def.danger`.",
+          "No registration change is needed: the earcons engine (first in ENGINES) calls installSettings(ctx, {play}) from views/settings.js and installDiagnostics(ctx) from views/diagnostics.js. If you would rather keep engines from importing views, move those two calls into a new engine registered in engines/index.js right after earconsEngine, passing { play: ctx.engines.earcons.play }.",
+          "The settings view defines a fallback `capture.openFolder` action at startup (host.openFolder('Captures')). The capture engine installs later and replaces it with its own definition of the same id. That is intended; please keep the id the same.",
+          "A port map saved from an earlier check (settings.portMap.order) is applied at startup inside installDiagnostics through device.t.setPartOrder(order), before device.init(). Please don't also apply it in app.js, or it will run twice."
+        ]
+      },
+      {
+        "key": "automation",
+        "summary": "Automation bridge, Looper Remote, CLI/pipe relay, desktop shortcuts, global hotkeys and Library Vault are built and tested with --mock. Nothing in this step touches firmware, the device's storage, serial ports or SysEx. Every command goes through ctx.actions with an external source (remote|cli|pipe|hotkey), and the registry blocks danger and external:false actions for all of them.\n\nMost of the code was already in these files from an earlier pass of this assignment. This run reviewed it, tested it end to end, and fixed what the tests found:\n1) Library Vault and OneDrive. On this PC Documents is redirected to C:\\Users\\dogtr\\OneDrive\\Documents. The user's own 28 presets in OneDrive\\Documents\\Artiphon\\Common were online-only placeholders. The first vault run could not read them (Node error UNKNOWN -4094) and left 0-byte files in the vault. vault.js now does four things: (a) spots online-only files (stat size > 0 and blocks == 0), waits 4 s and tries them once more, read-only; (b) removes half-written copies, which are only ever inside the new vault folder; (c) lists any file it could not copy under manifest.notCopied and explains the fix in README.txt and the status line (\"Always keep on this device\", then back up again); (d) labels the redirected Documents library as \"user\" when %USERPROFILE%\\Documents has none, and gives every source its own folder and kind.\n2) bridge.js. Start-up --do commands now wait until the Orba is past its safety baseline, not just \"ready\". vault.create, shortcuts.create and vault.open now throw on failure, so pipe and CLI callers get \"error <reason>\" instead of \"ok\". Status paths are shortened to \"Documents › Orba 2 Studio › …\".\n\nWhat is in place:\n- src/main/automation.js\n  - Single-instance lock, skipped for --mock, --selftest and --screenshot.\n  - --do <id> relay: second-instance uses additionalData argv, and the app's own --do is queued until the bridge is ready.\n  - Named pipe \\\\.\\pipe\\orba2-studio, or orba2-studio-mock-<pid> under --mock. Commands: do / status / list / help. Replies come back in order.\n  - Looper Remote window: alwaysOnTop, focusable:false, showInactive. Position and size are kept in userData/remote-window.json, and it reopens if it was open at last exit.\n  - Desktop shortcuts: 8 .lnk files via shell.writeShortcutLink, in Documents\\Orba 2 Studio\\Shortcuts (in userData under --mock).\n  - Global hotkeys: opt-in, kept in userData/global-hotkeys.json. Only F13–F24 and Ctrl+Alt+letter are accepted.\n  - Test hook: --remote-shot=<png> (use with --screenshot) captures the hidden Remote.\n- src/main/vault.js: copy + SHA-256 manifest + re-read verify, with progress events. Sources are opened with flag 'r' only.\n- src/main/preload.js (additions only): host.onAction, onBridgeQuery, bridgeReady, bridgeResult, bridgeStatus, automationInfo, remote.*, shortcuts.create, vault.*, hotkeys.get/set, and window.orbaRemote for the Remote page.\n- src/main/main.js (additions only): requires automation and vault, calls automation.setup and vault.register, and skips the window when this copy only forwarded a --do.\n- src/renderer/remote.html and remote.js: 2x3 grid of buttons at least 120 px (Record/overdub, Play, Pause, Timed record, Tap tempo, Panic), a 64 px+ Close button, and a status band showing connection, part, looper state, BPM and the last status text. It follows the main window's high-contrast and reduced-motion settings.\n- src/renderer/engines/bridge.js: runs external commands and replies by request id, waits up to 15 s for the Orba at start-up, pushes status to the Remote at most 10 per second, answers the pipe's list/status queries, and defines the actions below.\n- scripts/orba-do.ps1: NamedPipeClientStream client. Usage: <actionId> | -Status | -List, with -Pipe <name>|mock and -TimeoutSec. Exit codes: 0 ok, 1 app error, 2 bad arguments, 3 app not running, 4 timeout.",
+        "files_changed": [
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\automation.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\vault.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\main.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\preload.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\remote.html",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\remote.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\bridge.js",
+          "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\scripts\\orba-do.ps1"
+        ],
+        "actions_added": [
+          {
+            "id": "remote.open",
+            "label": "Open the Looper Remote",
+            "keys": ""
+          },
+          {
+            "id": "remote.close",
+            "label": "Close the Looper Remote",
+            "keys": ""
+          },
+          {
+            "id": "remote.toggle",
+            "label": "Looper Remote on / off",
+            "keys": ""
+          },
+          {
+            "id": "remote.placeTopLeft",
+            "label": "Move the Looper Remote to the top-left corner",
+            "keys": ""
+          },
+          {
+            "id": "remote.placeTopRight",
+            "label": "Move the Looper Remote to the top-right corner",
+            "keys": ""
+          },
+          {
+            "id": "remote.placeBottomLeft",
+            "label": "Move the Looper Remote to the bottom-left corner",
+            "keys": ""
+          },
+          {
+            "id": "remote.placeBottomRight",
+            "label": "Move the Looper Remote to the bottom-right corner",
+            "keys": ""
+          },
+          {
+            "id": "shortcuts.create",
+            "label": "Make desktop shortcuts",
+            "keys": ""
+          },
+          {
+            "id": "vault.create",
+            "label": "Back up the sound library (Library Vault)",
+            "keys": ""
+          },
+          {
+            "id": "vault.open",
+            "label": "Open the Library Vault folder",
+            "keys": ""
+          },
+          {
+            "id": "hotkeys.enable",
+            "label": "Turn global hotkeys on",
+            "keys": ""
+          },
+          {
+            "id": "hotkeys.disable",
+            "label": "Turn global hotkeys off",
+            "keys": ""
+          }
+        ],
+        "verification": "- node --check passes on all 6 JS files I own. npm test ran once: 8/8 pass.\n- Scratch node checks (in the session scratchpad, not in the repo), all passing:\n  - parseDo, normalizeAccel and cleanHotkeys: F6–F12, Home, End, PageDown and Ctrl+Shift are rejected.\n  - createVault on temp folders: verified copy, manifest paths, a \"(2)\" suffix for a second vault in the same minute, refusal when the vault folder overlaps a source, no-source result, source files untouched.\n  - Stubbed OneDrive case: an online-only file is reported, its 0-byte leftover is removed and empty folders are pruned; a file that fails only on the first read succeeds on the retry; manifest order stays stable.\n  - The source list dedupes folders and gives each a unique kind.\n- Electron runs, all with --mock (4 in total):\n  - Run A: --view=now with --remote-shot and --wait=50000. Pipe tests ran against \\\\.\\pipe\\orba2-studio-mock-23032 using scripts/orba-do.ps1:\n    - status returns one JSON line (connected, control, part Lead, looper state, 120 BPM, enabled map).\n    - tempo.tap, transport.play, transport.pause, hotkeys.enable, hotkeys.disable, shortcuts.create and vault.create all reply \"ok\".\n    - looper.eraseSong, looper.eraseActive and capture.recoverSkip reply 'error \"…\" can only be done from the app window, to keep it safe.'\n    - An unknown id replies with an error; a malformed id exits 2.\n    - list returns 172 ids, with no erase actions.\n    - Three lines on one raw connection get three replies in order.\n    - The 8 .lnk files read back as electron.exe \"E:\\desktop\\Documents\\codingprojects\\orba2-studio\" --do <id>.\n    - The vault copied the 713 factory files (48,883,469 bytes) and a sample SHA-256 matched. The Artiphon library had the same file count, total size and newest mtime before and after.\n    - Screenshots out/automation-now.png and out/remote.png look right. The Remote band showed \"121 BPM / Tempo 121 BPM.\" after a raw \"do tempo.up\", so status pushes reach it.\n  - Runs B and C at the same time: two mock pipes (11592 and 33328) existed together and both answered status. B was started with \"--do tempo.up\" and showed 121 BPM, so the start-up CLI queue works. vault.create on B reported \"saved and checked: 741 files (50.9 MB)\", folders factory and user, notCopied 0, no 0-byte files. out/automation-looper.png and out/automation-parallel.png look right.\n  - Run D: --view=settings with \"--do vault.create\" and --remote-shot. The status line and the Remote band both show the vault result (out/automation-settings.png, out/remote-2.png).\n- The temp userData folders from my mock runs were deleted afterwards.",
+        "known_gaps": [
+          "Not tested live, because that would need a non-mock run and non-mock connects to the real Orba: the single-instance lock and handing a second copy's '--do' to the running app. That path uses Electron's documented requestSingleInstanceLock(additionalData). A --do given when the app starts was tested in --mock.",
+          "--selftest was not run (rule: never). The automation code skips the pipe, hotkeys and Remote under --selftest, and main.js still loads selftest.html.",
+          "Global hotkeys were never registered with Windows: test runs skip registration on purpose. Only the saved on/off setting and the key validation were checked.",
+          "The Looper Remote was only captured as a hidden window. Not checked on screen: that it never takes focus, and that its title bar can be dragged and resized (focusable:false also hides it from the taskbar on Windows). The four corner actions give a way to move it without dragging.",
+          "The named pipe uses libuv's default security: the current user has full access and other users can only read. Danger actions are refused for pipe commands regardless.",
+          "Side effect on the user's OneDrive: the first test vault's reads made OneDrive download the 28 online-only user presets in C:\\Users\\dogtr\\OneDrive\\Documents\\Artiphon\\Common (attributes went from 0x401620 to 0x420). Their contents are unchanged and the app wrote nothing there. Because they are local now, the online-only retry and message path is covered only by the stubbed unit test.",
+          "No .lnk files were made in the real Documents\\Orba 2 Studio\\Shortcuts, because --mock writes them into the throwaway userData folder.",
+          "Long status texts (vault results) are cut off with '…' in the header status slot and the Remote band. The full text still goes to the aria-live region and speech."
+        ],
+        "requests_for_integrator": [
+          "src/main/library.js: on this PC Documents is redirected to OneDrive. The user's own 28 presets are in C:\\Users\\dogtr\\OneDrive\\Documents\\Artiphon\\Common, and %USERPROFILE%\\Documents\\Artiphon\\Common does not exist, so the Sounds browser never sees them. Suggested addition right after the ROOTS array: `const { app } = require('electron'); const docsLib = path.join(app.getPath('documents'), 'Artiphon', 'Common'); if (path.resolve(docsLib).toLowerCase() !== path.resolve(ROOTS[1].dir).toLowerCase()) ROOTS.push({ kind: 'user', dir: docsLib });`. vault.js already dedupes folders and renames clashing kinds, so the vault stays correct either way.",
+          "src/renderer/views/settings.js line 440: the vault copies the user's own presets too, so change the label 'Make a safe copy of the factory library' to 'Make a safe copy of the sound library (factory and your own presets)'. Note text on line 445: change 'The original files are only read, never changed.' to 'The original files are only read, never changed. If some of your files are online-only in OneDrive, the app tells you how to include them.'",
+          "src/renderer/views/settings.js: add an 'Outside control' section after the library buttons: `for (const id of ['remote.open','remote.close','remote.placeTopRight','remote.placeBottomRight','shortcuts.create','hotkeys.enable','hotkeys.disable']) if (actions.get(id)) box.append(ui.actionButton(id));` plus a note listing the current hotkey map from `store.get().automation?.hotkeys?.map` (or `await ctx.engines.bridge.hotkeys.get()`), e.g. 'F13 Record / overdub, F14 Play loop…'. Explain in plain words that global hotkeys are off by default, work while other programs are in front, and only use F13–F24 or Ctrl+Alt+letter. Also show the pipe command for auto-run tools: `powershell -NoProfile -ExecutionPolicy Bypass -File \"<app>\\scripts\\orba-do.ps1\" looper.recordToggle`.",
+          "docs/ARCHITECTURE.md (optional): the Actions section lists sources key|click|remote|pipe|cli|midi; add 'hotkey' (global hotkeys). The registry already treats it as external."
+        ]
+      }
+    ],
+    "reviews": [
+      {
+        "summary": "Safety review of every file under src/ (main, core, renderer, all views and engines). I edited nothing.\n\nWhat holds up:\n- All builder code reaches the Orba only through ctx.device. No builder file builds SysEx; only device.js and transport.js frame commands.\n- Transport 0x04 does not exist in TRANSPORT_ACTIONS. Erase loop and erase song are only in two app.js actions marked danger:'confirm' and external:false.\n- The registry refuses danger and external:false actions for the remote, pipe, cli and hotkey sources. The bridge always passes the real source. The looper's close sequences are limited to recordOverdub, play and pause.\n- Presets load only from the stock list or confirmed files, checked in both the library engine and device.js. Scenes never use the song-select register.\n- baseline.json is written once with flag 'wx' and never overwritten.\n- Mix Lock and mute re-applies are limited to one per 2 s per part and stop after 3 failures.\n- --mock moves userData to a throwaway temp folder and gives the device no host, so no baseline or journal is written.\n\nBiggest problem (blocker): main.js still grants the 'serial' permission and automatically picks the Orba's CDC port (34B0:0202). ARCHITECTURE says the main process must cancel select-serial-port. RESEARCH says that COM3 port is the mass-storage path with brick risk.\n\nNext most important (majors):\n- The main window has no navigation guard, and the permission handlers accept any origin. A file or link dropped on the window would load a new page that gets raw SysEx and serial access plus the host bridge.\n- Notes can stay stuck. The Port Map Check sends its note-off after the outputs are remapped. Panic only works while the status is 'ready'. sendToPart drops note-offs in other states. Nothing sends all-notes-off when the window closes or crashes.\n- Timed record does not check for an existing loop. On a part that already has one, the default two-press close can leave the Orba overdubbing.\n- speaker, pan and usbPortLayout are still writable at the device layer, although the contract keeps them hidden.\n- selftest.js sends raw SETs outside device.js and writes before any baseline is saved.\n\nThe minor items are hardening: undo from the pipe can change Advanced settings, setKeyScale checks its inputs after writing, write failures do not trigger read-only mode, no overall cap on Mix Lock re-applies, presets are not checked per part, mock runs touch the real Documents and Artiphon folders, path cleaning in main.js, the Looper Remote gets the full host bridge, transport state labels are wrong, pipe-reachable hotkey and repeat-press-guard settings, baseline edge cases.\n\nOn the user's firmware question: nothing in src touches firmware, the bootloader or the Orba's storage, apart from the open serial door above. RESEARCH.md says firmware is out of scope: an encrypted NXP image, no 1.3.1 copy anywhere, the unit runs 1.0.8, and the update and storage paths are where units have been bricked. Updating or writing new firmware should not be attempted, and the serial door in main.js should be closed.",
+        "issues": [
+          {
+            "severity": "blocker",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\main.js",
+            "line": 49,
+            "problem": "setupPermissions grants 'serial' in setPermissionRequestHandler and setPermissionCheckHandler. setDevicePermissionHandler returns true for serial. The select-serial-port handler picks the Orba 2 CDC port (VID 34B0, PID 0202) automatically, with no chooser. ARCHITECTURE rule 1 says there must be no serial code in v1 and that the main process cancels select-serial-port. RESEARCH.md says COM3 is the port that switches the Orba to a FAT32 mass-storage drive, where malformed files have put units into permanent boot loops. Any renderer code, or any page loaded into the window (see the navigation issue), can open the Orba's serial port with one click and no prompt.",
+            "fix": "Make it: const allowed = new Set(['midi','midiSysex']); ses.setDevicePermissionHandler(() => false); ses.on('select-serial-port', (event, _list, _wc, cb) => { event.preventDefault(); cb(''); }); Also deny HID and USB explicitly: ses.on('select-hid-device', (e, _d, cb) => { e.preventDefault(); cb(''); }); ses.on('select-usb-device', (e, _d, cb) => { e.preventDefault(); cb(''); }); Fix the header comment on line 2 to match."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\main.js",
+            "line": 76,
+            "problem": "The main window has a window-open handler but no will-navigate guard, and the renderer does not block drops. By default Electron navigates a window to a dropped file or link. The new page still gets preload.js (the whole host bridge). The permission handlers on lines 50-52 grant midi, midiSysex and serial to any origin. The new page could then send raw SysEx (for example the blind register scans that rebooted a unit, or file operations) and open COM3, bypassing device.js and the register allowlist entirely. The user's drag and auto-click tools make a stray drop plausible.",
+            "fix": "After creating win: win.webContents.on('will-navigate', e => e.preventDefault()); win.webContents.on('will-redirect', e => e.preventDefault()). Make both permission handlers check the origin, for example const ok = wc => (wc?.getURL?.() || '').startsWith('file://'); ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(allowed.has(perm) && (details?.requestingUrl || wc.getURL()).startsWith('file://'))). Optionally, in app.js: for (const ev of ['dragover','drop']) document.addEventListener(ev, e => e.preventDefault())."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\diagnostics.js",
+            "line": 168,
+            "problem": "Port Map Check stuck note. playStep sends note-on 60 to a part key and schedules the note-off 400 ms later, again by part key. If the last answer comes within 400 ms (easy with an auto-clicker), finish() calls device.t.setPartOrder(order) on line 197. That remaps ports.parts, so the note-off goes to a different physical output. It also re-emits 'connected', which sets the device status to 'connecting', and device.sendToPart returns false when the status is not 'ready', so the note-off is dropped anyway. Middle C keeps sounding on that output.",
+            "fix": "Track the note in flight and release it before any remap. In playStep: pc.sounding = part; and in the timer: if (pc.sounding === part) { device.sendToPart(part,[0x80,NOTE,0]); pc.sounding = null; }. At the start of next() and finish(), and in cancel and escape: if (pc.sounding) { try { device.sendToPart(pc.sounding,[0x80,NOTE,0]); } catch {} pc.sounding = null; }. In finish(), call device.panic() before device.t.setPartOrder(order) and once more about 300 ms after it."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 151,
+            "problem": "Stuck notes can't always be cleared. (1) The 'panic' action has enabled: ready, so Panic (key X, Remote, hotkey F19) is refused while the status is 'connecting' or 'error', even though the part ports are still open. (2) device.sendToPart (device.js line 235) returns false unless the status is 'ready', so the note-offs from stopAudition (library.js 311), replay silence() and finishReplay (capture.js 380-391), and the port check are all dropped in those states. (3) Nothing sends all-notes-off when the window closes, reloads or crashes, or when the Orba reconnects. Notes from an audition, replay or port check that were started but not ended keep sounding.",
+            "fix": "app.js: def({ id: 'panic', ..., enabled: () => true, ... }) (device.panic already catches errors per port). device.js sendToPart: allow note-off, CC120 and CC123 whenever this.t.ports exists: const isOff = (b[0]&0xf0)===0x80 || ((b[0]&0xf0)===0xb0 && (b[1]===120||b[1]===123)); if (this.status !== 'ready' && !(isOff && this.t.connected)) return false;. Also add window.addEventListener('beforeunload', () => { try { device.panic(); } catch {} }) in app.js, and call this.panic() at the start of device._onConnected() to clear notes left by an earlier crash."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\looper.js",
+            "line": 259,
+            "problem": "timedRecord never checks device.state.loopPresent. If the target part, or the song, already has a loop, the first recordOverdub press overdubs instead of recording fresh. The default close sequence ['recordOverdub','recordOverdub'] then gives press 2 (stop overdub) and press 3 (start overdub again). The Orba is left overdubbing on the user's existing loop with nothing to stop it. The empty-take guard only runs when no notes were played. Transport semantics are not verified on hardware (RESEARCH.md, line 96).",
+            "fix": "Before planning the take: if (device.state.loopPresent) { status('This part already has a loop. Timed record only works on an empty part for now; use Overdub one pass, or erase the part first.', 'warn'); emit({ phase:'idle', kind:null }); return false; }. Alternatively, ask with ctx.ui.confirm and switch to a one-press close for that take. Also check transportState === 0 before the start press."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\registers.js",
+            "line": 30,
+            "problem": "The allowlist marks 'speaker' (line 30), 'usbPortLayout' (line 28) and every fx.*.pan (line 51) as writable. ARCHITECTURE rule 6 keeps speaker SET and pan hidden because their encoding is unverified, and puts the USB layout behind an Advanced confirm. No UI offers that confirm, and usbPortLayout persists across power cycles. Only caller discipline stops these writes. device.snapshot() (device.js line 255) includes speaker and haptics, and applySnapshot only filters out .pan. scenes.js sanitizeRecord (STATE_KEY_RE, line 22) accepts speaker, haptics and pan from disk into rec.state. One future change that passes rec.state to applySnapshot would write the speaker register and persistent haptics without any confirm.",
+            "fix": "registers.js: give speaker and the pan registers writable: false (or hidden: true, with device.set throwing on hidden). Make usbPortLayout writable: false until a confirmed Advanced UI exists. device.js snapshot(): exclude 'speaker', 'haptics', 'usbPortLayout', 'midiMode', 'pitchBendRange' and every '.pan' id. applySnapshot(): filter to an explicit safe set (tempo, metronome, quantize.*, fx.*.(volume|reverb|delay)). scenes.js STATE_KEY_RE: drop speaker, haptics and pan."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\selftest.js",
+            "line": 72,
+            "problem": "Pre-existing code (not a builder file). 'write-raw' builds SET payloads by hand and sends them with dev.t.request(...). That is SysEx outside device.js, with no range check (t0+100 can go past 24000), no journal and no read-back guard: a rule 1 and rule 3 violation. Every self-test creates new OrbaDevice() with no host. ensureBaseline therefore keeps the baseline only in memory and switches control on, so write-restore, preset-swap and looper-learn can SET before userData/baseline.json exists (rule 2), and selectPreset has no allowedFiles. looper-learn sends eraseSong (0x03) with no guarded confirm (rule 4).",
+            "fix": "Drop write-raw, or route it through dev.set('tempo', clamp(v)). Build every test device with the real host: new OrbaDevice(undefined, { host: { getBaseline: window.host.getBaseline, saveBaseline: window.host.saveBaseline, appendJournal: window.host.appendJournal }, allowedFiles: <stock set> }), and refuse write-* tests until a saved baseline is present. Remove the eraseSong cleanup from looper-learn: stop with pause and ask the user to erase on the Orba."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 148,
+            "problem": "'undo' is external (the default), so a pipe 'do undo', the CLI or a global hotkey can rewrite a persistent Advanced setting (midiMode, pitchBendRange, haptics) when that is the newest journal entry, with no Advanced confirm (rule 6). The U key does the same. A MIDI mode change also breaks the app's per-part channel logic.",
+            "fix": "In undo's run: const top = device.journal.at(-1); if (top && ['midiMode','pitchBendRange','haptics','usbPortLayout','speaker'].includes(top.id)) throw new Error('The last change was an Orba device setting. Undo it on the Settings screen.');. Or add a separate action 'undo.advanced' with danger:'confirm' and external:false."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\device.js",
+            "line": 197,
+            "problem": "setKeyScale writes the key and scale registers before it checks root and scale. padTable() throws on root 12 or a bad scale, and isValidPadTable fails for a fractional root, but only after both registers are already written. The Orba is left with a changed key label, old pad tables and no journal entry, so the change cannot be undone. The same happens if a pad-table write times out partway through.",
+            "fix": "Check everything first: if (!Number.isInteger(root) || root < 0 || root > 11 || !Number.isInteger(scale) || scale < 0 || scale > 10) throw new Error('bad key/scale'); const tables = { lead: padTable('lead',root,scale), chord: ..., bass: ... }; if (!Object.values(tables).every(isValidPadTable)) throw ...;. Only then write. Wrap the writes in try/finally so a journal entry (before → attempted) is recorded even on a partial failure."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\device.js",
+            "line": 113,
+            "problem": "Rule 7 is only partly implemented. Only poll errors feed _noteError and the switch to read-only. Timeouts, missing ACKs and read-back mismatches inside set(), selectPreset(), setKeyScale() and transport() (for example in the middle of a scene recall) never count, so the next write goes ahead as normal.",
+            "fix": "In set(), _setRaw() and selectPreset(), catch errors, call this._noteError(e) and rethrow. For multi-step sequences (setKeyScale, applySnapshot), call this.observe('A change stopped halfway; control is paused to be safe.') when a later step fails after an earlier step succeeded."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\mix.js",
+            "line": 339,
+            "problem": "Mix Lock and mute re-applies are limited to one per 2 s per part, and failures stop after 3 tries. But holdFails resets to 0 after each successful write, so there is no cap on successful re-applies. Suppose the Orba keeps reverting a part's levels and keeps sending 'synced' (for example Program Change bursts, which trigger readAll). The engine then writes every 2 s per part for as long as the app runs.",
+            "fix": "Add a success budget: keep a per-part array of re-apply times, and if (recent.filter(t => now - t < 60000).length >= 5) { setLock/hold pause for that part; sayBatched(`${N(p)}: the Orba keeps changing these levels back, so Mix Lock paused. Press Lock again to retry.`, 'warn'); return; }."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\device.js",
+            "line": 219,
+            "problem": "The allowlist check is one global set that does not care about part. A stock Drum kit file passes for target 'lead', and the stock songs are in the same set. scenes.js sanitizeRecord accepts any preset filename for any part from my-scenes.json or undo-recall.json, so a hand-edited or corrupted file could select a kit into a melodic part. What the Orba does then is untested.",
+            "fix": "Pass per-part sets (from stock.presets[part], plus confirmed files with their part) and check them: if (this.allowedByPart && !this.allowedByPart[target]?.has(filename)) throw new Error('That sound does not belong to this part.');. Also verify in sanitizeRecord that presets[p] is in the stock list for p."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\device.js",
+            "line": 187,
+            "problem": "device.transport() sends eraseActiveLoop and eraseSong for any caller. The guarded confirm exists only in the action layer (app.js lines 109-114), so any engine holding ctx.device could erase loops with one call.",
+            "fix": "Add defense in depth: async transport(action, { confirmed = false } = {}) { if ((action === 'eraseActiveLoop' || action === 'eraseSong') && !confirmed) throw new Error('Erasing needs the confirm dialog.'); ... }. Pass { confirmed: true } only from the two danger actions in app.js."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\main.js",
+            "line": 143,
+            "problem": "Mock runs still touch the user's real folders. file:saveAuto, file:save (its default path) and file:openFolder always use app.getPath('documents'). Under --mock, where autoplay produces notes all the time, Save last 2 min writes .mid files into the real OneDrive Documents\\Orba 2 Studio\\Captures. The mock Library Vault reads the real Artiphon folders. The automation builder reports this made OneDrive download 28 online-only user presets, which changed their file attributes.",
+            "fix": "Add const docsRoot = () => FLAGS.mock ? path.join(app.getPath('userData'), 'Documents') : app.getPath('documents'); and use it in file:save, file:saveAuto and file:openFolder. In vault.register, when mock is set, use a stub source folder under userData instead of library.ROOTS."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\main.js",
+            "line": 152,
+            "problem": "Path cleaning gaps. file:openFolder joins an unsanitized subdir and runs mkdir recursive on it, so '../../Artiphon/Common/x' would create folders inside the Artiphon library. data:list (line 127) does not validate area. dataPath (line 121) accepts name '..', so data:write(area,'..') writes '<userData>.tmp' next to the userData folder.",
+            "fix": "file:openFolder: const sub = String(subdir||'').replace(/[^\\w -]/g,''); and check that path.resolve(dir) starts with the docs root. data:list: if (!/^[\\w-]+$/.test(area)) return [];. dataPath: reject names that are only dots: if (/^\\.+$/.test(name)) throw new Error('bad data path')."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\automation.js",
+            "line": 227,
+            "problem": "The Looper Remote window loads the same preload.js, so it gets the whole window.host bridge, not just orbaRemote. The main.js handlers settings:set, baseline:save, data:write, data:remove, file:saveAuto and journal:append do not check which window is calling. The Remote is trusted local code, but this is more access than it needs.",
+            "fix": "Create src/main/remote-preload.js that exposes only orbaRemote, and use it for remoteWin. In main.js, have settings:set, baseline:save, data:* and file:* return or throw unless e.sender.id === win.webContents.id."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\main.js",
+            "line": 19,
+            "problem": "A --screenshot or --selftest run without --mock connects to the real Orba and skips the single-instance lock (automation.js line 103). It can run next to the user's open app on the same control port, with message ids crossing and requests interleaving. A non-mock screenshot run can also write: the mix engine re-mutes saved mutes when control starts, and a --do command runs.",
+            "fix": "In main.js after FLAGS: if (FLAGS.screenshot && !FLAGS.mock) FLAGS.mock = true;. For --selftest, keep requestSingleInstanceLock and exit with a message if the main app already holds it."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 195,
+            "problem": "TSTATE = {1:'Recording', 2:'Playing'} (also bridge.js line 11, recording = ts===1||3) contradicts RESEARCH.md, which observed 2 = recording on this unit. The dock and the Looper Remote, which the user relies on for hands-free use, would say 'Playing' with the record button unlit while the Orba is recording.",
+            "fix": "Use const TSTATE = { 0: 'Stopped', 2: 'Recording' }; and recBtn.classList.toggle('on', ts === 2) in app.js. In bridge.js: TSTATE the same, recording: ts === 2, playing: false until verified. Mock _transport: v === 0x01 → transportState = transportState === 0 ? 2 : 0."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\bridge.js",
+            "line": 105,
+            "problem": "hotkeys.enable (a persistent, system-wide keyboard grab saved to global-hotkeys.json) and settings.burst.set and settings.burst.down (settings.js lines 176-178) are external. Any local process with the pipe or --do can switch on global hotkeys, or set the repeat-press guard to 0, which removes the protection against auto-click bursts for every device-writing action.",
+            "fix": "Add external: false to hotkeys.enable, settings.burst.set and settings.burst.down. hotkeys.disable and settings.burst.up can stay external."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\device.js",
+            "line": 243,
+            "problem": "panic() sends only CC123 and CC120 on channel 1, although its comment says 'plus note-offs'. Whether the Orba's synth honors CC123 on its part inputs is not verified, so Panic may not silence notes stuck by an audition, a replay or the port check.",
+            "fix": "Also send explicit note-offs on channel 1 to each part: for (let n = 0; n < 128; n++) this.t.sendToPart(part, [0x80, n, 0]);. That is 512 short messages, which is fine. Or release only the notes the app itself sent. Label it 'not tested on hardware' until it has been."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\device.js",
+            "line": 74,
+            "problem": "Baseline edge cases. (1) The baseline belongs to the PC, not to a unit: a second or replacement Orba gets control at once, and Restore original settings or Mix Reset writes the first unit's values to it. (2) When the two reads differ, observe() does not update the reason because the mode is already 'observe'. The UI then shows 'Waiting for the safety baseline' indefinitely and never retries until the Orba is replugged. (3) A corrupt baseline.json makes baseline:get return null. The new save then throws in main.js (JSON.parse of the existing file, line 110), so every connect ends in 'error'.",
+            "fix": "Store a unit fingerprint (for example default sound names, firmware or serial if readable) with the baseline, and stay read-only on a mismatch with an explanation. In ensureBaseline, use this._setMode('observe', reason) directly and retry after about 3 s, up to 3 times. In main.js baseline:get, tell 'missing' apart from 'corrupt'. For corrupt, rename it to baseline.corrupt-<time>.json and report it, but never overwrite the file in place."
+          }
+        ]
+      },
+      {
+        "summary": "I reviewed the integration and did not edit any files. I read every renderer, engine, view, core and main/preload file and cross-checked them.\n\nWhat checks out:\n- **IPC:** every `host.*` call in the renderer has a matching preload method and main handler.\n- **Imports:** all relative ESM imports and named exports resolve (checked with a script over 33 files), and `node --check` passes on every file.\n- **Action ids:** every id used by buttons, `run()` calls, DEFAULT_KEYS, Remote buttons, desktop shortcuts and default hotkeys is defined.\n- **Keys:** builders added only two default keys (Shift+R, Shift+N). Neither collides with input.js DEFAULT_KEYS.\n- **Engine order and mount safety:** engines install in an order that works, and every view guards against the library not being loaded yet or the Orba not being connected.\n- **Cleanup:** every view removes its subscriptions in `unmount()`.\n- **Tests:** `npm test` passed 25/25.\n- **Screenshots:** I made 9 mock runs. Eight were views at the default size (sounds, mix, looper, capture, scenes, live, settings, diagnostics). The ninth was Play at 1088x688, which is the same layout the app has at 125% screen size. Every view mounted and no renderer errors were printed.\n\nWhat needs fixing:\n1. **Blocker — serial port:** main.js grants the 'serial' permission and automatically picks the Orba's USB serial port. The architecture's safety rule 1 says the main process must cancel serial port selection.\n2. **Major — CSS clash:** live.js and looper.js both use the `lv-` class prefix. `.lv-meter` and `.lv-hint` collide once both screens have been opened, which breaks the looper progress bar and the live gesture rows.\n3. **Major — looper state numbers:** app.js, bridge.js and mock.js treat looper state 2 as \"Playing\". RESEARCH.md says state 2 means recording on the real unit, and the Looper screen follows RESEARCH. So on hardware the dock and the Looper Remote would show \"Playing\" while recording.\n4. **Major — layout at larger screen sizes:** the app layout overflows at 125% or more (confirmed by the 1088x688 screenshot). The Play button in the bottom bar and the Key slot are cut off, and the left nav buttons shrink to about 45px.\n5. **Major — small targets:** the shared chip style is 48px and nav buttons are 56px. Both are below the 64px minimum on the Settings, Diagnostics and Play screens.\n6. **Minor items:** listed in the issues below.\n\nAbout the user's firmware question: nothing in this review touches firmware, the Orba's storage or the serial port. The orchestrator still has to answer the user. The project's safety rules and the user's own standing note both say never to touch the Orba's firmware or storage. Artiphon is gone, so a failed update could leave the Orba dead with no way to recover it. Fixing the blocker above also means the app cannot even open the port a firmware tool would use.\n\nScreenshots: `E:\\desktop\\Documents\\codingprojects\\orba2-studio\\out\\review-sounds.png`, `review-mix.png`, `review-looper.png`, `review-capture.png`, `review-scenes.png`, `review-live.png`, `review-settings.png`, `review-diagnostics.png`, `review-now.png` (the last one is at 1088x688), all in `E:\\desktop\\Documents\\codingprojects\\orba2-studio\\out\\`.",
+        "issues": [
+          {
+            "severity": "blocker",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\main.js",
+            "line": 48,
+            "problem": "setupPermissions() allows the 'serial' permission, approves serial devices, and its 'select-serial-port' handler automatically picks the Orba's USB serial port (VID 34B0, PID 0202) with no chooser. ARCHITECTURE.md safety rule 1 says there is no serial code in v1 and the main process cancels 'select-serial-port'. Today any renderer code could open the port that leads to the Orba's console and bootloader. The Remote window uses the same session, so it has the same access.",
+            "fix": "Replace the body of setupPermissions with:\nconst allowed = new Set(['midi', 'midiSysex']);\nses.setPermissionRequestHandler((_wc, perm, cb) => cb(allowed.has(perm)));\nses.setPermissionCheckHandler((_wc, perm) => allowed.has(perm));\nses.setDevicePermissionHandler(() => false);\nses.on('select-serial-port', (event, _list, _wc, callback) => { event.preventDefault(); callback(''); });   // v1 never opens the Orba's serial port (safety rule 1)\nAlso update the main.js header comment that says 'MIDI/serial permissions'."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\live.js",
+            "line": 51,
+            "problem": "CSS class clash between screens. Each view adds its own <style> once and never removes it, and live.js and looper.js both use the 'lv-' prefix. After both screens have been opened, two rules leak:\n- Live's '.lv-meter' (a 3-column grid, 38px minimum height) also applies to the Looper's progress bar, 'div.meter.lv-meter'. Its fill <i> lands in a 118px column, so the bar can never pass 118px. The bar grows to 38px and pushes the Looper's hint out of its fixed 236px box.\n- The Looper's '.lv-meter' adds height and 10px/12px margins to every Live gesture row, which pushes the Live screen's Panic button below the fold.\n- '.lv-hint' collides the same way. Whichever screen was opened last wins: the Looper's warning hint turns grey, 13px and centred, or the Live hint gets a 44px height and warning colour.\nI did not catch this in screenshots because each run mounts only one view.",
+            "fix": "Give live.js its own prefix: replace every 'lv-' with 'lvw-' in live.js, in the CSS string and in all class names passed to h() and svg() (lv-grid, lv-col, lv-orba, lv-svg, lv-body, lv-bump, lv-ring, lv-pad, lv-center, lv-cpart, lv-cnote, lv-lamps, lv-lamp, lv-hint, lv-stats, lv-stat, lv-mhead, lv-meters, lv-meter, lv-mname, lv-bar, lv-mval, lv-foot, lv-mode). As a safer convention, each view could also scope its CSS under a root class, for example '.live-view .x'."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 195,
+            "problem": "The looper state numbers disagree between files. app.js:195/209 (TSTATE, Record lit on 1 or 3), bridge.js:11/119 (Remote 'recording' on 1 or 3, 'playing' on 2 or 3) and mock.js:335 (record toggles 1 and 2) all treat 2 as 'Playing'. RESEARCH.md line 96 says that on the user's unit 0 = stopped and 2 = recording (armed). views/looper.js follows RESEARCH. On the real Orba, the dock and the Looper Remote would therefore say 'Playing' and light Play, not Record, while it is recording. The mock hides this.",
+            "fix": "Add one shared map in src/core/registers.js: export const TRANSPORT_STATE_NAMES = { 0: 'Stopped', 2: 'Recording' }; export const isRecordingState = ts => ts === 2;\n- app.js: use TRANSPORT_STATE_NAMES in place of TSTATE (other values fall back to 'State N'), and change line 209 to recBtn.classList.toggle('on', isRecordingState(ts)).\n- bridge.js: use the same names; set recording: isRecordingState(ts) and playing: false until the playing value has been seen on hardware.\n- mock.js _transport: for v === 0x01 use this.regs.transportState = this.regs.transportState === 0 ? 2 : 0; keep loopPresent = 1.\nThis is the looper builder's request."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\styles.css",
+            "line": 45,
+            "problem": "The app layout does not fit at larger screen sizes, even though Settings offers 100–250%. I confirmed this with a mock run at --width=1088 --height=688, which gives the same layout as 125% on the default 1360x860 window (out\\review-now.png):\n- The Key slot in the header and the Play/Pause button in the bottom bar are cut off and cannot be reached.\n- The Lead tile and the scale chips are clipped on the right.\n- The left nav buttons shrink to about 45px.\nThe causes: '#app { grid-template-columns: 216px 1fr }' lets the bottom bar's minimum width (about 1050px across its 7 columns) stretch the column past the window, and body has overflow:hidden. '#nav' has no overflow, so its buttons shrink. The minimum window size of 980x640 makes this reachable even at 100%.",
+            "fix": "Make the layout shrink instead of clipping:\n#app { grid-template-columns: 216px minmax(0, 1fr); grid-template-rows: 64px minmax(0, 1fr) 96px; }\n#header { grid-template-columns: minmax(0,230px) minmax(0,120px) minmax(0,1fr) minmax(0,150px) minmax(0,170px); }\n#dock { grid-template-columns: repeat(4, minmax(0,1fr)) minmax(0,1.4fr) minmax(0,190px) minmax(0,150px); }\n#nav { overflow-y: auto; }\n#nav button { flex: none; }\nThen either cap the screen-size setting at what fits the window (for example, compute the largest zoom that keeps the window at least about 1200x760 CSS px and say so in Settings), or add a narrow layout below about 1000 CSS px (icon-only nav, bottom bar in two rows). Re-check with --width=1088 --height=688."
+          },
+          {
+            "severity": "major",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\styles.css",
+            "line": 105,
+            "problem": "Click targets below the required 64px:\n- The base '.chip' rule is 48px tall. Views that do not override it show 48px chips: Settings (contrast, motion, app sounds, speech, keymap group, MIDI mode, pitch-bend, haptics), Diagnostics (Everything / Notes only), and the Play screen (key, scale, metronome, quantize).\n- '#nav button' is 56px.\nThe Settings builder's own audit hook skipped chips, so this was not caught.",
+            "fix": "In styles.css:\n.chip { min-height: var(--target); min-width: var(--target); }\n#nav button { height: var(--target); flex: none; } (together with #nav { overflow-y: auto; } from the layout fix).\nThe per-view '.snd .chip', '.lv .chip', '.cv .chip' and '.scn .chip' overrides can then be dropped."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\core\\device.js",
+            "line": 192,
+            "problem": "The looper engine listens for a device 'transport' event (engines/looper.js:242), but device.js never emits it. As a result:\n- Presses from Space, P, the Remote, the pipe and hotkeys are not written to looper/observations.ndjson.\n- The 'another looper button was pressed during this take' warning never appears.",
+            "fix": "In transport(action), right after the await this._setRaw(TRANSPORT.domain, ...) line, add: this.emit('transport', action);"
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 151,
+            "problem": "Panic is sent twice. The action calls device.panic() and then notes.allOff(), and allOff() calls device.panic() again.",
+            "fix": "Change the run to: run: () => { if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic(); ui.status('All notes off.'); }"
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\engines\\capture.js",
+            "line": 567,
+            "problem": "Actions that only make sense with arguments can be given a key in Settings, and the pipe, CLI and hotkeys always pass {}. Results:\n- capture.setGap with no 'sec' silently resets the take gap to 4 s.\n- tempo.set with no 'bpm' (app.js:120) fails with a NaN error.\n- settings.uiScale.set and settings.burst.set silently go back to their defaults.\n- sounds.select, scene.rename and mix.set fail with errors.",
+            "fix": "- capture.setGap: start the run with if (sec == null) throw new Error('Say how many seconds (1-60).');\n- Add noKey: true to tempo.set and key.set (app.js), capture.setGap, capture.saveLast, sounds.select, sounds.search, scene.rename, scene.select, mix.set, settings.uiScale.set, settings.burst.set and looper.setCloseSequence. The keymap UI then shows them as click-only.\n- Optionally, have bridge.js answerQuery('list') leave out noKey actions."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\input.js",
+            "line": 42,
+            "problem": "One Esc press reaches every 'orba:escape' listener at once: the confirm dialog (ui.js), timed-record cancel (looper engine), replay stop (capture engine), the port map check (diagnostics) and clearing the Sounds search (sounds view). For example, pressing Esc to clear the Sounds search during a timed take also cancels the take.",
+            "fix": "Add a small escape stack to ui.js: ui.pushEscape(fn) returns a remove function, and input.js calls only the newest handler. Engines and views push while they are active: the confirm while it is open, the looper while it is not idle, replay while it runs, the search while it has focus and text. Or dispatch a cancelable event and let the first handler call preventDefault, ordered so the confirm comes first."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 212,
+            "problem": "paintChrome sets the native 'disabled' on every button[data-action] in the document, and most views do the same. When the button the user just clicked becomes disabled (Start timed record, Overdub one pass, Undo, page buttons at the last page), Chromium removes focus from it and focus jumps to <body>. That breaks the 'never move focus after a click' rule. The Scenes view avoids this with aria-disabled.",
+            "fix": "Use aria-disabled instead of disabled for action buttons. In ui.actionButton, skip actions.run when aria-disabled='true'. In the global loop and the views use b.setAttribute('aria-disabled', String(!actions.isEnabled(id))). Add to styles.css: .btn[aria-disabled=\"true\"] { opacity: .45; cursor: not-allowed; }"
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 176,
+            "problem": "Key hints on the nav and on existing action buttons are drawn once. After a remap in Settings they keep showing the old key until a restart (nav) or until the screen is rebuilt.",
+            "fix": "After store.subscribe(paintChrome, ...), add the Settings builder's subscriber. It watches s.settings.keymap and, when it changes, rewrites each nav button's '.kb' text from keymap()[`view.${id}`] (falling back to Alt+N) and each 'button[data-action] .kb' with prettyKey(keymap()[b.dataset.action])."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\library.js",
+            "line": 6,
+            "problem": "library.js and vault.js disagree about where the user's own presets are. library.js ROOTS only look at %USERPROFILE%\\Documents\\Artiphon\\Common. On this PC, Documents is redirected to OneDrive. vault.js handles that and backs up the user's 28 own presets, but the Sounds browser and the Settings Library section never list them.",
+            "fix": "After the ROOTS array add: const { app } = require('electron'); const docsLib = path.join(app.getPath('documents'), 'Artiphon', 'Common'); if (path.resolve(docsLib).toLowerCase() !== path.resolve(ROOTS[1].dir).toLowerCase()) ROOTS.push({ kind: 'user', dir: docsLib }); (the automation builder's request). Check that resolveImage and findFile still pick the first match."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\views\\settings.js",
+            "line": 474,
+            "problem": "Some automation actions have no click target anywhere: hotkeys.enable, hotkeys.disable, shortcuts.create, remote.close, remote.place* and remote.toggle. Clicks are the main input for this user, so these features are reachable only by first assigning a key. Separately, the vault button says 'factory library' but the backup also copies the user's own presets.",
+            "fix": "- Add an 'Outside control' section after the Library buttons: for (const id of ['remote.open','remote.close','remote.placeTopRight','remote.placeBottomRight','shortcuts.create','hotkeys.enable','hotkeys.disable']) if (actions.get(id)) box.append(ui.actionButton(id)); Add a note with the current hotkey map from store.get().automation?.hotkeys?.map and the orba-do.ps1 pipe command.\n- Rename the vault label to 'Make a safe copy of the sound library (factory and your own presets)'."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\renderer\\app.js",
+            "line": 30,
+            "problem": "The library engine checks 'on my Orba' using settings.confirmedFiles live (engines/library.js:177). device.allowedFiles, however, is a Set built once at startup. If confirmedFiles ever changes while the app runs, Sounds would enable Load and selectPreset would refuse. Nothing writes confirmedFiles yet, so this cannot happen today.",
+            "fix": "Keep them in sync. Add: store.subscribe(s => { for (const f of s.settings.confirmedFiles || []) allowedFiles.add(f); }, ['settings']); and change the library engine's isOnOrba to f => ctx.allowedFiles.has(f)."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\src\\main\\automation.js",
+            "line": 227,
+            "problem": "The Looper Remote window loads the full preload.js, so remote.html gets the whole window.host API: settings:set, data:write, file:saveAuto, baseline:save, vault:create and so on. Those main handlers do not check the sender. The risk is low because it is a local page behind a strict CSP, but it is more access than the Remote needs.",
+            "fix": "Add src/main/remote-preload.js that exposes only window.orbaRemote (run, hello, onStatus), and use it for the Remote window. Alternatively, have main.js and vault.js refuse writes whose e.sender is not the main window."
+          },
+          {
+            "severity": "minor",
+            "file": "E:\\desktop\\Documents\\codingprojects\\orba2-studio\\docs\\ARCHITECTURE.md",
+            "line": 0,
+            "problem": "The contract has fallen behind the code:\n- The default keys list is missing Shift+N (save last 5 min) and Shift+R (overdub one pass).\n- The Actions sources list is missing 'hotkey'.\n- The Store keys list is missing 'looper', 'scenes' and 'automation'.\n- There is no note that the earcons engine installs the Settings and Diagnostics actions.",
+            "fix": "Add '· Shift+N save last 5 min · Shift+R overdub one pass' to the Default keys line. Add 'hotkey' to the action sources. List 'looper', 'scenes' and 'automation' as store keys. Under Engines, describe scenes (apply order: sounds, tempo, key/scale, quantize; the song-select register is never used; files in userData/scenes/) and note that the earcons engine installs the Settings and Diagnostics actions."
+          }
+        ]
+      }
+    ]
+  },
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Build"
+    },
+    {
+      "type": "workflow_phase",
+      "index": 2,
+      "title": "Review"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "build:sounds",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "a79bcda2273fa4063",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751430,
+      "queuedAt": 1795876751211,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "The Sound browser is finished: the \"library\" engine and the…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795877482040,
+      "tokens": 229447,
+      "toolCalls": 56,
+      "durationMs": 730609,
+      "resultPreview": "{\"files_changed\":[\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\engines\\\\library.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\sounds.js\"],\"summary\":\"The Sound browser is finished: the \\\"library\\\" engine and the \\\"sounds\\\" view. An earlier run (around 00:50, which likely ended in a crash) had already written both files. I reviewed that cod…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "build:mix",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "a8724eddee08c9b00",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751430,
+      "queuedAt": 1795876751211,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Mixer is built: the Mix engine plus the Mix screen. Nothing…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795877477305,
+      "tokens": 189602,
+      "toolCalls": 53,
+      "durationMs": 723348,
+      "resultPreview": "{\"files_changed\":[\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\engines\\\\mix.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\mix.js\"],\"summary\":\"Mixer is built: the Mix engine plus the Mix screen. Nothing here touches firmware, storage, serial ports or pan. Every device write goes through ctx.device.set, which does the allowlist check, ACK, …"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 3,
+      "label": "build:looper",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "a0415cde43cdc121d",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751430,
+      "queuedAt": 1795876751211,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Finished the hands-free looper. Both files already held mos…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795877157971,
+      "tokens": 188223,
+      "toolCalls": 58,
+      "durationMs": 404013,
+      "resultPreview": "{\"files_changed\":[\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\engines\\\\looper.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\looper.js\"],\"summary\":\"Finished the hands-free looper. Both files already held most of the build from an earlier pass that never finished: a temporary screenshot hook was still in the view. I checked them against th…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 4,
+      "label": "build:capture",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "acee472fedfbc91cb",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751430,
+      "queuedAt": 1795876751211,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Built always-on MIDI capture: the SMF writer and reader, th…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795877709314,
+      "tokens": 238860,
+      "toolCalls": 71,
+      "durationMs": 955355,
+      "resultPreview": "{\"files_changed\":[\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\core\\\\smf.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\engines\\\\capture.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\capture.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\test\\\\smf.test.mjs\"],\"summary\":\"Built always-on MIDI capture: the SMF wri…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 5,
+      "label": "build:scenes",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "abe8b6bce8758b173",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751430,
+      "queuedAt": 1795876751211,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Scenes is built: the engine and the screen. A full scenes e…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795877653719,
+      "tokens": 239622,
+      "toolCalls": 75,
+      "durationMs": 899760,
+      "resultPreview": "{\"files_changed\":[\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\engines\\\\scenes.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\scenes.js\"],\"summary\":\"Scenes is built: the engine and the screen.\\n\\nA full scenes engine was already sitting uncommitted in engines/scenes.js, most likely from an earlier run of this step. I reviewed it against th…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 6,
+      "label": "build:live",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "aecf1b4dcda0ab95f",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751212,
+      "lastProgressAt": 1795876751212,
+      "cached": true,
+      "resultPreview": "{\"files_changed\":[\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\engines\\\\notes.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\live.js\"],\"summary\":\"I built the \\\"notes\\\" engine and the \\\"live\\\" view. Both only listen to the Orba. The only thing they send is ctx.device.panic(), through allOff().\\n\\nENGINE: src/renderer/engines/notes.js, avail…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 7,
+      "label": "build:settings",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "a3e6b802db322b8f0",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751430,
+      "queuedAt": 1795876751212,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "I built the earcons engine and the Settings and Diagnostics…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795877740188,
+      "tokens": 239314,
+      "toolCalls": 51,
+      "durationMs": 986228,
+      "resultPreview": "{\"files_changed\":[\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\engines\\\\earcons.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\settings.js\",\"E:\\\\desktop\\\\Documents\\\\codingprojects\\\\orba2-studio\\\\src\\\\renderer\\\\views\\\\diagnostics.js\"],\"summary\":\"I built the earcons engine and the Settings and Diagnostics screens. Nothing here touches firmwa…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 8,
+      "label": "build:automation",
+      "phaseIndex": 1,
+      "phaseTitle": "Build",
+      "agentId": "af4eb270b9c1ca85c",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795876751430,
+      "queuedAt": 1795876751212,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Automation bridge, Looper Remote, CLI/pipe relay, desktop s…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795877551160,
+      "tokens": 216761,
+      "toolCalls": 69,
+      "durationMs": 797196,
+      "resultPreview": "{\"summary\":\"Automation bridge, Looper Remote, CLI/pipe relay, desktop shortcuts, global hotkeys and Library Vault are built and tested with --mock. Nothing in this step touches firmware, the device's storage, serial ports or SysEx. Every command goes through ctx.actions with an external source (remote|cli|pipe|hotkey), and the registry blocks danger and external:false actions for all of them.\\n\\nM…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 9,
+      "label": "review:safety",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "a0d116b1121791a78",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795877740209,
+      "queuedAt": 1795877740194,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "Safety review of every file under src/ (main, core, rendere…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795878365152,
+      "tokens": 358752,
+      "toolCalls": 56,
+      "durationMs": 624943,
+      "resultPreview": "{\"summary\":\"Safety review of every file under src/ (main, core, renderer, all views and engines). I edited nothing.\\n\\nWhat holds up:\\n- All builder code reaches the Orba only through ctx.device. No builder file builds SysEx; only device.js and transport.js frame commands.\\n- Transport 0x04 does not exist in TRANSPORT_ACTIONS. Erase loop and erase song are only in two app.js actions marked danger:…"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 10,
+      "label": "review:integration",
+      "phaseIndex": 2,
+      "phaseTitle": "Review",
+      "agentId": "aaf54bd1020fe03a7",
+      "model": "claude-opus-5-5",
+      "state": "done",
+      "startedAt": 1795877740209,
+      "queuedAt": 1795877740194,
+      "attempt": 1,
+      "lastToolName": "StructuredOutput",
+      "lastToolSummary": "I reviewed the integration and did not edit any files. I re…",
+      "promptPreview": "You are one of eight engineers building \"Orba 2 Studio\", an Electron desktop companion app for the Artiphon Orba 2 (maker bankrupt; this app replaces the official app). Project root: E:\\desktop\\Documents\\codingprojects\\orba2-studio\n\nREAD FIRST (in this order): docs/ARCHITECTURE.md (the contract you must follow), docs/RESEARCH.md (device facts), src/renderer/app.js (bootstrap, core actions, ctx sha…",
+      "promptFramed": true,
+      "lastProgressAt": 1795878373155,
+      "tokens": 405515,
+      "toolCalls": 56,
+      "durationMs": 630097,
+      "resultPreview": "{\"summary\":\"I reviewed the integration and did not edit any files. I read every renderer, engine, view, core and main/preload file and cross-checked them.\\n\\nWhat checks out:\\n- **IPC:** every `host.*` call in the renderer has a matching preload method and main handler.\\n- **Imports:** all relative ESM imports and named exports resolve (checked with a script over 33 files), and `node --check` pass…"
+    }
+  ],
+  "totalTokens": 2306096,
+  "totalToolCalls": 545
+}
