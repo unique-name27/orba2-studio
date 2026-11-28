@@ -1,0 +1,22 @@
+{
+  "name": "orba2-studio",
+  "version": "1.0.0",
+  "description": "Desktop companion app for the Artiphon Orba 2",
+  "main": "src/main/main.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "start": "electron .",
+    "mock": "electron . --mock",
+    "selftest": "electron . --selftest=read",
+    "test": "node --test test/"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "devDependencies": {
+    "electron": "^45.5.0"
+  },
+  "type": "commonjs"
+}

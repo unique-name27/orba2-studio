@@ -1,0 +1,96 @@
+// Register map for the Orba 2 control protocol.
+//
+// SAFETY: this table is the ONLY set of addresses the app will ever read or write.
+// Every address here is documented in holofermes/orba-protocol SPEC.md and was read
+// back successfully from the user's unit (docs/device-baseline-2026-11-28.txt).
+// Writes are validated against `values`/`min`/`max` before anything is sent.
+// Never add an address you have not seen documented: blind reads have rebooted units.
+
+export const PART_KEYS = ['lead', 'chord', 'bass', 'drum'];          // wire index order
+export const PART_NAMES = { lead: 'Lead', chord: 'Chord', bass: 'Bass', drum: 'Drum' };
+export const PART_CHANNELS = { lead: 1, chord: 16, bass: 9, drum: 10 };  // per-part MIDI mode
+export const PART_FOLDERS = { lead: 'Lead', chord: 'Chord', bass: 'Bass', drum: 'Drum' };
+
+export const SCALES = [
+  'Major', 'Natural Minor', 'Harmonic Minor', 'Melodic Minor', 'Major Pentatonic',
+  'Minor Pentatonic', 'Dorian', 'Phrygian', 'Lydian', 'Mixolydian', 'Locrian',
+];
+export const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+
+const FX_BASE = { lead: 0x00, chord: 0x08, bass: 0x10, drum: 0x18 };
+const FX_OFF = { volume: 0, pan: 1, reverb: 2, delay: 3 };
+
+// kind: u8 | s8 | u16be | ascii | fx
+const R = [];
+const add = (id, domain, addr, kind, opts = {}) => R.push({ id, domain, addr, kind, ...opts });
+
+add('activePart', 0x01, 0x0003, 'u8', { writable: true, min: 0, max: 3, label: 'Active part' });
+add('usbPortLayout', 0x01, 0x0015, 'u8', { writable: true, values: [0, 1], label: 'USB MIDI port layout' });
+add('masterVolume', 0x03, 0x0001, 'u8', { label: 'Master volume' });
+add('speaker', 0x03, 0x000c, 'u8', { writable: true, values: [0, 1], label: 'Speaker' });
+add('midiMode', 0x03, 0x000d, 'u8', { writable: true, values: [0, 1, 2], label: 'MIDI mode' });
+add('pitchBendRange', 0x03, 0x000e, 'u8', { writable: true, values: [0x00, 0x0c, 0x18, 0x30], label: 'Pitch-bend range' });
+add('battery', 0x03, 0x000f, 'u8', { label: 'Battery', poll: true });
+add('key', 0x03, 0x0012, 'u8', { writable: true, min: 0, max: 127, label: 'Key' });
+add('scale', 0x03, 0x0013, 'u8', { writable: true, min: 0, max: 10, label: 'Scale' });
+add('haptics', 0x03, 0x001d, 'u8', { writable: true, values: [0, 1], label: 'Haptics' });
+add('metronome', 0x03, 0x0020, 'u8', { writable: true, values: [0, 1, 2], label: 'Metronome' });
+add('songName', 0x03, 0x0015, 'ascii', { label: 'Song name' });
+add('leadName', 0x03, 0x0019, 'ascii', { label: 'Lead sound' });
+add('chordName', 0x03, 0x001a, 'ascii', { label: 'Chord sound' });
+add('bassName', 0x03, 0x001b, 'ascii', { label: 'Bass sound' });
+add('drumName', 0x03, 0x001c, 'ascii', { label: 'Drum sound' });
+add('transportState', 0x07, 0x0001, 'u8', { label: 'Transport state', poll: true });
+add('tempo', 0x07, 0x0007, 'u16be', { writable: true, min: 4000, max: 24000, label: 'Tempo (BPM x100)' });
+add('loopPresent', 0x07, 0x0008, 'u8', { label: 'Loop present', poll: true });
+for (const [i, p] of PART_KEYS.entries()) {
+  add(`quantize.${p}`, 0x07, 0x0003 + i, 'u8', { writable: true, values: [0, 1, 2], label: `${PART_NAMES[p]} quantize` });
+}
+for (const p of PART_KEYS) {
+  for (const [k, off] of Object.entries(FX_OFF)) {
+    add(`fx.${p}.${k}`, 0x02, 0x5000 | (FX_BASE[p] + off), 'fx', { writable: true, min: 0, max: 255, label: `${PART_NAMES[p]} ${k}` });
+  }
+}
+
+export const REGISTERS = R;
+export const REG = Object.fromEntries(R.map(r => [r.id, r]));
+
+// Write-only command registers (never read).
+export const TRANSPORT = { domain: 0x07, addr: 0x0002 };
+export const TRANSPORT_ACTIONS = {
+  recordOverdub: 0x01, eraseActiveLoop: 0x02, eraseSong: 0x03, play: 0x05, pause: 0x06,
+  // 0x04 "record fresh" wipes the loop without asking; deliberately not exposed.
+};
+export const SELECT = { drum: 0x0026, bass: 0x0027, chord: 0x0028, lead: 0x0029, song: 0x002a };
+export const SELECT_COMMIT = { domain: 0x03, addr: 0x0022 };
+
+export function decodeValue(reg, bytes) {
+  switch (reg.kind) {
+    case 'u8': case 'fx': return bytes[0] ?? null;
+    case 's8': return bytes.length ? ((bytes[0] << 24) >> 24) : null;
+    case 'u16be': return bytes.length >= 2 ? (bytes[0] << 8) | bytes[1] : null;
+    case 'ascii': {
+      // Names come back NUL-terminated (stale bytes may follow the NUL).
+      const end = bytes.indexOf(0);
+      const slice = bytes.slice(0, end >= 0 ? end : bytes.length);
+      return String.fromCharCode(...slice).replace(/[^\x20-\x7e]/g, '').trim();
+    }
+    default: return null;
+  }
+}
+
+export function encodeValue(reg, value) {
+  if (!reg.writable) throw new Error(`${reg.id} is read-only`);
+  const v = Math.round(Number(value));
+  if (!Number.isFinite(v)) throw new Error(`${reg.id}: not a number`);
+  if (reg.values && !reg.values.includes(v)) throw new Error(`${reg.id}: ${v} not in ${reg.values}`);
+  if (reg.min != null && v < reg.min) throw new Error(`${reg.id}: ${v} < ${reg.min}`);
+  if (reg.max != null && v > reg.max) throw new Error(`${reg.id}: ${v} > ${reg.max}`);
+  switch (reg.kind) {
+    case 'u8': return [v & 0xff];
+    case 's8': return [v & 0xff];
+    case 'u16be': return [(v >> 8) & 0xff, v & 0xff];
+    case 'fx': return [v & 0xff, 0x00, 0x01, 0x04];   // terminator required (SPEC 4.3)
+    default: throw new Error(`${reg.id}: cannot encode ${reg.kind}`);
+  }
+}
