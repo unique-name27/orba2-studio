@@ -58,9 +58,9 @@ export class MockTransport extends Emitter {
         const r = this.byAddr.get(`${domain}:${addr}`);
         if (r) this.regs[r.id] = r.kind === 'u16be' ? (val[0] << 8) | val[1] : val[0];
       }
-      return [0x30, 0x20, 0, 0, 0];
+      return [0x01, 0x00, 0x00];   // real unit ACK
     }
-    return [0x30, 0x20, 0, 0, 0];
+    return [0x01, 0x00, 0x00];   // real unit ACK
   }
 
   _transport(v) {

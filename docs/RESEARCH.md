@@ -86,3 +86,15 @@ Reliable USB connection, sound browser with art/search/favorites, all 11 scales 
 per-part quantize/FX, looper control, custom samples, gesture sensitivity, MIDI clock sync (the
 Orba lacks it), recording to MIDI/audio, backup of everything, a sequencer/arp, song chaining,
 accessibility (large targets, full keyboard control, hands-free looper via key/pedal).
+
+## Verified on the user's unit (2026-11-28)
+- SET replies are `01 00 00` (not the spec's `30 20 00 00 00`) and the value is applied.
+- Write + read-back round trip: 2–4 ms over USB on Windows. Pad-table write + commit: ~12 ms for all three.
+- Verified writes (each restored): tempo, quantize.lead, metronome, fx.chord.reverb, key label, pad tables 03@0008/0009/000a + commit 01@000b.
+- Windows' own cached data maps the four PC-side outputs, in order, to Lead, Chord, Bass, Drum.
+
+- Looper state `07@0001`: 0 = stopped/idle, 2 = recording (armed). With no notes played, a second record press discards the take and returns to 0; `loopPresent` stays 0. Play/pause with no loop stay at 0. Overdub/playing values still need a run where pads are played.
+
+- Preset select + commit works (stock 1981 Lead loaded, name read back "1981", original LeadPiano_b4fd… restored, read back "Orba 2 Lead"); ~30 ms of protocol time + settle. FX values did NOT reset on this swap (200/0/129/100 kept).
+- Default sounds on this unit: Drum Orba2Drums_2baa8a91…, Bass Orba2Bass_1cc6a7f4…, Chord StringSection_2c6abf62… ("Orba 2 Chord"), Lead LeadPiano_b4fd5439… ("Orba 2 Lead").
+

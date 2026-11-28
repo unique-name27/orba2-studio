@@ -6,7 +6,9 @@ import { padTable, isValidPadTable, keyRegisterValue, PAD_TABLE_ADDR } from './s
 
 const GET = 0x02, SET = 0x03;
 const u16 = a => [(a >> 8) & 0xff, a & 0xff];
-const isAck = p => Array.isArray(p) && p[0] === 0x30;
+// SET acknowledgement. The spec documents `30 20 00 00 00`; the user's unit (verified
+// 2026-11-28) answers `01 00 00` and applies the value. Read-back remains the real check.
+const isAck = p => Array.isArray(p) && (p[0] === 0x30 || (p.length === 3 && p[0] === 0x01 && p[1] === 0x00 && p[2] === 0x00));
 const VOLATILE = new Set(['battery', 'transportState', 'loopPresent']);
 const FILE_RE = { preset: /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artipreset$/i, song: /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artisong$/i };
 
