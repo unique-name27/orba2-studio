@@ -14,4 +14,9 @@ contextBridge.exposeInMainWorld('host', {
   reveal: (p) => ipcRenderer.invoke('file:reveal', p),
   openFolder: (sub) => ipcRenderer.invoke('file:openFolder', sub),
   selftestDone: (result) => ipcRenderer.send('selftest:done', result),
+  getBaseline: () => ipcRenderer.invoke('baseline:get'),
+  saveBaseline: (obj) => ipcRenderer.invoke('baseline:save', obj),
+  appendJournal: (entry) => ipcRenderer.invoke('journal:append', entry),
+  setZoom: (f) => ipcRenderer.invoke('app:setZoom', f),
+  userData: () => ipcRenderer.invoke('app:userData'),
 });

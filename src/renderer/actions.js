@@ -1,0 +1,48 @@
+// Action registry: every user-triggerable thing has an id, so keys, clicks, the Looper Remote,
+// the named pipe and the CLI all run the same code with the same guards.
+const UI_SOURCES = new Set(['key', 'click']);
+
+export function createActions({ onStatus = () => {}, onError = () => {}, burstMs = () => 350 } = {}) {
+  const defs = new Map();
+  const lastRun = new Map();
+  let ctx = null;
+  return {
+    setContext(c) { ctx = c; },
+    define(def) {
+      if (!def.id || !def.run) throw new Error('action needs id and run');
+      defs.set(def.id, { group: 'General', external: true, ...def });
+    },
+    get: id => defs.get(id),
+    list: () => [...defs.values()],
+    isEnabled(id) {
+      const d = defs.get(id);
+      if (!d) return false;
+      try { return d.enabled ? !!d.enabled(ctx.store.get(), ctx) : true; } catch { return false; }
+    },
+    /** Run an action. Returns a promise; never throws (errors go to onError). */
+    async run(id, args = {}, { source = 'click' } = {}) {
+      const d = defs.get(id);
+      if (!d) { onError(`Unknown action "${id}"`); return false; }
+      if (!UI_SOURCES.has(source) && (d.danger || d.external === false)) {
+        onError(`"${d.label}" can only be done from the app window, to keep it safe.`);
+        return false;
+      }
+      const now = performance.now();
+      const guard = d.burstMs ?? burstMs();
+      if (guard > 0 && now - (lastRun.get(id) || -1e9) < guard) return false;   // burst guard (auto-repeat / click streams)
+      lastRun.set(id, now);
+      if (!this.isEnabled(id)) { onStatus(`${d.label} is not available right now.`, 'warn'); return false; }
+      try {
+        if (d.danger) {
+          const ok = await ctx.ui.confirm({ title: d.confirmTitle || d.label, body: d.confirmBody || 'Are you sure?', confirmLabel: d.confirmLabel || d.label });
+          if (!ok) { onStatus('Cancelled.'); return false; }
+        }
+        await d.run(args, ctx);
+        return true;
+      } catch (e) {
+        onError(e?.message || String(e));
+        return false;
+      }
+    },
+  };
+}

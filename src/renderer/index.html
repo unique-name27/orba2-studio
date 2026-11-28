@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' orbalib: data:; style-src 'self' 'unsafe-inline'; script-src 'self'; media-src 'self' data: blob:">
+  <title>Orba 2 Studio</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div id="app">
+    <div id="brand"><div class="logo" aria-hidden="true"></div><div class="title">Orba 2 Studio<small>for your Orba 2</small></div></div>
+    <header id="header">
+      <div class="slot" id="slotConn"></div>
+      <div class="slot" id="slotBattery"></div>
+      <div class="slot"><span id="statusLine">Starting…</span></div>
+      <div class="slot" id="slotTempo"></div>
+      <div class="slot" id="slotKey"></div>
+    </header>
+    <nav id="nav" aria-label="Screens">
+      <div class="spacer"></div>
+      <div id="dockExtra"></div>
+      <div class="mode" id="modeBox"></div>
+    </nav>
+    <main id="main" tabindex="-1"></main>
+    <footer id="dock" aria-label="Parts and looper"></footer>
+  </div>
+  <div id="live" class="sr-only" aria-live="polite"></div>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

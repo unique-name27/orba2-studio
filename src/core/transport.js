@@ -96,7 +96,7 @@ export class OrbaTransport extends Emitter {
   }
 
   /** Send a control payload and resolve with the reply payload. Requests are serialized. */
-  request(payload, { timeout = 600, retries = 1 } = {}) {
+  request(payload, { timeout = 600, retries = 1, priority = false } = {}) {
     const run = async () => {
       let lastErr;
       for (let attempt = 0; attempt <= retries; attempt++) {
@@ -116,6 +116,8 @@ export class OrbaTransport extends Emitter {
       }
       throw lastErr;
     };
+    // Priority (looper transport) skips the poll queue so timed actions are not delayed.
+    if (priority) return run();
     const p = this._queue.then(run, run);
     this._queue = p.catch(() => {});
     return p;

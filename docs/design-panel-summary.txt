@@ -1,0 +1,237 @@
+== musician | Orba 2 Studio
+  [v1 low M] Instant Connect & Health
+  [v1 none M] Register Firewall & Device Mirror
+  [v1 none L] Sound Browser
+  [v1 low M] One-touch Audition on the Orba
+  [v1 none S] Gesture Cheat Sheet
+  [v1 low M] Scenes (68 factory songs + My Scenes)
+  [v1 low M] Per-part Mix with Mix Lock
+  [v1 low M] Key & Scale Wheel (all 11 scales)
+  [v1 low S] Tempo, Tap, Quantize & Metronome
+  [v1 low M] Looper Control with Real State
+  [v1 low M] Hands-free Timed Looping
+  [v1 none M] Live Orba View
+  [v1 none S] On-screen & Keyboard Play Pads
+  [v1 none L] Accessible Input Layer
+  [v1 none S] Looper Remote Window
+  [v1 low S] Control API, CLI, Global Hotkeys & MIDI Triggers
+  [v1 low S] Undo & Restore Session Start
+  [v1 none S] Library Safe Copy
+  [v2 none M] Never Lose an Idea (Capture & Sketchbook)
+  [v2 low S] Setlist
+  [v2 medium S] Device Settings Panel
+  [v2 low M] Overdub Next Pass & Loop Phase Ring
+  [v2 none M] Arp, Strum & Chord Helper
+  [v2 none M] Line-in Audio Recorder
+  [v2 none S] Play the Orba from Other Controllers
+  [later medium L] Read-only Orba Backup & Inventory
+  [later low M] MIDI Clock Tempo-Follow
+  [later medium M] Custom Scales via Interval Maps
+  [later high L] Install Sounds & Samples onto the Orba
+== modern | Orba 2 Studio (unofficial, offline companion for the Artiphon Orba 2)
+  [v1 low L] #1 Safe device link and live mirror
+  [v1 none M] #2 Accessible command layer and Compact Remote
+  [v1 low M] #3 Hands-free looper
+  [v1 none M] #4 Always-on capture: save what I just played
+  [v1 low M] #5 Full-state scenes, baseline and undo
+  [v1 low M] #6 Sound library with covers, search, favorites and gesture maps
+  [v1 medium M] #7 Read-only backup of the Orba and song rescue
+  [v1 low M] #8 Tempo and clock bridge
+  [v1 low S] #9 Key, scale and play settings
+  [v1 low S] #10 Big-target mixer and quantize
+  [v1 none S] #11 Diagnostics console
+  [v2 none M] #12 One-switch performer
+  [v2 none M] #13 Live generators: arpeggiator, chord generator, harmonizer, bass follower
+  [v2 none L] #14 Pattern sequencer and Euclidean drums (host looper)
+  [v2 none M] #15 Gesture Lab: remapping and curves for MIDI out
+  [v2 low M] #16 Setlists and song chaining
+  [v2 none M] #17 DAW bridge
+  [v2 none S] #18 Timing calibration
+  [v2 none M] #19 Audio capture via line-in
+  [v2 none S] #20 Local automation API
+  [later none L] #21 Ableton Link
+  [later medium M] #22 Custom scales via interval maps
+  [later high L] #23 Write-back lab: restore, custom samples, preset edits
+== access | Orba 2 Studio
+  [v1 low M] Self-healing USB link
+  [v1 low M] Truthful two-way state sync
+  [v1 none S] Command guard and safety tiers
+  [v1 low M] Original Baseline and verified restore
+  [v1 low S] Change journal and undo
+  [v1 low M] Big-tile control surface
+  [v1 low S] All 11 scales, any key, tap tempo
+  [v1 low L] Hands-free looper with count-in and fixed-length takes
+  [v2 low M] Looper recipes (multi-part song builder)
+  [v1 none L] Universal input and switch access
+  [v1 none M] Single- and two-switch scanning
+  [v1 none S] Automation bridge for the user's own helpers
+  [v1 low M] Sound browser with audition and gesture guide
+  [v1 low S] Battery, power and sleep guardian
+  [v1 none M] Never-miss-a-take MIDI capture
+  [v1 none S] Factory library vault
+  [v1 low S] Diagnostics and port map check
+  [v1 none S] Eyes-free feedback
+  [v2 low M] Scenes and setlists
+  [v2 low M] Play-from-anything router with latch and scale lock
+  [v2 low M] One-switch chord stepper and Euclidean pattern player
+  [v2 none S] Gesture meters and Orba-as-a-switch
+  [v2 medium M] Read-only device content backup
+  [v2 none S] Device song export and inventory
+  [v2 none S] Audio take recorder
+  [v2 low S] Advanced device settings
+  [later low S] Tempo follow from an external clock
+  [later medium M] Custom tunings
+  [later high L] Preset Lab (offline) with a gated write pipeline
+
+######## JUDGE 1 best_base: access. It has the most brick-averse, device-truthful engine: one guard over a frozen allowlist, a verified double-read Original Baseline, an ordered verified writer (guard, SET, ACK, readback, journal), reply correlation by msgId plus op/domain/addr, liveness from the reply stream, polling paused around transport events, and an Observe-first staged device rollout. It is also the only design whose accessibility model was built around how the user's real tools behave. Graft the musician design's library, scene, mix and audition surface on top, and the modern design's capture journaling and layout-lock ideas. Fix the key/scale path in all three before building anything.
+  musician  value 9 feas 6 safe 9 acc 8 beyond 8
+  modern    value 8 feas 4 safe 6 acc 8 beyond 9
+  access    value 8 feas 6 safe 10 acc 10 beyond 8
+ GRAFT:
+  - From musician: gate 'On my Orba' on orba-console's MIT stock list (183 filenames) plus per-unit confirmations stored in device-profile.json, not on the local library index. Library-only presets get an explicit 'Try on my Orba', and the first such try happens in an attended test session.
+  - From musician: factory scenes applied without song-select (4 x select+commit, then tempo, then the table-based key/scale, then quantize, then a re-read). Label 43 songs Ready and 28 'Missing sounds' (by filename against the stock list), plus My Scenes snapshots with a 2x2 cover collage.
+  - From musician: the Sound Browser with cover art (nativeImage thumbnails, a read-only custom protocol with a path-traversal guard), tag facets, favourites and recents keyed by uuid, and the Gesture Cheat Sheet from SeekerList.
+  - From musician: an optional audition preview phrase on the part's port, debounced to at least 1 s, cancelled on any incoming Orba note, ending with tracked note-offs.
+  - From musician: Mix Lock (re-apply FX after the post-preset FX re-read), mute/solo with a volume stash saved to disk and offered back on reconnect, and FX steppers plus 0/25/50/75/100 chips.
+  - From musician: firewall defence in depth (decode the built bytes and re-check them just before output.send), write classes, poll values ignored for a register with a pending write until ACK plus readback, a circuit breaker (3 failed writes in 10 s pauses writes), and same-register writes coalesced, latest value wins.
+  - From musician: the simulator 'reboots' on any undocumented GET; golden vectors byte-compared against orba-protocol.js; a 100k-payload firewall fuzz; 'Teach the looper' only when loop-present = 0, using only 01/05/06 plus a cleanup 02, never 03 or 04.
+  - From musician: the Looper Remote, an always-on-top window with focusable:false (WS_EX_NOACTIVATE) and 120-160 px buttons at a remembered fixed position, so Auto-Click can hit it while another app has focus.
+  - From modern: the capture journal (1 s batches of JSONL to userData, offered back after a crash) and 'Save last 30 s / 2 / 5 min / this take' to an SMF type 1 file at 480 PPQ, one track per part.
+  - From modern: layout lock with fixed coordinates, no reflow and status in fixed slots, because the user's Auto-Click clicks at the cursor position.
+  - From modern: explicit on and off command variants (transport.play and transport.pause, not just a toggle), so auto-tapped and scripted input is idempotent; shell.writeShortcutLink per-action desktop shortcuts; a CLI relay through second-instance.
+  - From modern: destructive confirm buttons in a different position from the first press. Combine this with access's minimum delay, and add a burst lock (3 or more activations within 1 s disables destructive confirms for 2 s).
+  - From modern: a 15 s auto-revert for MIDI mode and pitch-bend range (v2), a note tracker plus an echo guard, and the '~' prefix for estimated loop positions.
+  - From modern and access: a host count-in (Web Audio click, full-screen numerals, optional speech), because the device metronome in mode 1 only clicks once recording has started.
+  - From access: a named pipe (\\.\pipe\orba2-studio, 'do <actionId>') instead of an HTTP port, plus the same burst guard and tier checks on every external trigger.
+ CUT/DEFER:
+  - Defer to later (attended, opt-in, after v1 is proven): the mass-storage backup and device inventory. Mounting FAT32 on Windows 11 normally writes System Volume Information to the volume. Keep serial/HID/USB permissions denied in v1 and v2.
+  - Cut: the 'extra-safe' StorageDevicePolicies WriteProtect toggle. It is a system-wide registry change that needs elevation.
+  - Defer to research: song rescue (LoopData to .mid). Only drum streams parse at an 8-byte stride; Bass, Chord and Lead contain event types of unknown length. Use the 3 factory songs that carry loops as test vectors first.
+  - Defer: MIDI clock bridge (master and follow), the DAW bridge and handoff, and the Gesture Lab. The user owns no clocked gear, no loopback port is installed, and MIDIPort.close() likely doesn't free the WinMM handle.
+  - Cut: the clean-room Ableton Link.
+  - Defer to v2+: the pattern sequencer and Euclidean drums. orba-console already has a host looper with polymeter and clock out, so this is not a differentiator.
+  - Cut or keep indefinitely deferred: the Preset Lab write pipeline, installing sounds or samples, and write-back restore. These need the undocumented .crc sidecar format and serial transfer, and carry brick risk.
+  - Defer to v2: custom scales. orba-console already has them, so they are not a differentiator, though they become trivial once the table path exists.
+  - Defer to v2: setlists, the arpeggiator / chord stepper / one-switch performer, the on-screen latching play pads, the line-in WAV recorder, routing from other controllers, gamepad/XAC input, and MIDI pedal learn.
+  - Defer to v2 (with auto-revert): Advanced device settings (MIDI mode, pitch-bend range, USB layout). Keep 01@0015 read-only and warn if it reads 1.
+  - Defer to v1.1: the full Live Orba View, rendered on a visible canvas only. Ship simple per-part activity lights and a chord name in v1.
+  - Replace with a named pipe plus CLI: the HTTP control API on 127.0.0.1.
+  - Hide until verified: pan, master volume SET and speaker enable SET.
+  - Defer to v1.1, after asking the user which inputs they actually use: switch scanning and dwell. Keyboard, Auto-Click and Auto-Tap are covered by single keys, a fixed layout and the Remote.
+ CORRECTIONS:
+  - KEY/SCALE (all three designs): orba-console (by the protocol's author) says the label registers 03@0012 and 03@0013 'alone do NOTHING, confirmed empirically'. To retune the pads it writes 8-byte note tables and commits each one: 03@0008 for Lead (base 60, pentatonic-thinned for 7-note scales, matching the official C-major map 3c 3e 40 43 45 48 4a 4c), then 03@0009 and 03@000a for Chord/Bass (base 48, diatonic: 30 32 34 35 37 39 3b 3c), each followed by 01@000b 01. This is the official app's normal path (SPEC �4.6), so it belongs in the v1 allowlist. Validators: exactly 8 bytes, 0-127, non-decreasing, generated only by the built-in table function. 'Custom scales via interval maps = later/medium' gets the dependency backwards.
+  - Key encoding: orba-console reads the key as (signed byte mod 12) and writes a raw 0-11. The unit's 24 is probably an octave offset. An octave-preserving label write is fine, but confirm the pitch by the outgoing pad notes after the table write, not by the label alone.
+  - Lead pads in a 7-note scale play a pentatonic subset. Live-view pad mapping and 'check by listening' must use the tables the app wrote, not the 7 scale degrees.
+  - Scene counts: by PresetRef filename against orba-console's 183-file stock list, 43 of the 71 factory songs are Ready on a stock Orba 2, not 68. 58 songs are complete in the local library and 62 in the union. 13 songs are on the stock device list.
+  - Factory songs are not all empty: BeachDay, ChillhopDream and NovaChill carry LoopData. Drum streams decode at an 8-byte stride; byte 0's high nibble is a rolling counter (1 to F) and the low nibble 0 means a note. Their dt sums to 7679, about 4 bars of 1920 ticks. Bass, Chord and Lead streams contain other event types (lengths that are not multiples of 8), so a fixed '[0x10,...] x 8' decoder will desync.
+  - The device's name readback is the PresetEntry name, not the SoundPreset name: 'Orba 2 Drum' maps to Orba2Drums_2baa8a91 (SoundPreset 'Orba 2 Drums'). Names are unique within each part. GET of the select registers 03@0026-002a returns 00 on this unit, so name readback is the only way to tell which file is loaded.
+  - Notes to the part ports: orba-console sends channel 1 to each USB part port, and its README says the Orba ignores channels on the merged port. Default to port = part on channel 1 and confirm both in the Port Map Check.
+  - Timestamped sends: Chromium does not implement MIDIOutput.clear(), so a transport toggle queued seconds ahead cannot be cancelled. Long send delays may also fall on coarse (about 15.6 ms) Windows timers. Schedule from a Web Worker lookahead that hands each send() a timestamp no more than about 25-50 ms ahead. Convert worker performance.now() to the window's time base, because timeOrigin differs between them.
+  - Windows 11 may stop honouring a higher timer resolution for a process whose windows are all hidden or minimized. Keep a visible window (for example the Remote) during timed looping, and measure the jitter.
+  - requestAnimationFrame does not fire in a hidden BrowserWindow. Batch engine-to-UI patches on a timer and use rAF only in the visible UI.
+  - Port contention: Chromium on Windows opens WinMM ports when the MIDIAccess session starts, so a port held by another app tends to show as missing or silent rather than as an InvalidAccessError from open(). Detect it by handshake timeout plus a tasklist check for Artiphon Connect.exe. Build 26200 may have Windows MIDI Services in-box (multi-client WinMM, possibly renamed ports), so match names fuzzily and ignore replies that don't match the request's msgId and address.
+  - DAW handoff: MIDIPort.close() likely does not release the OS handle while the MIDIAccess session is alive. Destroying or reloading the engine renderer is the reliable way to free the port.
+  - The user's tools, read from their code: Auto-Run registers F8, F9, F10 and F11 with every modifier combination, and End in its GUI. Auto-Tap defaults to PageDown. Auto-Click defaults to Home through a low-level hook that swallows physical presses. Avoid F8-F11, Home, End and PageDown. Their send tables stop at F12 (scancode SendInput), so F13-F24 defaults only help programmable pedals or macropads. Auto-Tap only taps the foreground window by default, so single-key bindings in the focused main window are the main path.
+  - Destructive confirm: a confirm in the same spot that is accepted 700 ms or more after the first press can be satisfied by a sustained Auto-Click stream. Put the confirm button somewhere else and lock it during click bursts.
+  - Pan encoding is unknown (all four parts read 0 at baseline), so hide pan. SETs for master volume and speaker enable are undocumented, so keep them read-only.
+  - 01@0015: the JS library and orba-console treat it as the USB port layout (orba-console writes 0 automatically). The spec's 'USB-vs-BLE routing' label is older. It reads 0, so keep it read-only and only warn if it reads 1.
+  - Metronome (from the JS lib comment): 1 clicks only while recording and 2 is continuous. A pre-roll count-in must therefore come from the host.
+  - Preset gating: 'exists in the local library index' is not 'on the device', because 72 local presets are absent from a stock unit and selecting a missing file has unknown results. Gate on the stock list plus per-unit confirmations.
+  - Auto-audition: every select+commit resets that part's FX and may persist device state. Debounce to at least 1 s and limit the rate; don't audition on every arrow-key rest.
+  - Tempo: factory songs span 60-175 BPM, and the device limits are unverified. Clamp to 60-200 until the limits are tested.
+  - Electron grants every permission by default when no handler is set. Install setPermissionRequestHandler, setPermissionCheckHandler and setDevicePermissionHandler; grant only midi and midiSysex to the app origin; cancel select-serial-port and select-hid-device in v1.
+  - A CLI relay through a second Electron instance boots a full Chromium before 'second-instance' fires, roughly 0.5-1.5 s. Use the named pipe, with a tiny ELECTRON_RUN_AS_NODE client, for anything that needs to feel immediate. The count-in absorbs this delay for timed actions.
+  - orba-console already has instrument+FX snapshots, mute/solo with a stash, custom scales, MIDI clock out, a host looper that records external controllers and the Orba with polymeter, a piano roll, controller routing and named-action macropad mapping. None of those are differentiators. It has no MIDI export, no audio capture, no transport-state polling, no ARIA or speech support, and no gamepad input, so those are.
+ V1 SCOPE:
+  - Shell: Electron main plus a hidden Device Host BrowserWindow (backgroundThrottling:false, the only owner of Web MIDI) plus the UI window and the Looper Remote, joined by MessageChannelMain. Plain ES modules; pure-JS dependencies only (fast-xml-parser, optionally minisearch). No serial, HID or USB code; those permissions are denied and select-serial-port is cancelled.
+  - Device link: fuzzy match on /orba 2/i; a one-time Port Map Check (one note per port on channel 1, big Right/Wrong buttons) saved to device-profile.json; handshake GET 01@0003; liveness from the reply stream; hot-plug and powerMonitor resume recovery; a Connect/DAW-busy banner from handshake timeout plus tasklist.
+  - Guard: a frozen registers.js allowlist covering the brief's GET table and SETs for part, preset select+commit (stock list or confirmed files only), the FX vol/rev/dly with the 00 01 04 suffix, tempo (60-200), quantize, metronome, haptics, transport 01/05/06 (02 only behind the guarded confirm; 03 also guarded; 04 absent), key/scale labels, the interval tables 03@0008/0009/000a and commit 01@000b. Re-decode before send, one request in flight, msgId plus address correlation, readback on every SET, a circuit breaker, coalescing, a poll budget of 8 msg/s or fewer, resync on a Program Change burst.
+  - Safety backbone: an Original Baseline read twice and CRC-clean, written atomically and never overwritten; session snapshots; a write journal with before-values; Undo and 'Restore session start'; automatic drop to Observe on CRC errors or a reboot.
+  - Mixer: volume, reverb and delay per part with steppers, chips and typed entry; mute/solo with a persisted stash; Mix Lock; quantize as three radio tiles; metronome. Pan hidden.
+  - Key and all 11 scales through the official table path (labels plus generated note tables plus commit), confirmed by outgoing pad notes in an attended session. Tempo by steppers, typed entry and tap tempo from any trigger.
+  - Sound Browser: cover-art grid from the read-only factory library, search and tag chips, favourites and recents, Gesture Cheat Sheet, 'On my Orba' badge from the stock list, load with PresetEntry-name readback and FX re-read, and an opt-in debounced audition phrase.
+  - Scenes: factory scenes (43 Ready by the stock list) plus My Scenes snapshots, applied without song-select, with a pre-apply snapshot and undo.
+  - Hands-free looper: count-in (host click, giant numerals, optional speech), then Record N bars, close, stop-dub, play. Worker lookahead scheduling with short timestamps, polling paused for 200 ms either side, the toggle never retried, state confirmed through 07@0001 and 07@0008 values learned in an attended session, any key cancels, and erase confirms placed elsewhere and locked during click bursts.
+  - Always-on MIDI capture: a ring buffer plus a journal flushed every 1-5 s with crash recovery. 'Save last 30 s / 2 / 5 min' writes an SMF type 1 file at 480 PPQ with tempo and key meta events.
+  - Accessible input: one action registry with explicit on and off variants; single-key defaults that avoid F8-F11, Home, End and PageDown; remapping by pressing the key; a 350 ms burst guard; auto-repeat ignored; layout lock with fixed coordinates; targets of at least 64 px (120 px on the Remote); UI scale 100-250%; high contrast, reduced motion and forced-colors; aria-live; earcons plus optional TTS.
+  - External triggers: the Looper Remote (always-on-top, focusable:false, fixed position), per-action desktop shortcuts through shell.writeShortcutLink, a CLI relay through second-instance, and a named-pipe trigger. Global hotkeys opt-in only.
+  - Library vault: a read-only copy of the Artiphon Common folder with a SHA-256 manifest and re-hash check. The app never writes into the Artiphon folders.
+  - Diagnostics: a decoded SysEx and MIDI monitor, RTT and jitter statistics, the port map, the baseline diff and a support bundle. Battery shown in the header with a low-battery banner, and powerSaveBlocker during capture and macros.
+  - Test plan: unit golden vectors and firewall fuzz; the OrbaSim seeded from device-baseline-2026-11-28.txt that reboots on any undocumented GET; Playwright on Electron with one worker in small resumable batches; then device stages A (read-only soak), B (no-op writes), C (reversible writes plus the key/scale table check plus the port map), D (looper learning only when loop-present = 0). Nothing ever touches COM3 or scans registers.
+
+######## JUDGE 2 best_base: Use the musician lens ('Orba 2 Studio') as the product and feature base. Its browser plus on-device audition, scenes, Mix Lock, gesture cheat sheet, live view and timed looping are what would be opened daily and loved. Keep its strict no-serial-in-v1 storage stance. Replace its firewall, sync and input rules with the Access lens's safety spine: tiers with a baseline gate before the first write, verified writes plus journal, de-escalation, confirmed/pending/stale state, the correct avoid-list and the burst guard. Then add the Modern lens's fixed layout, on/off commands, always-on capture and scene diff preview. The three share almost the same Electron architecture: a hidden engine BrowserWindow with backgroundThrottling off, a frozen register table, MessagePorts and pure-JS dependencies. So this is a merge, not a rewrite.
+  musician  value 9 feas 7 safe 9 acc 8 beyond 9
+  modern    value 8 feas 5 safe 6 acc 8 beyond 9
+  access    value 7.5 feas 7 safe 10 acc 9.5 beyond 8
+ GRAFT:
+  - From Access: an automatic safety gate. No SET is allowed until a CRC-clean double-read Original Baseline is saved. Advanced settings (MIDI mode, pitch-bend range, USB layout) and any future Storage tier re-lock on every launch. Keep the Control unlock automatic, not a ceremony.
+  - From Access: automatic de-escalation to read-only (more than 5 CRC errors per minute, an unexpected reply shape, or a reboot mid-sequence). It aborts macros, resyncs and explains why in plain words.
+  - From Access: per-value confirmed/pending/stale badges. Unknown enum values are shown as 'state N' and appended to observations.ndjson, so the 07@0001 looper states are learned passively while the user plays.
+  - From Access: the default keymap avoiding F6-F12, Home, End and PageDown (Space looper main, P play/pause, 1-4 parts, comma/period sounds, T tap, U undo, X panic, Esc cancel, N save last 2 min, F1-F5 screens). It replaces the musician's map, which uses F6 and double-binds S.
+  - From Access: a burst guard (about 350 ms, adjustable) that does not rely on KeyboardEvent.repeat. Auto-Run's background mode PostMessages WM_KEYDOWN every 40 ms, and posted keys may not carry the repeat flag.
+  - From Access: never blur focus after a click and no hold-to-act anywhere. Panic (exact note-offs plus CC123/120) sits in a fixed dock.
+  - From Access: earcons scheduled on the count-in clock (record start, loop closed, overdub off, refused action, low battery), with optional speech output only. Voice input is never required.
+  - From Access: a battery and sleep guardian. Poll 03@000f every 60 s, use powerSaveBlocker during takes and captures, send pause (06) on suspend and resync on resume, and on silence say 'Orba is off. Press its power button, I'll reconnect'.
+  - From Access: the one-loop overdub rule. A later layer is an overdub exactly one loop length long started at any moment, so no phase sync is needed. Fixed-bar closing only matters for the first take.
+  - From Access: a named pipe (\\.\pipe\orba2-studio) plus the CLI '--do <action>' relay via the single-instance lock, in place of the musician's HTTP server. Neither is reachable from a browser page.
+  - From Access: a 'Tap-only friendly' filter in the Sounds browser, and a 'Next/Previous page' paged grid instead of scrolling.
+  - From Modern: fixed layout with a layout lock. Status messages sit in fixed slots, there are no toasts and nothing reflows. The window size and position are remembered so coordinate auto-clickers keep hitting the same targets.
+  - From Modern: explicit on/off commands (transport.play, transport.pause, mute.on, mute.off, metronome.set{mode}) alongside toggles, so the user's tools and shortcuts are idempotent.
+  - From Modern: always-on capture moved into v1. Keep a ring buffer plus a 1 s append-only journal with crash recovery, split takes automatically at silence, add markers at preset and scene changes, offer 'Save last 30 s / 2 / 5 min' and export SMF type 1 at 480 PPQ.
+  - From Modern: scene recall as a diff with a plain-language preview ('Will change: ...'), an automatic pre-recall snapshot, one-key 'Undo recall', and an optional 'recall at next bar'.
+  - From Modern: a desktop shortcut per action via shell.writeShortcutLink, so the user's tools or the taskbar can fire 'Record 4 bars of Bass' with one click.
+  - From Modern: destructive confirms (erase loop 02, erase song 03) use two buttons in different screen positions, are never on global hotkeys, the pipe or the CLI by default, and are never run by macros.
+  - From Modern: velocity mode for app-generated notes (fixed, compress, boost), and 'quantize my presses' for the on-screen pads.
+  - From Modern: looper recipes (Drums 2 bars, then Bass one cycle, and so on) as the v2 follow-on to timed record.
+  - New: during a timed take, optionally set that part's quantize to Grid and restore it afterwards (journaled), so imprecise playing lands in time on the device loop itself.
+  - New: offer 'Redo that take' immediately after a timed take. It erases only that part's loop (02) and re-runs the same timed record, with confirm buttons in different positions. Live capture has already kept the MIDI, so nothing is truly lost.
+ CUT/DEFER:
+  - Cut: Modern's 'extra-safe mode', which flips HKLM StorageDevicePolicies\WriteProtect under elevation. It is a system-wide security policy change affecting every USB drive and can be forgotten.
+  - Cut: Ableton Link (clean-room, GPL SDK, no documented spec; this user has no Link apps).
+  - Cut: the 'Try on my Orba' path for the 72 library-only presets until a real device inventory exists. Selecting a file the device doesn't have has unknown behaviour, and PersistentState.xml may persist the selection.
+  - Cut: Modern's 15 s auto-revert dialogs. Use an explicit confirm plus one-key undo instead, so slow input is never penalised.
+  - Cut: FX morph.
+  - Defer to v2: the read-only mass-storage backup, device inventory and song rescue. Make it opt-in, attended and Storage-tier, with no OS policy changes, and record whether System Volume Information appeared. It is the prerequisite for ever offering library-only presets.
+  - Defer to v2: Setlists, looper recipes, line-in WAV recorder, mic-based timing calibration, arp/strum/chord stepper, one-switch performer, controller-to-part routing with scale-lock.
+  - Defer to v2: full switch scanning, dwell, gamepad/Xbox Adaptive Controller. Build the action registry so they are cheap later, but this user's stated needs are keys, clicks and automation tools, not switches.
+  - Defer to v2: Advanced device settings (MIDI mode, pitch-bend range, USB layout writes) behind a confirm plus 'persists' badge, and custom scales. Custom scales are trivial once the pad tables ship, but orba-console already has them, so they are not a differentiator.
+  - Defer to v2: pan, until a headphone left/right test settles the encoding (all parts read 0).
+  - Defer to later: MIDI clock master/follow and the DAW bridge or handoff. No other gear or loopback driver is in the picture, and orba-console already does clock out.
+  - Defer to later: the pattern sequencer and Euclidean drums (orba-console has a browser looper and piano roll), and Gesture Lab remapping (it only affects MIDI passed on to a DAW).
+  - Defer to later: the HTTP control API (the pipe and the CLI cover it; if added, require a token, a Host-header check and no CORS).
+  - Defer indefinitely: any write to the Orba's data partition (install presets or samples, Preset Lab write-back, write-back lab), until the .crc sidecar is verified, a verified backup exists, writes are add-only and a recovery path is known.
+ CORRECTIONS:
+  - Key and scale: all three designs assume the single-byte writes 03@0012 (key) and 03@0013 (scale) retune the pads and defer the interval maps. orba-console (by the spec author, index.html around lines 1111-1128) says the opposite: these registers are labels and 'the registers alone do NOTHING, confirmed empirically'. The pads move only when 8-byte note tables are written: 03@0008 for Lead (base 60, thinned to 5 notes for 7-note scales), 03@0009 and 03@000a for Chord and Bass (base 48, diatonic), then the commit 01@000b 01 (orba-protocol applyScale). The official app did this on every key/scale change. Move it into v1, with validators: exactly 8 bytes, ascending, 0-127, computed by formula, and byte-identical to the captured C-major tables for C major. Keep the octave-preserving key-label write as belt and braces, and verify on the device in the write-and-restore stage.
+  - Lead pads are pentatonic by default. The factory Lead TuningEntry is 'Major Pentatonic' 60,62,64,67,69,72,74,76, which matches the captured 03@0008 map. The musician's pad-index mapping ('scale-degree position, 8 pads = 8 steps') and its Lead preview motifs are wrong for Lead. Because the app writes the tables, it knows the exact note-to-pad map for melodic parts and should use that, not degree maths. This also removes most of the 'check by listening' machinery.
+  - Presets carry their own TuningEntry (transpositionType='RetainNotes'), so loading a preset may change the pad tuning. Test whether the user's key/scale survives a preset select, and re-push the tables (Mix-Lock-style) if it doesn't.
+  - Scene count: matching the 71 .artisong PresetRefs by filename against orba-console's 183-preset seed gives 43 'Ready' scenes, not 68. 28 songs need at least one preset not in the seed, and 13 of them reference presets missing from the local library as well (58 songs are fully present locally). That is still more than 3x the 13 songs on the device. All 71 factory songs have empty LoopData.
+  - USB port layout 01@0015 is settled. The SPEC table's 'USB-vs-BLE routing bool' is superseded by orba-protocol JS setUsbMode (0 = four per-voice ports, 1 = merged, persists across power cycles), and orba-console auto-writes it to 0 (and also pins MIDI mode to per-part without asking). It is writable but persistent, so put it behind a confirm, not read-only as the Modern design has it.
+  - Metronome: orba-protocol JS confirms 0 = off, 1 = clicks only while recording, 2 = continuous (from Orba::queueSetMetronomeMode), even though SPEC �4.8 still says 'snoop'. A count-in therefore has to come from the PC, as the designs say.
+  - Pan (02@50pp+1) reads 0 on all four parts. If the range is 0-255 with centre 128, then 0 is hard left; if it is signed, 0 is centre. Modern and Access expose pan in v1. Hide it until a headphone test settles the encoding, as the musician design does.
+  - Part ports: orba-console sends notes on channel 1 to each per-part USB port (USB_PART_PORT [0,1,2,3], 'port = part, channel 1'). The musician sends on the part's own channel (16/9/10). Use channel 1 as the proven path and check the other in the port-check wizard. Port identity in orba-console is enumeration order plus a /usb/i filter, so the listening port check is the right fix.
+  - Name readback returns the PresetEntry name, not the SoundPreset name. For example LeadPiano_b4fd5439...artipreset reports 'Orba 2 Lead' while its SoundPreset is 'Lead Piano'. Match within the part's mode, because names repeat across modes ('1981' exists in all four). The selected-file GETs 03@0026-002a return 0 on this unit, so name readback is the only confirmation.
+  - orba-console's 'Clear the current loop' dialog actually sends transport 03 (erase SONG). Our labels must name the real effect ('Erase the whole song, all 4 parts'). orba-console also already has mute/solo, tap tempo, keymap learn, custom scales via pad tables, battery readout and snapshots of instruments plus FX, so none of these count as going beyond it.
+  - The user's tool hotkeys, from the memory notes: Auto-Run uses F8 (registered with every modifier combination), F9, F10 (quit) and F11. Auto-Tap uses PageDown, with F6, F7, F8 and F12 selectable. Auto-Click uses Home and End through a WH_KEYBOARD_LL hook that swallows those keys system-wide and ignores injected keys. The musician's avoid list misses F6, F10 and F12. Use the Access list.
+  - Electron: a focusable:false always-on-top Remote never receives keyboard input. Scanning or key control can't drive it; it works with clicks or auto-clicks plus global hotkeys and the pipe.
+  - Electron: every CLI trigger, whether through 'second-instance' or the musician's ELECTRON_RUN_AS_NODE orba.cmd, cold-starts an Electron process (roughly 0.3-1 s). The count-in absorbs that. The named pipe is the low-latency path.
+  - Electron: a localhost HTTP API can be reached by any page in any local browser (CSRF / DNS rebinding). If one ever ships, it needs a token header, a Host-header check and no CORS. The pipe and the CLI avoid that attack surface entirely.
+  - Electron permissions: the musician denies everything but midi and midiSysex. The v2 line-in recorder needs 'media' (audio only), and the v2 backup needs 'serial' plus a select-serial-port handler filtered to 34B0:0202.
+  - Queueing: a one-request-in-flight queue with 250-300 ms timeouts must not delay scheduled transport. Give P0 transport a bypass and pause polling for about �200 ms around scheduled record/close events (as Access does). Timestamped sends help, but Windows delayed-task timer resolution and the firmware's own SysEx handling set the real accuracy, so measure them rather than assume under 2 ms.
+  - Selecting a filename that is not on the device has unknown behaviour, and PersistentState.xml likely persists the current selections. Treat it as a possible boot-time hazard: in v1, select only files in the 183-preset seed, and confirm each by name readback.
+  - Web Serial (v2 backup): open() may assert DTR/RTS implicitly on a CDC port. Don't claim 'lines never touched'. Keep 115200 only, never 1200 baud, send only the byte 0x4D, and close straight away.
+  - Tempo range: 40-240 (musician and modern) is unverified; the factory songs span 60-175. Start with a 50-200 clamp (Access) and widen only after write-and-readback tests at the edges.
+  - Hidden engine window: Web MIDI exists only in window contexts (not workers or utilityProcess), so the hidden BrowserWindow with backgroundThrottling:false is correct in all three designs.
+ V1 SCOPE:
+  - Safe device link. A hidden engine BrowserWindow owns Web MIDI with SysEx. The vendored MIT orba-protocol codec is pinned by golden vectors. A frozen register allowlist and single guard are the only send path, proven by static tests. A one-in-flight queue has a P0 transport lane, readback after every SET, a journal with undo, and a CRC-clean double-read baseline before the first write. Anomalies de-escalate it to read-only.
+  - Self-healing connection. Detect a busy port (InvalidAccessError, plus a tasklist hint for Artiphon Connect) and handle hotplug, power-off and PC suspend/resume. A one-time listening port check on channel 1 is saved to device-profile.json. The truthful mirror shows confirmed/pending/stale values and resyncs on Program Change bursts.
+  - Accessible input core. One action registry with on/off commands as well as toggles. A single-key default map avoiding F6-F12, Home, End and PageDown. A burst guard that does not rely on event.repeat. No holds, drags, double-clicks or blur. Targets of 64 px or more (80-120 px on the Now screen and Remote), fixed layout with a layout lock, UI scale 100-250%, high contrast, reduced motion, earcons with optional speech, and Panic.
+  - Hands-free looper. PC count-in with visual numbers and earcons; Record N bars with automatic close, then Play; Overdub one pass using the one-loop rule; optional Grid quantize during the take. Looper state is learned passively and displayed in words. Erase loop or song needs confirm buttons in different positions and is never reachable from hotkeys, the pipe or the CLI. 04 is never sent.
+  - Looper Remote. An always-on-top, non-activating 2x3 window of giant buttons with a state band, plus the automation bridge: CLI '--do' via second-instance, the named pipe, a desktop shortcut per action, opt-in F13-F24 global hotkeys, and MIDI-learn for a pedal.
+  - Sound Browser. Cover-art grid from the read-only factory library, search, tag chips, favourites and recents, the 'On my Orba' badge from the 183-preset seed, the Gesture Cheat Sheet and a 'Tap-only friendly' filter. One-touch select plus commit with name readback, then a short preview phrase on that part. Selection is limited to seed files.
+  - Mix. Volume, reverb and delay with steppers, chips and typed entry; mute/solo with a persisted stash; Mix Lock re-applies the mix after a preset change resets FX. Pan stays hidden and master volume is read-only.
+  - Key, scale and tempo. All 11 scales and any key via the label registers plus the 03@0008/0009/000a pad tables and the 01@000b commit, gated behind one supervised write-and-restore test. Tempo steppers and tap tempo from any trigger, per-part quantize in plain words, and the metronome mode.
+  - Always-on MIDI capture. A ring buffer plus a 1 s crash-safe journal, automatic take splits, 'Save last 30 s / 2 / 5 min' and multi-track SMF export; replay through the Orba's part ports.
+  - Scenes. Factory-song scenes (43 Ready by seed; the others labelled 'needs sounds not on your Orba') and My Scenes, with a diff preview, an automatic pre-recall snapshot, one-key undo, and 'Restore how the Orba was when I opened the app'.
+  - A lightweight Live Orba view: a pad ring driven by the known pad tables and gesture meters normalised to each preset's SeekerList. It doubles as proof the connection works. Note river and chord naming come in v2.
+  - Library vault (a read-only copy of Artiphon\Common with a SHA-256 manifest and re-hash verification), the battery indicator with low-battery earcons, and Diagnostics (decoded SysEx and MIDI log, RTT, error counters, support bundle).
+  - Testing order. node:test with a single worker, then an OrbaSim seeded from device-baseline-2026-11-28.txt that 'reboots' on any undocumented GET, then Playwright _electron keyboard-only suites with F23/F24 stand-ins and no injection into other apps, then attended device stages: read-only soak, no-op writes, small writes with restore (including the pad-table test and port check), and looper learning with loop-present = 0.

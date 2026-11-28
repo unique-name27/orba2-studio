@@ -97,6 +97,22 @@ ipcMain.handle('library:scan', () => library.scan());
 ipcMain.handle('library:readPreset', (_e, part, fileName) => library.readPreset(part, fileName));
 ipcMain.handle('library:readSong', (_e, fileName) => library.readSong(fileName));
 
+// Safety baseline: written once, never overwritten (docs/ARCHITECTURE.md rule 2).
+const baselineFile = () => path.join(app.getPath('userData'), 'baseline.json');
+ipcMain.handle('baseline:get', () => { try { return JSON.parse(fs.readFileSync(baselineFile(), 'utf8')); } catch { return null; } });
+ipcMain.handle('baseline:save', (_e, obj) => {
+  if (fs.existsSync(baselineFile())) return JSON.parse(fs.readFileSync(baselineFile(), 'utf8'));
+  fs.mkdirSync(path.dirname(baselineFile()), { recursive: true });
+  fs.writeFileSync(baselineFile(), JSON.stringify(obj, null, 2), { flag: 'wx' });
+  return obj;
+});
+ipcMain.handle('journal:append', (_e, entry) => {
+  fs.appendFileSync(path.join(app.getPath('userData'), 'journal.jsonl'), JSON.stringify(entry) + '\n');
+  return true;
+});
+ipcMain.handle('app:setZoom', (e, factor) => { e.sender.setZoomFactor(Math.max(1, Math.min(2.5, Number(factor) || 1))); return true; });
+ipcMain.handle('app:userData', () => app.getPath('userData'));
+
 ipcMain.handle('file:save', async (_e, { defaultName, filters, data, encoding }) => {
   const docs = path.join(app.getPath('documents'), 'Orba 2 Studio');
   await fsp.mkdir(docs, { recursive: true });

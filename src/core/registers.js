@@ -62,6 +62,9 @@ export const TRANSPORT_ACTIONS = {
   // 0x04 "record fresh" wipes the loop without asking; deliberately not exposed.
 };
 export const SELECT = { drum: 0x0026, bass: 0x0027, chord: 0x0028, lead: 0x0029, song: 0x002a };
+// Pad note tables (write-only, 8 bytes each) + commit. See core/scales.js.
+export const PAD_TABLES = { domain: 0x03, addrs: [0x0008, 0x0009, 0x000a] };
+export const SCALE_COMMIT = { domain: 0x01, addr: 0x000b, value: 0x01 };
 export const SELECT_COMMIT = { domain: 0x03, addr: 0x0022 };
 
 export function decodeValue(reg, bytes) {

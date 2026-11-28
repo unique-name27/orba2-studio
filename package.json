@@ -10,7 +10,7 @@
     "start": "electron .",
     "mock": "electron . --mock",
     "selftest": "electron . --selftest=read",
-    "test": "node --test test/"
+    "test": "node --test \"test/**/*.test.mjs\""
   },
   "keywords": [],
   "author": "",
@@ -20,3 +20,4 @@
   },
   "type": "commonjs"
 }
+
