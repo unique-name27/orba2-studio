@@ -24,6 +24,10 @@ const FLAGS = {
   height: Number(flag('height') || 860),
 };
 
+// Simulated-Orba runs (UI work, screenshots, parallel test runs) get a throwaway userData folder,
+// so they never touch the real baseline, journal or settings and never collide with each other.
+if (FLAGS.mock) app.setPath('userData', path.join(app.getPath('temp'), `orba2-studio-mock-${process.pid}`));
+
 protocol.registerSchemesAsPrivileged([
   { scheme: 'orbalib', privileges: { standard: true, secure: true, supportFetchAPI: true, stream: true } },
 ]);
@@ -110,6 +114,17 @@ ipcMain.handle('journal:append', (_e, entry) => {
   fs.appendFileSync(path.join(app.getPath('userData'), 'journal.jsonl'), JSON.stringify(entry) + '\n');
   return true;
 });
+// Generic app-data files under userData/<area>/ (capture journals, scenes, device profile…).
+const dataPath = (area, name) => {
+  if (!/^[\w-]+$/.test(area) || !/^[\w.-]+$/.test(name)) throw new Error('bad data path');
+  return path.join(app.getPath('userData'), area, name);
+};
+ipcMain.handle('data:append', async (_e, area, name, text) => { const p = dataPath(area, name); await fsp.mkdir(path.dirname(p), { recursive: true }); await fsp.appendFile(p, text); return true; });
+ipcMain.handle('data:write', async (_e, area, name, text) => { const p = dataPath(area, name); await fsp.mkdir(path.dirname(p), { recursive: true }); await fsp.writeFile(p + '.tmp', text); await fsp.rename(p + '.tmp', p); return true; });
+ipcMain.handle('data:read', async (_e, area, name) => { try { return await fsp.readFile(dataPath(area, name), 'utf8'); } catch { return null; } });
+ipcMain.handle('data:list', async (_e, area) => { try { return (await fsp.readdir(path.join(app.getPath('userData'), area))).filter(f => /^[\w.-]+$/.test(f)); } catch { return []; } });
+ipcMain.handle('data:remove', async (_e, area, name) => { try { await fsp.unlink(dataPath(area, name)); return true; } catch { return false; } });
+
 ipcMain.handle('app:setZoom', (e, factor) => { e.sender.setZoomFactor(Math.max(1, Math.min(2.5, Number(factor) || 1))); return true; });
 ipcMain.handle('app:userData', () => app.getPath('userData'));
 

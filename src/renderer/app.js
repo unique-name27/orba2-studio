@@ -50,7 +50,10 @@ function saveSettings(patch) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => host.setSettings(store.get().settings), 300);
 }
-const keymap = () => ({ ...DEFAULT_KEYS, ...store.get().settings.keymap });
+// Keys: action-declared defaults (def.keys) < app defaults < the user's remaps.
+let actionKeys = {};
+const keymap = () => ({ ...actionKeys, ...DEFAULT_KEYS, ...store.get().settings.keymap });
+const refreshActionKeys = () => { actionKeys = Object.fromEntries(actions.list().filter(d => d.keys?.length).map(d => [d.id, d.keys])); };
 
 // ---- speech + status ------------------------------------------------------------------------
 const speak = text => {
@@ -68,7 +71,8 @@ ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), 
 
 const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings }, engines: {}, stockFiles, allowedFiles, keymap };
 actions.setContext(ctx);
-createInput({ actions, getKeymap: keymap, isTyping: e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) && !e.target.dataset.keys });
+ctx.input = createInput({ actions, getKeymap: keymap, isTyping: e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) && !e.target.dataset.keys });
+ctx.refreshActionKeys = () => refreshActionKeys();
 
 // ---- device → store -------------------------------------------------------------------------
 const pushDevice = () => store.set({ device: { status: device.status, mode: device.mode, modeReason: device.modeReason, state: { ...device.state }, journal: device.journal.length, error: device.lastError } });
@@ -222,6 +226,7 @@ applyAppearance(store.get());
 for (const eng of ENGINES) {
   try { ctx.engines[eng.id] = await eng.install(ctx); } catch (e) { console.error('engine', eng.id, e); }
 }
+refreshActionKeys();
 showView(store.get().ui.view);
 paintChrome(store.get());
 host.scanLibrary().then(lib => store.set({ library: { ...lib, loaded: true } })).catch(e => ui.status(`Could not read the sound library: ${e.message}`, 'warn'));

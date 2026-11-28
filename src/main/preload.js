@@ -19,4 +19,11 @@ contextBridge.exposeInMainWorld('host', {
   appendJournal: (entry) => ipcRenderer.invoke('journal:append', entry),
   setZoom: (f) => ipcRenderer.invoke('app:setZoom', f),
   userData: () => ipcRenderer.invoke('app:userData'),
+  data: {
+    append: (area, name, text) => ipcRenderer.invoke('data:append', area, name, text),
+    write: (area, name, text) => ipcRenderer.invoke('data:write', area, name, text),
+    read: (area, name) => ipcRenderer.invoke('data:read', area, name),
+    list: (area) => ipcRenderer.invoke('data:list', area),
+    remove: (area, name) => ipcRenderer.invoke('data:remove', area, name),
+  },
 });
