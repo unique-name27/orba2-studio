@@ -8,7 +8,9 @@
 // Seen once on the user's unit (RESEARCH.md): if NO notes were played, the 2nd press throws the
 // take away (state back to 0, loopPresent 0). A further press would then start a NEW recording,
 // so before every later record press of a close sequence we check for that and stop sending.
-import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
+// Timed record only starts on a stopped looper with no loop: on an existing loop the first press
+// would overdub instead, and the close sequence could leave the Orba overdubbing.
+import { PART_KEYS, PART_NAMES, TRANSPORT_STATE_NAMES, isRecordingState } from '../../core/registers.js';
 
 export const BARS = [1, 2, 4, 8, 16];
 export const COUNT_INS = [0, 1, 2];
@@ -33,6 +35,15 @@ export const STEP_NAMES = { recordOverdub: 'Record / overdub', play: 'Play', pau
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 /** Args can come from clicks (booleans) or the pipe / CLI (strings). */
 const isOn = on => on === true || on === 'on' || on === 'true' || on === 1 || on === '1';
+export const transportName = ts => (ts == null ? 'unknown' : TRANSPORT_STATE_NAMES[ts] ?? `State ${ts}`);
+/** Why a timed take cannot start from this looper state, or '' when it can (stopped, no loop). */
+export function timedRecordBlock({ transportState, loopPresent } = {}) {
+  if (transportState != null && transportState !== 0) {
+    return `Timed record only starts when the Orba’s looper is stopped, and it reports “${transportName(transportState)}”. ${isRecordingState(transportState) ? 'Press Record / overdub (Space) to stop recording' : 'Press Pause'}, then try again.`;
+  }
+  if (loopPresent) return 'This part already has a loop. Timed record only works on an empty part for now; use Overdub one pass, or erase the part first.';
+  return '';
+}
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** A configured sequence, or the fallback if it is missing or contains anything unsafe. */
@@ -115,6 +126,13 @@ export default {
     let cur = null;           // running Take
     let ownSends = 0;
     const idle = () => state.phase === 'idle';
+    // Esc cancels a take only while one can be cancelled (count-in, recording, overdub). The
+    // newest Esc handler wins, so a confirm dialog opened on top still gets Esc first.
+    let escOff = null;
+    const holdEscape = on => {
+      if (on && !escOff) escOff = ui.pushEscape(() => { cancel(); });
+      else if (!on && escOff) { const off = escOff; escOff = null; off(); }
+    };
 
     // ---- options (persisted in settings) -------------------------------------------------
     const opt = {
@@ -237,14 +255,18 @@ export default {
       return { dropped: false };
     };
 
-    // Looper commands sent by anything else (Space, Play, the Remote…) are logged too, if the
-    // device reports them with a 'transport' event.
+    // The device emits 'transport' after every transport write, so looper commands sent by
+    // anything else (Space, Play, the Remote, the pipe, hotkeys…) are logged too. Our own presses
+    // are skipped through the ownSends counter.
     device.on('transport', (action) => {
       if (ownSends > 0) return;
       const a = typeof action === 'string' ? action : action?.action;
       if (!a) return;
       observe({ source: 'other', action: a, context: 'manual', sentAt: performance.now(), stateBefore: device.state.transportState ?? null, loopPresentBefore: device.state.loopPresent ?? null });
       if (a === 'eraseSong' || a === 'eraseActiveLoop') { if (a === 'eraseSong') emit({ loop: null }); return; }
+      // During the count-in nothing has been sent yet: stop the take rather than press record
+      // on a looper whose state just changed under us.
+      if (state.phase === 'countin' && cur && !cur.cancelled) { cur.foreign = a; cur.cancel(); return; }
       if (!idle() && state.phase !== 'closing') {
         status('Another looper button was pressed during the timed take, so the automatic stop may be off. Check the Orba.', 'warn');
         emit({ warning: 'Another looper button was pressed during this take.' });
@@ -253,12 +275,15 @@ export default {
     // When the Orba stops reporting a loop (erased, here or on the Orba), the remembered length is stale.
     device.on('change', (id, v) => { if (id === 'loopPresent' && v === 0 && state.loop && idle()) emit({ loop: null }); });
 
-    const resetPhase = () => emit({ phase: 'idle', kind: null, number: null, beat: 0, bar: 0, countInStart: 0, downbeat: 0, startAt: 0, endAt: 0 });
+    const resetPhase = () => { holdEscape(false); emit({ phase: 'idle', kind: null, number: null, beat: 0, bar: 0, countInStart: 0, downbeat: 0, startAt: 0, endAt: 0 }); };
+    const toClosing = () => { holdEscape(false); emit({ phase: 'closing', number: null }); };
 
     // ---- timed record --------------------------------------------------------------------
     async function timedRecord(opts = {}) {
       if (!idle()) { status('A timed recording is already running. Press Esc or Cancel to stop it.', 'warn'); return false; }
       if (!control(store.get())) { status('Connect your Orba (with control on) to record.', 'warn'); return false; }
+      const blocked = timedRecordBlock(device.state);
+      if (blocked) { status(blocked, 'warn'); return false; }
       const bars = opts.bars != null && BARS.includes(Number(opts.bars)) ? Number(opts.bars) : opt.bars();
       const countInBars = opts.countIn != null && opts.countIn !== '' && COUNT_INS.includes(Number(opts.countIn)) ? Number(opts.countIn) : opt.countIn();
       const snap = opts.snap != null ? isOn(opts.snap) : opt.snap();
@@ -270,11 +295,20 @@ export default {
       let restore = null;
       let stage = 'prep';     // prep | starting (start press in flight) | started
       emit({ phase: 'countin', kind: 'timed', bars, countInBars, part, partName, bpm, beatMs: 60000 / bpm, number: null, beat: 0, bar: 0, warning: '' });
+      holdEscape(true);
+      const cancelledText = () => (take.foreign
+        ? `Timed recording cancelled: “${STEP_NAMES[take.foreign] || take.foreign}” was pressed during the count-in. Nothing was recorded.`
+        : 'Timed recording cancelled. Nothing was recorded.');
 
       try {
         // 1. the part to record on
         const idx = PART_KEYS.indexOf(part);
         if (device.state.activePart !== idx) await device.set('activePart', idx, { journal: false });
+        // Fresh read after the part switch (the loop flag may be per part); cached values if it fails.
+        let fresh = { transportState: device.state.transportState, loopPresent: device.state.loopPresent };
+        try { fresh = { transportState: await device.read('transportState'), loopPresent: await device.read('loopPresent') }; } catch { /* keep the cached values */ }
+        const blockedNow = timedRecordBlock(fresh);
+        if (blockedNow) { status(blockedNow, 'warn'); return false; }
         // 2. snap to the grid for this take only
         if (snap) {
           const q = `quantize.${part}`;
@@ -282,7 +316,7 @@ export default {
           if (before == null) status(`Could not read ${partName} quantize, so snapping is skipped for this take.`, 'warn');
           else if (before !== 1) { await device.set(q, 1, { journal: false }); restore = { id: q, value: before }; }
         }
-        if (take.cancelled) { status('Timed recording cancelled. Nothing was recorded.'); return false; }
+        if (take.cancelled) { status(cancelledText()); return false; }
 
         // 3. schedule count-in clicks, numerals and speech on one clock
         const plan = planTake({ bpm, bars, countInBars, now: performance.now() });
@@ -304,7 +338,10 @@ export default {
           : `Recording ${plural(bars, 'bar')} of ${partName} now${restore ? ' (snapping to the grid)' : ''}. Esc stops early.`);
 
         // 4. the downbeat: start recording
-        if (!(await take.at(downbeat))) { status('Timed recording cancelled. Nothing was recorded.'); return false; }
+        if (!(await take.at(downbeat))) { status(cancelledText()); return false; }
+        // Last check before the start press (cached state; polling is paused around the downbeat).
+        const blockedAtStart = timedRecordBlock(device.state);
+        if (blockedAtStart) { status(`Nothing was sent. ${blockedAtStart}`, 'warn'); return false; }
         stage = 'starting';
         notes = 0;
         const startedAt = await send('recordOverdub', { context: 'timedRecord', step: 'start', lateMs: +(performance.now() - downbeat).toFixed(1), bars, part, countInBars });
@@ -323,7 +360,7 @@ export default {
         const full = await take.at(closeAt);
         const stoppedInBar = state.bar || 1;
         take.cancel();   // stop any leftover timers either way
-        emit({ phase: 'closing', number: null });
+        toClosing();
         const { dropped } = await runSequence(closeSeq, 'timedRecord', { reason: full ? 'loopEnd' : 'cancel', bars, part, lateMs: full ? +(performance.now() - closeAt).toFixed(1) : null });
         if (dropped) {
           emit({ loop: null });
@@ -366,6 +403,7 @@ export default {
       if (!control(store.get())) { status('Connect your Orba (with control on) to overdub.', 'warn'); return false; }
       const loop = state.loop;
       if (!device.state.loopPresent && !loop) { status('There is no loop to overdub yet. Record one first (Timed record).', 'warn'); return false; }
+      if (isRecordingState(device.state.transportState)) { status('The Orba is recording right now. Press Record / overdub (Space) to stop it, then try Overdub one pass again.', 'warn'); return false; }
       const part = resolvePart('active');
       const partName = PART_NAMES[part];
       if (!loop) {
@@ -380,6 +418,7 @@ export default {
       let started = false;
       try {
         emit({ phase: 'overdub', kind: 'overdub', bars: loop.bars, countInBars: 0, part, partName, bpm, beatMs, number: 1, bar: 1, beat: 1, warning: '' });
+        holdEscape(true);
         device.pausePolling(600);
         notes = 0;
         const startAt = await send('recordOverdub', { context: 'overdubPass', step: 'start', part, bars: loop.bars });
@@ -394,7 +433,7 @@ export default {
         take.later(endAt - performance.now() - 300, () => device.pausePolling(600));
         const full = await take.at(endAt);
         take.cancel();
-        emit({ phase: 'closing', number: null });
+        toClosing();
         await runSequence(opt.overdubStop(), 'overdubPass', { reason: full ? 'loopEnd' : 'cancel', part });
         chime();
         status(full ? `Overdub pass done: one time round the ${plural(loop.bars, 'bar')} loop on ${partName}. Playing.` : `Overdub stopped early on ${partName}.`);
@@ -418,7 +457,6 @@ export default {
       cur.cancel();   // count-in: nothing is sent. Recording / overdub: the flow closes cleanly.
       return true;
     }
-    document.addEventListener('orba:escape', () => { if (!idle()) cancel(); });
 
     // ---- option setters --------------------------------------------------------------------
     const nextOf = (list, v) => list[(list.indexOf(v) + 1) % list.length];
@@ -463,7 +501,7 @@ export default {
     def({ id: 'looper.snapOn', label: 'Timed record: snap to grid on', run: () => setSnap(true) });
     def({ id: 'looper.snapOff', label: 'Timed record: snap to grid off', run: () => setSnap(false) });
     def({ id: 'looper.setPart', label: 'Timed record: part', burstMs: 150, run: ({ part } = {}) => setPart(part) });
-    def({ id: 'looper.setCloseSequence', label: 'Timed record: how the take ends', run: (args = {}) => setCloseSequence(args) });
+    def({ id: 'looper.setCloseSequence', label: 'Timed record: how the take ends', noKey: true, run: (args = {}) => setCloseSequence(args) });
     def({ id: 'looper.revealObservations', label: 'Show the looper notes file', run: async () => {
       const text = await host.data?.read?.('looper', 'observations.ndjson');
       if (!text) { status('No looper notes yet. They are written the first time Timed record or Overdub one pass sends a command.'); return; }
@@ -480,6 +518,7 @@ export default {
       subscribe(fn) { subs.add(fn); return () => subs.delete(fn); },
       options: () => ({ bars: opt.bars(), countIn: opt.countIn(), snap: opt.snap(), part: opt.part(), closeSequence: opt.closeSeq(), closePreset: closePreset()?.id ?? null }),
       resolvePart,
+      blockReason: () => timedRecordBlock(device.state),
     };
   },
 };

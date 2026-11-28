@@ -174,7 +174,9 @@ export default {
       }
     };
 
-    const isOnOrba = f => ctx.stockFiles.has(f) || (S().confirmedFiles || []).includes(f);
+    // The same set the device checks before every preset select (stock list + confirmed files),
+    // so Load is never offered for a file the device would refuse.
+    const isOnOrba = f => (ctx.allowedFiles ? ctx.allowedFiles.has(f) : ctx.stockFiles.has(f));
     const isFavorite = f => (S().favorites || []).includes(f);
 
     /** The file the device currently has in `part`, matched by the reported PresetEntry name. */
@@ -513,7 +515,7 @@ export default {
     def({ id: 'sounds.pagePrev', label: 'Sounds: previous page', burstMs: 150, run: () => { const p = turnPage(-1); ui.status(`Page ${p + 1} of ${pageCount()}.`); } });
     def({ id: 'sounds.selectNext', label: 'Sounds: choose the next card', burstMs: 120, run: () => { const f = moveSelection(+1); if (f) ui.status(`${byFile.get(f).name}.`); } });
     def({ id: 'sounds.selectPrev', label: 'Sounds: choose the previous card', burstMs: 120, run: () => { const f = moveSelection(-1); if (f) ui.status(`${byFile.get(f).name}.`); } });
-    def({ id: 'sounds.select', label: 'Sounds: choose a card', burstMs: 0, run: (args = {}) => { if (!select(args.fileName)) throw new Error('That sound is not in the list.'); } });
+    def({ id: 'sounds.select', label: 'Sounds: choose a card', burstMs: 0, noKey: true, run: (args = {}) => { if (!select(args.fileName)) throw new Error('That sound is not in the list.'); } });
     def({ id: 'sounds.onlyOnOrba.on', label: 'Sounds: only show sounds on my Orba', run: () => { change({ onlyOnOrba: true }, { reveal: true }); ui.status('Showing only sounds on your Orba.'); } });
     def({ id: 'sounds.onlyOnOrba.off', label: 'Sounds: also show library-only sounds', run: () => { change({ onlyOnOrba: false }, { reveal: true }); ui.status('Showing every sound in the library, including ones that cannot be loaded yet.'); } });
     def({ id: 'sounds.onlyFavorites.on', label: 'Sounds: only show favorites', run: () => { change({ onlyFavorites: true }); ui.status('Showing favorites only.'); } });
@@ -529,7 +531,7 @@ export default {
       const s = moreTags();
       ui.status(s ? `More tags, from #${topTagsByPart[browse.part][s]}.` : 'Back to the first tags.');
     } });
-    def({ id: 'sounds.search', label: 'Sounds: search', burstMs: 0, run: (args = {}) => { change({ query: String(args.query || '') }); } });
+    def({ id: 'sounds.search', label: 'Sounds: search', burstMs: 0, noKey: true, run: (args = {}) => { change({ query: String(args.query || '') }); } });
     def({ id: 'sounds.clearSearch', label: 'Sounds: clear the search', run: () => { change({ query: '' }, { reveal: true }); ui.status('Search cleared.'); } });
 
     return {

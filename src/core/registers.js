@@ -25,9 +25,11 @@ const R = [];
 const add = (id, domain, addr, kind, opts = {}) => R.push({ id, domain, addr, kind, ...opts });
 
 add('activePart', 0x01, 0x0003, 'u8', { writable: true, min: 0, max: 3, label: 'Active part' });
-add('usbPortLayout', 0x01, 0x0015, 'u8', { writable: true, values: [0, 1], label: 'USB MIDI port layout' });
+// usbPortLayout persists across power cycles and needs an Advanced confirm that does not exist yet;
+// speaker SET and pan SET have an unverified encoding (ARCHITECTURE rule 6). All three are read-only.
+add('usbPortLayout', 0x01, 0x0015, 'u8', { writable: false, values: [0, 1], label: 'USB MIDI port layout' });
 add('masterVolume', 0x03, 0x0001, 'u8', { label: 'Master volume' });
-add('speaker', 0x03, 0x000c, 'u8', { writable: true, values: [0, 1], label: 'Speaker' });
+add('speaker', 0x03, 0x000c, 'u8', { writable: false, values: [0, 1], label: 'Speaker' });
 add('midiMode', 0x03, 0x000d, 'u8', { writable: true, values: [0, 1, 2], label: 'MIDI mode' });
 add('pitchBendRange', 0x03, 0x000e, 'u8', { writable: true, values: [0x00, 0x0c, 0x18, 0x30], label: 'Pitch-bend range' });
 add('battery', 0x03, 0x000f, 'u8', { label: 'Battery', poll: true });
@@ -48,7 +50,7 @@ for (const [i, p] of PART_KEYS.entries()) {
 }
 for (const p of PART_KEYS) {
   for (const [k, off] of Object.entries(FX_OFF)) {
-    add(`fx.${p}.${k}`, 0x02, 0x5000 | (FX_BASE[p] + off), 'fx', { writable: true, min: 0, max: 255, label: `${PART_NAMES[p]} ${k}` });
+    add(`fx.${p}.${k}`, 0x02, 0x5000 | (FX_BASE[p] + off), 'fx', { writable: k !== 'pan', min: 0, max: 255, label: `${PART_NAMES[p]} ${k}` });
   }
 }
 
@@ -61,6 +63,10 @@ export const TRANSPORT_ACTIONS = {
   recordOverdub: 0x01, eraseActiveLoop: 0x02, eraseSong: 0x03, play: 0x05, pause: 0x06,
   // 0x04 "record fresh" wipes the loop without asking; deliberately not exposed.
 };
+// Looper state (07@0001) as seen on the user's unit (RESEARCH.md): 0 = stopped, 2 = recording
+// (armed). Other values are not confirmed yet; show them as "State N".
+export const TRANSPORT_STATE_NAMES = Object.freeze({ 0: 'Stopped', 2: 'Recording' });
+export const isRecordingState = ts => ts === 2;
 export const SELECT = { drum: 0x0026, bass: 0x0027, chord: 0x0028, lead: 0x0029, song: 0x002a };
 // Pad note tables (write-only, 8 bytes each) + commit. See core/scales.js.
 export const PAD_TABLES = { domain: 0x03, addrs: [0x0008, 0x0009, 0x000a] };

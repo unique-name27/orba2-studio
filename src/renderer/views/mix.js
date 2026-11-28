@@ -35,7 +35,7 @@ const CSS = `
 .mx-quick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .mx-quick .chip { min-height: var(--target); min-width: 0; padding: 0 4px; border-radius: var(--radius-sm); }
 .mx-quick .chip.on { background: var(--part); border-color: var(--part); color: #14121a; }
-.mx-quick .chip:disabled, .mx-param .stepper button:disabled { opacity: .45; cursor: not-allowed; }
+.mx-quick .chip[aria-disabled="true"], .mx-param .stepper button[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 .mx-foot { margin-top: 18px; color: var(--text-2); font-size: 14px; }
 .mx-foot p { margin: 0 0 6px; }
 `;
@@ -52,6 +52,8 @@ export default {
     if (!document.getElementById(STYLE_ID)) document.head.append(h('style', { id: STYLE_ID }, CSS));
     const N = p => PART_NAMES[p];
     const click = (id, args = {}) => actions.run(id, args, { source: 'click' });
+    // Buttons are marked aria-disabled (never disabled, so focus never jumps); clicks on them are ignored.
+    const off = b => b.getAttribute('aria-disabled') === 'true';
 
     if (!mix?.PARTS) {
       el.append(h('h1', { class: 'h1' }, 'Mix'), h('div', { class: 'empty' }, 'The mix engine did not load, so the mixer is not available right now. The Orba’s own controls still work.'));
@@ -66,7 +68,7 @@ export default {
       let last = -1e9;
       b.addEventListener('click', () => {
         const now = performance.now();
-        if (now - last < (ctx.settings.get().burstMs ?? 350)) return;
+        if (off(b) || now - last < (ctx.settings.get().burstMs ?? 350)) return;
         last = now;
         if (b.dataset.action) click(b.dataset.action);
       });
@@ -109,13 +111,13 @@ export default {
         const sub = h('small', {}, LABEL[k]);
         const minus = h('button', { type: 'button', 'data-action': `mix.${k}Down.${p}`, 'aria-label': `${N(p)} ${k} down 5%` }, '−');
         const plus = h('button', { type: 'button', 'data-action': `mix.${k}Up.${p}`, 'aria-label': `${N(p)} ${k} up 5%` }, '+');
-        minus.addEventListener('click', () => click(minus.dataset.action));
-        plus.addEventListener('click', () => click(plus.dataset.action));
+        minus.addEventListener('click', () => { if (!off(minus)) click(minus.dataset.action); });
+        plus.addEventListener('click', () => { if (!off(plus)) click(plus.dataset.action); });
         const stepper = h('div', { class: 'stepper', role: 'group', 'aria-label': `${N(p)} ${k}` }, minus, h('div', { class: 'val' }, main, sub), plus);
         const quick = h('div', { class: 'mx-quick', role: 'radiogroup', 'aria-label': `${N(p)} ${k} quick levels` });
         const chips = mix.QUICK.map(pct => {
           const c = h('button', { class: 'chip', type: 'button', role: 'radio', 'aria-checked': 'false', 'data-action': 'mix.set', 'aria-label': `${N(p)} ${k} ${pct}%` }, `${pct}%`);
-          c.addEventListener('click', () => click('mix.set', { part: p, param: k, pct }));
+          c.addEventListener('click', () => { if (!off(c)) click('mix.set', { part: p, param: k, pct }); });
           quick.append(c);
           return [pct, c];
         });
@@ -147,22 +149,26 @@ export default {
       for (const p of mix.PARTS) {
         const r = strips[p];
         const muted = mix.isMuted(p), locked = mix.isLocked(p), soloMe = soloSt?.part === p;
+        const paused = (muted || locked) && !!mix.holdPaused?.(p);
         const volPct = mix.toPct(mix.shown(p, 'volume'));
         r.sound.textContent = ok ? (ds[`${p}Name`] || '—') : '—';
 
-        const bk = `${soloMe}|${muted}|${locked}`;
+        const bk = `${soloMe}|${muted}|${locked}|${paused}`;
         if (bk !== r.badgeKey) {
           r.badgeKey = bk;
           ui.clear(r.badges).append(...[
             soloMe && h('span', { class: 'mx-badge solo' }, 'Solo'),
             muted && h('span', { class: 'mx-badge muted' }, 'Muted'),
-            locked && h('span', { class: 'mx-badge lock' }, 'Mix Lock'),
+            locked && h('span', { class: 'mx-badge lock' }, paused ? 'Lock paused' : 'Mix Lock'),
+            !locked && paused && h('span', { class: 'mx-badge muted' }, 'Not held'),
           ].filter(Boolean));
         }
 
         const back = volPct == null ? '' : ` at ${volPct}%`;
         let info = '';
         if (!ok) info = muted ? `Muted. Unmute brings it back${back}.` : '';
+        else if (paused && locked) info = 'Mix Lock paused: the Orba kept changing these levels back. Lock again tries once more.';
+        else if (paused) info = 'The Orba kept changing the volume back, so the mute is not held. Unmute, then Mute, to retry.';
         else if (soloMe && muted) info = 'On solo, but muted too. Unmute to hear it.';
         else if (soloMe) info = 'On solo: the other parts are muted. Solo off brings them back.';
         else if (muted && mix.soloMuted(p)) info = `Muted by the ${N(soloSt.part)} solo. Solo off brings it back${back}.`;
@@ -174,7 +180,8 @@ export default {
 
         r.mute.set(muted ? `mix.unmute.${p}` : `mix.mute.${p}`, muted ? 'Unmute' : 'Mute', `${muted ? 'Unmute' : 'Mute'} ${N(p)}`, muted);
         r.solo.set(soloMe ? 'mix.unsolo' : `mix.solo.${p}`, soloMe ? 'Solo off' : 'Solo', soloMe ? 'Solo off: bring all parts back' : `Solo ${N(p)}: mute the other parts`, soloMe);
-        r.lock.set(locked ? `mix.unlock.${p}` : `mix.lock.${p}`, locked ? 'Unlock mix' : 'Lock mix', `${locked ? 'Unlock' : 'Lock'} the ${N(p)} mix`, locked);
+        if (locked && paused) r.lock.set(`mix.lock.${p}`, 'Lock again', `Mix Lock for ${N(p)} is paused. Lock again to try once more`, false);
+        else r.lock.set(locked ? `mix.unlock.${p}` : `mix.lock.${p}`, locked ? 'Unlock mix' : 'Lock mix', `${locked ? 'Unlock' : 'Lock'} the ${N(p)} mix`, locked);
 
         for (const k of mix.PARAMS) {
           const q = r.params[k];
@@ -197,7 +204,7 @@ export default {
       const mv = ok ? ds.masterVolume : null;
       const mvText = mv == null ? '—' : String(mv);
       if (masterV.textContent !== mvText) masterV.textContent = mvText;
-      for (const b of el.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action);
+      for (const b of el.querySelectorAll('button[data-action]')) b.setAttribute('aria-disabled', String(!actions.isEnabled(b.dataset.action)));
     };
     // Engine notifications come in bursts (queue, send, done); paint once per burst.
     const paintSoon = () => {

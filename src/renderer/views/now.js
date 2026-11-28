@@ -1,7 +1,7 @@
 // Play screen: the four parts, key + all 11 scales, tempo, quantize, metronome and the looper.
 import { PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
-import { PARTS_UI } from '../ui.js';
+import { PARTS_UI, setActionDisabled } from '../ui.js';
 
 const CH_TO_PART = { 0: 'lead', 15: 'chord', 8: 'bass', 9: 'drum' };   // per-part MIDI mode channels
 const QNAMES = ['As played', 'Grid', 'Swing'];
@@ -18,7 +18,8 @@ export default {
 
     // ---- parts ----
     const tiles = {};
-    const partGrid = h('div', { class: 'grid', style: { gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' } });
+    // Four across on a normal window; two (or one) across at large UI scales (styles.css .cols-4).
+    const partGrid = h('div', { class: 'grid cols-4' });
     for (const p of PARTS_UI) {
       const name = h('div', { class: 'tsound' }, '—');
       const meta = h('div', { class: 'tmeta' }, '');
@@ -51,7 +52,7 @@ export default {
 
     // ---- quantize per part ----
     const qRows = {};
-    const qGrid = h('div', { class: 'grid', style: { gridTemplateColumns: '120px 1fr' } });
+    const qGrid = h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(0, 120px) minmax(0, 1fr)' } });
     for (const p of PARTS_UI) {
       const c = ui.chips({ label: `${p.name} quantize`, options: QNAMES.map((n, i) => ({ label: n, value: i })), value: st()[`quantize.${p.key}`],
         onChange: v => device.set(`quantize.${p.key}`, v).then(() => ui.status(`${p.name} quantize: ${QNAMES[v]}.`)).catch(e => ui.status(e.message, 'error')) });
@@ -84,7 +85,7 @@ export default {
       scaleChips.set(ds.scale);
       metro.set(ds.metronome);
       if (ds.tempo) tempo.set(Math.round(ds.tempo / 100));
-      for (const b of el.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action);
+      for (const b of el.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
     };
     offs.push(store.subscribe(paint, ['device']));
     paint(store.get());

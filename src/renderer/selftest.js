@@ -1,6 +1,23 @@
 // Hardware self-tests, run with `npm run selftest -- --selftest=<name>`.
 // Every test here is READ-ONLY unless its name says otherwise, and restores what it changes.
+// Every device is built like the app's: with the real host (saved baseline + journal) and the stock
+// allowlist. Tests that write (write-*, preset-swap, looper-learn) refuse to run until a saved
+// baseline exists in userData/baseline.json. No test builds SysEx itself or erases anything.
 import { OrbaDevice } from '../core/device.js';
+import stock from '../core/vendor/stock-library.json' with { type: 'json' };
+
+const STOCK_BY_PART = { drum: new Set(), bass: new Set(), chord: new Set(), lead: new Set(), song: new Set() };
+for (const [part, list] of Object.entries(stock.presets)) for (const p of list) STOCK_BY_PART[part]?.add(p.filename);
+for (const s of stock.songs) STOCK_BY_PART.song.add(s.filename);
+const STOCK_FILES = new Set(Object.values(STOCK_BY_PART).flatMap(set => [...set]));
+
+function makeDevice() {
+  const h = window.host;
+  return new OrbaDevice(undefined, {
+    host: { getBaseline: h.getBaseline, saveBaseline: h.saveBaseline, appendJournal: h.appendJournal },
+    allowedFiles: STOCK_FILES, allowedByPart: STOCK_BY_PART,
+  });
+}
 
 const out = document.getElementById('out');
 const log = (...a) => { const s = a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' '); out.textContent += '\n' + s; console.log(s); };
@@ -15,6 +32,19 @@ async function waitReady(dev, ms = 8000) {
   }
 }
 
+/** For writing tests: control must come on and the baseline must be saved on disk, or the test is refused. */
+async function requireControl(dev, ms = 20000) {
+  const t0 = performance.now();
+  while (dev.mode !== 'control') {
+    if (dev.status === 'error') throw new Error('device error: ' + dev.lastError);
+    if (performance.now() - t0 > ms) throw new Error(`refused: control did not start (${dev.modeReason || 'read-only'})`);
+    await sleep(50);
+  }
+  const saved = await window.host.getBaseline();
+  if (!saved || saved.corrupt || !saved.state) throw new Error('refused: no saved safety baseline in userData/baseline.json, so nothing is written');
+  return saved;
+}
+
 const TESTS = {
   // List every MIDI port Chromium sees (names differ between WinMM, WinRT and MIDI Services).
   async ports() {
@@ -27,7 +57,7 @@ const TESTS = {
 
   // Connect and read every register in the allowlist.
   async read() {
-    const dev = new OrbaDevice();
+    const dev = makeDevice();
     const t0 = performance.now();
     await dev.init();
     await waitReady(dev);
@@ -37,10 +67,10 @@ const TESTS = {
 
   // WRITE test: change benign settings one at a time, verify read-back, restore, verify restore.
   async 'write-restore'() {
-    const dev = new OrbaDevice();
+    const dev = makeDevice();
     await dev.init();
     await waitReady(dev);
-    while (dev.mode !== 'control') { await sleep(50); }
+    await requireControl(dev);
     const orig = { ...dev.state };
     const steps = [];
     const timeIt = async (label, fn) => { const t0 = performance.now(); try { const r = await fn(); steps.push({ label, ms: Math.round(performance.now() - t0), ok: true, r }); } catch (e) { steps.push({ label, ok: false, error: e.message }); } };
@@ -60,28 +90,13 @@ const TESTS = {
     return { steps, diffs, ok: diffs.length === 0 && steps.every(s => s.ok), stats: dev.t.stats };
   },
 
-  // Raw look at one SET reply (tempo +1 BPM, then restored).
-  async 'write-raw'() {
-    const dev = new OrbaDevice();
-    await dev.init();
-    await waitReady(dev);
-    dev._stopPolling();
-    const hex = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join(' ');
-    const t0 = await dev.read('tempo');
-    const v = t0 + 100;
-    const r1 = await dev.t.request([0x03, 0x07, 0x00, 0x07, (v >> 8) & 0xff, v & 0xff]);
-    const t1 = await dev.read('tempo');
-    const r2 = await dev.t.request([0x03, 0x07, 0x00, 0x07, (t0 >> 8) & 0xff, t0 & 0xff]);
-    const t2 = await dev.read('tempo');
-    return { before: t0, setReply: hex(r1), afterSet: t1, restoreReply: hex(r2), afterRestore: t2 };
-  },
-
-  // Learn transport-state values. Runs ONLY when the looper is empty; cleans up with erase.
+  // Learn transport-state values. Runs ONLY when the looper is empty. It never erases: it stops with
+  // pause and reports whether a loop now exists (erase it on the Orba itself if you do not want it).
   async 'looper-learn'() {
-    const dev = new OrbaDevice();
+    const dev = makeDevice();
     await dev.init();
     await waitReady(dev);
-    while (dev.mode !== 'control') await sleep(50);
+    await requireControl(dev);
     dev._stopPolling();
     const present = await dev.read('loopPresent');
     if (present !== 0) return { skipped: 'looper not empty — not touching it', present };
@@ -97,17 +112,20 @@ const TESTS = {
     await dev.transport('recordOverdub'); await look('after record #3 (01)');
     await sleep(1000); await look('+1s');
     await dev.transport('pause'); await look('after pause (06)');
-    if ((await dev.read('loopPresent')) !== 0) { await dev.transport('eraseSong'); await look('after erase song (03) cleanup'); }
     await dev.transport('pause'); await look('final pause');
-    return { obs, tempo: dev.state.tempo, metronome: dev.state.metronome };
+    const loopNow = await dev.read('loopPresent');
+    return {
+      obs, tempo: dev.state.tempo, metronome: dev.state.metronome, loopPresentAtEnd: loopNow,
+      note: loopNow !== 0 ? 'A loop now exists on the Orba. This test does not erase; erase it on the Orba if you do not want it.' : 'No loop was left on the Orba.',
+    };
   },
 
   // Load a stock Lead sound, verify by name read-back, then restore the original sound + FX.
   async 'preset-swap'() {
-    const dev = new OrbaDevice();
+    const dev = makeDevice();
     await dev.init();
     await waitReady(dev);
-    while (dev.mode !== 'control') await sleep(50);
+    await requireControl(dev);
     dev._stopPolling();
     const ORIGINAL = 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset';   // "Orba 2 Lead"
     const TRY = '1981_7f571b780e7a4ff582d92f457d15ff0c.artipreset';

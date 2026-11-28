@@ -130,9 +130,17 @@ export default {
     let typeTimer = null;
     search.addEventListener('input', () => { clearTimeout(typeTimer); typeTimer = setTimeout(() => lib.setQuery(search.value), 140); });
     search.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(typeTimer); lib.setQuery(search.value); } });
-    const onEsc = () => { if (document.activeElement === search && search.value) { search.value = ''; run('sounds.clearSearch'); } };
-    document.addEventListener('orba:escape', onEsc);
-    offs.push(() => document.removeEventListener('orba:escape', onEsc));
+    // Esc clears the search, but only while the box has focus and text: the handler is on the
+    // Esc stack just for that time, so Esc elsewhere (a take, a replay, a dialog) is not taken.
+    let escOff = null;
+    const syncEscape = () => {
+      const want = document.activeElement === search && !!search.value;
+      if (want && !escOff) {
+        escOff = ui.pushEscape(() => { search.value = ''; clearTimeout(typeTimer); run('sounds.clearSearch'); syncEscape(); });
+      } else if (!want && escOff) { const off = escOff; escOff = null; off(); }
+    };
+    for (const ev of ['focus', 'blur', 'input']) search.addEventListener(ev, syncEscape);
+    offs.push(() => { if (escOff) { const off = escOff; escOff = null; off(); } });
     offs.push(() => clearTimeout(typeTimer));
     root.append(h('div', { class: 'snd-bar wrap' }, tabs.el, h('div', { class: 'snd-search', role: 'search' }, search, clearBtn)));
 
@@ -252,9 +260,11 @@ export default {
     root.append(h('div', { class: 'snd-body' }, left, h('div', {}, detail, detailEmpty)));
 
     let cur = null;   // decorated entry shown in the detail panel
-    loadBtn.addEventListener('click', () => { if (cur) run('sound.load', { part: cur.part, fileName: cur.fileName }); });
+    // aria-disabled (never disabled) keeps focus in place; clicks on a marked button are ignored.
+    const off = b => b.getAttribute('aria-disabled') === 'true';
+    loadBtn.addEventListener('click', () => { if (cur && !off(loadBtn)) run('sound.load', { part: cur.part, fileName: cur.fileName }); });
     favBtn.addEventListener('click', () => { if (cur) run(cur.favorite ? 'sound.favoriteOff' : 'sound.favoriteOn', { fileName: cur.fileName }); });
-    previewBtn.addEventListener('click', () => run('sound.audition', { part: cur?.part || lib.browse().part }));
+    previewBtn.addEventListener('click', () => { if (!off(previewBtn)) run('sound.audition', { part: cur?.part || lib.browse().part }); });
 
     // ---- roving focus in the grid ----
     function setRoving(i) {
@@ -327,7 +337,7 @@ export default {
       dAka.textContent = e.stockName ? `The Orba calls it “${e.stockName}”.` : '';
       loadBtn.firstChild.textContent = `Load into ${part}`;
       const d = store.get().device;
-      loadBtn.disabled = !e.canLoad || !control();
+      loadBtn.setAttribute('aria-disabled', String(!e.canLoad || !control()));
       loadBtn.setAttribute('aria-label', `Load ${e.name} into ${part}`);
       if (!e.canLoad) { why.textContent = e.whyNot; why.className = 'snd-why warn'; }
       else if (d.status !== 'ready') { why.textContent = 'Connect your Orba with USB to load sounds.'; why.className = 'snd-why warn'; }
@@ -337,7 +347,7 @@ export default {
       favBtn.firstChild.textContent = e.favorite ? '★ Favorite' : '☆ Favorite';
       favBtn.setAttribute('aria-label', e.favorite ? `${e.name} is a favorite. Press to remove it.` : `Add ${e.name} to favorites`);
       favBtn.classList.toggle('on', e.favorite);
-      previewBtn.disabled = !actions.isEnabled('sound.audition');
+      previewBtn.setAttribute('aria-disabled', String(!actions.isEnabled('sound.audition')));
       previewBtn.title = ctx.settings.get().audition ? `Play a 2-second preview of the sound loaded in ${part}` : 'Turn on “Preview after loading” to use this';
       dDesc.textContent = e.description || (e.inLibrary ? '' : 'This sound is on a stock Orba 2, but its details and cover are not in the sound library on this PC.');
       dDesc.hidden = !dDesc.textContent;
@@ -353,8 +363,8 @@ export default {
         const e = items[i];
         s.file = e ? e.fileName : null;
         s.card.setAttribute('aria-hidden', String(!e));
-        s.main.disabled = !e;
-        s.star.disabled = !e;
+        s.main.setAttribute('aria-disabled', String(!e));
+        s.star.setAttribute('aria-disabled', String(!e));
         if (!e) { s.card.className = 'snd-card empty-slot'; return; }
         s.card.className = `snd-card part-${e.part}${e.fileName === b.selected ? ' sel' : ''}`;
         if (e.fileName === b.selected) selIdx = i;
@@ -409,7 +419,7 @@ export default {
       paintBars();
       paintSlots();
       paintDetail();
-      for (const btn of root.querySelectorAll('button[data-action]')) btn.disabled = !actions.isEnabled(btn.dataset.action);
+      for (const btn of root.querySelectorAll('button[data-action]')) btn.setAttribute('aria-disabled', String(!actions.isEnabled(btn.dataset.action)));
     };
     offs.push(lib.onChange(paint));
     offs.push(store.subscribe(paint, ['device', 'settings', 'library']));

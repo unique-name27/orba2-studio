@@ -376,6 +376,12 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
   // ---- replay through the Orba's own sounds ------------------------------------------------------
   let rp = null;
   let pumpTimer = null;
+  // Esc stops a replay, but only while one runs (the newest Esc handler wins).
+  let escOff = null;
+  const holdEscape = on => {
+    if (on && !escOff) escOff = ctx.ui?.pushEscape?.(() => { if (rp) stopReplay(); }) || null;
+    else if (!on && escOff) { const off = escOff; escOff = null; off(); }
+  };
   function sendSafe(part, bytes, at) { try { return device.sendToPart(part, bytes, at); } catch { return false; } }
   function silence(r) {
     for (const [part, notes] of r.held) for (const note of notes.keys()) sendSafe(part, [0x80, note, 0]);
@@ -384,6 +390,7 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
   function finishReplay(r, { stopped = false, reason = '' } = {}) {
     if (pumpTimer) { clearInterval(pumpTimer); pumpTimer = null; }
     if (rp === r) rp = null;
+    if (!rp) holdEscape(false);
     silence(r);
     if (stopped) {
       try { device.panic(); } catch { /* not connected */ }
@@ -423,6 +430,7 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
     if (rp) finishReplay(rp, { stopped: true });
     const items = [...c.chase.map(b => ({ dt: 0, b })), ...c.events.map(e => ({ dt: e.t - c.t0, b: e.b }))];
     rp = { id: tk.id, items, i: 0, t0: now() + startIn, dur: c.tEnd - c.t0, mode: tk.ctx.midiMode, fallbackPart: PART_KEYS[device.state?.activePart ?? 0] || 'lead', held: new Map(), parts: new Set() };
+    holdEscape(true);
     if (timers) pumpTimer = setInterval(pump, PUMP_MS);
     pump();
     status(`Replaying take ${tk.id} on the Orba (${Math.max(1, Math.round(rp.dur / 1000))} s). Stop ends it.`);
@@ -537,16 +545,14 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
     try { host.data.append(AREA, session.file, text)?.catch?.(() => {}); } catch { /* window is closing */ }
     try { host.data.write(AREA, closedName(session.file), '1')?.catch?.(() => {}); } catch { /* window is closing */ }
   }
-  const onEscape = () => { if (rp) stopReplay(); };
   if (typeof window !== 'undefined') window.addEventListener('beforeunload', close);
-  if (typeof document !== 'undefined') document.addEventListener('orba:escape', onEscape);
 
   // ---- actions --------------------------------------------------------------------------------
   const def = d => actions.define({ group: 'Capture', ...d });
   def({ id: 'capture.saveLast30', label: 'Save the last 30 seconds', run: () => saveLast(30) });
   def({ id: 'capture.saveLast2', label: 'Save the last 2 minutes', run: () => saveLast(120) });
   def({ id: 'capture.saveLast5', label: 'Save the last 5 minutes', keys: ['Shift+KeyN'], run: () => saveLast(300) });
-  def({ id: 'capture.saveLast', label: 'Save the last N seconds', run: ({ seconds } = {}) => saveLast(seconds) });
+  def({ id: 'capture.saveLast', label: 'Save the last N seconds', noKey: true, run: ({ seconds } = {}) => saveLast(seconds) });
   def({ id: 'capture.saveTake', label: 'Save a take (newest if none given)', run: ({ id } = {}) => saveTake(id) });
   def({ id: 'capture.saveAs', label: 'Save as… (choose the file name)', run: (args = {}) => saveAs(args) });
   def({ id: 'capture.replay', label: 'Replay a take on the Orba', enabled: s => s.device?.status === 'ready', run: ({ id } = {}) => replay(id) });
@@ -564,8 +570,12 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
     closeTake(); held.clear(); push();
     status(`Take ${id} ended here. The next note you play starts a new take.`);
   } });
-  def({ id: 'capture.setGap', label: 'Set the pause that starts a new take', run: ({ sec } = {}) => {
-    const v = Math.max(1, Math.min(60, Math.round(Number(sec) || 4)));
+  // Needs { sec }: a key, the pipe or the CLI pass no arguments, so it refuses instead of
+  // silently going back to 4 s.
+  def({ id: 'capture.setGap', label: 'Set the pause that starts a new take', noKey: true, run: ({ sec } = {}) => {
+    const n = Number(sec);
+    if (sec == null || sec === '' || !Number.isFinite(n)) throw new Error('Say how many seconds (1-60).');
+    const v = Math.max(1, Math.min(60, Math.round(n)));
     ctx.settings.save({ captureGapSec: v });
     status(`A new take now starts after ${v} seconds without notes.`);
     push();
@@ -588,8 +598,8 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
     close,
     dispose() {
       clearInterval(tickTimer); clearInterval(pumpTimer); offMidi?.(); offChange?.(); offSynced?.();
+      holdEscape(false);
       if (typeof window !== 'undefined') window.removeEventListener('beforeunload', close);
-      if (typeof document !== 'undefined') document.removeEventListener('orba:escape', onEscape);
     },
     _tick: tick, _pump: pump, _flush: flush,
   };

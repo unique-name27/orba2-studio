@@ -2,13 +2,13 @@
 import { OrbaDevice } from '../core/device.js';
 import { OrbaTransport } from '../core/transport.js';
 import { MockTransport } from '../core/mock.js';
-import { PART_KEYS, PART_NAMES, SCALES } from '../core/registers.js';
+import { PART_KEYS, PART_NAMES, SCALES, TRANSPORT_STATE_NAMES, isRecordingState } from '../core/registers.js';
 import { keyName, rootOf } from '../core/scales.js';
 import stock from '../core/vendor/stock-library.json' with { type: 'json' };
 import { createStore } from './store.js';
 import { createActions } from './actions.js';
 import { createInput, DEFAULT_KEYS, prettyKey } from './input.js';
-import { createUI, h, clear, PARTS_UI } from './ui.js';
+import { createUI, h, clear, PARTS_UI, setActionDisabled } from './ui.js';
 import { VIEWS } from './views/index.js';
 import { ENGINES } from './engines/index.js';
 
@@ -18,16 +18,22 @@ const flags = await host.flags();
 const savedSettings = await host.getSettings();
 
 // ---- stock list: the only presets we will select on the device -----------------------------
+// stockFiles: every stock filename. stockByPart: the same, per part (+ 'song'), so a drum kit can
+// never be selected into a melodic part. allowedFiles / allowedByPart add the user's confirmed
+// files and are kept in sync with settings.confirmedFiles (same Set objects, refilled in place).
+const ALLOW_TARGETS = ['drum', 'bass', 'chord', 'lead', 'song'];
 const stockFiles = new Set();
-for (const list of Object.values(stock.presets)) for (const p of list) stockFiles.add(p.filename);
-for (const s of stock.songs) stockFiles.add(s.filename);
+const stockByPart = Object.fromEntries(ALLOW_TARGETS.map(t => [t, new Set()]));
+for (const [part, list] of Object.entries(stock.presets)) for (const p of list) { stockFiles.add(p.filename); stockByPart[part]?.add(p.filename); }
+for (const s of stock.songs) { stockFiles.add(s.filename); stockByPart.song.add(s.filename); }
 
 const settings = {
   uiScale: 1, contrast: 'normal', motion: 'normal', speak: false, speakAll: false, earcons: true,
   burstMs: 350, keymap: {}, favorites: [], recents: [], confirmedFiles: [],
   ...savedSettings,
 };
-const allowedFiles = new Set([...stockFiles, ...(settings.confirmedFiles || [])]);
+const allowedFiles = new Set();
+const allowedByPart = Object.fromEntries(ALLOW_TARGETS.map(t => [t, new Set()]));
 
 const store = createStore({
   device: { status: 'searching', mode: 'observe', modeReason: '', state: {}, journal: 0 },
@@ -37,10 +43,35 @@ const store = createStore({
   status: { text: '', level: 'info' },
 });
 
+// Confirmed files: a filename string, or { file | fileName | filename, part }. A plain filename
+// gets its part from its extension (.artisong = song) or from the scanned library folder; until
+// the library says which part it belongs to, it is allowed for no part.
+function syncAllowed(s = store.get()) {
+  allowedFiles.clear();
+  for (const f of stockFiles) allowedFiles.add(f);
+  for (const t of ALLOW_TARGETS) { allowedByPart[t].clear(); for (const f of stockByPart[t]) allowedByPart[t].add(f); }
+  const libPart = new Map((s.library?.presets || []).map(p => [p.fileName, p.part]));
+  for (const c of s.settings?.confirmedFiles || []) {
+    const file = typeof c === 'string' ? c : (c?.file || c?.fileName || c?.filename);
+    if (!file || typeof file !== 'string') continue;
+    allowedFiles.add(file);
+    const part = (typeof c === 'object' && c?.part) || (/\.artisong$/i.test(file) ? 'song' : libPart.get(file));
+    if (allowedByPart[part]) allowedByPart[part].add(file);
+  }
+}
+syncAllowed();
+let lastAllowSrc = [store.get().settings.confirmedFiles, store.get().library];
+store.subscribe(s => {
+  if (s.settings.confirmedFiles === lastAllowSrc[0] && s.library === lastAllowSrc[1]) return;
+  lastAllowSrc = [s.settings.confirmedFiles, s.library];
+  syncAllowed(s);
+}, ['settings', 'library']);
+
 const transport = flags.mock ? new MockTransport({ autoplay: true }) : new OrbaTransport();
 const device = new OrbaDevice(transport, {
   host: flags.mock ? null : { getBaseline: host.getBaseline, saveBaseline: host.saveBaseline, appendJournal: host.appendJournal },
   allowedFiles,
+  allowedByPart,
 });
 
 // ---- settings persistence -----------------------------------------------------------------
@@ -69,7 +100,7 @@ const actions = createActions({
 });
 ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), getKeymap: keymap, speak });
 
-const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings }, engines: {}, stockFiles, allowedFiles, keymap };
+const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings }, engines: {}, stockFiles, stockByPart, allowedFiles, allowedByPart, keymap };
 actions.setContext(ctx);
 ctx.input = createInput({ actions, getKeymap: keymap, isTyping: e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) && !e.target.dataset.keys });
 ctx.refreshActionKeys = () => refreshActionKeys();
@@ -108,16 +139,19 @@ def({ id: 'looper.recordToggle', label: 'Record / overdub', group: 'Looper', ena
   run: async () => { await device.transport('recordOverdub'); ui.status('Looper: record / overdub.'); } });
 def({ id: 'looper.eraseActive', label: 'Erase this part’s loop', group: 'Looper', enabled: control, danger: 'confirm', external: false,
   confirmTitle: 'Erase this part’s loop?', confirmBody: 'This deletes the loop for the active part on the Orba. Other parts keep their loops. This cannot be undone.', confirmLabel: 'Erase this part',
-  run: () => device.transport('eraseActiveLoop') });
+  run: () => device.transport('eraseActiveLoop', { confirmed: true }) });   // only reached after ui.confirm (danger)
 def({ id: 'looper.eraseSong', label: 'Erase the whole song', group: 'Looper', enabled: control, danger: 'confirm', external: false,
   confirmTitle: 'Erase the whole song?', confirmBody: 'This deletes the loops for all four parts on the Orba. This cannot be undone.', confirmLabel: 'Erase all 4 parts',
-  run: () => device.transport('eraseSong') });
+  run: () => device.transport('eraseSong', { confirmed: true }) });
 
 const bpm = () => (st().tempo ?? 12000) / 100;
 const setBpm = async v => { const c = Math.max(50, Math.min(200, Math.round(v))); await device.set('tempo', c * 100); ui.status(`Tempo ${c} BPM.`); };
 def({ id: 'tempo.up', label: 'Tempo up', group: 'Tempo', enabled: control, burstMs: 120, run: () => setBpm(bpm() + 1) });
 def({ id: 'tempo.down', label: 'Tempo down', group: 'Tempo', enabled: control, burstMs: 120, run: () => setBpm(bpm() - 1) });
-def({ id: 'tempo.set', label: 'Set tempo', group: 'Tempo', enabled: control, run: ({ bpm: v }) => setBpm(v) });
+def({ id: 'tempo.set', label: 'Set tempo', group: 'Tempo', enabled: control, noKey: true, run: ({ bpm: v } = {}) => {
+  if (!Number.isFinite(Number(v)) || v === null || v === '') throw new Error('Say which tempo (50–200 BPM).');
+  return setBpm(Number(v));
+} });
 const taps = [];
 def({ id: 'tempo.tap', label: 'Tap tempo', group: 'Tempo', enabled: control, burstMs: 80, run: async () => {
   const now = performance.now();
@@ -131,7 +165,7 @@ def({ id: 'tempo.tap', label: 'Tap tempo', group: 'Tempo', enabled: control, bur
 const keyScale = async (root, scale) => { await device.setKeyScale(root, scale); ui.status(`${keyName(root)} ${SCALES[scale]}.`); };
 def({ id: 'key.up', label: 'Key up', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 1) % 12, st().scale ?? 0) });
 def({ id: 'key.down', label: 'Key down', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 11) % 12, st().scale ?? 0) });
-def({ id: 'key.set', label: 'Set key and scale', group: 'Key', enabled: control, run: ({ root, scale }) => keyScale(root ?? rootOf(st().key), scale ?? st().scale ?? 0) });
+def({ id: 'key.set', label: 'Set key and scale', group: 'Key', enabled: control, noKey: true, run: ({ root, scale } = {}) => keyScale(root ?? rootOf(st().key), scale ?? st().scale ?? 0) });
 def({ id: 'scale.next', label: 'Next scale', group: 'Key', enabled: control, run: () => keyScale(rootOf(st().key), ((st().scale ?? 0) + 1) % 11) });
 def({ id: 'scale.prev', label: 'Previous scale', group: 'Key', enabled: control, run: () => keyScale(rootOf(st().key), ((st().scale ?? 0) + 10) % 11) });
 
@@ -145,10 +179,22 @@ const MNAMES = ['off', 'on while recording', 'always on'];
 def({ id: 'metronome.cycle', label: 'Metronome', group: 'Timing', enabled: control, run: async () => {
   const v = ((st().metronome ?? 0) + 1) % 3; await device.set('metronome', v); ui.status(`Metronome ${MNAMES[v]}.`);
 } });
+// Undo never rewrites a persistent Orba device setting (safety rule 6): those go back only through
+// the Advanced confirm on the Settings screen, whatever the source (U, pipe, CLI, hotkey).
+const ADVANCED_IDS = new Set(['midiMode', 'pitchBendRange', 'haptics', 'usbPortLayout', 'speaker']);
 def({ id: 'undo', label: 'Undo last change', group: 'General', enabled: s => control(s) && s.device.journal > 0, run: async () => {
+  const top = device.journal.at(-1);
+  if (top && ADVANCED_IDS.has(top.id)) {
+    throw new Error(`The last change was an Orba device setting (${top.label || top.id}). Change it back on the Settings screen, under the Orba settings.`);
+  }
   const e = await device.undo(); ui.status(e ? `Undid: ${e.label}.` : 'Nothing to undo.');
 } });
-def({ id: 'panic', label: 'Panic: all notes off', group: 'General', enabled: ready, burstMs: 0, run: () => { device.panic(); ctx.engines.notes?.allOff?.(); ui.status('All notes off.'); } });
+// Panic is always available: the part ports can still be open while the status is 'connecting'
+// or 'error', and that is exactly when notes get stuck. One path only (no double send).
+const panicNow = () => { if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic(); };
+def({ id: 'panic', label: 'Panic: all notes off', group: 'General', enabled: () => true, burstMs: 0, run: () => { panicNow(); ui.status('All notes off.'); } });
+// Closing or reloading the window must not leave notes sounding (audition, replay, port check).
+window.addEventListener('beforeunload', () => { try { device.panic(); } catch { /* no ports */ } });
 
 // ---- shell ----------------------------------------------------------------------------------
 const nav = $('#nav');
@@ -160,8 +206,9 @@ function showView(id) {
   clear(main);
   current = v;
   store.set({ ui: { ...store.get().ui, view: v.id } });
-  for (const b of nav.querySelectorAll('button[data-view]')) b.toggleAttribute('aria-current', false) || b.removeAttribute('aria-current');
-  nav.querySelector(`button[data-view="${v.id}"]`)?.setAttribute('aria-current', 'page');
+  for (const b of nav.querySelectorAll('button[data-view]')) {
+    if (b.dataset.view === v.id) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  }
   const el = h('section', { class: 'view', 'aria-label': v.title });
   main.append(el);
   try { v.mount(el, ctx); } catch (e) { console.error(e); el.append(h('div', { class: 'empty' }, `This screen failed to load: ${e.message}`)); }
@@ -169,13 +216,19 @@ function showView(id) {
   if (!flags.screenshot) saveSettings({ lastView: v.id });
 }
 ctx.showView = showView;
+// The screen buttons live in their own scroll box, so Panic and the mode box below them stay in
+// view at every window size and UI scale.
+const navList = h('div', { class: 'nav-list' });
+nav.querySelector('.spacer').before(navList);
+const viewKeys = id => [].concat(keymap()[`view.${id}`] ?? []).filter(Boolean);
+const navTitle = (v, i) => { const k = viewKeys(v.id); return `${v.title}${k.length ? ` (${prettyKey(k)})` : ''} — Alt+${i + 1}`; };
 VIEWS.forEach((v, i) => {
   def({ id: `view.${v.id}`, label: `Show ${v.title}`, group: 'Screens', burstMs: 150, run: () => showView(v.id) });
-  const key = keymap()[`view.${v.id}`];
-  const b = h('button', { type: 'button', 'data-view': v.id, title: `${v.title}${key ? ` (${prettyKey(key)})` : ''} — Alt+${i + 1}` },
-    h('span', { class: 'ic', 'aria-hidden': 'true' }, v.icon), h('span', {}, v.title), h('span', { class: 'kb' }, key ? prettyKey(key) : `Alt+${i + 1}`));
+  const k = viewKeys(v.id);
+  const b = h('button', { type: 'button', 'data-view': v.id, title: navTitle(v, i) },
+    h('span', { class: 'ic', 'aria-hidden': 'true' }, v.icon), h('span', { class: 'nm' }, v.title), h('span', { class: 'kb' }, k.length ? prettyKey(k) : `Alt+${i + 1}`));
   b.addEventListener('click', () => showView(v.id));
-  nav.querySelector('.spacer').before(b);
+  navList.append(b);
 });
 document.addEventListener('orba:view-index', e => VIEWS[e.detail] && showView(VIEWS[e.detail].id));
 
@@ -186,32 +239,72 @@ const partBtns = PARTS_UI.map(p => {
   b.style.borderColor = `var(--${p.key})`;
   return [p, b];
 });
-const recBtn = ui.actionButton('looper.recordToggle', { label: '● Record', cls: 'rec' });
-const playBtn = ui.actionButton('transport.playPause', { label: '▶ Play' });
+// Record / Play keep their symbol at every size; the word hides in the narrowest layout, so the
+// accessible name is set explicitly.
+const symLabel = (sym, word) => [h('span', { class: 'sym', 'aria-hidden': 'true' }, sym), h('span', { class: 'lbl' }, ` ${word}`)];
+const recBtn = ui.actionButton('looper.recordToggle', { label: symLabel('●', 'Record'), cls: 'rec' });
+recBtn.setAttribute('aria-label', 'Record / overdub');
+const playBtn = ui.actionButton('transport.playPause', { label: symLabel('▶', 'Play') });
+let playShown = null;
+const paintPlay = paused => {
+  if (playShown === paused) return;
+  playShown = paused;
+  clear(playBtn.querySelector('span')).append(...symLabel(paused ? '▶' : '❚❚', paused ? 'Play' : 'Pause'));
+  playBtn.setAttribute('aria-label', paused ? 'Play loop' : 'Pause loop');
+};
+paintPlay(true);
 const panicBtn = ui.actionButton('panic', { label: 'Panic' });
 dock.append(...partBtns.map(([, b]) => b), h('div', { id: 'dockInfo', class: 'slot', 'aria-live': 'polite' }), recBtn, playBtn);
 $('#dockExtra')?.append(panicBtn);
 
-const TSTATE = { 0: 'Stopped', 1: 'Recording', 2: 'Playing', 3: 'Overdubbing' };
+// Looper state names come from core/registers.js (seen on this unit: 0 stopped, 2 recording).
+// Every other value is shown as "State N" until it has been seen on hardware.
+const transportName = ts => TRANSPORT_STATE_NAMES[ts] ?? `State ${ts}`;
 function paintChrome(s) {
   const d = s.device, ds = d.state;
   const conn = $('#slotConn');
   const ok = d.status === 'ready';
+  const connText = ok ? (flags.mock ? 'Simulated Orba' : 'Orba 2 · USB') : d.status === 'connecting' ? 'Connecting…' : d.status === 'error' ? 'Connection problem' : 'Not connected';
+  conn.title = connText;   // the narrowest layout shows only the dot
   clear(conn).append(h('span', { class: `dot ${ok ? (d.mode === 'control' ? 'ok' : 'warn') : d.status === 'error' ? 'bad' : ''}` }),
-    h('span', { class: 'v' }, ok ? (flags.mock ? 'Simulated Orba' : 'Orba 2 · USB') : d.status === 'connecting' ? 'Connecting…' : d.status === 'error' ? 'Connection problem' : 'Not connected'));
+    h('span', { class: 'v' }, connText));
   clear($('#slotBattery')).append(h('span', { class: 'k' }, 'Battery'), h('span', { class: 'v' }, ds.battery != null ? `${ds.battery}%` : '—'));
   clear($('#slotTempo')).append(h('span', { class: 'k' }, 'Tempo'), h('span', { class: 'v' }, ds.tempo ? `${(ds.tempo / 100).toFixed(0)} BPM` : '—'));
   clear($('#slotKey')).append(h('span', { class: 'k' }, 'Key'), h('span', { class: 'v' }, ds.key != null ? `${keyName(ds.key)} ${SCALES[ds.scale] ?? ''}` : '—'));
   const mode = $('#modeBox');
-  clear(mode).append(h('b', {}, d.mode === 'control' ? 'Control on' : 'Read-only'), d.mode === 'control' ? 'Changes are checked and can be undone (U).' : (d.modeReason || 'Waiting for the Orba.'));
+  const why = d.mode === 'control' ? 'Changes are checked and can be undone (U).' : (d.modeReason || 'Waiting for the Orba.');
+  mode.title = why;
+  mode.classList.toggle('ctl', d.mode === 'control');
+  clear(mode).append(h('b', {}, d.mode === 'control' ? 'Control on' : 'Read-only'), h('span', { class: 'why' }, why));
   for (const [p, b] of partBtns) b.classList.toggle('on', ok && PART_KEYS[ds.activePart] === p.key);
   const ts = ds.transportState ?? 0;
-  recBtn.classList.toggle('on', ts === 1 || ts === 3);
-  playBtn.querySelector('span').textContent = ts === 0 ? '▶ Play' : '❚❚ Pause';
-  clear($('#dockInfo')).append(h('span', { class: 'k' }, 'Looper'), h('span', { class: 'v' }, ok ? `${TSTATE[ts] ?? `State ${ts}`}${ds.loopPresent ? ' · loop saved' : ''}` : '—'));
-  for (const b of document.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action);
+  recBtn.classList.toggle('on', ok && isRecordingState(ts));
+  paintPlay(ts === 0);
+  clear($('#dockInfo')).append(h('span', { class: 'k' }, 'Looper'), h('span', { class: 'v' }, ok ? `${transportName(ts)}${ds.loopPresent ? ' · loop saved' : ''}` : '—'));
+  // aria-disabled, never the native disabled property: a focused button must keep the focus.
+  for (const b of document.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
 }
 store.subscribe(paintChrome, ['device', 'settings']);
+
+// Key hints follow remaps at once (nav buttons, and every action button made by ui.actionButton).
+let lastKeymap = store.get().settings.keymap;
+store.subscribe(s => {
+  if (s.settings.keymap === lastKeymap) return;
+  lastKeymap = s.settings.keymap;
+  refreshActionKeys();
+  const km = keymap();
+  VIEWS.forEach((v, i) => {
+    const b = nav.querySelector(`button[data-view="${v.id}"]`);
+    if (!b) return;
+    const k = viewKeys(v.id);
+    const kb = b.querySelector('.kb');
+    if (kb) kb.textContent = k.length ? prettyKey(k) : `Alt+${i + 1}`;
+    b.title = navTitle(v, i);
+  });
+  for (const kb of document.querySelectorAll('button[data-action] .kb[data-keyhint]')) {
+    kb.textContent = prettyKey([].concat(km[kb.closest('button').dataset.action] ?? []).filter(Boolean));
+  }
+}, ['settings']);
 
 // Appearance settings
 function applyAppearance(s) {

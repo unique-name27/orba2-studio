@@ -19,7 +19,9 @@ export const MINE_PAGE = 4;
 const LIB_PART = { drums: 'drum', drum: 'drum', bass: 'bass', chords: 'chord', chord: 'chord', lead: 'lead' };
 const MIX_FIELDS = ['volume', 'reverb', 'delay'];   // pan is left alone (encoding unverified)
 const MIX_KEYS = SCENE_PARTS.flatMap(p => MIX_FIELDS.map(f => `fx.${p}.${f}`));
-const STATE_KEY_RE = /^(tempo|key|scale|metronome|haptics|speaker|quantize\.(lead|chord|bass|drum)|fx\.(lead|chord|bass|drum)\.(volume|pan|reverb|delay))$/;
+// Only the safe set a scene may write. Speaker, haptics and pan are never stored or restored
+// (persistent or unverified encodings), even if a hand-edited file contains them.
+const STATE_KEY_RE = /^(tempo|key|scale|metronome|quantize\.(lead|chord|bass|drum)|fx\.(lead|chord|bass|drum)\.(volume|reverb|delay))$/;
 const PRESET_FILE_RE = /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artipreset$/i;
 const UNDO_MAX = 10;
 const MINE_MAX = 500;
@@ -65,13 +67,20 @@ export function cleanName(s) {
 }
 const int = (v, lo, hi) => (Number.isInteger(v) && v >= lo && v <= hi ? v : null);
 
-/** Validate a saved scene / pre-recall snapshot read from disk. */
-function sanitizeRecord(r) {
+// Stock preset files per part: a saved file is kept only for the part it belongs to, so a
+// hand-edited or corrupted file can never put a drum kit into a melodic part (or a song file
+// into any part).
+const STOCK_SETS = Object.fromEntries(SCENE_PARTS.map(p => [p, new Set((stock.presets?.[p] || []).map(x => x.filename))]));
+const stockFor = (p, f) => STOCK_SETS[p].has(f);
+
+/** Validate a saved scene / pre-recall snapshot read from disk. belongsTo(part, file) says
+ *  whether a preset file may be used for that part (default: the stock list for that part). */
+function sanitizeRecord(r, belongsTo = stockFor) {
   if (!r || typeof r !== 'object') return null;
   const presets = {}, presetNames = {};
   for (const p of SCENE_PARTS) {
     const f = r.presets?.[p];
-    presets[p] = typeof f === 'string' && PRESET_FILE_RE.test(f) ? f : null;
+    presets[p] = typeof f === 'string' && PRESET_FILE_RE.test(f) && belongsTo(p, f) ? f : null;
     const n = r.presetNames?.[p];
     presetNames[p] = typeof n === 'string' ? n.slice(0, 80) : null;
   }
@@ -105,15 +114,18 @@ export default {
     };
     const rawMine = await readJson(MINE_FILE);
     const rawUndo = await readJson(UNDO_FILE);
+    // Stock list for the part, plus files confirmed on this unit for that same part.
+    const belongsTo = (p, f) => stockFor(p, f) || ctx.allowedByPart?.[p]?.has?.(f) === true;
+    const sanitize = r => sanitizeRecord(r, belongsTo);
     const seen = new Set();
-    let mine = (Array.isArray(rawMine) ? rawMine : rawMine?.scenes || []).map(sanitizeRecord).filter(Boolean).slice(0, MINE_MAX)
+    let mine = (Array.isArray(rawMine) ? rawMine : rawMine?.scenes || []).map(sanitize).filter(Boolean).slice(0, MINE_MAX)
       .map(r => {
         let id = r.id && r.id.startsWith('my-') ? r.id : newId();
         while (seen.has(id)) id = newId();
         seen.add(id);
         return { ...r, id, name: r.name || 'Scene' };
       });
-    let undoStack = (Array.isArray(rawUndo) ? rawUndo : rawUndo?.stack || []).map(sanitizeRecord).filter(Boolean).slice(-UNDO_MAX);
+    let undoStack = (Array.isArray(rawUndo) ? rawUndo : rawUndo?.stack || []).map(sanitize).filter(Boolean).slice(-UNDO_MAX);
     let busy = false;
 
     function newId() { return `my-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`; }
@@ -541,9 +553,9 @@ export default {
       confirmBody: 'This removes the scene from My scenes on this computer. Your Orba and its sounds are not changed. This cannot be undone.',
       enabled: s => idle(s) && mine.some(x => x.id === s.scenes?.selected),
       run: ({ id } = {}) => remove(id) });
-    def({ id: 'scene.rename', label: 'Rename saved scene', enabled: s => idle(s),
+    def({ id: 'scene.rename', label: 'Rename saved scene', enabled: s => idle(s), noKey: true,
       run: ({ id, name } = {}) => rename(id, name) });
-    def({ id: 'scene.select', label: 'Preview a scene', burstMs: 100, run: ({ id } = {}) => {
+    def({ id: 'scene.select', label: 'Preview a scene', burstMs: 100, noKey: true, run: ({ id } = {}) => {
       if (!select(id)) throw new Error('That scene was not found.');
       const sc = get(id);
       if (sc.kind === 'factory' && !sc.ready) { ui.status(`“${sc.name}” needs sounds that are not on your Orba, so it cannot be applied.`); return; }

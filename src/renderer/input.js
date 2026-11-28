@@ -1,5 +1,7 @@
 // Keyboard layer: single keys, remappable, auto-repeat ignored.
 // Defaults avoid F6–F12, Home, End and PageDown, which the user's automation tools use.
+import { runEscape } from './escape.js';
+
 export const RESERVED = new Set(['F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'Home', 'End', 'PageDown']);
 
 export const DEFAULT_KEYS = {
@@ -39,7 +41,12 @@ export function createInput({ actions, getKeymap, isTyping = () => false, onCapt
       fn(chord);
       return;
     }
-    if (e.code === 'Escape') { document.dispatchEvent(new CustomEvent('orba:escape')); return; }
+    // Esc cancels one thing: the newest handler on the escape stack (ui.pushEscape). Only when
+    // nothing is on the stack does the legacy 'orba:escape' event go out.
+    if (e.code === 'Escape') {
+      if (!runEscape()) document.dispatchEvent(new CustomEvent('orba:escape'));
+      return;
+    }
     if (isTyping(e)) return;
     // Alt+1..9 jump to any screen
     if (e.altKey && /^Digit[1-9]$/.test(e.code)) {

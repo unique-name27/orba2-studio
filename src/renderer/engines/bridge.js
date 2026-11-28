@@ -3,12 +3,11 @@
 // the same action registry as keys and clicks, and pushes status to the Remote.
 // Safety: the registry refuses danger / external:false actions for every source except key and
 // click, so erasing loops can never be triggered from here. This file never talks to the device.
-import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
+import { PART_KEYS, PART_NAMES, TRANSPORT_STATE_NAMES, isRecordingState } from '../../core/registers.js';
 
 const EXTERNAL = new Set(['remote', 'pipe', 'cli', 'hotkey']);
 const SOURCE_NAMES = { remote: 'the Looper Remote', pipe: 'the command pipe', cli: 'a shortcut', hotkey: 'a global hotkey' };
 const REMOTE_BUTTONS = ['looper.recordToggle', 'transport.play', 'transport.pause', 'looper.timedRecord', 'tempo.tap', 'panic', 'remote.close'];
-const TSTATE = { 0: 'Stopped', 1: 'Recording', 2: 'Playing', 3: 'Overdubbing' };
 const BOOT_WAIT_MS = 15000;    // start-up commands wait at most this long for the Orba
 const PUSH_MIN_MS = 100;       // status pushes to the Remote: at most 10 per second
 const CORNER_NAMES = { topLeft: 'top-left', topRight: 'top-right', bottomLeft: 'bottom-left', bottomRight: 'bottom-right' };
@@ -102,7 +101,9 @@ export default {
       if (info.failed.length) { ui.status(`Global hotkeys on, but ${info.failed.join(', ')} ${info.failed.length === 1 ? 'is' : 'are'} taken by another program. Working: ${info.registered.join(', ') || 'none'}.`, 'warn'); return; }
       ui.status(`Global hotkeys on (they work while other programs are in front): ${describeKeys(info)}.`);
     };
-    def({ id: 'hotkeys.enable', label: 'Turn global hotkeys on', run: async () => reportHotkeys(await host.hotkeys.set({ enabled: true })) });
+    // Turning hotkeys ON is a persistent, system-wide keyboard grab: only from the app window.
+    // Turning them off stays available from outside.
+    def({ id: 'hotkeys.enable', label: 'Turn global hotkeys on', external: false, run: async () => reportHotkeys(await host.hotkeys.set({ enabled: true })) });
     def({ id: 'hotkeys.disable', label: 'Turn global hotkeys off', run: async () => reportHotkeys(await host.hotkeys.set({ enabled: false })) });
     host.hotkeys.get().then(info => setAuto({ hotkeys: info })).catch(() => {});
     host.automationInfo().then(info => setAuto({ pipe: info.pipe, pipeName: info.pipeName, shortcutsDir: info.shortcutsDir })).catch(() => {});
@@ -115,8 +116,10 @@ export default {
       return {
         connected: d.status === 'ready', deviceStatus: d.status, mode: d.mode, simulated: !!flags.mock,
         part: pk || null, partName: pk ? PART_NAMES[pk] : null,
-        transport: ts ?? null, transportName: ts == null ? null : (TSTATE[ts] ?? `State ${ts}`),
-        recording: ts === 1 || ts === 3, playing: ts === 2 || ts === 3, loopPresent: !!ds.loopPresent,
+        // Shared names (core/registers.js): 0 stopped, 2 recording on this unit; others "State N".
+        // 'playing' stays false until the playing value has been seen on hardware.
+        transport: ts ?? null, transportName: ts == null ? null : (TRANSPORT_STATE_NAMES[ts] ?? `State ${ts}`),
+        recording: ts != null && isRecordingState(ts), playing: false, loopPresent: !!ds.loopPresent,
         tempo: ds.tempo ? Math.round(ds.tempo / 100) : null,
         statusText: s.status?.text || '', statusLevel: s.status?.level || 'info',
         enabled: Object.fromEntries(REMOTE_BUTTONS.map(id => [id, actions.isEnabled(id)])),
@@ -135,10 +138,14 @@ export default {
     // ---- running external commands -------------------------------------------------------------
     const bootUntil = performance.now() + BOOT_WAIT_MS;
     // Settled = connected and past the start-up safety baseline (control on, or read-only for a
-    // stated reason). Until that first happens, start-up commands wait for it.
+    // stated reason). Until that first happens, start-up commands wait for it. The baseline is
+    // still pending during the first wait and while device.js retries a changing double read
+    // ("… Trying again in N s …"); its final give-up reason counts as settled.
+    const baselinePending = d => d.mode === 'observe' &&
+      (d.modeReason === 'Waiting for the safety baseline' || /Trying again in \d+ s\b/.test(d.modeReason || ''));
     const settled = () => {
       const d = store.get().device || {};
-      return d.status === 'ready' && !(d.mode === 'observe' && d.modeReason === 'Waiting for the safety baseline');
+      return d.status === 'ready' && !baselinePending(d);
     };
     let everReady = settled();
     offs.push(store.subscribe(() => { if (settled()) everReady = true; }, ['device']));
@@ -178,7 +185,9 @@ export default {
     function answerQuery(q) {
       if (!q || q.rid == null) return;
       if (q.what === 'list') {
-        const ids = actions.list().filter(a => !a.danger && a.external !== false).map(a => a.id).sort();
+        // Only what an outside command can really run: no danger, no app-window-only, and no
+        // argument-only actions (the pipe and CLI cannot pass arguments).
+        const ids = actions.list().filter(a => !a.danger && a.external !== false && !a.noKey).map(a => a.id).sort();
         host.bridgeResult(q.rid, true, JSON.stringify(ids));
       } else if (q.what === 'status') {
         host.bridgeResult(q.rid, true, JSON.stringify(snapshot()));

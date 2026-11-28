@@ -19,7 +19,8 @@ const NOTE = 60, VEL = 80, NOTE_MS = 400;
 
 // ---- shared state (driven by actions, drawn by the view) -----------------------------------
 const mon = { all: [], notes: [], paused: false, filter: 'all', page: 0, total: 0, missed: 0, dirty: true };
-const pc = { step: -1, heard: [], parts: [], result: null };   // step -1 idle, 0..3 asking, 4 done
+// step -1 idle, 0..3 asking, 4 done. sounding: the part whose test note is still held (or null).
+const pc = { step: -1, heard: [], parts: [], result: null, sounding: null, noteTimer: null };
 const jv = { page: 0 };
 const listeners = new Set();
 const notify = () => { for (const fn of [...listeners]) { try { fn(); } catch (e) { console.error('diagnostics view', e); } } };
@@ -154,7 +155,30 @@ export function installDiagnostics(ctx) {
     enabled: () => jv.page > 0, run: () => { jv.page = Math.max(0, jv.page - 1); notify(); } });
 
   // ---- Port Map Check ----------------------------------------------------------------------
+  // The test note is released by the same part key it was played on, and always before the
+  // part order changes, so a fast answer can never leave a note held on another output.
+  const release = () => {
+    clearTimeout(pc.noteTimer);
+    pc.noteTimer = null;
+    const part = pc.sounding;
+    pc.sounding = null;
+    if (part) { try { device.sendToPart(part, [0x80, NOTE, 0]); } catch { /* disconnected */ } }
+  };
+  // Esc stops the check, but only while it is asking (the newest Esc handler wins).
+  let escOff = null;
+  const holdEscape = on => {
+    if (on && !escOff) escOff = ui.pushEscape(() => stopCheck());
+    else if (!on && escOff) { const off = escOff; escOff = null; off(); }
+  };
+  const stopCheck = () => {
+    release();
+    holdEscape(false);
+    if (!asking()) return;
+    pc.step = -1; pc.result = null; notify();
+    ui.status('Port map check stopped. Nothing was changed.');
+  };
   const playStep = () => {
+    release();
     const i = pc.step;
     const part = outputPart(device, i);
     pc.parts[i] = part;
@@ -164,13 +188,16 @@ export function installDiagnostics(ctx) {
       next();
       return;
     }
-    if (!device.sendToPart(part, [0x90, NOTE, VEL])) { pc.step = -1; notify(); throw new Error('The Orba is not connected, so no note was sent.'); }
-    setTimeout(() => { try { device.sendToPart(part, [0x80, NOTE, 0]); } catch { /* disconnected */ } }, NOTE_MS);
+    if (!device.sendToPart(part, [0x90, NOTE, VEL])) { pc.step = -1; holdEscape(false); notify(); throw new Error('The Orba is not connected, so no note was sent.'); }
+    pc.sounding = part;
+    pc.noteTimer = setTimeout(() => { if (pc.sounding === part) release(); }, NOTE_MS);
     ui.status(`Output ${i + 1} of 4 played one quiet middle C. Which part did you hear?`);
     notify();
   };
-  const next = () => { pc.step++; if (pc.step < 4) playStep(); else finish(); };
+  const next = () => { release(); pc.step++; if (pc.step < 4) playStep(); else finish(); };
   const finish = () => {
+    release();
+    holdEscape(false);
     const heard = pc.heard.slice(0, 4);
     const parts = heard.filter(k => PART_KEYS.includes(k));
     const distinct = new Set(parts);
@@ -194,7 +221,10 @@ export function installDiagnostics(ctx) {
     } else {
       const guess = inferred != null ? ` Output ${inferred + 1} played nothing, so it was taken to be ${PART_NAMES[order[inferred]]}, the only part left.` : '';
       if (!sameOrder(order, before)) {
+        // All notes off on the old mapping, remap, then once more on the new mapping.
+        try { device.panic(); } catch { /* disconnected */ }
         device.t?.setPartOrder?.(order);
+        setTimeout(() => { try { device.panic(); } catch { /* disconnected */ } }, 300);
         msg = `Fixed: ${partList(order)}. The app now sends each part’s notes to the right output and remembers this.${guess} Nothing on the Orba was changed.`;
       } else if (sameOrder(order, PART_KEYS)) {
         msg = `All four outputs play the part they should (Lead, Chord, Bass, Drum). Nothing needed fixing.${guess}`;
@@ -208,16 +238,17 @@ export function installDiagnostics(ctx) {
   };
   const asking = () => pc.step >= 0 && pc.step < 4;
   def({ id: 'diag.portCheck.start', label: 'Port map check: start', enabled: ready, run: () => {
+    release();
     pc.step = 0; pc.heard = []; pc.parts = []; pc.result = null;
+    holdEscape(true);
     playStep();
   } });
   def({ id: 'diag.portCheck.replay', label: 'Port map check: play the note again', burstMs: 500, enabled: s => ready(s) && asking(), run: () => playStep() });
-  def({ id: 'diag.portCheck.cancel', label: 'Port map check: stop', enabled: () => asking(), run: () => { pc.step = -1; pc.result = null; notify(); ui.status('Port map check stopped. Nothing was changed.'); } });
+  def({ id: 'diag.portCheck.cancel', label: 'Port map check: stop', enabled: () => asking(), run: () => stopCheck() });
   for (const [k, word] of ANSWERS) {
     def({ id: `diag.portCheck.answer.${k}`, label: `Port map check: I heard ${word === 'Nothing' ? 'nothing' : `the ${word} part`}`, burstMs: 400,
       enabled: () => asking(), run: () => { pc.heard[pc.step] = k; next(); } });
   }
-  document.addEventListener('orba:escape', () => { if (asking()) { pc.step = -1; notify(); ui.status('Port map check stopped. Nothing was changed.'); } });
 
   def({ id: 'diag.copyReport', label: 'Copy the diagnostics report', run: async () => {
     const text = await buildReport(ctx);
@@ -378,7 +409,7 @@ export default {
       resumeBtn.style.display = mon.paused ? '' : 'none';
       filterChips.set(mon.filter);
       monInfo.textContent = `${mon.paused ? `Paused${mon.missed ? ` · ${mon.missed} new not shown` : ''}` : 'Live'} · page ${mon.page + 1} of ${monPages()} · ${list.length} kept, ${mon.total} seen since start`;
-      for (const b of monBox.parentElement.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action);
+      for (const b of monBox.parentElement.querySelectorAll('button[data-action]')) b.setAttribute('aria-disabled', String(!actions.isEnabled(b.dataset.action)));
     };
 
     let jSig = '';
@@ -405,7 +436,7 @@ export default {
       }
     };
 
-    const paintButtons = () => { for (const b of el.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action); };
+    const paintButtons = () => { for (const b of el.querySelectorAll('button[data-action]')) b.setAttribute('aria-disabled', String(!actions.isEnabled(b.dataset.action))); };
     const paintAll = () => { paintConn(); paintPc(); mon.dirty = true; paintMon(); paintJournal(); paintButtons(); };
     listeners.add(paintAll);
     offs.push(() => listeners.delete(paintAll));

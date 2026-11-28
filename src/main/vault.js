@@ -210,29 +210,48 @@ async function listVaults(destRoot, limit = 20) {
   return out;
 }
 
-/** IPC: 'vault:create' (progress via 'vault:progress'), 'vault:open', 'vault:list'. */
-function register({ ipcMain, app, shell, mock = false }) {
+/** Simulated (--mock) runs copy this small stand-in folder, never the user's real Artiphon folders. */
+async function ensureMockSource(dir) {
+  const lead = path.join(dir, 'Presets', 'Lead');
+  await fsp.mkdir(lead, { recursive: true });
+  const files = [
+    [path.join(dir, 'README.txt'), 'Simulated Artiphon library for Orba 2 Studio --mock runs. Not real presets.\r\n'],
+    [path.join(lead, 'Simulated Lead.txt'), 'Stand-in for a preset file.\r\n'],
+  ];
+  for (const [f, text] of files) { try { await fsp.writeFile(f, text, { flag: 'wx' }); } catch { /* already there */ } }
+}
+
+/**
+ * IPC: 'vault:create' (progress via 'vault:progress'), 'vault:open', 'vault:list'.
+ * isMainSender(e): only the main window may create a vault or make its folder.
+ */
+function register({ ipcMain, app, shell, mock = false, isMainSender = () => true }) {
   // Simulated (--mock) runs keep their vault in the throwaway userData folder.
   const vaultRoot = () => mock ? path.join(app.getPath('userData'), 'Library Vault') : path.join(app.getPath('documents'), 'Orba 2 Studio', 'Library Vault');
+  const mockSourceDir = () => path.join(app.getPath('userData'), 'Simulated Artiphon library', 'Common');
   const sources = () => {
+    if (mock) return [{ kind: 'factory', dir: mockSourceDir() }];
     const { ROOTS } = require('./library');
     const list = ROOTS.map(r => ({ kind: r.kind, dir: r.dir }));
     // Documents may be redirected (e.g. to OneDrive\Documents); include that folder too when it
-    // differs. It is the "user" folder when %USERPROFILE%\Documents has no Artiphon library.
+    // differs (library.js normally lists it already).
     const docs = path.join(app.getPath('documents'), 'Artiphon', 'Common');
-    if (!list.some(s => norm(s.dir) === norm(docs))) {
-      const home = list.find(s => s.kind === 'user');
-      const homePresent = !!home && fs.existsSync(home.dir);
-      if (home && !homePresent) list.splice(list.indexOf(home), 1);
-      list.push({ kind: homePresent ? 'user-documents' : 'user', dir: docs });
-    }
-    // One entry per folder and one vault sub-folder per entry, even if library.js lists more roots.
-    const seenDirs = new Set(), seenKinds = new Set(), out = [];
+    if (!list.some(s => norm(s.dir) === norm(docs))) list.push({ kind: 'user', dir: docs });
+    // One entry per folder. When two folders share a kind (the home and the redirected Documents
+    // "user" folders), a missing one is dropped so the present one keeps the plain name; if both
+    // are present, the Documents one is "user-documents".
+    const seenDirs = new Set(), uniq = [];
     for (const s of list) {
       if (seenDirs.has(norm(s.dir))) continue;
       seenDirs.add(norm(s.dir));
+      uniq.push({ ...s, present: fs.existsSync(s.dir) });
+    }
+    const kept = uniq.filter(s => s.present || !uniq.some(o => o !== s && o.kind === s.kind && o.present));
+    const seenKinds = new Set(), out = [];
+    for (const s of kept) {
       const base = String(s.kind || 'library').replace(/[^\w-]/g, '') || 'library';
       let kind = base;
+      if (seenKinds.has(kind) && norm(s.dir) === norm(docs)) kind = `${base}-documents`;
       for (let i = 2; seenKinds.has(kind); i++) kind = `${base}-${i}`;
       seenKinds.add(kind);
       out.push({ kind, dir: s.dir });
@@ -241,6 +260,8 @@ function register({ ipcMain, app, shell, mock = false }) {
   };
   let running = false;
   ipcMain.handle('vault:create', async e => {
+    if (!isMainSender(e)) return { dir: null, files: 0, bytes: 0, verified: false, errorCount: 1, errors: ['Only the main window can make a Library Vault.'] };
+    if (mock) { try { await ensureMockSource(mockSourceDir()); } catch { /* reported as not found */ } }
     if (running) return { dir: null, files: 0, bytes: 0, verified: false, errorCount: 1, errors: ['A Library Vault copy is already running.'] };
     running = true;
     let last = 0, lastPhase = '';
@@ -256,7 +277,8 @@ function register({ ipcMain, app, shell, mock = false }) {
       return { dir: null, files: 0, bytes: 0, verified: false, errorCount: 1, errors: [err.message] };
     } finally { running = false; }
   });
-  ipcMain.handle('vault:open', async () => {
+  ipcMain.handle('vault:open', async e => {
+    if (!isMainSender(e)) return { dir: null, error: 'not allowed from this window' };
     const root = vaultRoot();
     await fsp.mkdir(root, { recursive: true });
     const err = await shell.openPath(root);

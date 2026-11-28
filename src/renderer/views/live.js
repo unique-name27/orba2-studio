@@ -18,48 +18,48 @@ const CHORD_CLUSTER_MS = 40;     // notes of one chord pad arrive together
 const R_IN = 64, R_OUT = 158;
 
 const CSS = `
-.lv-grid { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.15fr); gap: var(--gap); align-items: start; }
-@media (max-width: 1100px) { .lv-grid { grid-template-columns: 1fr; } }
-.lv-col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
-.lv-orba { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-.lv-svg { width: 100%; max-width: 400px; aspect-ratio: 1 / 1; display: block; }
-.lv-svg text { font-family: var(--font); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
-.lv-body { fill: var(--bg-2); stroke: var(--line); stroke-width: 2; }
-.lv-bump { fill: none; stroke: var(--accent); stroke-width: 10; }
-.lv-ring { fill: none; stroke: var(--line); stroke-width: 12; }
-.lv-pad .base { fill: var(--panel-2); stroke: var(--line); stroke-width: 2; stroke-linejoin: round; }
-.lv-pad .glow { stroke: none; fill: var(--accent); }
-.lv-pad .num { font-size: 26px; font-weight: 700; fill: var(--text); }
-.lv-pad .nn { font-size: 13px; fill: var(--text-2); }
-.lv-pad.lit .num, .lv-pad.lit .nn { fill: #15121b; }
-.lv-center { fill: var(--panel); stroke: var(--line); stroke-width: 2; }
-.lv-cpart { font-size: 13px; font-weight: 700; letter-spacing: 1.5px; fill: var(--text-2); }
-.lv-cnote { font-size: 30px; font-weight: 700; fill: var(--text); }
-.lv-lamps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 460px; }
-.lv-lamp { min-height: 40px; padding: 0 6px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 999px; background: var(--panel-2); border: 2px solid var(--line); font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; }
-.lv-lamp i { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--part, var(--accent)); opacity: .18; }
-.lv-hint { color: var(--text-3); font-size: 13px; margin: 0; text-align: center; max-width: 420px; }
-.lv-stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, .8fr); gap: var(--gap); }
-.lv-stat { min-width: 0; }
-.lv-stat .k { color: var(--text-3); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
-.lv-stat .v { font: 600 30px var(--font-display); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lv-stat .s { color: var(--text-2); font-size: 13px; min-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lv-mhead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 8px; }
-.lv-mhead b { font: 600 15px var(--font); color: var(--text-3); text-transform: uppercase; letter-spacing: .8px; }
-.lv-mhead span { color: var(--text-3); font-size: 13px; text-align: right; }
-.lv-meters { display: flex; flex-direction: column; gap: 4px; }
-.lv-meter { display: grid; grid-template-columns: 118px minmax(0, 1fr) 76px; align-items: center; gap: 12px; min-height: 38px; }
-.lv-mname { font-weight: 600; line-height: 1.15; }
-.lv-mname small { display: block; color: var(--text-3); font-size: 12px; font-weight: 400; }
-.lv-bar { position: relative; height: 28px; border-radius: 8px; background: var(--panel-2); overflow: hidden; border: 1px solid var(--line); }
-.lv-bar > i { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--accent); }
-.lv-bar.center::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-3); }
-.lv-mval { font: 600 18px var(--mono); text-align: right; }
-.lv-meter.stale .lv-bar > i { opacity: .45; }
-.lv-meter.stale .lv-mval, .lv-meter.none .lv-mval { color: var(--text-3); }
-.lv-foot { display: flex; gap: var(--gap); align-items: center; }
-.lv-foot .btn { flex: none; }
-.lv-mode { color: var(--text-2); font-size: 14px; margin: 0; }
+.lvw-grid { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.15fr); gap: var(--gap); align-items: start; }
+@media (max-width: 1100px) { .lvw-grid { grid-template-columns: 1fr; } }
+.lvw-col { display: flex; flex-direction: column; gap: var(--gap); min-width: 0; }
+.lvw-orba { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+.lvw-svg { width: 100%; max-width: 400px; aspect-ratio: 1 / 1; display: block; }
+.lvw-svg text { font-family: var(--font); text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.lvw-body { fill: var(--bg-2); stroke: var(--line); stroke-width: 2; }
+.lvw-bump { fill: none; stroke: var(--accent); stroke-width: 10; }
+.lvw-ring { fill: none; stroke: var(--line); stroke-width: 12; }
+.lvw-pad .base { fill: var(--panel-2); stroke: var(--line); stroke-width: 2; stroke-linejoin: round; }
+.lvw-pad .glow { stroke: none; fill: var(--accent); }
+.lvw-pad .num { font-size: 26px; font-weight: 700; fill: var(--text); }
+.lvw-pad .nn { font-size: 13px; fill: var(--text-2); }
+.lvw-pad.lit .num, .lvw-pad.lit .nn { fill: #15121b; }
+.lvw-center { fill: var(--panel); stroke: var(--line); stroke-width: 2; }
+.lvw-cpart { font-size: 13px; font-weight: 700; letter-spacing: 1.5px; fill: var(--text-2); }
+.lvw-cnote { font-size: 30px; font-weight: 700; fill: var(--text); }
+.lvw-lamps { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; width: 100%; max-width: 460px; }
+.lvw-lamp { min-height: 40px; padding: 0 6px; display: flex; align-items: center; justify-content: center; gap: 6px; border-radius: 999px; background: var(--panel-2); border: 2px solid var(--line); font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; }
+.lvw-lamp i { flex: none; width: 14px; height: 14px; border-radius: 50%; background: var(--part, var(--accent)); opacity: .18; }
+.lvw-hint { color: var(--text-3); font-size: 13px; margin: 0; text-align: center; max-width: 420px; }
+.lvw-stats { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr) minmax(0, .8fr); gap: var(--gap); }
+.lvw-stat { min-width: 0; }
+.lvw-stat .k { color: var(--text-3); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
+.lvw-stat .v { font: 600 30px var(--font-display); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lvw-stat .s { color: var(--text-2); font-size: 13px; min-height: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lvw-mhead { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 8px; }
+.lvw-mhead b { font: 600 15px var(--font); color: var(--text-3); text-transform: uppercase; letter-spacing: .8px; }
+.lvw-mhead span { color: var(--text-3); font-size: 13px; text-align: right; }
+.lvw-meters { display: flex; flex-direction: column; gap: 4px; }
+.lvw-meter { display: grid; grid-template-columns: 118px minmax(0, 1fr) 76px; align-items: center; gap: 12px; min-height: 38px; }
+.lvw-mname { font-weight: 600; line-height: 1.15; }
+.lvw-mname small { display: block; color: var(--text-3); font-size: 12px; font-weight: 400; }
+.lvw-bar { position: relative; height: 28px; border-radius: 8px; background: var(--panel-2); overflow: hidden; border: 1px solid var(--line); }
+.lvw-bar > i { position: absolute; top: 0; bottom: 0; left: 0; width: 0; background: var(--accent); }
+.lvw-bar.center::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--text-3); }
+.lvw-mval { font: 600 18px var(--mono); text-align: right; }
+.lvw-meter.stale .lvw-bar > i { opacity: .45; }
+.lvw-meter.stale .lvw-mval, .lvw-meter.none .lvw-mval { color: var(--text-3); }
+.lvw-foot { display: flex; gap: var(--gap); align-items: center; }
+.lvw-foot .btn { flex: none; }
+.lvw-mode { color: var(--text-2); font-size: 14px; margin: 0; }
 `;
 
 const svg = (tag, attrs = {}, ...kids) => {
@@ -110,8 +110,8 @@ export default {
     }
 
     // ---- the Orba drawing ----
-    const bump = svg('circle', { class: 'lv-bump', r: 189, 'stroke-opacity': 0 });
-    const ring = svg('circle', { class: 'lv-ring', r: 174 });
+    const bump = svg('circle', { class: 'lvw-bump', r: 189, 'stroke-opacity': 0 });
+    const ring = svg('circle', { class: 'lvw-ring', r: 174 });
     const pads = [];
     const padGroup = svg('g', {});
     for (let i = 0; i < 8; i++) {
@@ -121,63 +121,63 @@ export default {
       const [nx, ny] = pt(102, c).split(' ');
       const [lx, ly] = pt(134, c).split(' ');
       const nn = svg('text', { class: 'nn', x: lx, y: ly });
-      const g = svg('g', { class: 'lv-pad' }, svg('path', { class: 'base', d }), glow, svg('text', { class: 'num', x: nx, y: ny }, String(i + 1)), nn);
+      const g = svg('g', { class: 'lvw-pad' }, svg('path', { class: 'base', d }), glow, svg('text', { class: 'num', x: nx, y: ny }, String(i + 1)), nn);
       padGroup.append(g);
       pads.push({ g, glow, nn, level: 0, part: null, peak: 0, until: 0, fadeAt: 0, fadeFrom: 0, shown: -1, shownPart: null, lit: false });
     }
-    const cPart = svg('text', { class: 'lv-cpart', x: 0, y: -18 });
-    const cNote = svg('text', { class: 'lv-cnote', x: 0, y: 14 }, '—');
-    const drawing = svg('svg', { class: 'lv-svg', viewBox: '-200 -200 400 400', role: 'img', 'aria-label': 'Drawing of the Orba seen from above' },
-      svg('circle', { class: 'lv-body', r: 197 }), bump, ring, padGroup,
-      svg('circle', { class: 'lv-center', r: 54 }), cPart, cNote);
+    const cPart = svg('text', { class: 'lvw-cpart', x: 0, y: -18 });
+    const cNote = svg('text', { class: 'lvw-cnote', x: 0, y: 14 }, '—');
+    const drawing = svg('svg', { class: 'lvw-svg', viewBox: '-200 -200 400 400', role: 'img', 'aria-label': 'Drawing of the Orba seen from above' },
+      svg('circle', { class: 'lvw-body', r: 197 }), bump, ring, padGroup,
+      svg('circle', { class: 'lvw-center', r: 54 }), cPart, cNote);
 
     const lamps = {};
-    const lampRow = h('div', { class: 'lv-lamps', 'aria-label': 'Part activity' });
+    const lampRow = h('div', { class: 'lvw-lamps', 'aria-label': 'Part activity' });
     for (const p of PARTS_UI) {
       const dot = h('i', { 'aria-hidden': 'true' });
-      lampRow.append(h('div', { class: `lv-lamp part-${p.key}` }, dot, h('span', {}, p.name)));
+      lampRow.append(h('div', { class: `lvw-lamp part-${p.key}` }, dot, h('span', {}, p.name)));
       lamps[p.key] = { dot, start: -1e9, shown: -1 };
     }
     const bumpDot = h('i', { 'aria-hidden': 'true' });
-    lampRow.append(h('div', { class: 'lv-lamp' }, bumpDot, h('span', {}, 'Bump')));
+    lampRow.append(h('div', { class: 'lvw-lamp' }, bumpDot, h('span', {}, 'Bump')));
     const bumpLamp = { dot: bumpDot, shown: -1 };
 
-    const orbaCard = h('div', { class: 'card lv-orba' }, drawing, lampRow,
-      h('p', { class: 'lv-hint' }, 'Pad positions are approximate. Pads follow the key this app last set, or C major. The outer ring flashes on a bump.'));
+    const orbaCard = h('div', { class: 'card lvw-orba' }, drawing, lampRow,
+      h('p', { class: 'lvw-hint' }, 'Pad positions are approximate. Pads follow the key this app last set, or C major. The outer ring flashes on a bump.'));
 
     // ---- stats ----
     const stat = (k, s) => {
       const v = h('div', { class: 'v' }, '—'), sub = h('div', { class: 's' }, s);
-      return { el: h('div', { class: 'lv-stat' }, h('div', { class: 'k' }, k), v, sub), v, sub };
+      return { el: h('div', { class: 'lvw-stat' }, h('div', { class: 'k' }, k), v, sub), v, sub };
     };
     const sLast = stat('Last note', 'Play something on your Orba');
     const sChord = stat('Chord', 'Needs 3 or more held notes');
     const sHeld = stat('Notes held', 'all parts');
     sHeld.v.textContent = '0';
-    const statsCard = h('div', { class: 'card lv-stats' }, sLast.el, sChord.el, sHeld.el);
+    const statsCard = h('div', { class: 'card lvw-stats' }, sLast.el, sChord.el, sHeld.el);
 
     // ---- gesture meters ----
     const meters = {};
-    const meterList = h('div', { class: 'lv-meters' });
+    const meterList = h('div', { class: 'lvw-meters' });
     for (const gd of GESTURES) {
       const fill = h('i', {});
-      const bar = h('div', { class: `lv-bar${gd.centered ? ' center' : ''}`, 'aria-hidden': 'true' }, fill);
-      const val = h('div', { class: 'lv-mval' }, '—');
-      const row = h('div', { class: 'lv-meter none', role: 'meter', 'aria-label': gd.label, 'aria-valuemin': gd.min, 'aria-valuemax': gd.max, 'aria-valuetext': 'no data yet' },
-        h('div', { class: 'lv-mname' }, gd.label, h('small', {}, gd.src)), bar, val);
+      const bar = h('div', { class: `lvw-bar${gd.centered ? ' center' : ''}`, 'aria-hidden': 'true' }, fill);
+      const val = h('div', { class: 'lvw-mval' }, '—');
+      const row = h('div', { class: 'lvw-meter none', role: 'meter', 'aria-label': gd.label, 'aria-valuemin': gd.min, 'aria-valuemax': gd.max, 'aria-valuetext': 'no data yet' },
+        h('div', { class: 'lvw-mname' }, gd.label, h('small', {}, gd.src)), bar, val);
       meterList.append(row);
       meters[gd.id] = { gd, row, fill, val, v: undefined, part: undefined, stale: null };
     }
     const meterCard = h('div', { class: 'card' },
-      h('div', { class: 'lv-mhead' }, h('b', {}, 'Gestures'), h('span', {}, 'Each sound picks which gestures it sends. Dim = no change for 3 s.')),
+      h('div', { class: 'lvw-mhead' }, h('b', {}, 'Gestures'), h('span', {}, 'Each sound picks which gestures it sends. Dim = no change for 3 s.')),
       meterList);
 
     // ---- panic + MIDI mode ----
     const panicBtn = ui.actionButton('panic', { label: 'Panic: all notes off', cls: 'danger' });
-    const modeText = h('p', { class: 'lv-mode' }, '');
-    const foot = h('div', { class: 'lv-foot' }, panicBtn, modeText);
+    const modeText = h('p', { class: 'lvw-mode' }, '');
+    const foot = h('div', { class: 'lvw-foot' }, panicBtn, modeText);
 
-    el.append(h('div', { class: 'lv-grid' }, h('div', { class: 'lv-col' }, orbaCard), h('div', { class: 'lv-col' }, statsCard, meterCard, foot)));
+    el.append(h('div', { class: 'lvw-grid' }, h('div', { class: 'lvw-col' }, orbaCard), h('div', { class: 'lvw-col' }, statsCard, meterCard, foot)));
 
     // ---- static paint (device state: active part, mode, tables) ----
     const activePart = () => PART_KEYS[store.get().device.state.activePart ?? -1] || null;
@@ -201,7 +201,7 @@ export default {
         : mode === 1 ? 'MPE MIDI mode: every note is shown on the active part.'
         : mode === 2 ? 'Single-channel MIDI mode: every note is shown on the active part.'
         : 'Per-part MIDI mode: Lead channel 1, Chord 16, Bass 9, Drum 10.';
-      panicBtn.disabled = !actions.isEnabled('panic');
+      panicBtn.setAttribute('aria-disabled', String(!actions.isEnabled('panic')));
       want();
     };
 

@@ -8,6 +8,15 @@ const ROOTS = [
   { kind: 'factory', dir: path.join(process.env.PUBLIC || 'C:\\Users\\Public', 'Documents', 'Artiphon', 'Common') },
   { kind: 'user', dir: path.join(os.homedir(), 'Documents', 'Artiphon', 'Common') },
 ];
+// Documents may be redirected (e.g. to OneDrive\Documents), where Artiphon Connect then kept the
+// user's own presets. Add that folder after the others (earlier roots still win for images and
+// files of the same name), once.
+const sameDir = (a, b) => path.resolve(a).toLowerCase().replace(/[\\/]+$/, '') === path.resolve(b).toLowerCase().replace(/[\\/]+$/, '');
+try {
+  const { app } = require('electron');
+  const docsLib = app?.getPath ? path.join(app.getPath('documents'), 'Artiphon', 'Common') : null;
+  if (docsLib && !ROOTS.some(r => sameDir(r.dir, docsLib))) ROOTS.push({ kind: 'user', dir: docsLib });
+} catch { /* not running inside Electron (tests) or no Documents folder */ }
 const PART_FOLDERS = { drum: 'Drum', bass: 'Bass', chord: 'Chord', lead: 'Lead' };
 const NAME_RE = /^(.*)_([0-9a-f]{32})\.(artipreset|artisong|png)$/i;
 
@@ -104,7 +113,12 @@ function scan() {
   const songs = [];
   const roots = [];
   for (const r of ROOTS) {
-    if (!fs.existsSync(r.dir)) { roots.push({ ...r, present: false }); continue; }
+    if (!fs.existsSync(r.dir)) {
+      // A missing folder is not listed when another folder of the same kind is there
+      // (the home "user" folder when the presets live in the redirected Documents one).
+      if (!ROOTS.some(o => o !== r && o.kind === r.kind && fs.existsSync(o.dir))) roots.push({ ...r, present: false });
+      continue;
+    }
     roots.push({ ...r, present: true });
     for (const [part, folder] of Object.entries(PART_FOLDERS)) {
       const dir = path.join(r.dir, 'Presets', folder);

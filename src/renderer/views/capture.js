@@ -280,7 +280,7 @@ export default {
       off(newer, c.page <= 0);
       off(older, c.page >= c.pages - 1);
 
-      for (const b of el.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action);
+      for (const b of el.querySelectorAll('button[data-action]')) b.setAttribute('aria-disabled', String(!actions.isEnabled(b.dataset.action)));
     };
     offs.push(store.subscribe(paint, ['capture', 'device']));
     paint(store.get());

@@ -9,6 +9,8 @@
 //   mixLock[part]  = { volume, reverb, delay } kept across sound changes.
 // Mute and Mix Lock are "held": when a sound change (or anything else) resets a held part's FX,
 // the engine writes the wanted values back, at most once per 2 s per part, and says so.
+// Success budget: after 5 re-applies within 60 s the Orba is clearly fighting back, so holding
+// pauses for that part (status message) until the user locks, mutes, unmutes or sets a level again.
 import { PART_NAMES } from '../../core/registers.js';
 
 export const MIX_PARTS = ['drum', 'bass', 'chord', 'lead'];   // UI order = Orba pads 1-4
@@ -19,6 +21,8 @@ const DEBOUNCE_MS = 150;
 const HOLD_GAP_MS = 2000;
 const STEP_PCT = 5;
 const MAX_HOLD_FAILS = 3;
+const HOLD_BUDGET = 5;              // successful re-applies per part …
+const HOLD_BUDGET_MS = 60000;       // … within this window, then holding pauses
 
 export const toPct = raw => (raw == null ? null : Math.round((raw * 100) / 255));
 export const fromPct = pct => Math.round((Math.max(0, Math.min(100, pct)) * 255) / 100);
@@ -133,12 +137,20 @@ export default {
 
     // ---- levels ----------------------------------------------------------------------------------
     const holdFails = {};
+    const holdPaused = {};   // part -> true while holding is paused by the success budget
+    const holdApplied = {};  // part -> times (performance.now) of recent successful re-applies
+    /** A user action on the part: clear the failure count and the success budget, resume holding. */
+    const freshHold = p => {
+      holdFails[p] = 0;
+      holdApplied[p] = [];
+      if (holdPaused[p]) { holdPaused[p] = false; notify(); }
+    };
     /** Set a level (0-255). While muted, volume changes go to the stash (heard on unmute). */
     async function setLevel(p, param, raw, { delay = DEBOUNCE_MS, quiet = false } = {}) {
       checkPart(p, param);
       const v = Math.max(0, Math.min(255, Math.round(Number(raw))));
       if (!Number.isFinite(v)) throw new Error('That level is not a number.');
-      holdFails[p] = 0;
+      freshHold(p);
       if (isLocked(p)) setLock(p, { ...locks()[p], [param]: v });
       if (param === 'volume' && isMuted(p)) {
         setStash(p, v);
@@ -195,7 +207,7 @@ export default {
 
     async function mute(p) {
       checkPart(p);
-      holdFails[p] = 0;
+      freshHold(p);
       const solo = soloState();
       if (isMuted(p)) {
         if (solo?.muted?.includes(p)) {
@@ -210,7 +222,7 @@ export default {
     }
     async function unmute(p) {
       checkPart(p);
-      holdFails[p] = 0;
+      freshHold(p);
       if (!isMuted(p) && (shown(p, 'volume') ?? 1) !== 0) { say(`${N(p)} is not muted.`); return; }
       const level = await unmuteCore(p);
       const solo = soloState();
@@ -267,9 +279,16 @@ export default {
     // ---- Mix Lock ------------------------------------------------------------------------------
     function lock(p) {
       checkPart(p);
+      if (isLocked(p) && holdPaused[p]) {   // "Lock again": resume with the saved levels
+        freshHold(p);
+        const lk = locks()[p];
+        say(`Mix Lock for ${N(p)} is holding again: volume ${toPct(lk.volume)}%, reverb ${toPct(lk.reverb)}%, delay ${toPct(lk.delay)}%.`);
+        checkSoon(p, 50);
+        return;
+      }
       const v = Object.fromEntries(MIX_PARAMS.map(k => [k, shown(p, k)]));
       if (MIX_PARAMS.some(k => v[k] == null)) throw new Error('The Orba has not reported this part’s levels yet.');
-      holdFails[p] = 0;
+      freshHold(p);
       setLock(p, v);
       notify();
       say(`Mix Lock on for ${N(p)}: volume ${toPct(v.volume)}%, reverb ${toPct(v.reverb)}%, delay ${toPct(v.delay)}% come back when you change its sound.`);
@@ -277,6 +296,7 @@ export default {
     function unlock(p) {
       checkPart(p);
       if (!isLocked(p)) { say(`Mix Lock is already off for ${N(p)}.`); return; }
+      freshHold(p);
       setLock(p, null);
       notify();
       say(`Mix Lock off for ${N(p)}. A new sound will bring its own levels.`);
@@ -305,7 +325,7 @@ export default {
     let sayBuf = [], sayLevel = 'info', sayTimer = null;
     const sayBatched = (msg, level = 'info') => {
       sayBuf.push(msg);
-      if (level === 'error') sayLevel = 'error';
+      if (level === 'error' || (level === 'warn' && sayLevel === 'info')) sayLevel = level;
       clearTimeout(sayTimer);
       sayTimer = setTimeout(() => {
         const pre = connectNotice && performance.now() - connectAt < 6000 ? `${connectNotice} ` : '';
@@ -329,6 +349,7 @@ export default {
     async function check(p) {
       if (!control() || !needsHold(p)) return;
       if (applying[p]) { recheck[p] = true; return; }
+      if (holdPaused[p]) return;
       if ((holdFails[p] || 0) >= MAX_HOLD_FAILS) return;
       const t = target(p);
       const diffs = Object.keys(t).filter(k => {
@@ -338,7 +359,17 @@ export default {
       if (!diffs.length) return;
       const wait = (lastApply[p] ?? -1e9) + HOLD_GAP_MS - performance.now();
       if (wait > 0) { checkSoon(p, wait + 20); return; }   // rate limit: deferred, never dropped
-      lastApply[p] = performance.now();
+      const now = performance.now();
+      holdApplied[p] = (holdApplied[p] || []).filter(t => now - t < HOLD_BUDGET_MS);
+      if (holdApplied[p].length >= HOLD_BUDGET) {
+        holdPaused[p] = true;
+        notify();
+        sayBatched(isLocked(p)
+          ? `${N(p)}: the Orba keeps changing these levels back, so Mix Lock paused. Press Lock again to retry.`
+          : `${N(p)}: the Orba keeps changing its volume back, so the app stopped holding the mute. Press Unmute, then Mute, to try again.`, 'warn');
+        return;
+      }
+      lastApply[p] = now;
       applying[p] = true;
       try {
         for (const k of diffs) {
@@ -346,6 +377,7 @@ export default {
           if (!r.ok) throw r.error || new Error('no reply');
         }
         holdFails[p] = 0;
+        holdApplied[p].push(performance.now());
         const muteHeld = diffs.includes('volume') && isMuted(p);
         const locked = diffs.filter(k => !(k === 'volume' && muteHeld));
         const what = [];
@@ -444,7 +476,7 @@ export default {
     def({ id: 'mix.unsolo', label: 'Solo off (all parts back)', enabled: ctl, run: () => unsolo() });
     // args: { part, param, pct } or { part, param, value (0-255) }. Burst guard off: chips on
     // different strips share this id, and repeating the same level is harmless (coalesced).
-    def({ id: 'mix.set', label: 'Set a mix level', enabled: ctl, burstMs: 0, run: args => setFromArgs(args) });
+    def({ id: 'mix.set', label: 'Set a mix level', enabled: ctl, burstMs: 0, noKey: true, run: args => setFromArgs(args) });
     def({ id: 'mix.readMaster', label: 'Read master volume again', enabled: rdy, run: async () => {
       const v = await device.read('masterVolume');
       say(`Master volume on the Orba: ${v ?? 'unknown'}.`);
@@ -456,6 +488,7 @@ export default {
       deviceValue: (p, k) => device.state[fxId(p, k)] ?? null,
       busy: (p, k) => busyId(fxId(p, k)),
       isMuted, isLocked,
+      holdPaused: p => !!holdPaused[p],
       lockOf: p => locks()[p] || null,
       solo: soloState,
       soloMuted: p => !!soloState()?.muted?.includes(p),

@@ -1,4 +1,4 @@
-// Narrow bridge between the renderer and the main process. No raw Node access in the page.
+// Narrow bridge between the main window's renderer and the main process. No raw Node access in the page.
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('host', {
@@ -57,10 +57,4 @@ contextBridge.exposeInMainWorld('host', {
   },
 });
 
-// Looper Remote page (remote.html): send an action id, receive status pushes. The main process
-// only accepts 'remote:run' from the Remote window itself.
-contextBridge.exposeInMainWorld('orbaRemote', {
-  run: (id) => ipcRenderer.send('remote:run', String(id)),
-  hello: () => ipcRenderer.send('remote:hello'),
-  onStatus: (cb) => { ipcRenderer.on('remote:status', (_e, s) => cb(s)); },
-});
+// The Looper Remote window does not get this bridge: it loads remote-preload.js (window.orbaRemote only).

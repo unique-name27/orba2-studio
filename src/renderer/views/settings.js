@@ -143,7 +143,7 @@ export function installSettings(ctx, { play } = {}) {
     save({ uiScale: v / 100 });
     ui.status(`Screen size ${v}%.`);
   };
-  def({ id: 'settings.uiScale.set', label: 'Set the screen size', run: ({ percent } = {}) => setScale(percent ?? 100) });
+  def({ id: 'settings.uiScale.set', label: 'Set the screen size', noKey: true, run: ({ percent } = {}) => setScale(percent ?? 100) });
   def({ id: 'settings.uiScale.up', label: 'Make everything bigger', run: () => setScale(pct() + 25) });
   def({ id: 'settings.uiScale.down', label: 'Make everything smaller', run: () => setScale(pct() - 25) });
   def({ id: 'settings.uiScale.reset', label: 'Screen size back to 100%', run: () => setScale(100) });
@@ -173,9 +173,11 @@ export function installSettings(ctx, { play } = {}) {
     save({ burstMs: v });
     ui.status(v ? `Repeat presses of the same control faster than ${v} ms are ignored.` : 'Repeat-press guard off: every press counts.');
   };
-  def({ id: 'settings.burst.set', label: 'Set the repeat-press guard', run: ({ ms } = {}) => setBurst(ms ?? 350) });
+  // Lowering the guard removes the protection against click bursts, so only the app window may
+  // do it (never the pipe, the CLI or global hotkeys). Making it longer stays open to everyone.
+  def({ id: 'settings.burst.set', label: 'Set the repeat-press guard', external: false, noKey: true, run: ({ ms } = {}) => setBurst(ms ?? 350) });
   def({ id: 'settings.burst.up', label: 'Repeat-press guard: longer', run: () => setBurst((get().burstMs ?? 350) + 50) });
-  def({ id: 'settings.burst.down', label: 'Repeat-press guard: shorter', run: () => setBurst((get().burstMs ?? 350) - 50) });
+  def({ id: 'settings.burst.down', label: 'Repeat-press guard: shorter', external: false, run: () => setBurst((get().burstMs ?? 350) - 50) });
 
   // ---- keyboard map -----------------------------------------------------------------------
   const cancelCapture = quiet => {
@@ -251,25 +253,25 @@ export function installSettings(ctx, { play } = {}) {
   } });
 
   // ---- Orba device settings (Advanced): saved on the Orba itself, always asked first --------
-  const devSet = async (id, v, msg) => { await device.set(id, v); ui.status(`${msg} Saved on the Orba. Press U to undo.`); };
+  const devSet = async (id, v, msg) => { await device.set(id, v); ui.status(`${msg} Saved on the Orba. To change it back, pick the old setting here.`); };
   for (const m of MIDI_MODES) {
     def({ id: `orba.midiMode.${m.key}`, group: 'Orba settings', label: `Orba MIDI mode: ${m.label}`, danger: 'confirm', external: false, enabled: control,
       confirmTitle: `Set the Orba’s MIDI mode to “${m.label}”?`,
-      confirmBody: `This setting is saved on the Orba itself and stays after you unplug it or turn it off. ${m.hint} You can switch back here or press U to undo.`,
+      confirmBody: `This setting is saved on the Orba itself and stays after you unplug it or turn it off. ${m.hint} To change it back, pick the old setting here (U does not undo Orba device settings).`,
       confirmLabel: `Save “${m.label}” on the Orba`,
       run: () => devSet('midiMode', m.value, `MIDI mode is now ${m.label}.`) });
   }
   for (const p of PITCH_BEND) {
     def({ id: `orba.pitchBend.${p.key}`, group: 'Orba settings', label: `Orba pitch-bend range: ${p.label}`, danger: 'confirm', external: false, enabled: control,
       confirmTitle: `Set the Orba’s pitch-bend range to “${p.label}”?`,
-      confirmBody: `This setting is saved on the Orba itself and stays after you turn it off. It sets how far the vibrato gesture bends the pitch (raw value ${p.value}). What each step means exactly is not fully verified. You can switch back here or press U to undo.`,
+      confirmBody: `This setting is saved on the Orba itself and stays after you turn it off. It sets how far the vibrato gesture bends the pitch (raw value ${p.value}). What each step means exactly is not fully verified. To change it back, pick the old setting here (U does not undo Orba device settings).`,
       confirmLabel: `Save “${p.label}” on the Orba`,
       run: () => devSet('pitchBendRange', p.value, `Pitch-bend range is now ${p.label}.`) });
   }
   for (const [key, v, word] of [['on', 1, 'On'], ['off', 0, 'Off']]) {
     def({ id: `orba.haptics.${key}`, group: 'Orba settings', label: `Orba haptics (vibration): ${word.toLowerCase()}`, danger: 'confirm', external: false, enabled: control,
       confirmTitle: `Turn the Orba’s vibration ${key}?`,
-      confirmBody: `This is a setting on the Orba itself, not in this app. It may stay ${key} after you turn the Orba off (not verified). You can switch back here or press U to undo.`,
+      confirmBody: `This is a setting on the Orba itself, not in this app. It may stay ${key} after you turn the Orba off (not verified). To change it back, pick the other setting here (U does not undo Orba device settings).`,
       confirmLabel: `Turn vibration ${key}`,
       run: () => devSet('haptics', v, `Haptics (vibration) ${key}.`) });
   }
@@ -311,6 +313,8 @@ const CSS = `
 .lib-root:last-of-type { border-bottom: 0; }
 .lib-root code { font: 13px var(--mono); color: var(--text-3); overflow-wrap: anywhere; }
 .lib-root .ok { color: var(--ok); font-weight: 600; } .lib-root .no { color: var(--text-3); font-weight: 600; }
+.set-card .chip[aria-disabled="true"], .km-table .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
+.oc-cmd { display: block; font: 13px/20px var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 10px 12px; margin-top: 8px; overflow-wrap: anywhere; user-select: text; }
 `;
 
 async function runShotHook(el, ctx, shot) {
@@ -343,7 +347,14 @@ async function runShotHook(el, ctx, shot) {
     await wait(100); log('F8 refused:', store.get().status.text);
   }
   if (/lower/.test(shot)) { await device.set('tempo', 13300); await device.set('haptics', 0); await wait(300); }
-  const target = /lower/.test(shot) ? sections[3] : sections[2];
+  if (/outside/.test(shot)) {
+    const oc = sections.at(-1);
+    log('outside buttons:', [...oc.querySelectorAll('button[data-action]')].map(b => `${b.dataset.action} ${b.offsetWidth}x${b.offsetHeight}`).join(' | '));
+    log('outside text:', oc.innerText.replace(/\s+/g, ' ').slice(-420));
+    log('external:', ['settings.burst.set', 'settings.burst.down', 'settings.burst.up'].map(id => `${id}=${actions.get(id)?.external !== false}`).join(' '));
+    log('vault label:', el.querySelector('button[data-action="vault.create"]')?.textContent);
+  }
+  const target = /outside/.test(shot) ? sections.at(-1) : /lower/.test(shot) ? sections[3] : sections[2];
   if (target) main.scrollTop += target.getBoundingClientRect().top - main.getBoundingClientRect().top - 8;
 }
 
@@ -411,12 +422,13 @@ export default {
       const change = h('button', { class: 'btn', type: 'button' }, 'Change');
       const clr = h('button', { class: 'btn', type: 'button' }, 'Clear');
       const slot = { id: null, name, key, change, clr };
+      const off = b => b.getAttribute('aria-disabled') === 'true';
       change.addEventListener('click', () => {
-        if (!slot.id) return;
+        if (!slot.id || off(change)) return;
         if (km.capturing === slot.id) run('settings.keys.cancel');
         else run('settings.keys.change', { id: slot.id });
       });
-      clr.addEventListener('click', () => { if (slot.id) run('settings.keys.clear', { id: slot.id }); });
+      clr.addEventListener('click', () => { if (slot.id && !off(clr)) run('settings.keys.clear', { id: slot.id }); });
       slot.tr = h('tr', {}, name, key, h('td', { class: 'km-act' }, change), h('td', { class: 'km-clr' }, clr));
       tbody.append(slot.tr);
       slots.push(slot);
@@ -451,7 +463,7 @@ export default {
     const devNote = h('p', { class: 'set-note' });
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Orba device settings (Advanced)'), h('div', { class: 'card' },
       h('div', { class: 'set-warn', role: 'note' }, h('b', {}, 'These are saved on the Orba itself. '),
-        'They stay changed after you unplug or turn off the Orba, and they change how it behaves with other apps too. Each change asks first and can be undone with U.'),
+        'They stay changed after you unplug or turn off the Orba, and they change how it behaves with other apps too. Each change asks first. To undo one, pick the old setting here: U does not undo these.'),
       h('div', { class: 'set-card', style: { padding: 0 } },
         h('div', { class: 'set-row' }, h('div', { class: 'lbl' }, h('b', {}, 'MIDI mode'), midiHint), h('div', { class: 'ctl' }, midi.el)),
         row('Pitch-bend range', 'How far the vibrato gesture bends the pitch. Raw values 0, 12, 24, 48. What each step means exactly is not fully verified.', bend.el),
@@ -471,13 +483,29 @@ export default {
     // ---- library ----
     const libBox = h('div', { 'aria-live': 'polite' });
     const libBtns = h('div', { class: 'row', style: { marginTop: '14px' } });
-    if (actions.get('vault.create')) libBtns.append(ui.actionButton('vault.create', { label: 'Make a safe copy of the factory library' }));
+    if (actions.get('vault.create')) libBtns.append(ui.actionButton('vault.create', { label: 'Make a safe copy of the sound library (factory and your own presets)' }));
     if (actions.get('vault.open')) libBtns.append(ui.actionButton('vault.open', { label: 'Open the safe copies folder' }));
     libBtns.append(ui.actionButton('capture.openFolder', { label: 'Open captures folder' }));
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Library'), h('div', { class: 'card' },
       libBox,
-      actions.get('vault.create') ? h('p', { class: 'set-note' }, 'Artiphon is gone, so the library on this PC may be the last copy. The safe copy goes to Documents › Orba 2 Studio › Library Vault and is checked file by file. The original files are only read, never changed.') : null,
+      actions.get('vault.create') ? h('p', { class: 'set-note' }, 'Artiphon is gone, so the library on this PC may be the last copy. The safe copy goes to Documents › Orba 2 Studio › Library Vault and is checked file by file. The original files are only read, never changed. If some of your files are online-only in OneDrive, the app tells you how to include them.') : null,
       libBtns)));
+
+    // ---- outside control: Looper Remote, desktop shortcuts, global hotkeys, the pipe ----
+    const ocIds = ['remote.open', 'remote.close', 'remote.placeTopRight', 'remote.placeBottomRight', 'shortcuts.create', 'hotkeys.enable', 'hotkeys.disable'];
+    const ocBtns = h('div', { class: 'row', style: { marginTop: '14px' } });
+    for (const id of ocIds) if (actions.get(id)) ocBtns.append(ui.actionButton(id));
+    const hkNote = h('p', { class: 'set-note', 'aria-live': 'polite' });
+    const cmdBox = h('code', { class: 'oc-cmd' });
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Outside control'), h('div', { class: 'card' },
+      h('p', { class: 'set-note', style: { marginTop: 0 } }, 'Run the looper without this window in front: the Looper Remote (a small always-on-top window with big buttons), desktop shortcuts, global hotkeys, and a command for auto-run tools. Anything that could erase or change an Orba device setting only works from this window.'),
+      ocBtns.childElementCount ? ocBtns : h('div', { class: 'empty' }, 'Outside control is not available in this run.'),
+      h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Global hotkeys'),
+      h('p', { class: 'set-note' }, 'Global hotkeys are off until you turn them on. When they are on, they work even while another program is in front. They only use F13 to F24 or Ctrl+Alt+letter, so they never clash with F6 to F12, Home, End or Page Down.'),
+      hkNote,
+      h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Command for auto-run tools'),
+      h('p', { class: 'set-note' }, 'This line sends one action to the running app. Put any action name from the keyboard map (the grey name under each action) in place of looper.recordToggle. Actions that ask first, like erasing, are refused from outside.'),
+      cmdBox)));
 
     // ---- paint ----
     const paintKeys = () => {
@@ -490,7 +518,7 @@ export default {
         const d = items[km.page * KM_PAGE + i];
         sl.tr.style.visibility = d ? '' : 'hidden';
         sl.id = d?.id || null;
-        if (!d) { sl.change.disabled = sl.clr.disabled = true; return; }
+        if (!d) { sl.change.setAttribute('aria-disabled', 'true'); sl.clr.setAttribute('aria-disabled', 'true'); return; }
         ui.clear(sl.name).append(h('b', {}, d.label), h('code', {}, d.id));
         const clickOnly = !!(d.danger || d.noKey);
         const keys = clickOnly ? [] : [].concat(map[d.id] ?? []).filter(Boolean);
@@ -503,16 +531,16 @@ export default {
           if (shared.length) sl.key.append(h('small', {}, `Also used by ${shared.map(o => actions.get(o)?.label || o).join(', ')}`));
         }
         const capturing = km.capturing === d.id;
-        sl.change.disabled = clickOnly;
+        sl.change.setAttribute('aria-disabled', String(clickOnly));
         sl.change.textContent = clickOnly ? 'Click only' : capturing ? 'Press a key now… (click to cancel)' : 'Change';
         sl.change.classList.toggle('on', capturing);
         sl.change.setAttribute('aria-label', capturing ? `Waiting for the new key for ${d.label}. Click to cancel.` : `Change the key for ${d.label}`);
-        sl.clr.disabled = !keys.length;
+        sl.clr.setAttribute('aria-disabled', String(!keys.length));
         sl.clr.setAttribute('aria-label', `Remove the key from ${d.label}`);
       });
       pageInfo.textContent = `${km.group}: page ${km.page + 1} of ${pages} · ${items.length} action${items.length === 1 ? '' : 's'}`;
-      prevBtn.disabled = km.page <= 0;
-      nextBtn.disabled = km.page >= pages - 1;
+      prevBtn.setAttribute('aria-disabled', String(km.page <= 0));
+      nextBtn.setAttribute('aria-disabled', String(km.page >= pages - 1));
     };
 
     let diffSig = '';
@@ -554,6 +582,33 @@ export default {
       }
     };
 
+    // The pipe command: the script folder comes from where this page was loaded (not inside a
+    // packed app), and a test run's own pipe name is added so the line works as shown.
+    const scriptPath = (() => {
+      try {
+        const u = new URL('../../scripts/orba-do.ps1', location.href);
+        if (u.protocol === 'file:' && !/\.asar\//i.test(u.pathname)) return decodeURIComponent(u.pathname).replace(/^\/([A-Za-z]:)/, '$1').replace(/\//g, '\\');
+      } catch { /* not a file page */ }
+      return '<Orba 2 Studio folder>\\scripts\\orba-do.ps1';
+    })();
+    let ocSig = '';
+    const paintOutside = auto => {
+      const hk = auto?.hotkeys;
+      const map = hk?.map || {};
+      const list = Object.entries(map).map(([k, id]) => `${k} ${actions.get(id)?.label || id}`).join(', ');
+      const state = !hk ? 'Reading the hotkey settings…'
+        : !hk.enabled ? 'Off.'
+        : hk.active === false ? 'Saved as on (this test run does not register them).'
+        : hk.failed?.length ? `On, but ${hk.failed.join(', ')} ${hk.failed.length === 1 ? 'is' : 'are'} taken by another program.`
+        : 'On.';
+      const pipe = auto?.pipeName && auto.pipeName !== 'orba2-studio' ? ` -Pipe ${auto.pipeName}` : '';
+      const sig = `${state}|${list}|${pipe}`;
+      if (sig === ocSig) return;
+      ocSig = sig;
+      hkNote.textContent = `Now: ${state}${list ? ` Keys: ${list}.` : ''}`;
+      cmdBox.textContent = `powershell -NoProfile -ExecutionPolicy Bypass -File "${scriptPath}" looper.recordToggle${pipe}`;
+    };
+
     const paint = (s, changed = null) => {
       const st = s.settings;
       size.set(Math.round((st.uiScale || 1) * 100));
@@ -568,22 +623,25 @@ export default {
       const mm = MIDI_MODES.find(m => m.value === dst.midiMode);
       midiHint.textContent = mm ? mm.hint : 'How the Orba sends MIDI to this PC and other apps.';
       const can = d.status === 'ready' && d.mode === 'control';
-      for (const c of [midi, bend, haptics]) for (const b of c.el.querySelectorAll('button')) b.disabled = !can;
+      // aria-disabled, not disabled, so focus never jumps; a click then gets a clear refusal.
+      for (const c of [midi, bend, haptics]) for (const b of c.el.querySelectorAll('button')) b.setAttribute('aria-disabled', String(!can));
       devNote.textContent = can ? '' : d.status !== 'ready' ? 'Connect the Orba to see and change these.' : `Read-only right now: ${d.modeReason || 'control is paused'}.`;
       paintSafety();
       paintLibrary(s.library);
       if (!changed || changed.has('settings')) paintKeys();   // not on every device poll
-      for (const b of el.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action);
+      paintOutside(s.automation);
+      for (const b of el.querySelectorAll('button[data-action]')) b.setAttribute('aria-disabled', String(!actions.isEnabled(b.dataset.action)));
     };
-    offs.push(store.subscribe(paint, ['settings', 'device', 'library']));
+    offs.push(store.subscribe(paint, ['settings', 'device', 'library', 'automation']));
     kmListeners.add(paintKeys);
     offs.push(() => kmListeners.delete(paintKeys));
     paint(store.get());
 
-    // Test hooks for --screenshot runs only (simulated Orba): settings-keys / settings-lower
+    // Test hooks for --screenshot runs only (simulated Orba): settings-keys / settings-lower /
+    // settings-outside
     // scroll to a part of the page; settings-audit also exercises key moving and the restore.
     const shot = ctx.flags?.mock ? (ctx.flags.screenshot || '') : '';
-    if (/settings-(keys|audit|lower)/.test(shot)) setTimeout(() => runShotHook(el, ctx, shot), 900);
+    if (/settings-(keys|audit|lower|outside)/.test(shot)) setTimeout(() => runShotHook(el, ctx, shot), 900);
   },
   unmount() {
     offs.forEach(f => f()); offs = [];

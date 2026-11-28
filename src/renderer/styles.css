@@ -42,47 +42,63 @@ button, input, select { font: inherit; color: inherit; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---- shell ------------------------------------------------------------------------------ */
-#app { display: grid; height: 100vh; grid-template-columns: 216px 1fr; grid-template-rows: 64px 1fr 96px;
+/* Every track can shrink (minmax(0, …)), so nothing pushes the window wider than it is: the content
+   area scrolls, the screen list scrolls, and the bottom bar scrolls sideways only as a last resort.
+   Compact layouts below 1200 / 900 / 600 CSS px keep it usable at UI scale 125–250 %. */
+#app { display: grid; height: 100vh; grid-template-columns: 216px minmax(0, 1fr); grid-template-rows: 64px minmax(0, 1fr) 96px;
   grid-template-areas: "brand header" "nav main" "nav dock"; }
-#brand { grid-area: brand; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
+#brand { grid-area: brand; display: flex; align-items: center; gap: 10px; padding: 0 18px; background: var(--bg-2); border-bottom: 1px solid var(--line); min-width: 0; overflow: hidden; }
+#brand .logo { flex: none; }
 #brand .logo { width: 30px; height: 30px; border-radius: 50%; background: conic-gradient(var(--drum) 0 25%, var(--bass) 0 50%, var(--chord) 0 75%, var(--lead) 0); box-shadow: 0 0 0 4px var(--bg-2) inset; }
 #brand .title { font: 600 17px var(--font-display); letter-spacing: .2px; }
 #brand .title small { display: block; font: 12px var(--font); color: var(--text-3); }
 
-#header { grid-area: header; display: grid; grid-template-columns: 230px 120px 1fr 150px 170px; align-items: center; gap: 10px; padding: 0 16px; background: var(--bg-2); border-bottom: 1px solid var(--line); }
-.slot { height: 44px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--panel); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#header { grid-area: header; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, .8fr) minmax(0, 2.3fr) minmax(0, .9fr) minmax(0, 1fr); align-items: center; gap: 10px; padding: 0 16px; background: var(--bg-2); border-bottom: 1px solid var(--line); min-width: 0; }
+.slot { height: 44px; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: var(--radius-sm); background: var(--panel); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .slot .k { color: var(--text-3); font-size: 12px; text-transform: uppercase; letter-spacing: .6px; }
 .slot .v { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .dot { width: 12px; height: 12px; border-radius: 50%; background: var(--text-3); flex: none; }
 .dot.ok { background: var(--ok); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--danger); }
-#statusLine { font-size: 15px; color: var(--text-2); }
+#statusLine { font-size: 15px; color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #statusLine.warn { color: var(--warn); } #statusLine.bad { color: var(--danger); }
 
-#nav { grid-area: nav; background: var(--bg-2); border-right: 1px solid var(--line); padding: 12px 10px; display: flex; flex-direction: column; gap: 6px; }
-#nav button { height: 56px; display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); text-align: left; cursor: pointer; font-size: 16px; }
+/* Nav: the screen list scrolls on its own, so Panic and the mode box are always in view. */
+#nav { grid-area: nav; min-height: 0; overflow-x: hidden; overflow-y: auto; background: var(--bg-2); border-right: 1px solid var(--line); padding: 8px 6px; display: flex; flex-direction: column; gap: 4px; }
+#nav .nav-list { flex: 0 1 auto; min-height: var(--target); overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; display: flex; flex-direction: column; gap: 2px; padding: 2px 4px; }
+#nav button { flex: none; height: var(--target); min-width: 0; display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 8px; padding: 0 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--text-2); text-align: left; cursor: pointer; font-size: 16px; }
+#nav button:focus-visible { outline-offset: -3px; }   /* drawn inside: never clipped by the scrolling list */
 #nav button .ic { font-size: 20px; text-align: center; }
+#nav button .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #nav button .kb { font: 12px var(--mono); color: var(--text-3); }
 #nav button:hover { background: var(--panel); color: var(--text); }
 #nav button[aria-current="page"] { background: var(--panel-2); color: var(--text); box-shadow: inset 4px 0 0 var(--accent); }
-#nav .spacer { flex: 1; }
-#nav .mode { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--panel); font-size: 13px; color: var(--text-2); }
+#nav .spacer { flex: 1 1 0; min-height: 0; }
+#nav #dockExtra { flex: none; padding: 0 4px; }
+#nav .mode { flex: none; margin: 0 4px; padding: 6px 10px; border-radius: var(--radius-sm); background: var(--panel); font-size: 13px; line-height: 1.3; color: var(--text-2); }
 #nav .mode b { display: block; color: var(--text); font-size: 14px; }
+/* Control on: one short reminder, at most two lines (full text in the tooltip). Read-only reasons are never cut. */
+#nav .mode.ctl { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  padding-block: 0; border-block: 6px solid var(--panel); }   /* clipped at the content edge: no third line peeking into the padding */
+#nav .mode.ctl b { display: inline; margin-right: 6px; }
 
 #nav #dockExtra .btn { display: flex; width: 100%; height: var(--target); grid-template-columns: none; justify-content: center; border: 2px solid var(--danger); color: #ffd4d4; background: #2a1418; font-weight: 700; }
 #nav #dockExtra .btn:hover { background: #3a1820; }
-#main { grid-area: main; overflow: auto; padding: 22px 26px; }
-#dock .btn { white-space: nowrap; }
-#dock { grid-area: dock; display: grid; grid-template-columns: repeat(4, minmax(110px, 1fr)) minmax(180px, 1.4fr) 190px 150px; gap: 10px; align-items: center; padding: 0 16px; background: var(--bg-2); border-top: 1px solid var(--line); }
+#main { grid-area: main; min-width: 0; min-height: 0; overflow: auto; padding: 22px 26px; }
+#dock { grid-area: dock; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)) minmax(0, 1.4fr) minmax(96px, 190px) minmax(96px, 150px); gap: 10px; align-items: center; padding: 0 16px; overflow-x: auto; overflow-y: hidden; background: var(--bg-2); border-top: 1px solid var(--line); }
+#dock .btn { white-space: nowrap; min-width: 0; padding: 0 12px; gap: 8px; }
+#dock .btn > span:first-child { overflow: hidden; text-overflow: ellipsis; }
 
 /* ---- components ------------------------------------------------------------------------- */
 .btn { min-height: var(--target); min-width: var(--target); padding: 0 18px; border-radius: var(--radius-sm); border: 2px solid var(--line); background: var(--panel); color: var(--text); font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
-.btn:hover:not(:disabled) { border-color: var(--text-3); background: var(--panel-2); }
-.btn:active:not(:disabled) { transform: translateY(1px); }
-.btn:disabled { opacity: .45; cursor: not-allowed; }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--text-3); background: var(--panel-2); }
+.btn:active:not(:disabled):not([aria-disabled="true"]) { transform: translateY(1px); }
+/* Action buttons use aria-disabled (keeps the focus where it is); the native disabled look stays for other buttons. */
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 .btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .btn.danger { border-color: var(--danger); color: var(--danger); }
 .btn.on { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); }
 .btn .kb { font: 12px var(--mono); opacity: .7; }
+.btn .kb:empty { display: none; }
 .btn.big { min-height: 84px; font-size: 18px; }
 .btn.rec { background: #3a1820; border-color: var(--danger); color: #ffd4d4; }
 .btn.rec.on { background: var(--danger); color: #fff; }
@@ -94,15 +110,20 @@ button, input, select { font: inherit; color: inherit; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; }
 .row { display: flex; gap: var(--gap); align-items: center; flex-wrap: wrap; }
 .grid { display: grid; gap: var(--gap); }
+.grid.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 760px) { .grid.cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 420px) { .grid.cols-4 { grid-template-columns: minmax(0, 1fr); } }
 
 .stepper { display: inline-grid; grid-template-columns: var(--target) minmax(110px, auto) var(--target); align-items: stretch; border-radius: var(--radius-sm); overflow: hidden; border: 2px solid var(--line); }
-.stepper button { border: 0; background: var(--panel-2); font-size: 26px; cursor: pointer; min-height: var(--target); }
-.stepper button:hover:not(:disabled) { background: var(--line); }
+.stepper button { border: 0; background: var(--panel-2); font-size: 26px; cursor: pointer; min-height: var(--target); min-width: var(--target); }
+.stepper button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--line); }
+.stepper button:focus-visible { outline-offset: -4px; }
+.stepper button:disabled, .stepper button[aria-disabled="true"] { opacity: .4; cursor: not-allowed; }
 .stepper .val { display: grid; place-items: center; padding: 0 12px; background: var(--panel); font: 600 22px var(--font-display); }
 .stepper .val small { font: 12px var(--font); color: var(--text-3); display: block; text-align: center; }
 
 .chips { display: flex; gap: 8px; flex-wrap: wrap; }
-.chip { min-height: 48px; padding: 0 16px; border-radius: 999px; border: 2px solid var(--line); background: var(--panel); cursor: pointer; font-weight: 600; }
+.chip { min-height: var(--target); min-width: var(--target); padding: 0 16px; border-radius: 999px; border: 2px solid var(--line); background: var(--panel); cursor: pointer; font-weight: 600; }
 .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 
 .part-drum { --part: var(--drum); } .part-bass { --part: var(--bass); } .part-chord { --part: var(--chord); } .part-lead { --part: var(--lead); }
@@ -131,3 +152,54 @@ button, input, select { font: inherit; color: inherit; }
 table.data { width: 100%; border-collapse: collapse; font-size: 14px; }
 table.data th, table.data td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); }
 table.data th { color: var(--text-3); font-weight: 600; }
+
+/* ---- compact layouts (large UI scale or a small window) -------------------------------------
+   Media queries are in CSS px, so they follow the UI scale: 1360x860 at 125 % is about 1088 px
+   wide, at 150 % 900, at 200 % 680 and at 250 % 544. Targets stay >= 64 px at every size. */
+@media (max-width: 1200px) {
+  #dock { gap: 8px; padding: 0 12px; grid-template-columns: repeat(4, minmax(64px, 1fr)) minmax(0, 1.2fr) minmax(96px, 170px) minmax(96px, 136px); }
+  #dock .btn { padding: 0 8px; gap: 6px; }
+  #dock .slot .k { display: none; }
+  #header { gap: 8px; padding: 0 12px; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 2.2fr) minmax(0, .8fr) minmax(0, 1fr); }
+  #slotTempo .k, #slotKey .k { display: none; }   /* "120 BPM" and "C Major" speak for themselves */
+  .slot { padding: 0 10px; }
+}
+@media (max-width: 900px) {
+  /* Nav becomes a narrow column of 64 px buttons: icon over a short name. */
+  #app { grid-template-columns: 92px minmax(0, 1fr); }
+  #brand { justify-content: center; padding: 0; }
+  #brand .title { display: none; }
+  #nav { padding: 6px 2px; }
+  #nav button { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; justify-items: center; align-content: center; gap: 2px; padding: 0 4px; text-align: center; }
+  #nav button .nm { max-width: 100%; font-size: 11px; line-height: 1.15; }
+  #nav button .kb { display: none; }
+  #nav #dockExtra .btn { padding: 0 4px; gap: 4px; }
+  #nav .mode, #nav .mode.ctl { display: block; padding: 6px 4px; border: 0; text-align: center; font-size: 12px; }
+  #nav .mode b, #nav .mode.ctl b { display: block; margin: 0; font-size: 12px; }
+  #nav .mode .why { display: none; }   /* full reason: tooltip, status line and screen reader */
+  #header { padding: 0 8px; gap: 6px; grid-template-columns: minmax(0, 1.1fr) minmax(0, .6fr) minmax(0, 2fr) minmax(0, .9fr) minmax(0, 1fr); }
+  #header .slot .k { display: none; }
+  .slot { padding: 0 8px; gap: 6px; }
+  #main { padding: 14px 14px 18px; }
+  .h1 { font-size: 22px; }
+  .sub { margin-bottom: 14px; }
+}
+@media (max-width: 760px) {
+  #dock { padding: 0 8px; gap: 6px; grid-template-columns: repeat(4, minmax(64px, 1fr)) minmax(80px, 150px) minmax(80px, 130px); }
+  #dock #dockInfo { display: none; }   /* the looper state is on the Looper screen and the Remote */
+  #dock .btn .kb { display: none; }
+}
+@media (max-width: 600px) {
+  #app { grid-template-columns: 88px minmax(0, 1fr); }
+  /* Record and Play show their symbol only; the name stays in aria-label and the tooltip. */
+  #dock { grid-template-columns: repeat(6, minmax(64px, 1fr)); }
+  #dock .btn .lbl { display: none; }
+  #dock .btn .sym { font-size: 20px; }
+  /* Header: connection dot, battery, status line (widest), tempo, key. */
+  #header { grid-template-columns: auto auto minmax(0, 1fr) auto minmax(0, 120px); }
+  #slotConn .v { display: none; }
+}
+@media (max-height: 560px) {
+  #app { grid-template-rows: 60px minmax(0, 1fr) 80px; }
+  #main { padding-top: 10px; }
+}

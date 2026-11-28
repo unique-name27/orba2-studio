@@ -1,8 +1,8 @@
 // Looper screen: hands-free timed record (count-in -> N bars -> auto close), overdub one pass,
 // the Orba's own looper buttons, and what the Orba reported after each command (hardware learning).
-import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
+import { PART_KEYS, PART_NAMES, TRANSPORT_STATE_NAMES } from '../../core/registers.js';
 import { prettyKey } from '../input.js';
-import { BARS, CLOSE_PRESETS, STEP_NAMES } from '../engines/looper.js';
+import { BARS, CLOSE_PRESETS, STEP_NAMES, timedRecordBlock } from '../engines/looper.js';
 
 const STYLE_ID = 'looper-view-style';
 const CSS = `
@@ -52,7 +52,7 @@ const OBS_ROWS = 6;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const fmtBpm = t => (t ? String(Number((t / 100).toFixed(2))) : '—');
 // 0 and 2 were each seen once on the user's Orba (RESEARCH.md); other values are not learned yet.
-const fmtState = v => (v == null ? '—' : v === 0 ? 'state 0 (stopped)' : v === 2 ? 'state 2 (recording, seen in 1 test)' : `state ${v} (not learned yet)`);
+const fmtState = v => (v == null ? '—' : TRANSPORT_STATE_NAMES[v] ? `${TRANSPORT_STATE_NAMES[v]} (state ${v})` : `State ${v} (not learned yet)`);
 const clamp01 = x => Math.max(0, Math.min(1, x));
 
 function why(o) {
@@ -231,7 +231,7 @@ export default {
       hintEl.textContent = ls.warning
         || (!control ? 'Connect your Orba with control on to use the looper.' : '')
         || (active ? 'Tempo was read when you pressed Start; changing it during the take throws the timing off. Esc stops.' : '')
-        || (ds.loopPresent ? 'The Orba reports a loop already. On a part that already has a loop, Start may overdub instead of recording fresh; erase that part first for a clean take.' : '')
+        || timedRecordBlock(ds)
         || (ds.metronome === 0 ? 'The Orba’s metronome is off, so after the count-in you will not hear a beat.' : '');
 
       const bpm = (ds.tempo || 12000) / 100;
@@ -246,7 +246,7 @@ export default {
       paintMeter(ls);
       meter.setAttribute('aria-valuenow', String(Math.round(progress(ls) * 100)));
       paintObs(ls);
-      for (const b of el.querySelectorAll('button[data-action]')) b.disabled = !actions.isEnabled(b.dataset.action);
+      for (const b of el.querySelectorAll('button[data-action]')) b.setAttribute('aria-disabled', String(!actions.isEnabled(b.dataset.action)));
       if (active && !raf && s.settings.motion !== 'reduced') raf = requestAnimationFrame(frame);
     };
     offs.push(store.subscribe(paint, ['device', 'settings']));

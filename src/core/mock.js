@@ -24,6 +24,7 @@ export class MockTransport extends Emitter {
     this.stats = { sent: 0, replies: 0, timeouts: 0, crcErrors: 0 };
     this.autoplay = autoplay;
     this.sentToParts = [];
+    this.writes = [];   // every SET payload received: { domain, addr, bytes } (tests check nothing was sent)
   }
   get connected() { return !!this.ports; }
   async init() {
@@ -47,6 +48,8 @@ export class MockTransport extends Emitter {
       return [0x02, domain, aH, aL, v & 0xff];
     }
     if (op === 0x03) {
+      this.writes.push({ domain, addr, bytes: [...val] });
+      if (this.writes.length > 2000) this.writes.splice(0, this.writes.length - 2000);
       if (domain === 0x07 && addr === 0x0002) this._transport(val[0]);
       else if (domain === 0x03 && (addr === 0x0008 || addr === 0x0009 || addr === 0x000a)) this.padTables = { ...(this.padTables || {}), [addr]: val };
       else if (domain === 0x01 && addr === 0x000b) this.scaleCommits = (this.scaleCommits || 0) + 1;
@@ -63,14 +66,26 @@ export class MockTransport extends Emitter {
     return [0x01, 0x00, 0x00];   // real unit ACK
   }
 
+  // Looper states follow RESEARCH.md (0 = stopped, 2 = recording). The record toggle goes 0 <-> 2.
+  // Closing a take keeps a loop only if notes were played: with autoplay on they always are; without
+  // it the take is thrown away (loopPresent stays as it was), as seen on the real unit. Play with no
+  // loop stays at 0 (also seen on the unit); with a loop the mock uses 1, a placeholder for the
+  // not-yet-known "playing" value, so the app shows it as "State 1".
   _transport(v) {
-    if (v === 0x01) { this.regs.transportState = this.regs.transportState === 1 ? 2 : 1; this.regs.loopPresent = 1; }
-    if (v === 0x05) this.regs.transportState = 2;
-    if (v === 0x06) this.regs.transportState = 0;
-    if (v === 0x02 || v === 0x03) { this.regs.loopPresent = 0; this.regs.transportState = 0; }
+    const r = this.regs;
+    if (v === 0x01) {
+      if (r.transportState === 2) { r.transportState = 0; if (this.autoplay) r.loopPresent = 1; }
+      else r.transportState = 2;
+    }
+    if (v === 0x05 && r.loopPresent) r.transportState = 1;
+    if (v === 0x06) r.transportState = 0;
+    if (v === 0x02 || v === 0x03) { r.loopPresent = 0; r.transportState = 0; }
   }
 
-  sendToPart(part, bytes) { this.sentToParts.push({ part, bytes: [...bytes] }); }
+  sendToPart(part, bytes) {
+    this.sentToParts.push({ part, bytes: [...bytes] });
+    if (this.sentToParts.length > 5000) this.sentToParts.splice(0, this.sentToParts.length - 5000);
+  }
 
   /** Generate plausible performance MIDI (notes + gestures) so visualizers have data. */
   _startAutoplay() {

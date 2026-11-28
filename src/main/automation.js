@@ -224,7 +224,7 @@ function setup({ app, FLAGS, argv }) {
         maximizable: false, fullscreenable: false, minimizable: true,
         autoHideMenuBar: true, backgroundColor: '#121018', title: 'Looper Remote — Orba 2 Studio',
         webPreferences: {
-          preload: path.join(__dirname, 'preload.js'),
+          preload: path.join(__dirname, 'remote-preload.js'),   // window.orbaRemote only, not the host bridge
           contextIsolation: true, nodeIntegration: false, sandbox: false, backgroundThrottling: false,
         },
       });
@@ -234,6 +234,7 @@ function setup({ app, FLAGS, argv }) {
     w.setAlwaysOnTop(true, 'floating');
     w.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     w.webContents.on('will-navigate', ev => ev.preventDefault());
+    w.webContents.on('will-redirect', ev => ev.preventDefault());
     w.on('page-title-updated', ev => ev.preventDefault());
     w.loadFile(path.join(__dirname, '..', 'renderer', 'remote.html'));
     if (!hidden) w.once('ready-to-show', () => { if (alive(w)) w.showInactive(); });   // never takes focus
