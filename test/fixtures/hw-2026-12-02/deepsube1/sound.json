@@ -1,0 +1,63 @@
+{
+  "title": "DeepSubE1",
+  "stem": "DeepSubE1",
+  "count": 10,
+  "totalBytes": 393974,
+  "files": [
+    {
+      "rel": "DeepSubE1_b3d1aeea5e9e4cd78f9a9f9c0ab752d7.artipreset",
+      "size": 10220,
+      "sha256": "dcef1c78070f5e85c2c84d5d472c00cd59da7733d6ff777274bef18db065ac48"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE10_e2a9db3d69c64b37bd008dca52428825.wav",
+      "size": 191892,
+      "sha256": "648f49e1da980ca1fc72e66eb9c0e40904433fceeef6dca7f1c8c8041d08b509"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE11_537da0c900bc462c8b22f4132dbe3cde.wav",
+      "size": 95968,
+      "sha256": "76b5fd1aaa2036a86eab10e64d01f4a102d9b1715c74260ab8013086f837ecc1"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE12_e2ca9f80490647fc964ff8b00092fee8.wav",
+      "size": 48006,
+      "sha256": "d7aeb3f5dad3c445a6c2bc2043a141a8077beb05ea58024bf7a7ba71a02dbee7"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE13_deb7273cc4474332bd43c1a0ded2a9f5.wav",
+      "size": 24024,
+      "sha256": "5e5605bb839ba42c4f65e890ba9c7ed06bc5215a7b648a39a52575dcd5da2124"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE14_3cb2564dc5a5468088629a2db591b353.wav",
+      "size": 12034,
+      "sha256": "2da7c345318a23eb048cb88328c53122c4dda92fa59a731cb77862733a70df90"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE15_b3001aea9603468db95f48d626462721.wav",
+      "size": 6038,
+      "sha256": "4dce9971f0e57f53b9aaa01787b2896b23d92b1cf18740d80096bc477b0308ae"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE16_6aff11ffab25480dbf5220ede2332c8b.wav",
+      "size": 3040,
+      "sha256": "891dcc4ca0a8e80769d292f4ea37597424cc225980acc4cce61ad5316063e14f"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE17_d601ac998d244c22a809500b4844cc47.wav",
+      "size": 1542,
+      "sha256": "2687d6608113518a509c5cdac6dde45c8b14d4cb3b0f3e72f2aaeaf526f437b1"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE18_7ee4614f2eaa485eab055fb94438760f.wav",
+      "size": 792,
+      "sha256": "b15d4a9fc15ea70df4fda9acab42211edef7cf1f8325b27181497f6d1e56c9a5"
+    },
+    {
+      "rel": "DeepSubE1_e03ad60197a04783b62508b620578c45/DeepSubE19_6e2ab485234b4dd888b085c6ed46975f.wav",
+      "size": 418,
+      "sha256": "2097238e5c19d7839f47d0b250e50608a4c26547a367bbd53b09cc26e7a1cbf5"
+    }
+  ]
+}

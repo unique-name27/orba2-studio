@@ -6,16 +6,16 @@
 // Rules kept here (redesign spec §2.6): presses on the screen's own spots are dropped for 700 ms after
 // the screen changed (the arm guard); a refused press says why and runs nothing; Enter on the frame
 // runs the screen's Enter (Main, or the where line); Esc is escapeFor(); the focus moves only when the
-// screen changes and the focus was in the frame (never out of the nav); the two question screens keep
-// their answers out of every automatic focus; the view repaints after app.js's aria-disabled sync.
-// Two presses have a confirm of the view's own: "It did not sound right" and "All four are true".
+// screen changes and the focus was in the frame (never out of the nav); the question screen keeps
+// its answers out of every automatic focus; the view repaints after app.js's aria-disabled sync.
+// One press has a confirm of the view's own: "All four are true".
 // Space is the looper key; Home, End, PageUp, PageDown and F6-F12 belong to the user's tools.
 import { prettyKey } from '../input.js';
-import { MAX_FILE_BYTES, TOO_BIG, TICK_STATEMENTS, KEEP_WAIT_MS, INCEPTION_FILE, busyEscText, focusTargetFor } from '../engines/addsound.js';
+import { MAX_FILE_BYTES, TOO_BIG, TICK_STATEMENTS, KEEP_WAIT_MS, busyEscText, focusTargetFor } from '../engines/addsound.js';
 import { sawWav, starterWav, MOCK_LISTING, mockBytes, STARTERS } from '../../core/starters.js';
 import {
   SPOTS, SPOT_NAMES, AREAS, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
-  FILTERS, fileRows, fileKey, ipcMessage, visibleName, showKeepingFocus, focusStays, CONNECT_UNCHECKED_TITLE, CONFIRMED_IDS,
+  FILTERS, fileRows, fileKey, ipcMessage, visibleName, showKeepingFocus, focusStays, CONNECT_UNCHECKED_TITLE, CONFIRMED_IDS, OWN_CONFIRM_IDS,
   canRetry, needsRelist, lastingProblem, listedProblem, triedText,
 } from './addsound-model.js';
 
@@ -213,20 +213,17 @@ const ARMED = new Set(ARMED_SPOTS);
 // The Orba is changed by these through the library (a stock Bass load, or Put back of a library sound),
 // not by an Add sound job, so no RUN screen covers them: while one runs, the screen's own presses wait
 // for it, and DECIDE says what loads (V.libLoad). Put back of a sound of this app is a job (RUN covers it).
-const LIBRARY_LOADS = new Set(['addsound.rungStock', 'addsound.stockNow', 'addsound.putBack']);
+const LIBRARY_LOADS = new Set(['addsound.stockNow', 'addsound.putBack']);
 /**
  * L3: is this press a load through the library? Put back is one only when the way back is a library sound
- * (lastLoad.backKind 'library'). A way back that is a sound of this app or a Connect sound ('mine', INCEPTION on a
- * real Orba) reads its copy on this PC, asks, and runs as a load job: RUN says what loads, so DECIDE never says
+ * (lastLoad.backKind 'library'). A way back that is a sound of this app or a Connect sound ('mine') reads its
+ * copy on this PC, asks, and runs as a load job: RUN says what loads, so DECIDE never says
  * "Putting X back…" before the confirm, and the screen after it (DONEBACK) is never held as a library load.
  */
 export const libraryLoad = (id, ll) => LIBRARY_LOADS.has(id) && (id !== 'addsound.putBack' || ll?.backKind === 'library');
 const UNARMED = new Set(UNARMED_EXTRAS);
 const LIBRARY_BUSY = 'A Bass sound is loading. Wait until it is done.';
-// "Look again" (S1NOINC) and "Check again" (ORBAWAIT-connect): what the status line says.
-const LOOKING_INC = 'Looking for INCEPTION on this PC…';
-const NO_RESCAN = 'The app could not read the Artiphon folder on this PC again. Close the app and start it again.';
-const STILL_NO_INC = 'INCEPTION is still not in the Artiphon folder on this PC.';
+// "Check again" (ORBAWAIT-connect): what the status line says.
 const CHECKING_CONNECT = 'Checking if Artiphon Connect is open…';
 const STILL_CONNECT = 'Artiphon Connect is still open. Close it, then press Check again.';
 const STILL_UNCHECKED = 'The app still could not check whether Artiphon Connect is open. Close Connect if it is open, then press Check again.';
@@ -234,13 +231,14 @@ const STILL_UNCHECKED = 'The app still could not check whether Artiphon Connect 
 // spots wait for it, so a second press never opens a second confirm of the same step.
 const PRESS_BUSY = 'Wait: the app is still doing your last press.';
 // The presses that make the screen's own spots wait while they run: each one that opens a confirm or changes
-// the Orba. Hearing on this PC is not one: its run lasts as long as it plays, and Stop hearing works then.
-export const HOLDS_PRESSES = new Set([...CONFIRMED_IDS, ...LIBRARY_LOADS, 'addsound.verify', 'addsound.rungVerify', 'addsound.trash', 'addsound.rungReset', 'addsound.report']);
+// the Orba (also one that asks first but changes nothing: OWN_CONFIRM_IDS, the listing). Hearing on this PC
+// is not one: its run lasts as long as it plays, and Stop hearing works then.
+export const HOLDS_PRESSES = new Set([...CONFIRMED_IDS, ...OWN_CONFIRM_IDS, ...LIBRARY_LOADS, 'addsound.verify', 'addsound.trash', 'addsound.report']);
 /**
  * Does this press wait for the last one (PRESS_BUSY)? An engine press of the screen's own spots while a
  * holding press runs (it could open a second confirm); never Stop hearing, and never a view-only press
  * (no id: Help's "Back to X", Back, a row of the list), which only changes what is shown, so Help can be
- * left while a send or a setup step runs.
+ * left while a send runs.
  */
 export const pressWaits = ({ pressing, armed, id }) => !!pressing && !!armed && !!id && id !== 'addsound.hearStop';
 /**
@@ -294,16 +292,13 @@ export const whereForFocus = (line, focusedName, enter = '', how = '', main = ''
     : how === 'outside' ? `The focus is not on this screen. Enter presses ${focusedName}.` : `Enter presses ${focusedName}.`;
   return `${rest} ${tail}`.trim();
 };
-// The setup as this screen last saw it, and a "Setup is done" screen not pressed away yet. Both outlive the
-// screen (as the last filter does): Setup 5 that ends while another screen is shown still shows SETUPDONE.
-const setupSeen = { rungs: null, done: false };
 
 // ---- test hooks for --screenshot runs only (simulated Orba) ---------------------------------------
 // --screenshot=<dir>/addsound-<shot>[-<W>x<H>][-focus].png. Size segments (1088x688, 1360, 688…) are
 // dropped, "focus" sets the focus flag, and the old names go through SHOT_ALIASES. Each recipe walks the
 // simulated Orba to its screen by pressing the screen's own spots as a user does (it waits out the arm
 // guard) and presses Yes in the confirms like settings.js does; the test sound is the Starter sounds row
-// "Saw bass A1" (never the file dialog). The setup walk needs --mock-rungs. report() logs the screen,
+// "Saw bass A1" (never the file dialog). The gates walk needs --mock-gates. report() logs the screen,
 // the 10 spot rectangles and their drift from SPOTS x --u, the where line, the focus and the layout
 // audits; tools/check-spots.mjs compares the spot lines of every shot of one window size.
 export const SHOT_RE = /addsound-([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/i;
@@ -311,9 +306,7 @@ const SIZE_SEGMENT = /^\d{3,4}(x\d{3,4})?$/;
 /** The shot names from before the one-step screen -> the new ones. */
 export const SHOT_ALIASES = Object.freeze({
   ready: 'send', confirm: 'send-confirm', progress: 'run-send', sent: 'use', loaded: 'decide', keep: 'donekept', checklist: 'checklist',
-  first: 's1', 'first-r13a': 's1', 'first-r13b': 's2', 'first-r13c': 's3', 'first-stock': 's3stock', 'first-r13d': 's4',
-  'first-heard': 's5', 'first-r13e': 's5', 'first-done': 'setupdone', 'first-notright': 's5-failed',
-  help: 'help', 'help-restart': 'help-restart', recovery: 'stop-wait', 'recovery-checked': 'finish',
+  help: 'help', recovery: 'stop-wait', 'recovery-checked': 'finish',
 });
 /** A --screenshot path -> { name, raw, focus }, or null when it is not an Add sound shot. */
 export function parseShot(file) {
@@ -330,9 +323,9 @@ export function parseShot(file) {
 }
 /**
  * shot -> [walk, the screen key the capture must show, a confirm left open over it, the file filter it
- * must show]. Walks: 'setup' (--mock-rungs: Setup 1 to 5), 'add' (Pick, Send, Use), 'files' (the file
- * list's filters and rows on the simulated list), 'help' (Help on S2, or on SEND without --mock-rungs),
- * 'stop' (a send that stops early).
+ * must show]. Walks: 'gates' (--mock-gates: the checks before a send, CHECKLIST and ORBAWAIT), 'add'
+ * (Pick, Send, Use), 'files' (the file list's filters and rows on the simulated list), 'help' (Help on
+ * SEND), 'stop' (a send that stops early).
  */
 export const SHOTS = Object.freeze({
   'files-documents': ['files', 'files', false, 'documents'], 'files-error': ['files', 'files', false, 'documents'],
@@ -340,13 +333,11 @@ export const SHOTS = Object.freeze({
   'files-reading': ['files', 'files-reading', false, 'downloads'], 'files-long': ['files', 'files', false, 'documents'],
   // J2/J6: a row the main process no longer lists (the marked row with a two-line problem; Main is Look again).
   'files-notlisted': ['files', 'files', false, 'downloads'],
-  s1: ['setup', 's1'], 's1-start': ['setup', 's1-start'], checklist: ['setup', 'checklist'], 'checklist-confirm': ['setup', 'checklist', true],
-  'orbawait-usb': ['setup', 'orbawait-usb'], 's1-noinc': ['setup', 's1-noinc'], 'orbawait-connect': ['setup', 'orbawait-connect'], 'sounds-empty': ['add', 'sounds-empty'],
-  s2: ['setup', 's2'], 's2-confirm': ['setup', 's2', true], 'run-s2': ['setup', 'run-send'],
-  s3stock: ['setup', 's3stock'], s3: ['setup', 's3'], s4: ['setup', 's4'], 's4-confirm': ['setup', 's4', true],
-  'answer-wait': ['setup', 'answer-wait'], answer: ['setup', 'answer'], 'answer-notright': ['setup', 'answer', true],
-  s5: ['setup', 's5'], 's5-failed': ['setup', 's5-failed'], tonefailed: ['setup', 'tonefailed'], setupdone: ['setup', 'setupdone'],
-  'help-restart': ['setup', 'help-restart'], 'help-answer': ['setup', 'help'],
+  // --mock-gates: SEND is covered by the checks. orbawait-orba and list-confirm need --mock-orba=new too
+  // (this Orba not listed yet); orbawait-connect needs --mock-connect-open.
+  checklist: ['gates', 'checklist'], 'checklist-confirm': ['gates', 'checklist', true], 'orbawait-usb': ['gates', 'orbawait-usb'],
+  'orbawait-connect': ['gates', 'orbawait-connect'], 'orbawait-orba': ['gates', 'orbawait-orba'], 'list-confirm': ['gates', 'orbawait-orba', true],
+  'run-list': ['gates', 'run-list'], 'sounds-empty': ['add', 'sounds-empty'],
   files: ['add', 'files'], send: ['add', 'send'], edit: ['add', 'edit'], 'send-confirm': ['add', 'send', true], 'run-send': ['add', 'run-send'],
   'run-stopping': ['add', 'run-stopping'],
   use: ['add', 'use'], 'use-confirm': ['add', 'use', true], 'run-load': ['add', 'run-load'],
@@ -463,89 +454,41 @@ async function runShotHook(el, ctx, want, view) {
   };
 
   // ---- the walks; each stops at its shot ----
-  async function setupWalk(to) {
-    if (!ctx.flags?.mockRungs) { log(`${want.name} needs --mock-rungs (the setup steps on the simulated Orba)`); return; }
-    // E7: with --mock-rungs=passed the five steps passed before this start, so Setup 1 is the start-up check.
-    if (to === 's1-start') {
-      if (!ctx.flags?.mockRungsPassed) log('s1-start needs --mock-rungs=passed (the five setup steps passed before this start)');
-      await screenIs('s1-start', 30000);
-      return;
-    }
-    // --mock-connect-open: the Connect check says it is open, so Setup 1 waits on ORBAWAIT-connect.
+  // --mock-gates: a starter sound, then the screen that covers SEND (the four things, or a check that failed).
+  async function gatesWalk(to) {
+    if (!ctx.flags?.mockGates) { log(`${want.name} needs --mock-gates (the checks on the simulated Orba)`); return; }
+    if (!(await screenIs('files', 15000))) return;
+    if (!(await useStarter())) return;
     if (to === 'orbawait-connect') {
       if (!ctx.flags?.mockConnectOpen) log('orbawait-connect needs --mock-connect-open');
       await screenIs('orbawait-connect', 30000);
       return;
     }
-    if (!(await screenIs('s1', 30000))) return;
-    if (to === 's1') return;
-    // INCEPTION not on this PC: the library in the store (this window only) without it; nothing on disk changes.
-    if (to === 's1-noinc') {
-      const lib = store.get().library || {};
-      log('simulated: the library on this PC without INCEPTION (in this window only)');
-      store.set({ library: { ...lib, presets: (lib.presets || []).filter(x => x?.fileName !== INCEPTION_FILE) } });
-      await screenIs('s1-noinc', 15000);
+    if (to === 'orbawait-orba' || to === 'list-confirm' || to === 'run-list') {
+      if (ctx.flags?.mockOrba !== 'new' && ctx.flags?.mockOrba !== 'changed') log(`${want.name} needs --mock-orba=new (this Orba not listed yet)`);
+      if (!(await screenIs('orbawait-orba', 30000))) return;
+      if (to === 'orbawait-orba') return;
+      await pressSpot('main');
+      if (to === 'list-confirm') { await leaveOpen('the listing'); return; }
+      slow(40);
+      await confirmYes('the listing');
+      await screenIs('run-list', 8000);
       return;
     }
-    await pressSpot('main'); await confirmYes('Setup 1');
-    // Setup 1 passed; the four things are not ticked yet.
-    if (!(await screenIs('checklist', 60000))) return;
+    if (!(await screenIs('checklist', 30000))) return;
     if (to === 'checklist') return;
     await pressSpot('main');
     if (to === 'checklist-confirm') { await leaveOpen('the four things'); return; }
     await confirmYes('the four things');
-    if (!(await screenIs('s2', 5000))) return;
-    if (to === 's2' || to === 'help') return;
-    // The Orba is unplugged on S2: the USB check fails, so the screen says to plug it in.
+    if (!(await screenIs('send', 5000))) return;
+    // The Orba is unplugged on SEND: the USB check fails, so the screen says to plug it in.
     if (to === 'orbawait-usb') {
       const t = ctx.device?.t;
       if (typeof t?.emit !== 'function') { log('the simulated Orba cannot be unplugged'); return; }
       log('simulated Orba: unplugged');
       t.emit('disconnected');
       await screenIs('orbawait-usb', 5000);
-      return;
     }
-    await pressSpot('main');
-    if (to === 's2-confirm') { await leaveOpen('Setup 2'); return; }
-    if (to === 'run-s2') slow(4);
-    await confirmYes('Setup 2');
-    if (to === 'run-s2') { await until(() => A().job?.phase === 'sending', 8000); return; }
-    if (!(await screenIs(k => k === 's3stock' || k === 's3', 120000))) return;
-    if (key() === 's3stock') {
-      if (to === 's3stock') return;
-      await pressSpot('main'); await confirmYes('Setup 3, part 1');
-      if (!(await screenIs('s3', 30000))) return;
-    }
-    if (to === 's3' || to === 's3stock') return;
-    await pressSpot('main'); await confirmYes('Setup 3');
-    if (!(await screenIs('s4', 120000))) return;
-    if (to === 's4') return;
-    await pressSpot('main');
-    if (to === 's4-confirm') { await leaveOpen('Setup 4'); return; }
-    await confirmYes('Setup 4');
-    if (!(await screenIs(k => k === 'answer-wait' || k === 'answer', 120000))) return;
-    if (to === 'answer-wait') return;
-    // The answers wait a moment after the load, as a user plays first (KEEP_WAIT_MS).
-    if (!(await screenIs('answer', KEEP_WAIT_MS + 2000))) return;
-    if (to === 'answer') return;
-    // Help over the question: nothing of Help may sit where "I heard the test tone" is (the report checks it).
-    if (to === 'help-answer') { await pressSpot('help'); await screenIs('help', 3000); return; }
-    if (['answer-notright', 's5-failed', 'tonefailed', 'help-restart'].includes(to)) {
-      await pressSpot('ans1');
-      if (to === 'answer-notright') { await leaveOpen('It did not sound right'); return; }
-      await confirmYes('It did not sound right');
-      if (!(await screenIs('s5-failed', 10000))) return;
-      if (to === 's5-failed') return;
-      if (to === 'help-restart') { await pressSpot('help'); await screenIs(k => k.startsWith('help'), 3000); return; }
-      await pressSpot('main'); await confirmYes('Setup 5');
-      await screenIs('tonefailed', 120000);
-      return;
-    }
-    await pressSpot('ans0');   // "I played some notes and heard the test tone" (no confirm: the engine's rule)
-    if (!(await screenIs('s5', 10000))) return;
-    if (to === 's5') return;
-    await pressSpot('main'); await confirmYes('Setup 5');
-    await screenIs('setupdone', 120000);
   }
   async function addWalk(to) {
     if (!(await screenIs('files', 15000))) return;
@@ -724,8 +667,8 @@ async function runShotHook(el, ctx, want, view) {
     }
     // My sounds: the count line, the page and each row (the one Main opens has a *).
     if (sc?.id === 'sounds' && sc.list) log(`list: ${sc.list.count} | page ${sc.list.page + 1} of ${sc.list.pages} | cells ${cellsLine(sc.list)}`);
-    // Help: nothing to press may sit in the ans0 rectangle ("I heard the test tone", which has no confirm,
-    // is there while Setup 4 waits), so a click remembered from Help never answers.
+    // Help: nothing to press may sit in the ans0 rectangle (DECIDE's answer), so a click remembered from
+    // Help never answers.
     let helpOverAns0 = [];
     if (sc?.id === 'help') {
       const a = SPOTS.ans0, ax = a.x * uPx, ay = a.y * uPx, aw = a.w * uPx, ah = a.h * uPx;
@@ -801,7 +744,7 @@ async function runShotHook(el, ctx, want, view) {
     }
     log('overlapping boxes:', over.length, over.join(' | '));
     const j = A().job || {};
-    log('phases: job', j.phase, j.kind || '-', '| draft', A().draft?.phase, '| rungs', (A().rungs?.steps || []).map(x => `${x.id}:${x.state}`).join(' '),
+    log('phases: job', j.phase, j.kind || '-', '| draft', A().draft?.phase,
       '| latch', A().latch ? 'yes' : 'no', '| recovery', (A().recovery?.steps || []).map(x => `${x.state}:${x.text}`).join(' / ') || '-',
       '| last load', A().lastLoad ? `${A().lastLoad.title} ${A().lastLoad.decision ?? 'undecided'}` : '-', '| Bass', store.get().device?.state?.bassName || '-');
     log('buttons:', names.join(' | '));
@@ -833,15 +776,15 @@ async function runShotHook(el, ctx, want, view) {
   setTimeout(report, Math.max(0, (Number(ctx.flags?.wait) || 2500) - performance.now() - 300));
 
   log(`recipe ${walk || 'none'} for ${want.name} (want screen ${wantKey}${wantModal ? ' + confirm' : ''}) at ${since()} ms`);
-  if (walk === 'setup') await setupWalk(want.name);
+  if (walk === 'gates') await gatesWalk(want.name);
   else if (walk === 'add') await addWalk(want.name);
   else if (walk === 'stop') await stopWalk(want.name);
   else if (walk === 'files') await filesWalk(want.name);
   else if (walk === 'help') {
-    if (ctx.flags?.mockRungs) await setupWalk('help'); else await addWalk('help');
+    await addWalk('help');
     await pressSpot('help');
     await screenIs(k => k.startsWith('help'), 3000);
-    // help-<topic>: Next topic until that topic shows (5 presses from S2's "What to do now" to the update one).
+    // help-<topic>: Next topic until that topic shows (from SEND's "What to do now").
     if (wantKey !== 'help' && wantKey.startsWith('help-')) {
       for (let n = 0; n < 10 && key() !== wantKey; n++) if (!(await pressExtra('helpNext'))) break;
       await screenIs(wantKey, 2000);
@@ -958,7 +901,7 @@ export default {
     // The screens' own extras: one element per slot, made once (EDIT's name box is the one input).
     const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new Bass sound', spellcheck: 'false', autocomplete: 'off' });
     const edInput = area('edInput', 'div', {}, input);
-    const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'trash', 'helpPrev', 'helpNext', 'helpReset'];
+    const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'trash', 'helpPrev', 'helpNext'];
     const extra = {};
     for (const n of EXTRA_SLOTS) { const b = mkBtn('as-x'); place(b, AREAS[n]); b.dataset.area = n; frame.append(b); extra[n] = b; }
     // RUN: the progress bar and the line under it.
@@ -970,8 +913,8 @@ export default {
     for (const n of ['alt', 'main', 'back', 'sounds', 'help', 'report', 'where']) mkSpot(n);
 
     // ---- view-local state (spec §3.1) ----
-    const V = { place: 'flow', skipFinish: null, justUnlocked: setupSeen.done, filter: lastFilter, page: 0, focusIdx: 0, tried: lastTried, listing: {}, reading: null, decoding: null, fromList: false, soundFocus: null, helpTopic: null, helpFrom: 'flow', libLoad: null, libError: null };
-    let cur = null, curKey = null, armedAt = mountedAt, lastFocusSeq = A().focusSeq || 0, prevRungs = setupSeen.rungs;
+    const V = { place: 'flow', skipFinish: null, filter: lastFilter, page: 0, focusIdx: 0, tried: lastTried, listing: {}, reading: null, decoding: null, fromList: false, soundFocus: null, helpTopic: null, helpFrom: 'flow', libLoad: null, libError: null };
+    let cur = null, curKey = null, armedAt = mountedAt, lastFocusSeq = A().focusSeq || 0;
     let libraryBusy = false, libPoll = null, repaintAt = null, repaintTimer = null, pendingCell = null;
     // pressing: a holding press's run is going (HOLDS_PRESSES, PRESS_BUSY). readSeq: the newest file read or pick (a row read
     // that is overtaken is dropped). pressable / becameAt: G2's own arm guard per armed node.
@@ -1270,7 +1213,6 @@ export default {
       // the screen's own spots would open a second confirm of the same step, so it waits.
       if (pressWaits({ pressing, armed: armedNode(b), id: p.id })) { ui.status(PRESS_BUSY, 'warn'); return; }
       if (p.wz) { await doWz(p); return; }
-      if (p.confirm === 'notRight') { await notRight(); return; }
       if (p.confirm === 'tick') { await tick(); return; }
       await runPress(p);
     }
@@ -1306,7 +1248,7 @@ export default {
         const st = store.get().status, ll = A().lastLoad;
         // An error line written by this press (the library's load threw, or the Orba still reports the new
         // sound), while this same load is still undecided: DECIDE shows it in red.
-        if (st && st !== st0 && st.level === 'error' && st.text && ll && ll.at === backLl.at && (ll.decision == null || ll.decision === 'rung')) V.libError = { at: ll.at, text: st.text };
+        if (st && st !== st0 && st.level === 'error' && st.text && ll && ll.at === backLl.at && ll.decision == null) V.libError = { at: ll.at, text: st.text };
       }
       // "Other file…" that gave a ready draft: the add flow goes on (a file press resets the place).
       if (p.id === 'addsound.pick' && A().draft !== before && A().draft?.phase === 'ready') V.place = 'flow';
@@ -1350,9 +1292,7 @@ export default {
         case 'helpTopic': V.helpTopic = a.key || null; break;
         case 'say': ui.status(a.text || '', 'info', { speak: 'now' }); return;
         case 'where': sayWhere(); return;
-        case 'rescan': await lookAgain(); return;
         case 'recheck': await checkAgain(); return;
-        case 'setupDone': V.justUnlocked = setupSeen.done = false; break;
         case 'useRow': await useRow(a.token); return;
         // A filter: the starter sounds at once; a folder is listed now (again, when it is the chosen one).
         case 'filter':
@@ -1387,20 +1327,8 @@ export default {
       paint();
     }
 
-    // ---- S1NOINC "Look again" (E6) and ORBAWAIT-connect "Check again" (E5): one read at a time ----
-    let looking = false, checking = false;
-    async function lookAgain() {
-      if (looking) { ui.status(LOOKING_INC); return; }
-      looking = true;
-      ui.status(LOOKING_INC);
-      let ok = false;
-      try { ok = (await eng?.rescanLibrary?.()) === true; } catch (e) { console.error(e); ok = false; } finally { looking = false; }
-      paint();
-      if (!alive) return;
-      // false: this window could not read the Artiphon folder again (the library on screen is the one from the start).
-      if (!ok) ui.status(NO_RESCAN, 'warn');
-      else if (cur?.id === 's1noinc') ui.status(STILL_NO_INC, 'warn');
-    }
+    // ---- ORBAWAIT-connect "Check again" (E5): one check at a time ----
+    let checking = false;
     async function checkAgain() {
       if (checking) { ui.status(CHECKING_CONNECT); return; }
       checking = true;
@@ -1413,17 +1341,7 @@ export default {
       if (alive && cur?.key === 'orbawait-connect') ui.status(cur.title === CONNECT_UNCHECKED_TITLE ? STILL_UNCHECKED : STILL_CONNECT, 'warn');
     }
 
-    // ---- the two confirms of the view's own ----
-    async function notRight() {
-      const ok = await ui.confirm({
-        title: 'Mark the test tone as not working?',
-        body: 'This cannot be undone. This app will not load the test tone again, and it will not send or load your own sounds on this Orba. Next, Setup 5 puts INCEPTION back.',
-        confirmLabel: 'It did not sound right', cancelLabel: 'Not now', returnFocus: () => (isGone(spot.ans1) ? null : spot.ans1),
-      });
-      if (!ok) { ui.status('Cancelled. Nothing was changed.'); return; }
-      await run('addsound.rungNotRight');
-      paint();
-    }
+    // ---- the confirm of the view's own ----
     async function tick() {
       const st = A().checklist?.tick?.statements;
       const lines = st?.length === TICK_STATEMENTS.length ? st : TICK_STATEMENTS;
@@ -1631,13 +1549,7 @@ export default {
 
     // ---- paint ----
     function paintOnce() {
-      const s = store.get(), a = s.addSound || {}, r = a.rungs || {};
-      // Setup is done: once, when the five steps were not all passed before (not after a start-up check).
-      // prevRungs starts as the last state this screen saw (setupSeen), so it also counts while the screen was away.
-      if (prevRungs && r.unlocked && !prevRungs.unlocked && !prevRungs.allPassed && r.required) V.justUnlocked = true;
-      if (r.required && !r.unlocked) V.justUnlocked = false;   // the setup started again before "Add a sound" was pressed
-      prevRungs = setupSeen.rungs = { unlocked: !!r.unlocked, allPassed: !!r.allPassed };
-      setupSeen.done = !!V.justUnlocked;
+      const s = store.get(), a = s.addSound || {};
       // "Go back to the app" (the close question): the flow, and the spot that holds the way back.
       let backTarget;
       if ((a.focusSeq || 0) !== lastFocusSeq) {

@@ -29,7 +29,12 @@ const MAX_BASS_NAME = 60;         // manifest.bassBefore, and the pending Bass r
 const MAX_BACK_REF = 120;         // manifest.backRef
 // keptAt, bassBefore and backRef: the keep-or-put-back decision after a load (the Bass before it, and
 // what puts it back). The page writes { bassBefore, backRef, keptAt: null } before a load.
-const UPDATE_KEYS = Object.freeze(['installedAt', 'loadedAt', 'lastResult', 'keptAt', 'bassBefore', 'backRef']);
+// SPEC 5.5 [B3]: failedAt / failedWhy (the load did not work), unclearAt (an unplug or close after the
+// assign), lastBassAt (the last time the app knew it to be the Bass), awayCheckedAt and foundAt (listings).
+const UPDATE_KEYS = Object.freeze(['installedAt', 'loadedAt', 'lastResult', 'keptAt', 'bassBefore', 'backRef',
+  'failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']);
+const STAMP_KEYS = Object.freeze(['installedAt', 'loadedAt', 'keptAt', 'failedAt', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']);
+const FAILED_WHYS = Object.freeze(['error', 'noAnswer', 'mismatch']);
 const AUDIO_EXTS = Object.freeze(['wav', 'mp3', 'flac', 'ogg', 'm4a']);
 const TRANSFER_STATE_MAX = 8 * 1024;
 
@@ -97,9 +102,19 @@ function cleanManifest(m, { stem, count, totalBytes }) {
   if (!stampOrNull(keptAt)) throw bad('keptAt');
   if (!bassNameOrNull(bassBefore)) throw bad('bassBefore');
   if (!backRefOrNull(backRef)) throw bad('backRef');
+  // SPEC 5.5 [B3]: the load and listing marks (absent in a sound.json from before them: null).
+  const marks = {};
+  for (const k of ['failedAt', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']) {
+    marks[k] = m[k] ?? null;
+    if (!stampOrNull(marks[k])) throw bad(k);
+  }
+  const failedWhy = m.failedWhy ?? null;
+  if (failedWhy !== null && !FAILED_WHYS.includes(failedWhy)) throw bad('failedWhy');
   return {
     title: m.title, stem, f0: m.f0, T0: m.T0, count, noteName: m.noteName, totalBytes, createdAt: m.createdAt,
     source: { name: src.name, seconds: src.seconds }, installedAt, loadedAt, lastResult, keptAt, bassBefore, backRef,
+    failedAt: marks.failedAt, failedWhy, unclearAt: marks.unclearAt, lastBassAt: marks.lastBassAt,
+    awayCheckedAt: marks.awayCheckedAt, foundAt: marks.foundAt,
   };
 }
 
@@ -331,18 +346,18 @@ function createSoundStore(rootDir, { trash = null, fs = fsp, limits = {} } = {})
     },
 
     /**
-     * Change only manifest.installedAt / loadedAt / keptAt (time stamps or null), lastResult (text <= 500
-     * or null), bassBefore (text <= 60 or null) and backRef (a sound id, 'connect:<preset file>', a
-     * preset file name, or null). An empty bassBefore or backRef is stored as null.
+     * Change only manifest.installedAt / loadedAt / keptAt / failedAt / unclearAt / lastBassAt /
+     * awayCheckedAt / foundAt (time stamps or null), failedWhy ('error', 'noAnswer', 'mismatch' or null),
+     * lastResult (text <= 500 or null), bassBefore (text <= 60 or null) and backRef (a sound id,
+     * 'connect:<preset file>', a preset file name, or null). An empty bassBefore or backRef is stored as null.
      */
     update(id, patch) {
       return serial(async () => {
         if (!isPlain(patch) || !Object.keys(patch).length) throw fail('nothing to update');
         for (const k of Object.keys(patch)) if (!UPDATE_KEYS.includes(k)) throw fail(`${k} cannot be changed`);
-        if ('installedAt' in patch && !stampOrNull(patch.installedAt)) throw fail('installedAt is not a time');
-        if ('loadedAt' in patch && !stampOrNull(patch.loadedAt)) throw fail('loadedAt is not a time');
+        for (const k of STAMP_KEYS) if (k in patch && !stampOrNull(patch[k])) throw fail(`${k} is not a time`);
+        if ('failedWhy' in patch && patch.failedWhy !== null && !FAILED_WHYS.includes(patch.failedWhy)) throw fail('failedWhy is not one of error, noAnswer, mismatch');
         if ('lastResult' in patch && !resultOrNull(patch.lastResult)) throw fail(`lastResult is not text of at most ${MAX_RESULT} characters`);
-        if ('keptAt' in patch && !stampOrNull(patch.keptAt)) throw fail('keptAt is not a time');
         if ('bassBefore' in patch && !bassNameOrNull(blankToNull(patch.bassBefore))) throw fail(`bassBefore is not text of at most ${MAX_BASS_NAME} characters`);
         if ('backRef' in patch && !backRefOrNull(blankToNull(patch.backRef))) throw fail('backRef is not a sound id, a Connect preset or a preset file name');
         const s = await inspect(id);
@@ -459,7 +474,7 @@ async function latestBackup(root, { fs = fsp, maxBytes = 32 * MB } = {}) {
  * The way back the page shows for an undecided load, so the close question names the button that is
  * really on screen: Put <before> back, Use the stock Bass now, First time 5, or First time 4's answer first.
  */
-const PENDING_WAYS = Object.freeze(['putBack', 'stock', 'firstTime', 'answerFirst']);
+const PENDING_WAYS = Object.freeze(['putBack', 'stock']);
 
 /**
  * The page's "this sound is the Bass now and not kept yet" record for main's close question:

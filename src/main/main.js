@@ -1,8 +1,8 @@
 // Orba 2 Studio — Electron main process.
 // Owns: window, Web MIDI permissions (MIDI + SysEx for the app's own pages only; serial, HID and USB
 // device access are always refused), read-only access to the local Artiphon library, settings
-// persistence, file export, the Add sound screen's PC store, transfer guards, close question and
-// problem reports, and test hooks (--selftest, --screenshot, --mock, --mock-rungs).
+// persistence, file export, the My sounds PC store, transfer guards, close question and
+// problem reports, and test hooks (--selftest, --screenshot, --mock and its --mock-* flags).
 const { app, BrowserWindow, ipcMain, protocol, net, session, dialog, shell, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
@@ -51,8 +51,13 @@ const FLAGS = {
   // request (the Add sound screenshots use 0 and 2).
   mockLatency: /^\d{1,2}$/.test(String(flag('mock-latency') ?? '')) && Number(flag('mock-latency')) <= 20 ? Number(flag('mock-latency')) : 2,
   pickAudio: null,                     // set below, simulated runs only
-  mockRungs: false,                    // set below, simulated runs only
-  mockRungsPassed: false,              // set below, simulated runs only (E7)
+  // SPEC 5.1 [D9]: each one is read only when FLAGS.mock is set (below); never on a real Orba.
+  mockGates: false,                    // the checklist and its gates on the simulated Orba
+  mockOrba: null,                      // 'new' | 'changed': the simulated Orba not listed yet, or another version
+  mockFault: null,                     // 'load-noanswer' | 'load-error': a load fault on the simulated Orba
+  mockConnect: null,                   // 'pc' | 'orba' | 'checked': the stand-in Connect sound MockConn1
+  mockReadonly: false,                 // the simulated Orba stays out of control after it connects
+  mockSounds: 0,                       // n generated sounds in the in-memory store
   mockConnectOpen: false,              // set below, simulated runs only (the ORBAWAIT-connect screenshot)
 };
 // A screenshot run must never sit next to the user's open app on the real Orba (shared control port,
@@ -60,12 +65,21 @@ const FLAGS = {
 if (FLAGS.screenshot && !FLAGS.mock && !FLAGS.real) FLAGS.mock = true;
 // --pick-audio=<file> (simulated runs only): "Choose a sound file" answers with that file, no dialog.
 if (FLAGS.mock && typeof flag('pick-audio') === 'string' && flag('pick-audio')) FLAGS.pickAudio = flag('pick-audio');
-// --mock-rungs (simulated runs only, literal): the first-time checks run on the simulated Orba (their
-// state stays in memory) and the device backup is a simulated one. Never on a real Orba.
-if (FLAGS.mock && argv.includes('--mock-rungs')) FLAGS.mockRungs = true;
-// --mock-rungs=passed (simulated runs only, literal; E7): the same, and the five setup steps count as passed
-// before this start (in memory only), so the start-up check can be seen. Never on a real Orba.
-if (FLAGS.mock && argv.includes('--mock-rungs=passed')) { FLAGS.mockRungs = true; FLAGS.mockRungsPassed = true; }
+// --mock-gates (simulated runs only, literal): the checklist and its gates (the backup, the tick, the
+// 200 MB, the `orba` item) run on the simulated Orba, with a simulated device backup. Never on a real Orba.
+if (FLAGS.mock && argv.includes('--mock-gates')) FLAGS.mockGates = true;
+// --mock-orba=new|changed (simulated runs only): this run starts with the simulated Orba not listed yet,
+// or listed with another content version, so the `orba` item fails until List what is on my Orba….
+if (FLAGS.mock && ['new', 'changed'].includes(flag('mock-orba'))) FLAGS.mockOrba = flag('mock-orba');
+// --mock-fault=<name> (simulated runs only): a load fault on the simulated Orba (core/mock.js MOCK_FAULTS).
+if (FLAGS.mock && ['load-noanswer', 'load-error'].includes(flag('mock-fault'))) FLAGS.mockFault = flag('mock-fault');
+// --mock-connect=pc|orba|checked (simulated runs only): the stand-in Connect sound MockConn1 is on this
+// PC (served from memory, never from the Artiphon folder), also on the simulated Orba, or checked there too.
+if (FLAGS.mock && ['pc', 'orba', 'checked'].includes(flag('mock-connect'))) FLAGS.mockConnect = flag('mock-connect');
+// --mock-readonly (simulated runs only, literal): the simulated Orba stays out of control after it connects.
+if (FLAGS.mock && argv.includes('--mock-readonly')) FLAGS.mockReadonly = true;
+// --mock-sounds=<n> (simulated runs only): n generated sounds in the in-memory store, for list shots.
+if (FLAGS.mock && /^\d{1,3}$/.test(String(flag('mock-sounds') ?? ''))) FLAGS.mockSounds = Math.min(200, Number(flag('mock-sounds')));
 // --mock-connect-open (simulated runs only, literal): the Artiphon Connect check answers that Connect is
 // open, so the screen that asks to close it can be seen. Never on a real Orba (the real check runs there).
 if (FLAGS.mock && argv.includes('--mock-connect-open')) FLAGS.mockConnectOpen = true;
@@ -145,7 +159,10 @@ let awakeId = null;
 // send can leave a half-written one; a load or a check that is cut off stops part way.
 const BUSY_QUESTION = 'A sound is still being sent to the Orba. Closing now can leave a half-written file on it. Close anyway?';
 const BUSY_OTHER_QUESTION = 'The app is still working with your Orba. Closing now stops it part way. Close anyway?';
-const busyQuestion = text => (/^Sending\b/.test(String(text ?? '')) ? BUSY_QUESTION : BUSY_OTHER_QUESTION);
+// SPEC 4.3: a listing only reads, so a close during it changes nothing on the Orba.
+const BUSY_LIST_QUESTION = 'Close the app while it lists what is on your Orba?';
+const busyQuestion = text => (/^Sending\b/.test(String(text ?? '')) ? BUSY_QUESTION
+  : /^Listing\b/.test(String(text ?? '')) ? BUSY_LIST_QUESTION : BUSY_OTHER_QUESTION);
 function askCloseAnyway() {
   if (!win || win.isDestroyed()) return true;
   const choice = dialog.showMessageBoxSync(win, {
@@ -186,8 +203,6 @@ let askingBass = false;
 const BACK_WAY_DETAIL = Object.freeze({
   putBack: p => `To put ${p.before} back, go back to the app and press Put ${p.before} back.`,
   stock: () => 'To change it, go back to the app and press Use the stock Bass now.',
-  firstTime: p => `To put ${p.before} back, go back to the app and press Setup 5: Put INCEPTION back.`,
-  answerFirst: p => `To put ${p.before} back, go back to the app and first say whether you heard the test tone (Setup 4).`,
 });
 const bassQuestion = p => ({
   type: 'warning', title: 'Orba 2 Studio',
@@ -290,6 +305,15 @@ ipcMain.handle('library:readPresetBytes', mainOnly((_e, part, fileName) => libra
 // Raw bytes of one user sample WAV (read-only, user roots, Connect's name forms): installing a
 // user-sample preset on the Orba (spec §3.4).
 ipcMain.handle('library:readUserSampleBytes', mainOnly((_e, pool, fileName) => library.readUserSampleBytes(pool, fileName)));
+// SPEC 5.1: a simulated run never lists this PC's own Connect sounds (the user roots are left out), and
+// with --mock-connect the page hands over MockConn1, which the library then serves from memory as a
+// Connect sound. Refused unless both --mock and --mock-connect are set.
+if (FLAGS.mock) library.configure({ mock: true });
+ipcMain.handle('library:mockConnect', mainOnly((_e, sound) => {
+  if (!(FLAGS.mock && FLAGS.mockConnect)) throw new Error('refused: only a simulated run with --mock-connect has a stand-in Connect sound');
+  library.setMockConnect(sound);
+  return true;
+}));
 
 // ---- device backup (files-backup self-test, spec §4 R7) -------------------------------------
 // userData/device-backup/<id>/manifest.json + files/<device path>. A complete backup is never
@@ -342,10 +366,10 @@ ipcMain.handle('backup:read', mainOnly(async (_e, id, rel) => {
   if (!st || !st.isFile() || st.size > 64 * 1024 * 1024) return null;
   return { bytes: new Uint8Array(await fsp.readFile(file)) };
 }));
-// The newest COMPLETE backup, for the Add sound checklist: { id, completedAt, files, bytes } or null.
-// Only a --mock --mock-rungs run answers with a simulated one (its userData is a throwaway folder).
+// The newest COMPLETE backup, for the My sounds checklist: { id, completedAt, files, bytes } or null.
+// Only a --mock --mock-gates run answers with a simulated one (its userData is a throwaway folder).
 ipcMain.handle('backup:latest', mainOnly(async () => {
-  if (FLAGS.mock && FLAGS.mockRungs) return { id: 'simulated', completedAt: APP_STARTED_AT, files: 0, bytes: 0, simulated: true };
+  if (FLAGS.mock && FLAGS.mockGates) return { id: 'simulated', completedAt: APP_STARTED_AT, files: 0, bytes: 0, simulated: true };
   return soundstore.latestBackup(backupRoot());
 }));
 ipcMain.handle('backup:stat', mainOnly(async (_e, id, rel) => {
@@ -578,7 +602,11 @@ ipcMain.handle('app:pendingBass', mainOnly((_e, obj) => {
 // PC path first (the home folder, userData, any quoted absolute path: an audio file's name with it).
 ipcMain.handle('report:save', mainOnly(async (_e, opts) => {
   // J5: a check of the Orba (Check the Orba, Check X on the Orba) is named as a check, never as a transfer.
-  if (busyText) throw new Error(/^Checking\b/.test(busyText) ? 'refused: a check of the Orba is running; save the report after it ends' : 'refused: a transfer is running; save the report after it ends');
+  if (busyText) {
+    throw new Error(/^Checking\b/.test(busyText) ? 'refused: a check of the Orba is running; save the report after it ends'
+      : /^Listing\b/.test(busyText) ? 'refused: a listing of the Orba is running; save the report after it ends'
+        : 'refused: a transfer is running; save the report after it ends');
+  }
   if (!opts || typeof opts !== 'object' || Array.isArray(opts)) throw new Error('refused: nothing to save');
   const userData = app.getPath('userData');
   const res = await reports.saveReport({
@@ -588,7 +616,7 @@ ipcMain.handle('report:save', mainOnly(async (_e, opts) => {
     transferStateFile: path.join(userData, 'transfer-state.json'),
     versions: {
       app: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node,
-      os: `${os.type()} ${os.release()} (${process.arch})`, simulated: FLAGS.mock, mockRungs: FLAGS.mockRungs,
+      os: `${os.type()} ${os.release()} (${process.arch})`, simulated: FLAGS.mock, mockGates: FLAGS.mockGates,
     },
   });
   // A hidden test run (--selftest, --screenshot) never opens a folder window.

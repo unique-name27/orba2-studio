@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('host', {
   readSong: (fileName) => ipcRenderer.invoke('library:readSong', fileName),
   readLibraryBytes: (part, fileName) => ipcRenderer.invoke('library:readPresetBytes', part, fileName),
   readUserSampleBytes: (pool, fileName) => ipcRenderer.invoke('library:readUserSampleBytes', pool, fileName),
+  // --mock --mock-connect only (main refuses it otherwise): the stand-in Connect sound MockConn1 (SPEC 5.1).
+  mockConnect: (sound) => ipcRenderer.invoke('library:mockConnect', sound),
   // Device backup folder (files-backup self-test, spec rung R7): userData/device-backup/<id>/.
   backup: {
     begin: (opts) => ipcRenderer.invoke('backup:begin', opts),
@@ -18,7 +20,7 @@ contextBridge.exposeInMainWorld('host', {
     read: (id, rel) => ipcRenderer.invoke('backup:read', id, rel),
     put: (id, rel, bytes) => ipcRenderer.invoke('backup:put', id, rel, bytes),
     putManifest: (id, text) => ipcRenderer.invoke('backup:putManifest', id, text),
-    // The newest complete backup (id, completedAt, files, bytes; simulated: true only with --mock-rungs), or null.
+    // The newest complete backup (id, completedAt, files, bytes; simulated: true only with --mock-gates), or null.
     latest: () => ipcRenderer.invoke('backup:latest'),
   },
   saveFile: (opts) => ipcRenderer.invoke('file:save', opts),
@@ -68,7 +70,7 @@ contextBridge.exposeInMainWorld('host', {
   keepAwake: (on) => ipcRenderer.invoke('power:keepAwake', !!on),
   setBusy: (text) => ipcRenderer.invoke('app:busy', text ?? null),
   // The loaded sound that is not kept yet ({ id, title, before, way } or null; way: the way back on
-  // screen, putBack | stock | firstTime | answerFirst): closing asks first and names that button.
+  // screen, putBack | stock): closing asks first and names that button.
   setPendingBass: (obj) => ipcRenderer.invoke('app:pendingBass', obj ?? null),
   // The close question's "Go back to the app": show the Put back button. Returns an unsubscribe.
   onShowPutBack: (cb) => { const fn = () => cb(); ipcRenderer.on('app:showPutBack', fn); return () => ipcRenderer.removeListener('app:showPutBack', fn); },

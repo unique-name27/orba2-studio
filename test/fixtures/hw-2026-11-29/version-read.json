@@ -1,0 +1,175 @@
+{
+ "source": "files-backup-2026-11-29T22-21-32-292Z.json (frames 53600-53623)",
+ "file": "/temari_factory_content_version.txt",
+ "note": "The first read of the factory content version file on the real Orba (firmware 1.1.17), cut from the 2026-11-29 backup transcript: the open, every read exchange and the close. Each frame keeps at most 48 bytes.",
+ "transcript": [
+  {
+   "t": 23209,
+   "dir": "out",
+   "op": "OpenForRead",
+   "len": 260,
+   "hex": "03 09 00 00 2f 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 …(+212)"
+  },
+  {
+   "t": 23213,
+   "dir": "in",
+   "op": "OpenForRead",
+   "len": 3,
+   "hex": "01 00 00"
+  },
+  {
+   "t": 23213,
+   "dir": "out",
+   "op": "RxBulkTransfer",
+   "len": 16,
+   "hex": "03 01 00 04 00 00 00 0c 00 00 00 00 00 00 00 00"
+  },
+  {
+   "t": 23214,
+   "dir": "in",
+   "op": "RxBulkTransfer",
+   "len": 3,
+   "hex": "01 00 00"
+  },
+  {
+   "t": 23214,
+   "dir": "out",
+   "op": "ProcessTxBulkTransfer",
+   "len": 4,
+   "hex": "03 01 00 11"
+  },
+  {
+   "t": 23215,
+   "dir": "in",
+   "op": "ProcessTxBulkTransfer",
+   "len": 3,
+   "hex": "01 00 00"
+  },
+  {
+   "t": 23215,
+   "dir": "out",
+   "op": "CheckProcessTxStatus",
+   "len": 4,
+   "hex": "02 01 00 12"
+  },
+  {
+   "t": 23215,
+   "dir": "in",
+   "op": "CheckProcessTxStatus",
+   "len": 5,
+   "hex": "02 01 00 12 02"
+  },
+  {
+   "t": 23215,
+   "dir": "out",
+   "op": "TxBulkTransfer",
+   "len": 4,
+   "hex": "02 01 00 10"
+  },
+  {
+   "t": 23216,
+   "dir": "in",
+   "op": "TxBulkTransfer",
+   "len": 16,
+   "hex": "02 01 00 10 28 00 00 00 00 00 00 00 00 00 00 00"
+  },
+  {
+   "t": 23216,
+   "dir": "out",
+   "op": "TxBulkTransfer",
+   "len": 4,
+   "hex": "02 01 00 10"
+  },
+  {
+   "t": 23216,
+   "dir": "in",
+   "op": "TxBulkTransfer",
+   "len": 4,
+   "hex": "02 01 00 10"
+  },
+  {
+   "t": 23217,
+   "dir": "out",
+   "op": "RxBulkTransfer",
+   "len": 16,
+   "hex": "03 01 00 04 00 00 00 0c 28 00 00 00 00 00 00 00"
+  },
+  {
+   "t": 23217,
+   "dir": "in",
+   "op": "RxBulkTransfer",
+   "len": 3,
+   "hex": "01 00 00"
+  },
+  {
+   "t": 23217,
+   "dir": "out",
+   "op": "ProcessTxBulkTransfer",
+   "len": 4,
+   "hex": "03 01 00 11"
+  },
+  {
+   "t": 23218,
+   "dir": "in",
+   "op": "ProcessTxBulkTransfer",
+   "len": 3,
+   "hex": "01 00 00"
+  },
+  {
+   "t": 23218,
+   "dir": "out",
+   "op": "CheckProcessTxStatus",
+   "len": 4,
+   "hex": "02 01 00 12"
+  },
+  {
+   "t": 23218,
+   "dir": "in",
+   "op": "CheckProcessTxStatus",
+   "len": 5,
+   "hex": "02 01 00 12 02"
+  },
+  {
+   "t": 23218,
+   "dir": "out",
+   "op": "TxBulkTransfer",
+   "len": 4,
+   "hex": "02 01 00 10"
+  },
+  {
+   "t": 23219,
+   "dir": "in",
+   "op": "TxBulkTransfer",
+   "len": 52,
+   "hex": "02 01 00 10 28 00 00 00 00 00 00 00 39 61 30 36 66 32 34 66 36 33 37 35 61 30 31 61 61 35 39 62 36 33 61 39 66 38 66 63 64 64 62 34 36 63 37 61 …(+4)"
+  },
+  {
+   "t": 23219,
+   "dir": "out",
+   "op": "TxBulkTransfer",
+   "len": 4,
+   "hex": "02 01 00 10"
+  },
+  {
+   "t": 23220,
+   "dir": "in",
+   "op": "TxBulkTransfer",
+   "len": 4,
+   "hex": "02 01 00 10"
+  },
+  {
+   "t": 23220,
+   "dir": "out",
+   "op": "Close",
+   "len": 4,
+   "hex": "03 09 00 02"
+  },
+  {
+   "t": 23222,
+   "dir": "in",
+   "op": "Close",
+   "len": 3,
+   "hex": "01 00 00"
+  }
+ ]
+}

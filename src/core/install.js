@@ -29,6 +29,8 @@ export const SAMPLE_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.wav$/;
 export const PRESET_RE = /^([A-Za-z0-9]{1,40})_([0-9a-f]{32})\.artipreset$/;
 // §3.5: only Bass user-sample presets can be installed with current knowledge.
 const PART_DIRS = Object.freeze({ bass: '/Presets/Bass' });
+/** The Bass presets folder (the listing of what is on the Orba lists it; SPEC 4.3). */
+export const BASS_PRESETS = PART_DIRS.bass;
 const PART_MODES = Object.freeze({ bass: 'Bass' });
 
 const latin1 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return s; };

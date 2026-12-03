@@ -511,13 +511,31 @@ test('app.js: Undo is off unless the Add sound job is idle; closing or reloading
   assert.ok(start > app.indexOf('const addSoundIdle'), 'defined before Undo');
   const undo = app.slice(start, app.indexOf('run:', start));
   assert.match(undo, /enabled: s => control\(s\) && s\.device\.journal > 0 && addSoundIdle\(s\)/);
-  assert.match(app, /const UNLOAD_GUARDED = new Set\(\['sending', 'loading', 'checking'\]\);/);
+  // P1 (4.3): a listing reads the Orba too, so closing or reloading asks then as well.
+  assert.match(app, /const UNLOAD_GUARDED = new Set\(\['sending', 'loading', 'checking', 'listing'\]\);/);
   const bu = app.slice(app.indexOf("window.addEventListener('beforeunload'"));
   assert.match(bu.slice(0, 200), /if \(UNLOAD_GUARDED\.has\(jp\)\) \{ e\.preventDefault\(\); e\.returnValue = ''; \}/);
   // When a job starts or ends the action buttons show their availability again.
   assert.match(app, /store\.subscribe\(s => \{\s*const p = s\.addSound\?\.job\?\.phase;[\s\S]*?setActionDisabled\(b, !actions\.isEnabled\(b\.dataset\.action\)\);\s*\}, \['addSound'\]\);/);
   // The mode box tooltip holds the full text (the short-window box is one cut line).
   assert.match(app, /mode\.title = d\.mode === 'control' \? `Control on\. \$\{why\}` : held \? `Busy: \$\{why\}` : `Read-only: \$\{why\}`;/);
+});
+
+// P1 (5.1): the new --mock-* flags act only on a simulated run; MockConn1 and the generated sounds are in
+// place before the engines start (the first library scan and the first My sounds list see them).
+test('P1 (5.1): app.js reads --mock-fault, --mock-connect, --mock-sounds and --mock-readonly only on a simulated run, before the engines', () => {
+  const app = stripComments(readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8'));
+  const heads = app.split('\n').filter(l => /^if \(.*flags\.mock(Fault|Connect|Sounds|Readonly)\b/.test(l));
+  assert.deepEqual(heads.map(l => /flags\.mock(Fault|Connect|Sounds|Readonly)\b/.exec(l)[1]), ['Fault', 'Connect', 'Sounds', 'Readonly']);
+  for (const l of heads) assert.match(l, /^if \(flags\.mock && flags\.mock(Fault|Connect|Sounds|Readonly)\b/, l);
+  const engines = app.indexOf('for (const eng of ENGINES)');
+  for (const at of ['await host.mockConnect({ presetName: mc.presetName, presetBytes: mc.presetBytes, samples: Object.fromEntries(mc.samples) });',
+    'for (const s of mockStoreSounds(flags.mockSounds)) await host.sounds.save(s);', "device.observe('Simulated: read-only');"]) {
+    assert.ok(app.includes(at), at);
+    assert.ok(app.indexOf(at) < engines, `before the engines: ${at}`);
+  }
+  assert.match(app, /if \(flags\.mock && flags\.mockFault && !applyMockFault\(transport, flags\.mockFault\)\) console\.error\(/);
+  assert.ok(app.indexOf('applyMockFault(transport') > app.indexOf('const transport = flags.mock ? new MockTransport('), 'on the simulated transport');
 });
 
 test('look.css: the two-column nav and one-line mode box apply only to short windows wider than 900 px', () => {
@@ -534,14 +552,16 @@ test('look.css: the two-column nav and one-line mode box apply only to short win
   assert.doesNotMatch(block, /border-radius|box-shadow|purple|glow/);
 });
 
-// ---- While First time 4 waits for its answer, no other screen changes a sound (final fix C) ----------
-test('library, scenes and Undo: no sound is loaded while First time 4 waits for its answer, and the press says why', async () => {
-  const { AWAIT_HEARD_TEXT, STOCK_BASS_FILE } = await import('../src/renderer/engines/addsound.js');
-  const waiting = { addSound: { job: { phase: 'idle' }, rungs: { awaitingHeard: true } } };
-  // The Sounds screen: Load, and the , and . keys (any part: a load can restart the Orba).
+// ---- P1 (4.9): the setup is gone, so nothing waits for a heard answer; a running job still keeps loads off --
+test('P1 (4.9): library, scenes and Undo no longer wait for a heard answer; while a job runs (a listing too) no sound is loaded', async () => {
+  const addsound = await import('../src/renderer/engines/addsound.js');
+  const { STOCK_BASS_FILE } = addsound;
+  for (const gone of ['AWAIT_HEARD_TEXT', 'heardWaitWhy']) assert.equal(Object.hasOwn(addsound, gone), false, `${gone} is gone`);
+  // A state that the setup used to hold (its heard question waiting) now changes nothing.
+  const oldWait = { addSound: { job: { phase: 'idle' }, rungs: { awaitingHeard: true } } };
   const library = (await import('../src/renderer/engines/library.js')).default;
   const defs = {}, selects = [];
-  let st = { device: { status: 'ready', mode: 'control', state: {} }, settings: {}, library: { presets: [], songs: [] }, ...waiting };
+  let st = { device: { status: 'ready', mode: 'control', state: {} }, settings: {}, library: { presets: [], songs: [] }, ...oldWait };
   const ctx = {
     device: { state: {}, on: () => () => {}, selectPreset: async (part, f) => { selects.push([part, f]); return 'Orba 2 Bass'; } },
     store: { get: () => st, set: p => { st = { ...st, ...p }; }, subscribe: () => () => {} },
@@ -550,18 +570,23 @@ test('library, scenes and Undo: no sound is loaded while First time 4 waits for 
     settings: { get: () => ({}), save() {} }, engines: {}, stockFiles: new Set([STOCK_BASS_FILE]), allowedFiles: null,
   };
   await library.install(ctx);
-  for (const id of ['sound.load', 'sound.next', 'sound.prev']) {
-    assert.equal(defs[id].enabled(st), true, `${id}: shown as available, so its press is heard`);
-    await assert.rejects(Promise.resolve().then(() => defs[id].run({ part: 'bass', fileName: STOCK_BASS_FILE })), { message: AWAIT_HEARD_TEXT }, id);
-  }
-  assert.deepEqual(selects, [], 'nothing was selected on the Orba');
-  st = { ...st, addSound: { job: { phase: 'idle' }, rungs: { awaitingHeard: false } } };
+  for (const id of ['sound.load', 'sound.next', 'sound.prev']) assert.equal(defs[id].enabled(st), true, id);
   await defs['sound.load'].run({ part: 'bass', fileName: STOCK_BASS_FILE });
-  assert.deepEqual(selects, [['bass', STOCK_BASS_FILE]], 'once answered, the load runs as before');
-  // Scenes: Apply, Next, Previous and Undo recall change the sounds too.
+  assert.deepEqual(selects, [['bass', STOCK_BASS_FILE]], 'the load runs: no heard wait');
+  // While an Add sound job runs (sending, loading, checking or listing), no load is offered from here.
+  for (const phase of ['sending', 'loading', 'checking', 'listing']) {
+    st = { ...st, addSound: { job: { phase } } };
+    for (const id of ['sound.load', 'sound.next', 'sound.prev']) assert.equal(defs[id].enabled(st), false, `${id} while ${phase}`);
+  }
+  const lib = readFileSync(new URL('../src/renderer/engines/library.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(lib, /heardWait|First time|Setup \d/);
+  // P1 (4.9): the Sounds screen's line for a sound that is not on the Orba says so plainly.
+  const { NOT_ON_ORBA } = await import('../src/renderer/engines/library.js');
+  assert.equal(NOT_ON_ORBA, 'This sound is not on your Orba, so it cannot be loaded here.');
+  // Scenes: Apply, Next, Previous and Undo recall run as before (no heard wait).
   const scenesEngine = (await import('../src/renderer/engines/scenes.js')).default;
   const sdefs = {};
-  let ss = { library: { presets: [], songs: [] }, settings: {}, device: { status: 'ready', mode: 'control', state: { tempo: 12000, key: 24, scale: 0 } }, ...waiting };
+  let ss = { library: { presets: [], songs: [] }, settings: {}, device: { status: 'ready', mode: 'control', state: { tempo: 12000, key: 24, scale: 0 } }, ...oldWait };
   const sdev = { status: 'ready', state: ss.device.state, snapshot: () => ({}), applySnapshot: async () => { selects.push(['snapshot']); }, selectPreset: async () => { selects.push(['scene']); }, set: async () => {}, setKeyScale: async () => {} };
   await scenesEngine.install({
     store: { get: () => ss, set: p => { ss = { ...ss, ...p }; }, subscribe: () => () => {} }, device: sdev,
@@ -569,18 +594,14 @@ test('library, scenes and Undo: no sound is loaded while First time 4 waits for 
     host: { data: { read: async () => null, write: async () => {} } },
     ui: { status() {} }, settings: { get: () => ({}), save() {} }, allowedFiles: new Set(), allowedByPart: {},
   });
-  for (const id of ['scene.recall', 'scene.next', 'scene.prev', 'scene.undoRecall']) {
-    await assert.rejects(Promise.resolve().then(() => sdefs[id].run({})), { message: AWAIT_HEARD_TEXT }, id);
-  }
-  assert.deepEqual(selects, [['bass', STOCK_BASS_FILE]], 'no scene changed a sound');
-  ss = { ...ss, addSound: { rungs: { awaitingHeard: false } } };
-  await assert.rejects(Promise.resolve().then(() => sdefs['scene.recall'].run({})), { message: 'Pick a scene first.' }, 'answered: as before');
-  // Undo (U): a sound change is not put back while First time 4 waits; other changes still are.
+  await assert.rejects(Promise.resolve().then(() => sdefs['scene.recall'].run({})), { message: 'Pick a scene first.' }, 'as before');
+  const scenes = readFileSync(new URL('../src/renderer/engines/scenes.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(scenes, /heardWait|First time|Setup \d/);
+  // Undo (U): no heard wait; still off unless the Add sound job is idle (the test above).
   const app = stripComments(readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8'));
-  assert.match(app, /import \{ heardWaitWhy \} from '\.\/engines\/addsound\.js';/);
+  assert.doesNotMatch(app, /heardWaitWhy|awaitingHeard/);
   const start = app.indexOf("def({ id: 'undo'");
-  const undo = app.slice(start, app.indexOf('const e = await device.undo();', start));
-  assert.match(undo, /const wait = top && String\(top\.id\)\.startsWith\('preset\.'\) \? heardWaitWhy\(store\.get\(\)\) : null;\s*if \(wait\) throw new Error\(wait\);/);
+  assert.match(app.slice(start, app.indexOf('const e = await device.undo();', start)), /^def\(\{ id: 'undo', label: 'Undo last change', group: 'General', enabled: s => control\(s\) && s\.device\.journal > 0 && addSoundIdle\(s\), run: async \(\) => \{\n {2}const top = device\.journal\.at\(-1\);\n {2}if \(top && ADVANCED_IDS\.has\(top\.id\)\) \{/);
 });
 
 // ---- final pass F: a confirm opened by keyboard puts Yes away from the button, as a click there does ----

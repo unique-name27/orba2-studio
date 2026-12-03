@@ -25,6 +25,13 @@ function seededUuid(seed = 1) {
   return () => newUuid(Uint8Array.from({ length: 16 }, next));
 }
 const tick = (ms = 0) => new Promise(r => setTimeout(r, ms));
+/** The 55 Hz test sound the Orba proved (2 s of a decaying sawtooth, mono 48 kHz), as float samples. It was the
+ *  engine's test tone until P1 (4.9) took the setup out; the layout it proved is the one Saw bass A1 keeps. */
+function sawFloats(hz = 55, seconds = 2, rate = 48000) {
+  const n = Math.round(seconds * rate), out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = (2 * ((i * hz / rate) % 1) - 1) * Math.exp(-1.5 * i / rate) * 0.8;
+  return out;
+}
 
 test('starters: four sounds, unique ids and valid stems of at most 9 characters, each name says its note, canonical WAVs, the same bytes every call', () => {
   assert.ok(Object.isFrozen(STARTERS));
@@ -48,9 +55,10 @@ test('starters: four sounds, unique ids and valid stems of at most 9 characters,
   assert.throws(() => starterWav('nope'), { message: 'This starter sound is not offered here.' });
 });
 
-test('starters round 3: the first starter (Enter on the file list) has the 9 sound files Setup 4 proved with the test tone (55 Hz)', () => {
+test('starters round 3: the first starter (Enter on the file list) has the 9 sound files the 55 Hz test sound proved on the Orba', () => {
   const count = s => analyzeSource(wavBytesToFloat(starterWav(s.id))).count;
-  const tone = analyzeSource(E.makeTestTone()).count;   // the engine's own test tone (mono 48 kHz samples)
+  const tone = analyzeSource(sawFloats()).count;   // the 55 Hz test sound (mono 48 kHz samples)
+  assert.equal(Object.hasOwn(E, 'makeTestTone'), false, 'P1 (4.9): the engine makes no test tone any more');
   assert.equal(tone, 9);
   assert.equal(count(STARTERS[0]), tone, `${STARTERS[0].id}: the same layout as the test tone`);
   assert.equal(STARTERS[0].name, 'Saw bass A1');
@@ -75,16 +83,16 @@ test('starters: the sound builder finds each starter\'s note (never an octave hi
   }
 });
 
-test('sawWav moved to core/starters.js unchanged: the old view re-exports the same function, it is the engine\'s test tone in 16 bits, and the saw starter is it', () => {
+test('sawWav moved to core/starters.js unchanged: the old view re-exports the same function, it is the 55 Hz test sound in 16 bits, and the saw starter is it', () => {
   assert.equal(V.sawWav, sawWav, 'the view re-exports the one in core/starters.js');
   const w = sawWav(55, 2);
   assert.equal(w.length, 44 + 2 * 96000);
   assert.equal(checkWavCanonical(w, 'Saw.wav'), true);
-  const back = wavBytesToFloat(w), tone = E.makeTestTone();
+  const back = wavBytesToFloat(w), tone = sawFloats();
   assert.equal(back.length, tone.length);
   let worst = 0;
   for (let i = 0; i < tone.length; i++) worst = Math.max(worst, Math.abs(back[i] - tone[i] * 32767 / 32768));
-  assert.ok(worst <= 1 / 32768 + 1e-9, `within 1 LSB of makeTestTone (worst ${worst})`);
+  assert.ok(worst <= 1 / 32768 + 1e-9, `within 1 LSB of the test sound (worst ${worst})`);
   assert.deepEqual(starterWav('saw'), w);
   assert.equal(wavSeconds(sawWav(55, 0.5)), 0.5);
 });

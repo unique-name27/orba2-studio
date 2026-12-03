@@ -6,12 +6,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UNDO } from '../src/core/device.js';
-import { MockTransport } from '../src/core/mock.js';
+import { MockTransport, MOCK_CONTENT_VERSION } from '../src/core/mock.js';
 import { SET } from '../src/core/files.js';
 import { analyzeSource, buildBassSound } from '../src/core/soundbuild.js';
 import { createSoundTransfer, CHECK_WAIT_MS, UNPLUG_FIRST, HOLD_REASONS } from '../src/renderer/soundtransfer.js';
 
 const wait = (ms = 0) => new Promise(r => setTimeout(r, ms));
+// P1 (B1): every held send, load and check reads the Orba's content version first; this is the one the
+// app knows (the simulated Orba's).
+const V = { expectedVersion: MOCK_CONTENT_VERSION };
 const isCmd = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
 
 /** A 2 s decaying sawtooth at 55 Hz, mono 48 kHz (as the screenshot hook makes it). */
@@ -65,7 +68,7 @@ async function setup({ wrapRelease = null, onAssignSent = null, saveTranscript =
 test('flow: install then load through the real device hold; control and polling come back after each run', async () => {
   const x = await setup();
   try {
-    const res = await x.tr.installAndVerify(x.sound, { consent: x.consent('install') });
+    const res = await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') });
     assert.equal(res.ok, true);
     assert.equal(x.dev.held, null);
     assert.equal(x.dev.mode, 'control', x.dev.modeReason);
@@ -74,7 +77,7 @@ test('flow: install then load through the real device hold; control and polling 
     assert.equal(x.marker(), null, 'the marker is cleared after a clean run');
 
     const bassBefore = x.dev.state.bassName;
-    const ld = await x.tr.loadAfterVerify(x.sound, { consent: x.consent('load') });
+    const ld = await x.tr.loadAfterVerify(x.sound, { ...V, consent: x.consent('load') });
     assert.equal(ld.nameMatches, true);
     assert.equal(ld.bassBefore, bassBefore);
     assert.equal(ld.bassAfter, 'Flow1');
@@ -90,14 +93,14 @@ test('flow: a stopped send keeps the device read-only and latched; Check the Orb
   try {
     let n = 0;
     x.t.fault(p => isCmd(p, SET, 0x09, 0x0008) && ++n === 2, { mode: 'reply', reply: [0x01, 0x00, 0x12] });   // the pool mkdir: FileExists
-    await assert.rejects(x.tr.installAndVerify(x.sound, { consent: x.consent('install') }), /FileExists/);
+    await assert.rejects(x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') }), /FileExists/);
     assert.equal(x.dev.held, null);
     assert.equal(x.dev.mode, 'observe');
     assert.equal(x.dev.modeReason, TRANSFER_STOPPED);
     assert.match(x.tr.stopped, /^Sending Flow1 stopped early: /);
     assert.notEqual(x.marker(), null);
     // Later runs are refused by the latch before the device is asked.
-    await assert.rejects(x.tr.installAndVerify(x.sound, { consent: x.consent('install'), resume: true }), /Press Check the Orba first/);
+    await assert.rejects(x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install'), resume: true }), /Press Check the Orba first/);
     // Too early, then after the wait.
     await assert.rejects(x.tr.healthCheck({ consent: x.consent('check') }), /wait \d+ more second/);
     x.advance(CHECK_WAIT_MS);
@@ -107,7 +110,7 @@ test('flow: a stopped send keeps the device read-only and latched; Check the Orb
     assert.equal(x.marker(), null);
     assert.equal(x.dev.mode, 'control', x.dev.modeReason);
     // And the resume now finishes the sound (what was verified stays, the rest is sent).
-    const res = await x.tr.installAndVerify(x.sound, { consent: x.consent('install'), resume: true });
+    const res = await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install'), resume: true });
     assert.equal(res.ok, true);
     assert.equal(x.dev.mode, 'control', x.dev.modeReason);
   } finally { x.stop(); }
@@ -120,9 +123,9 @@ test('flow: the Orba names the new sound, then does not answer the reads after i
   const real = x.t.request.bind(x.t);
   x.t.request = (p, o) => (dead && p[0] === 0x02 ? Promise.reject(new Error('timeout for 02 01 00 03')) : real(p, o));
   try {
-    assert.equal((await x.tr.installAndVerify(x.sound, { consent: x.consent('install') })).ok, true);
+    assert.equal((await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') })).ok, true);
     kill = true;
-    const err = await x.tr.loadAfterVerify(x.sound, { consent: x.consent('load') }).then(() => null, e => e);
+    const err = await x.tr.loadAfterVerify(x.sound, { ...V, consent: x.consent('load') }).then(() => null, e => e);
     assert.ok(err, 'not reported as a success');
     assert.equal(err.details.assignSent, true);
     assert.equal(err.details.nameMatches, true);
@@ -140,7 +143,7 @@ test('flow: the Orba names the new sound, then does not answer the reads after i
     await until(() => x.dev.status === 'ready' && x.dev._pollTimer);
     assert.equal(x.dev.mode, 'observe', 'a replug alone does not turn control on');
     assert.equal(x.dev.modeReason, TRANSFER_STOPPED);
-    await assert.rejects(x.tr.loadAfterVerify(x.sound, { consent: x.consent('load') }), /Press Check the Orba first/);
+    await assert.rejects(x.tr.loadAfterVerify(x.sound, { ...V, consent: x.consent('load') }), /Press Check the Orba first/);
     x.advance(CHECK_WAIT_MS);
     const ok = await x.tr.healthCheck({ consent: x.consent('check') });
     assert.equal(ok.ok, true);
@@ -159,11 +162,11 @@ test('flow: the new Bass is journaled while the port is still held; U right afte
     saveTranscript: async (file, { dev }) => { if (file.startsWith('app-load-')) { modeAtSave = dev.mode; undoErr = await dev.undo().then(() => null, e => e); } },
   });
   try {
-    assert.equal((await x.tr.installAndVerify(x.sound, { consent: x.consent('install') })).ok, true);
+    assert.equal((await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') })).ok, true);
     x.dev._stopPolling();
     const tempo = x.dev.state.tempo === 9500 ? 9600 : 9500;
     assert.equal(await x.dev.set('tempo', tempo), tempo);       // an older change U must not reach
-    const ld = await x.tr.loadAfterVerify(x.sound, { consent: x.consent('load') });
+    const ld = await x.tr.loadAfterVerify(x.sound, { ...V, consent: x.consent('load') });
     assert.equal(ld.nameMatches, true);
     assert.equal(heldAtNote, HOLD_REASONS.load, 'journaled while held');
     assert.equal(modeAtSave, 'control');
@@ -190,7 +193,7 @@ test('flow: a replug during a send that stops with a file maybe open: ready agai
       if (!replugged) { replugged = true; x.t.emit('disconnected'); x.t.emit('connected', x.t.ports); }
       return true;
     }, { mode: 'drop-reply', times: 2 });
-    await assert.rejects(x.tr.installAndVerify(x.sound, { consent: x.consent('install') }), /no reply/);
+    await assert.rejects(x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') }), /no reply/);
     assert.ok(replugged);
     assert.equal(x.dev.held, null);
     assert.equal(x.dev.status, 'ready', 'not left searching while the Orba is plugged in');
@@ -207,4 +210,30 @@ test('flow: a replug during a send that stops with a file maybe open: ready agai
     assert.equal(ok.ok, true);
     assert.equal(x.dev.mode, 'control', x.dev.modeReason);
   } finally { x.stop(); }
+});
+
+// B1 through the real hold: a content version this app does not know (none yet, or another one) stops the
+// send before any write; nothing latches and control comes back at once.
+test('flow (P1): a send with no known version, or another one, stops before any write; control comes back, nothing latches', async () => {
+  for (const expectedVersion of [null, '0'.repeat(40)]) {
+    const x = await setup();
+    try {
+      const out = [];
+      const real = x.t.request.bind(x.t);
+      x.t.request = (p, o) => { out.push([...p.slice(0, 4)]); return real(p, o); };
+      const err = await x.tr.installAndVerify(x.sound, { consent: x.consent('install'), expectedVersion }).then(() => null, e => e);
+      assert.ok(err, String(expectedVersion));
+      assert.equal(err.kind, 'version', err.message);
+      assert.match(err.message, /nothing was written or loaded/);
+      // No OpenForWrite, mkdir or delete went out (group 9), and no Assign or Select (group 3).
+      const changing = out.filter(p => p[0] === SET && ((p[1] === 0x09 && [0x0001, 0x0003, 0x0008].includes((p[2] << 8) | p[3])) || (p[1] === 0x03 && [0x0022, 0x0027].includes((p[2] << 8) | p[3]))));
+      assert.deepEqual(changing, [], String(expectedVersion));
+      assert.equal(x.dev.held, null);
+      assert.equal(x.dev.mode, 'control', x.dev.modeReason);
+      assert.equal(x.tr.stopped, null, 'a refusal is not a stop');
+      assert.equal(x.marker(), null, 'no marker: nothing was started');
+      // The same sound then goes on with the version this app knows.
+      assert.equal((await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') })).ok, true);
+    } finally { x.stop(); }
+  }
 });

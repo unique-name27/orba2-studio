@@ -306,7 +306,8 @@ test('a release whose reads get no answer stays read-only, even after a reconnec
     assert.equal(dev.mode, 'observe');
     assert.equal(dev.modeReason, NO_ANSWER_AFTER_TRANSFER);
     // The mode box says what to do first: wait, then Check the Orba; unplugging only if that fails too.
-    assert.equal(NO_ANSWER_AFTER_TRANSFER, 'The Orba did not answer after the sound transfer. Wait 10 seconds, then press Check the Orba on the Add sound screen. If it still does not answer, unplug it and plug it in again.');
+    // P1 (5.7): the place is named as the user sees it (My sounds), never the Add sound screen.
+    assert.equal(NO_ANSWER_AFTER_TRANSFER, 'The Orba did not answer after the sound transfer. Wait 10 seconds, then press Check the Orba in My sounds. If it still does not answer, unplug it and plug it in again.');
     assert.equal(dev._transferStopReason, NO_ANSWER_AFTER_TRANSFER, 'kept like a stopped transfer');
     assert.equal(dev._pollTimer, null, 'no polling against an Orba that does not answer');
     await assert.rejects(dev.set('tempo', 9000), /Read-only/);

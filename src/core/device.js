@@ -17,7 +17,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // File-transfer hold (holdForFiles). The texts are shown to the user as the read-only reason.
 const busy = reason => new Error(`The Orba is busy: ${reason}`);
 export const TRANSFER_STOPPED = 'A sound transfer stopped early. Control stays off until Check the Orba passes.';
-export const NO_ANSWER_AFTER_TRANSFER = 'The Orba did not answer after the sound transfer. Wait 10 seconds, then press Check the Orba on the Add sound screen. If it still does not answer, unplug it and plug it in again.';
+export const NO_ANSWER_AFTER_TRANSFER = 'The Orba did not answer after the sound transfer. Wait 10 seconds, then press Check the Orba in My sounds. If it still does not answer, unplug it and plug it in again.';
 export const NEW_SOUND_NO_UNDO = 'This load cannot be undone with U. Load your old Bass from My sounds or the Sounds screen.';
 
 /**

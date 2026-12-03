@@ -44,6 +44,8 @@ function makeSound({ stem = 'Bassy', presetHex = 'a', poolHex = 'b', count = 3, 
     title, stem, f0: 89.76889038085938, T0: 41, count, noteName: 'F2', totalBytes, createdAt,
     source: { name: 'my bass.wav', seconds: 2.5 }, installedAt: null, loadedAt: null, lastResult: null,
     keptAt: null, bassBefore: null, backRef: null,   // v1: the stored manifest always has these (missing reads as null)
+    // P1 (SPEC 5.5 [B3], 4.3): the load and listing marks, null until set (missing reads as null too).
+    failedAt: null, failedWhy: null, unclearAt: null, lastBassAt: null, awayCheckedAt: null, foundAt: null,
   };
   return { id, poolFolder, presetBytes, samples, manifest };
 }
@@ -324,7 +326,8 @@ const STOCK_FILE = 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset';
 const INCEPTION_FILE = 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset';
 
 test('v1 keep fields: keptAt, bassBefore and backRef read as null when missing and round-trip through update -> list -> update', async () => {
-  assert.deepEqual(UPDATE_KEYS, ['installedAt', 'loadedAt', 'lastResult', 'keptAt', 'bassBefore', 'backRef']);
+  assert.deepEqual(UPDATE_KEYS, ['installedAt', 'loadedAt', 'lastResult', 'keptAt', 'bassBefore', 'backRef',
+    'failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']);
   assert.ok(PRESET_FILE_RE.test(STOCK_FILE) && PRESET_FILE_RE.test(INCEPTION_FILE));
   const root = tempDir();
   const store = createSoundStore(root);
@@ -478,13 +481,53 @@ test('cleanPendingBass: { id, title, before } for the close question, or null', 
   })) assert.throws(() => cleanPendingBass(v), refused(/^refused: /), what);
 });
 
-test('E2-N cleanPendingBass: the way back on screen is one of four, or left out (Put <before> back)', () => {
+test('P1 marks (SPEC 5.5, 4.3): failedAt, failedWhy, unclearAt, lastBassAt, awayCheckedAt and foundAt read as null when missing, round-trip, and are checked', async () => {
+  const root = tempDir();
+  const store = createSoundStore(root);
+  const s = makeSound();
+  await store.save(s);
+  const MARKS = ['failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt'];
+  // A sound.json from before P1 (no such fields) reads with nulls.
+  const doc0 = readDoc(root, s.id);
+  for (const k of MARKS) delete doc0.manifest[k];
+  writeDoc(root, s.id, doc0);
+  for (const fresh of [store, createSoundStore(root)]) {
+    const m = (await fresh.list())[0].manifest;
+    assert.deepEqual(MARKS.map(k => m[k]), MARKS.map(() => null));
+  }
+  const at = '2026-12-02T10:05:00.000Z';
+  for (const why of ['error', 'noAnswer', 'mismatch']) {
+    const r = await store.update(s.id, { failedAt: at, failedWhy: why });
+    assert.deepEqual([r.manifest.failedAt, r.manifest.failedWhy], [at, why]);
+  }
+  await store.update(s.id, { unclearAt: at, lastBassAt: at, awayCheckedAt: at, foundAt: at });
+  let m = (await createSoundStore(root).list())[0].manifest;
+  assert.deepEqual(MARKS.map(k => m[k]), [at, 'mismatch', at, at, at, at]);
+  await store.update(s.id, { failedAt: null, failedWhy: null, unclearAt: null, foundAt: null });
+  m = (await store.read(s.id)).manifest;
+  assert.deepEqual(MARKS.map(k => m[k]), [null, null, null, at, at, null]);
+  // Refused: a mark that is not a time, a reason that is not one of the three; nothing changes.
+  const before = readDoc(root, s.id);
+  for (const [what, patch] of Object.entries({
+    'failedAt not a time': { failedAt: 'soon' }, 'unclearAt a number': { unclearAt: Date.now() }, 'lastBassAt empty': { lastBassAt: '' },
+    'awayCheckedAt an object': { awayCheckedAt: {} }, 'foundAt not a time': { foundAt: 'x' },
+    'failedWhy other': { failedWhy: 'broken' }, 'failedWhy a number': { failedWhy: 1 }, 'failedWhy empty': { failedWhy: '' },
+  })) await assert.rejects(store.update(s.id, patch), refused(/^refused: /), what);
+  assert.deepEqual(readDoc(root, s.id), before, 'refused updates changed nothing');
+  // A stored sound.json with a bad mark is not listed as a good sound (cleanManifest refuses it).
+  const bad = readDoc(root, s.id);
+  bad.manifest.failedWhy = 'broken';
+  writeDoc(root, s.id, bad);
+  await assert.rejects(createSoundStore(root).read(s.id), refused(/^refused: /));
+});
+
+test('E2-N cleanPendingBass: the way back on screen is one of two (P1: the setup\'s two are gone), or left out (Put <before> back)', () => {
   const id = `Bassy_${hex('a')}`;
   const { PENDING_WAYS } = require('../src/main/soundstore.js');
-  assert.deepEqual(PENDING_WAYS, ['putBack', 'stock', 'firstTime', 'answerFirst']);
+  assert.deepEqual(PENDING_WAYS, ['putBack', 'stock']);
   for (const way of PENDING_WAYS) assert.deepEqual(cleanPendingBass({ id, title: 'Bassy', before: 'Old', way }), { id, title: 'Bassy', before: 'Old', way });
   assert.deepEqual(cleanPendingBass({ id, title: 'Bassy', before: 'Old', way: null }), { id, title: 'Bassy', before: 'Old' });
-  for (const way of ['other', 'PutBack', 5, {}, ['stock'], '__proto__', '']) {
+  for (const way of ['other', 'PutBack', 5, {}, ['stock'], '__proto__', '', 'firstTime', 'answerFirst']) {
     assert.throws(() => cleanPendingBass({ id, title: 'Bassy', before: 'Old', way }), refused(/^refused: the pending Bass way back/), JSON.stringify(way));
   }
 });
@@ -527,20 +570,31 @@ test('main.js and preload.js: the v1 handlers are main-window only; the close qu
   const ask = /\nasync function askPendingBass\(\) \{\n([\s\S]*?)\n\}\n/.exec(main)[1];
   assert.match(ask, /dialog\.showMessageBox\(win, bassQuestion\(pendingBass\)\)/);
   assert.doesNotMatch(ask, /sounds\(\)|\.update\(|writeFile|appendFile|transferState|writeSettings|keptAt|fsp?\./, 'the question writes nothing');
-  // mock-rungs: the literal switch, simulated runs only; the simulated backup only then
-  assert.match(main, /\n {2}mockRungs: false, /);
-  assert.match(main, /\nif \(FLAGS\.mock && argv\.includes\('--mock-rungs'\)\) FLAGS\.mockRungs = true;\n/);
-  // E7: --mock-rungs=passed, literal and simulated only too; it also counts the five setup steps as passed
-  assert.match(main, /\n {2}mockRungsPassed: false, /);
-  assert.ok(main.includes("\nif (FLAGS.mock && argv.includes('--mock-rungs=passed')) { FLAGS.mockRungs = true; FLAGS.mockRungsPassed = true; }\n"));
-  assert.equal(main.split('FLAGS.mockRungs = true').length, 3);
-  assert.equal(main.split('FLAGS.mockRungsPassed = true').length, 2);
-  assert.ok(main.indexOf("FLAGS.mockRungs = true") > main.indexOf('if (FLAGS.screenshot && !FLAGS.mock && !FLAGS.real) FLAGS.mock = true;'));
-  assert.ok(main.includes("  if (FLAGS.mock && FLAGS.mockRungs) return { id: 'simulated', completedAt: APP_STARTED_AT, files: 0, bytes: 0, simulated: true };\n  return soundstore.latestBackup(backupRoot());"));
+  // P1 (5.1): --mock-gates and the other --mock-* flags are read only on a simulated run; --mock-rungs is gone.
+  assert.match(main, /\n {2}mockGates: false, /);
+  assert.ok(main.includes("\nif (FLAGS.mock && argv.includes('--mock-gates')) FLAGS.mockGates = true;\n"));
+  const flagLines = main.split('\n').filter(l => /FLAGS\.mock(Gates|Orba|Fault|Connect|Readonly|Sounds|ConnectOpen) = /.test(l));
+  assert.equal(flagLines.length, 7, flagLines.join('\n'));
+  for (const l of flagLines) assert.match(l, /^if \(FLAGS\.mock && /, l);
+  assert.ok(main.indexOf('FLAGS.mockGates = true') > main.indexOf('if (FLAGS.screenshot && !FLAGS.mock && !FLAGS.real) FLAGS.mock = true;'));
+  assert.doesNotMatch(main, /mockRungs|mock-rungs/);
+  // The simulated backup only with --mock-gates (the gates run there).
+  assert.ok(main.includes("  if (FLAGS.mock && FLAGS.mockGates) return { id: 'simulated', completedAt: APP_STARTED_AT, files: 0, bytes: 0, simulated: true };\n  return soundstore.latestBackup(backupRoot());"));
+  // MockConn1 only on a simulated run with --mock-connect; the user roots are left out of a simulated library.
+  assert.ok(main.includes("ipcMain.handle('library:mockConnect', mainOnly((_e, sound) => {\n  if (!(FLAGS.mock && FLAGS.mockConnect)) throw new Error('refused: "));
+  assert.match(main, /\nif \(FLAGS\.mock\) library\.configure\(\{ mock: true \}\);\n/);
   // the report: refused while a transfer runs; written under userData/reports
-  // J5: a check of the Orba is named as a check; a send or load as a transfer.
-  assert.ok(main.includes("ipcMain.handle('report:save', mainOnly(async (_e, opts) => {\n  // J5: a check of the Orba (Check the Orba, Check X on the Orba) is named as a check, never as a transfer.\n  if (busyText) throw new Error(/^Checking\\b/.test(busyText) ? 'refused: a check of the Orba is running; save the report after it ends' : 'refused: a transfer is running; save the report after it ends');"));
+  // J5: a check of the Orba is named as a check; P1 (4.3): a listing as a listing; a send or load as a transfer.
+  assert.ok(main.includes("ipcMain.handle('report:save', mainOnly(async (_e, opts) => {\n  // J5: a check of the Orba (Check the Orba, Check X on the Orba) is named as a check, never as a transfer.\n  if (busyText) {\n    throw new Error(/^Checking\\b/.test(busyText) ? 'refused: a check of the Orba is running; save the report after it ends'\n      : /^Listing\\b/.test(busyText) ? 'refused: a listing of the Orba is running; save the report after it ends'\n        : 'refused: a transfer is running; save the report after it ends');\n  }"));
   assert.match(main, /root: path\.join\(userData, 'reports'\),/);
+  // P1 (4.3): the busy question names the listing (it only reads); a send and the rest keep theirs.
+  assert.ok(main.includes("const BUSY_LIST_QUESTION = 'Close the app while it lists what is on your Orba?';"));
+  assert.ok(main.includes("const busyQuestion = text => (/^Sending\\b/.test(String(text ?? '')) ? BUSY_QUESTION\n  : /^Listing\\b/.test(String(text ?? '')) ? BUSY_LIST_QUESTION : BUSY_OTHER_QUESTION);"));
+  assert.match(main, /message: busyQuestion\(busyText\)/);
+  // P1 (B2): the close question's way back is Put back or the stock Bass only (no setup step).
+  const ways = /\nconst BACK_WAY_DETAIL = Object\.freeze\(\{\n([\s\S]*?)\n\}\);/.exec(main)[1];
+  assert.deepEqual([...ways.matchAll(/^ {2}(\w+): /gm)].map(m => m[1]), ['putBack', 'stock']);
+  assert.doesNotMatch(main.replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, ''), /Add sound screen|First time|Setup \d/, 'no user text names them (comments aside)');
 });
 
 test('trash: only through the injected function, only for a sound that checks out', async () => {

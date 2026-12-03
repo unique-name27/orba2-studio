@@ -7,7 +7,6 @@
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
 import { padTable, rootOf } from '../../core/scales.js';
-import { heardWaitWhy } from './addsound.js';
 
 export const PAGE_SIZE = 12;
 export const TAB_PARTS = ['drum', 'bass', 'chord', 'lead'];          // Orba pad order ([A] + pad 1-4)
@@ -15,7 +14,7 @@ const RECENTS_MAX = 30;
 const TOP_TAGS = 10;
 const AUDITION_MS = 2000;
 
-export const NOT_ON_ORBA = 'Not on a stock Orba 2 — loading it could fail; installing sounds onto the Orba is not supported yet.';
+export const NOT_ON_ORBA = 'This sound is not on your Orba, so it cannot be loaded here.';
 
 /** Lowercase, letters and digits only: "Orba + Chill" -> "orbachill". */
 export const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -130,9 +129,6 @@ export default {
     // presses wait for its job to be idle first.
     const addSoundIdle = s => { const p = s.addSound?.job?.phase; return !p || p === 'idle'; };
     const canSelect = s => control(s) && addSoundIdle(s);
-    // While First time 4 waits for its answer the test tone must stay the Bass: no sound is loaded from
-    // here then, in any part (a load can restart the Orba). The press says why (keys and the Remote too).
-    const heardWait = () => { const why = heardWaitWhy(store.get()); if (why) throw new Error(why); };
     const activeKey = () => PART_KEYS[st().activePart ?? 0] || 'lead';
 
     // ---- model ------------------------------------------------------------------------------
@@ -501,10 +497,9 @@ export default {
       return e;
     };
 
-    def({ id: 'sound.next', label: 'Next sound (active part)', enabled: canSelect, run: () => { heardWait(); return step(activeKey(), +1); } });
-    def({ id: 'sound.prev', label: 'Previous sound (active part)', enabled: canSelect, run: () => { heardWait(); return step(activeKey(), -1); } });
+    def({ id: 'sound.next', label: 'Next sound (active part)', enabled: canSelect, run: () => step(activeKey(), +1) });
+    def({ id: 'sound.prev', label: 'Previous sound (active part)', enabled: canSelect, run: () => step(activeKey(), -1) });
     def({ id: 'sound.load', label: 'Load the chosen sound', enabled: canSelect, run: async (args = {}) => {
-      heardWait();
       const e = target(args);
       await load(args.part || e.part, e.fileName);
     } });

@@ -11,17 +11,19 @@
 //    kept apart: picking, dropping or clearing a file never touches a job that is running.
 //  - Errors from the layers below are technical; plainError() turns them into short plain text with
 //    one next step. The raw message goes to the log only.
-//  - v1: on a real Orba (or --mock --mock-rungs) the five first-time checks (R13, "First time") must
-//    pass before any of the user's own sounds is sent or loaded, and every send and load needs the
-//    pre-flight checklist ("Before you send"). After a load the user keeps it or puts the old Bass
+//  - On a real Orba (or --mock --mock-gates: realOrba) every send, load and check of the user's own
+//    sounds needs the pre-flight checklist ("Before you send"), with its `orba` item (B1): the Orba's
+//    content version must be the one the last "List what is on my Orba…" saw, and every held session
+//    reads it again first (soundtransfer.js). After a load the user keeps it or puts the old Bass
 //    back; closing asks while that is undecided. After a stop, recoverySteps() says what to do next.
-//    The app never runs a check, a send or a load by itself.
+//    The app never runs a check, a send, a load or a listing by itself.
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
 import { parseSampleRefs, PRESET_RE } from '../../core/install.js';
 import { analyzeSource, buildBassSound, cleanStem, countForF0, f0Range, noteName, MIN_COUNT, MAX_COUNT } from '../../core/soundbuild.js';
 import { createSoundTransfer } from '../soundtransfer.js';
+import { MOCK_CONTENT_VERSION } from '../../core/mock.js';
 import { decodeToMono48k, createPreview, wavSeconds, TOO_LONG } from '../audio.js';
 
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
@@ -54,87 +56,46 @@ const SOUND_ID_RE = /^[A-Za-z0-9]{1,9}_[0-9a-f]{32}$/;   // <stem>_<preset uuid>
 const STOCK_FILE_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.artipreset$/;
 const BYTES_PER_S = 9500;                                 // write + read-back speed used for "about how long"
 
-// ---- v1 fixed names and texts --------------------------------------------------------------------
-export const INCEPTION_NAME = 'INCEPTION';
-export const INCEPTION_FILE = 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset';
-export const INCEPTION_ID = `connect:${INCEPTION_FILE}`;
+// ---- fixed names and texts ------------------------------------------------------------------------
 export const STOCK_BASS_FILE = 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset';
 export const STOCK_BASS_NAME = 'Orba 2 Bass';
 export const SPACE_LIMIT = 200e6;                          // "limit 200 MB" (MB as mbText counts them)
 export const KEEP_WAIT_MS = 3000;                          // Keep is refused this long after the load result
 export const REMIND_MS = 45 * 60 * 1000;                   // one spoken reminder while undecided and idle
-export const LOCKED_TEXT = 'Finish the setup first.';
-/** Why a send or load is refused after the Orba's port layout changed (an update): Start again is in Help. */
-export const LAYOUT_LOCKED_TEXT = 'Your Orba has changed since the setup. Press Start the setup again.';
 export const TICK_TEXT = 'First check the four things the app cannot see.';
-export const NO_INCEPTION_TEXT = 'INCEPTION was not found in the Artiphon folder on this PC, so the setup cannot start.';
-/** Setup 1 found INCEPTION different or missing on a first run: the one step that can change the answer (F10). */
-export const INCEPTION_AGAIN_TEXT = 'Put INCEPTION on the Orba again from Artiphon Connect, close Connect, then press Setup 1 again.';
-export const MISMATCH_TEXT = 'Your Orba does not have INCEPTION the way this app last saw it. It may be a different or reset Orba. Sending and loading stay off.';
 export const KEEP_WAIT_TEXT = 'Try the sound first. Keep is ready in a moment.';
-/** First time 4's answers right after the load (or in a click burst): play first. */
-export const ANSWER_WAIT_TEXT = 'Play a few notes on the Orba first. The answer is ready in a moment.';
-export const NOT_AGAIN_TEXT = 'Do not load the test tone again.';
-export const NOT_NEEDED_TEXT = 'Not needed on the simulated Orba.';
-/** While First time 4 waits for "I heard it", nothing else that uses the Orba may start. */
-export const AWAIT_HEARD_TEXT = 'First say if you heard the test tone (Setup 4).';
-/**
- * Other screens' sound changes (a Sounds screen load, the , and . keys, a scene, an Undo of a sound):
- * refused while First time 4 waits for its answer, so the test tone stays the Bass until then (C).
- */
-export const heardWaitWhy = s => (s?.addSound?.rungs?.awaitingHeard ? AWAIT_HEARD_TEXT : null);
-/** Start again is refused for good once the test tone failed on this Orba (settings.testToneFailed). */
-export const RESET_REFUSED_TEXT = 'The test tone did not work on this Orba, so the setup cannot start again. Help says why.';
-export const TONE_FAILED_LOCK_TEXT = 'The test tone did not work on this Orba. Help says why.';
-/** Why a send, load or resume of the user's own sound is refused once the test tone failed (A): not "do the checks first". */
-export const TONE_FAILED_STEPS_TEXT = 'The test tone did not work on this Orba, so your own sounds are not sent or loaded. Help says why.';
 export const UNPLUG_TICK_TEXT = 'The Orba was unplugged. You are asked about the four things again before the next send or load.';
 /**
  * A transfer that ended without control back and with nothing latched: the hold saw an unexpected
  * reply, and neither a replug nor Check the Orba brings control back. A restart of the app does (E, O).
  */
 export const RESTART_TEXT = 'Close the app and start it again.';
-// After a restart First time 1 must pass again before First time 2 or 3 can run (First time 5 needs no
-// First time 1, and First time 1 is itself the step).
-const restartThen = press => (/^Setup [23]$/.test(press)
-  ? `Close the app and start it again, then press Setup 1, then ${press} again.`
-  : `Close the app and start it again, then press ${press} again.`);
-/** First time 2 sent and checked every file, but the release left the Orba read-only. */
-export const NO_CONTROL_SEND = Object.freeze({
-  text: 'The test tone is on your Orba and every file was checked, but control of the Orba did not come back.',
-  next: restartThen('Setup 2'),
-});
-/** Help: what happened when the test tone failed. This version has no way out of that mark. */
-export const TONE_FAILED_HELP = 'The test tone did not work on this Orba, so this app will not load a sound it made on this Orba again. This version of the app has no way to undo that, not even after an Orba update. Sounds made in Artiphon Connect and the stock sounds still work from the Sounds screen.';
 /**
- * F5: what made the test tone count as not working, in one plain sentence, from the reason failForGood kept
- * (settings.testToneFailed.why), so an unplug or a close is never taken for the Orba refusing the sound.
- * '' when no reason is kept.
+ * B1: the checklist's `orba` item. It is ok only when the content version is known (orbaSeen), the port
+ * layout now is the one the listing saw, and no session since found another version (orbaChanged).
  */
-export function toneFailedReason(why) {
-  const w = String(why ?? '').trim();
-  if (!w) return '';
-  if (/did not sound right/i.test(w)) return 'You said the test tone did not sound right.';
-  if (/disconnected/i.test(w)) return 'The Orba was unplugged, or went away, while the test tone was tried, so the app counts it as not working.';
-  if (/app was closed/i.test(w)) return 'The app was closed while the test tone was loading, so the app counts it as not working.';
-  if (/not playing the test tone/i.test(w)) return 'The Orba was not playing the test tone when the app started again, so the app counts it as not working.';
-  if (/control did not come back/i.test(w)) return 'Control of the Orba did not come back after the test tone loaded, so the app counts it as not working.';
-  return 'The Orba gave no clear answer after the test tone loaded, so the app counts it as not working.';
-}
+export const ORBA_LABEL = 'Your Orba is the one this app knows';
+export const ORBA_TEXT = 'This app has not listed your Orba yet, or your Orba changed (an update or another Orba).';
+export const ORBA_NEXT = 'Press List what is on my Orba… first.';
+export const ORBA_WHY = `${ORBA_TEXT} ${ORBA_NEXT}`;
+/** The listing (SPEC 4.3): the press, its confirm and its RUN words. */
+export const LIST_ORBA_LABEL = 'List what is on my Orba…';
+export const LIST_CONFIRM = Object.freeze({
+  title: 'List what is on your Orba?',
+  lines: Object.freeze(['The app only reads: nothing is written or removed.', 'For about 20 seconds your Orba does not take other commands from this app. Keep it plugged in.']),
+  confirmLabel: 'List it', cancelLabel: 'Not now',
+});
+export const LISTING_TITLE = 'Listing what is on your Orba';
+export const LISTING_TEXT = 'It only reads. Nothing is written.';
+/** "Did not work" (B3): failedWhy in plain words. */
+export const FAILED_WHY_TEXT = Object.freeze({ error: 'it gave an error', noAnswer: 'your Orba did not answer', mismatch: 'the Orba named another sound' });
 /** F7: the Orba is plugged in, but its first reads got no answer (device status 'error'): only a replug helps. */
 export const NO_ANSWER_PLUGGED = 'The Orba did not answer when it was plugged in. Unplug it, then plug it back in.';
 const USB_WHY = 'Connect your Orba with USB first.';
 /** Why the Orba cannot be used now because of its USB connection: not connected, or connected but not answering. */
 export const usbWhy = dv => (dv?.status === 'error' ? NO_ANSWER_PLUGGED : USB_WHY);
-/**
- * Help's "After an Orba update" line, said on Help itself: Start again is the button under the Help text,
- * so it is named as it is there, never "in Help" (H3). Never "press Start again" once the test tone failed.
- */
-export const updateHelpText = failed => (failed ? TONE_FAILED_HELP
-  : 'After any update of the Orba, press Start the setup again, the button under this text. Then do the five setup steps again before you send or load your own sounds.');
-/** The test tone names, in order: TestTone1..9, then TestTon10..99 (a stem has at most 9 characters). */
-export const TEST_TONE_NAMES = Object.freeze(Array.from({ length: 99 }, (_, i) => (i < 9 ? `TestTone${i + 1}` : `TestTon${i + 1}`)));
-const TONE_NAME_RE = /^(TestTone[1-9]|TestTon[1-9][0-9])$/;
+/** Help's "After an Orba update" (SPEC 4.7, B1). */
+export const UPDATE_HELP_TEXT = 'After an update, or with another Orba, this app first asks you to press List what is on my Orba… before it sends, uses or checks one of your sounds. That list only reads. Then the first load of each size of sound warns you again.';
 export const TICK_LABEL = 'All four are true for this session';
 export const TICK_STATEMENTS = Object.freeze([
   'No phone or tablet is connected to the Orba by Bluetooth.',
@@ -143,39 +104,16 @@ export const TICK_STATEMENTS = Object.freeze([
   // Before a send or a load alike (the same four come before both): never a screen only one of them has.
   'I will keep my hands off the cable while the app sends or loads a sound.',
 ]);
-export const PANELS = Object.freeze(['sounds', 'checklist', 'first', 'help']);
-const PANEL_NAMES = Object.freeze({ sounds: 'My sounds', checklist: 'Before you send', first: 'First time', help: 'Help' });
-export const RUNG_IDS = Object.freeze(['r13a', 'r13b', 'r13c', 'r13d', 'r13e']);
-export const RUNG_ACTIONS = Object.freeze({ r13a: 'addsound.rungVerify', r13b: 'addsound.rungInstall', r13c: 'addsound.rungKnownLoad', r13d: 'addsound.rungLoad', r13e: 'addsound.rungPutBack' });
-export const RUNG_TITLES = Object.freeze({
-  r13a: 'Setup 1: Check INCEPTION',
-  r13b: 'Setup 2: Send a test tone',
-  r13c: 'Setup 3: Load INCEPTION',
-  r13d: 'Setup 4: Use the test tone as your Bass',
-  r13e: 'Setup 5: Put INCEPTION back',
-});
-const RUNG_WHAT = Object.freeze({
-  r13a: 'Reads INCEPTION back from your Orba and compares every file with the copy on this PC. Nothing is written.',
-  r13b: 'Sends a short test tone and reads every file back. Nothing is loaded.',
-  r13c: 'Loads INCEPTION, a sound your Orba has played, with the app’s own load steps.',
-  r13d: 'The first time this app loads a sound it made. Then you play a few notes and say if it sounded right.',
-  r13e: 'Loads INCEPTION again, so your Orba is as it was.',
-});
-export const RUNG_STOCK_TITLE = 'Setup 3: Use the stock Bass for a moment';
-export const HEARD_TITLE = 'I played some notes and heard the test tone';
-export const NOT_RIGHT_TITLE = 'It did not sound right';
+export const PANELS = Object.freeze(['sounds', 'checklist', 'help']);
+const PANEL_NAMES = Object.freeze({ sounds: 'My sounds', checklist: 'Before you send', help: 'Help' });
 /** A check that read everything but left the Orba read-only: a replug does not bring control back, a restart does (O). */
 export const RESTART_CHECK_TEXT = 'Close the app and start it again, then press Check the Orba.';
 export const NO_CONTROL_CHECK = Object.freeze({ text: 'The Orba answered, but control did not come back.', next: RESTART_CHECK_TEXT });
 /**
- * A read-only check of a sound (First time 1 or 5, or "Check <title> on the Orba") that read every file
- * but left the Orba read-only with nothing latched: Check the Orba is refused then, so the next step is
- * a restart of the app, then the same first-time step again (O).
+ * A read-only check of a sound ("Check <title> on the Orba") or a listing that read everything but left
+ * the Orba read-only with nothing latched: Check the Orba is refused then, so the next step is a restart (O).
  */
-export const noControlVerify = (rung = null) => ({
-  text: 'The Orba answered, but control did not come back.',
-  next: rung === 'r13a' ? restartThen('Setup 1') : rung === 'r13e' ? restartThen('Setup 5') : RESTART_TEXT,
-});
+export const noControlVerify = () => ({ text: 'The Orba answered, but control did not come back.', next: RESTART_TEXT });
 export const RECOVERY_TEXT = Object.freeze({
   wait: 'Wait 10 seconds. Keep the Orba plugged in.',
   unplug: 'Unplug the Orba’s USB cable, then plug it back in.',
@@ -186,16 +124,14 @@ const RECOVERY_WAIT_MS = 10000;
 /** The actions a recovery step's next press runs. */
 export const NEXT_ID = Object.freeze({ check: 'addsound.check', resume: 'addsound.resume', putBack: 'addsound.putBack', keep: 'addsound.keep', stock: 'addsound.stockNow' });
 /** The way back from an undecided load that is on screen now (N): the close question names the same button. */
-export const BACK_WAYS = Object.freeze(['putBack', 'stock', 'firstTime', 'answerFirst']);
+export const BACK_WAYS = Object.freeze(['putBack', 'stock']);
 /** "Go back to the app" (R): the button each way back is, so the focus lands on the one the close question named. */
-export const BACK_TARGET = Object.freeze({ answerFirst: 'addsound.rungHeard', firstTime: 'addsound.rungPutBack', stock: 'addsound.stockNow', putBack: 'addsound.putBack' });
-/** The one-shot focus target for "Go back to the app": by the way back on screen, else by the kind of load. */
-export const focusTargetFor = (way, ll = null) => BACK_TARGET[way] || (ll?.decision === 'rung' ? BACK_TARGET.firstTime : BACK_TARGET.putBack);
+export const BACK_TARGET = Object.freeze({ stock: 'addsound.stockNow', putBack: 'addsound.putBack' });
+/** The one-shot focus target for "Go back to the app": by the way back on screen, else Put back. */
+export const focusTargetFor = way => BACK_TARGET[way] || BACK_TARGET.putBack;
 /** The one spoken reminder after 45 minutes while a load is undecided: it names the way back on screen (R). */
 export function remindText(ll = {}, way = null) {
   const now = `${ll.title} is still your Bass sound.`;
-  if (way === 'answerFirst') return `${now} Play a few notes, then say if you heard the test tone (Setup 4).`;
-  if (ll.decision === 'rung') return way === 'stock' ? `${now} Setup 5 cannot run now. Press Use the stock Bass now.` : `${now} Press Setup 5 to put INCEPTION back.`;
   if (way === 'stock') return `${now} Keep it, or press Use the stock Bass now.`;
   return `${now} Keep it, or put ${ll.bassBefore || 'your old Bass'} back.`;
 }
@@ -225,13 +161,6 @@ const hzOf = midi => 440 * 2 ** ((midi - 69) / 12);
 /** The note the sound is said to be: the detected pitch moved by whole semitones (float32, like the builder). */
 export const claimedF0 = (f0, shift = 0) => Math.fround(f0 * 2 ** ((shift | 0) / 12));
 
-/** The first-time test tone: 2 s of a decaying sawtooth at 55 Hz, mono 48 kHz (TestTone1 is built from it). */
-export function makeTestTone(hz = 55, seconds = 2, rate = 48000) {
-  const n = Math.round(seconds * rate), out = new Float32Array(n);
-  for (let i = 0; i < n; i++) out[i] = (2 * ((i * hz / rate) % 1) - 1) * Math.exp(-1.5 * i / rate) * 0.8;
-  return out;
-}
-
 /**
  * Technical errors from the layers below -> { text, next }: one short plain sentence and one next
  * step, for the screen, the status line and speech. No spec codes, no hex.
@@ -243,8 +172,9 @@ export function plainError(err) {
   const has = re => re.test(msg);
   const bare = msg.replace(/^refused:\s*/i, '').trim();
   // This engine's own refusals are plain already: '<what>. <next step>.'
-  // INCEPTION missing on this PC is not fixed by waiting: no "Try again in a moment." after it.
-  if (err?.own) { const [t, ...rest] = msg.split(/(?<=\.)\s+/); return { text: t, next: rest.join(' ') || (msg === NO_INCEPTION_TEXT ? '' : 'Try again in a moment.') }; }
+  if (err?.own) { const [t, ...rest] = msg.split(/(?<=\.)\s+/); return { text: t, next: rest.join(' ') || 'Try again in a moment.' }; }
+  // B1: the session read another content version (or none, or this app knows none yet): refused before any write.
+  if (kind === 'version') return { text: ORBA_TEXT, next: ORBA_NEXT };
   // The assign went out, then no clear answer: the name did not come back, or the Orba did not answer after it.
   if (d.assignSent === true && (d.nameMatches !== true || d.answeredAfter === false)) return { ...LOAD_NO_ANSWER };
   if (d.answeredAfter === false) return { text: 'The Orba did not answer after the send.', next: 'Do not switch it off. Wait 10 seconds, then press Check the Orba.' };
@@ -386,21 +316,35 @@ export function filesOnOrba(details) {
   return wavs + (ok(details.preset) || details.presetAlreadyThere === true ? 1 : 0);
 }
 
+/** The Orba's Bass name is this row's sound: by title or by stem, as loadAfterVerify compares (B3). */
+export const isBassRow = (row, bassName = '') => {
+  const k = norm(bassName);
+  return !!k && (k === norm(row?.title) || (!!row?.stem && k === norm(row.stem)));
+};
+/** A Connect row's record says it was checked on the Orba and nothing since says it is gone (D6). */
+export const connectChecked = row => {
+  const c = String(row?.checkedAt || '');
+  return !!c && !(row?.awayCheckedAt && String(row.awayCheckedAt) > c) && !(row?.removedAt && String(row.removedAt) > c);
+};
+const failedState = isBass => (isBass ? { key: 'failedbass', text: 'Your Bass sound now, but it did not work' } : { key: 'failed', text: 'Did not work as a Bass sound' });
 /**
- * Row state in plain text. row: { source 'app'|'connect', title, installedAt, lastResult, onOrba }.
+ * Row state in plain text. row: { source 'app'|'connect', title, stem, installedAt, lastResult, failedAt,
+ * onOrba (a Connect row checked in this session), checkedAt/awayCheckedAt/removedAt (Connect records) }.
  * lastResult (set by this engine): 'sending <ISO>' (the app closed during a send), 'stopped N of M',
- * 'on the Orba', 'not sent', 'partial', 'incomplete' (a load found files missing on the Orba),
- * 'load failed' (the first-time test tone did not work as the Bass sound: never loaded again).
+ * 'on the Orba', 'not sent', 'partial', 'incomplete' (a load found files missing on the Orba);
+ * 'load failed' (the old test-tone mark) reads as failed. failedAt (B3): the load did not work.
  */
 export function rowState(row, bassName = '') {
-  const isBass = !!norm(bassName) && norm(bassName) === norm(row?.title);
+  const isBass = isBassRow(row, bassName);
   const lr = String(row?.lastResult || '');
   if (/^partial/.test(lr)) return { key: 'partial', text: PARTIAL_TEXT };
+  const failed = !!row?.failedAt || /^load failed/.test(lr);
   if (row?.source === 'connect') {
+    if (failed) return failedState(isBass);
     if (isBass) return { key: 'bass', text: 'Your Bass sound now' };
-    return row.onOrba ? { key: 'onorba', text: 'On your Orba' } : { key: 'connect', text: 'Made in Artiphon Connect' };
+    return row.onOrba || connectChecked(row) ? { key: 'onorba', text: 'On your Orba' } : { key: 'connect', text: 'Made in Artiphon Connect' };
   }
-  if (/^load failed/.test(lr)) return { key: 'failed', text: isBass ? 'Your Bass sound now, but it did not work' : 'Did not work as a Bass sound' };
+  if (failed) return failedState(isBass);
   const m = /^stopped (\d+) of (\d+)/.exec(lr);
   if (m) return { key: 'stopped', text: `Stopped: ${m[1]} of ${m[2]} files on the Orba` };
   if (/^sending/.test(lr)) return { key: 'stopped', text: 'Stopped: the app closed while sending' };
@@ -431,14 +375,16 @@ export const backKindOf = ref => {
 };
 
 // ---- v1: space, the pre-flight checklist, the first-time checks, recovery, where am I ------------
-const ON_ORBA_KEYS = new Set(['onorba', 'bass', 'stopped', 'partial', 'failed', 'sending']);
+const ON_ORBA_KEYS = new Set(['onorba', 'bass', 'stopped', 'partial', 'failed', 'failedbass', 'sending']);
+/** Connect rows whose bytes count toward the 200 MB (D6): checked there, the Bass now, or one that did not work there. */
+const CONNECT_COUNTED = new Set(['onorba', 'bass', 'failed', 'failedbass']);
 const LEDGER_MAX = 5000;
 /** An id the space ledger keeps: an app sound id or 'connect:<preset file>'. */
 const ledgerId = id => typeof id === 'string' && (SOUND_ID_RE.test(id) || (id.startsWith('connect:') && PRESET_RE.test(id.slice(8))));
 /**
- * settings.onOrbaBytes (F): { [row id]: bytes } of every sound this app has put on the Orba, fully,
- * stopped part way or partial, and of every Connect sound it finished. Nothing is ever taken out of it
- * (the Recycle Bin leaves the files on the Orba). Anything else in it is dropped.
+ * settings.onOrbaBytes (F, D3): { [row id]: bytes } of every sound of the user's that is on the Orba,
+ * fully, stopped part way or partial, and of every Connect sound counted there. ledgerSet / ledgerDrop
+ * keep it; a row whose record says nothing of it is on the Orba is dropped. Anything else is dropped.
  */
 export function cleanLedger(v) {
   const out = {};
@@ -453,11 +399,11 @@ export function cleanLedger(v) {
   return out;
 }
 /**
- * Bytes this app has put on the Orba: the ledger (settings.onOrbaBytes, kept after the Recycle Bin),
+ * Bytes the user's sounds use on the Orba: the ledger (settings.onOrbaBytes, kept after the Recycle Bin),
  * plus the listed rows not in it (each id once): the app's own rows that are on it, stopped part way
- * or loaded (their full size), and INCEPTION once it is known to be there (the app put it there itself).
+ * or loaded (their full size), and the Connect rows checked there, the Bass now or failed there (D6).
  */
-export function spaceUsed(rows = [], { inceptionOnOrba = false, bassName = '', ledger = null } = {}) {
+export function spaceUsed(rows = [], { bassName = '', ledger = null } = {}) {
   const led = cleanLedger(ledger);
   let n = 0;
   for (const b of Object.values(led)) n += b;
@@ -469,29 +415,38 @@ export function spaceUsed(rows = [], { inceptionOnOrba = false, bassName = '', l
       seen.add(r.id);
     }
     const key = r.stateKey ?? rowState(r, bassName).key;
-    if (r.source === 'connect') {
-      if (r.fileName === INCEPTION_FILE && (inceptionOnOrba || key === 'onorba' || key === 'bass')) n += Number(r.totalBytes) || 0;
-      continue;
-    }
-    if (ON_ORBA_KEYS.has(key)) n += Number(r.totalBytes) || 0;
+    if (r.source === 'connect' ? CONNECT_COUNTED.has(key) : ON_ORBA_KEYS.has(key)) n += Number(r.totalBytes) || 0;
   }
   return n;
 }
 
 /** Rows whose bytes spaceUsed counts (a resume of one of them adds nothing new). */
-export const countedOnOrba = row => !!row && row.source !== 'connect' && ON_ORBA_KEYS.has(row.stateKey ?? rowState(row).key);
-const ALL_NEEDS = Object.freeze({ send: true, resume: true, load: true, rungSend: true, rungLoad: true, putBack: true });
-const SEND_NEEDS = Object.freeze({ send: true, resume: true, load: true, rungSend: true, rungLoad: true, putBack: false });
-/**
- * Which actions need which checklist item. 'rungSend' = First time 2 (a send: space too), 'rungLoad' =
- * First time 4 (a load: no space item); First time 1, 3 and 5 and Put back use 'putBack'.
- */
+export const countedOnOrba = row => {
+  if (!row) return false;
+  const key = row.stateKey ?? rowState(row).key;
+  return row.source === 'connect' ? CONNECT_COUNTED.has(key) : ON_ORBA_KEYS.has(key);
+};
+/** The kinds of press the checklist knows (SPEC 4.5): verify = Check {t} on my Orba…, list = List what is on my Orba…. */
+export const GATE_KINDS = Object.freeze(['send', 'resume', 'load', 'verify', 'list', 'putBack']);
+const needs = (...ks) => Object.freeze(Object.fromEntries(GATE_KINDS.map(k => [k, ks.includes(k)])));
+/** Which kind of press needs which checklist item (SPEC 4.5). putBack has no `orba` column (B2). */
 export const NEEDS_FOR = Object.freeze({
-  usb: ALL_NEEDS, control: ALL_NEEDS, connect: ALL_NEEDS, latch: ALL_NEEDS, busy: ALL_NEEDS,
-  battery: SEND_NEEDS, backup: SEND_NEEDS,
-  space: Object.freeze({ send: true, resume: true, load: false, rungSend: true, rungLoad: false, putBack: false }),
+  usb: needs(...GATE_KINDS), control: needs(...GATE_KINDS), connect: needs(...GATE_KINDS), latch: needs(...GATE_KINDS), busy: needs(...GATE_KINDS),
+  battery: needs('send', 'resume', 'load'), backup: needs('send', 'resume', 'load'),
+  space: needs('send', 'resume'),
+  orba: needs('send', 'resume', 'load', 'verify'),
 });
-export const TICK_NEEDS = Object.freeze({ send: true, resume: true, load: true, rungSend: true, rungLoad: true, putBack: false });
+export const TICK_NEEDS = needs('send', 'resume', 'load');
+/** The `orba` item's detail: "Listed {date}." / "Not listed yet." / "Changed since {date}.". */
+const dayOf = at => { const d = at ? new Date(at) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : ''; };
+export function orbaItemOf(seen = null, { layout = null, changed = false } = {}) {
+  const known = !!seen && typeof seen.contentVersion === 'string' && !!seen.contentVersion;
+  const sameLayout = known && (seen.layout ?? null) === (layout ?? null);
+  const ok = known && sameLayout && !changed;
+  const day = known ? dayOf(seen.at) : '';
+  const detail = !known ? 'Not listed yet.' : ok ? (day ? `Listed ${day}.` : 'Listed.') : day ? `Changed since ${day}.` : 'Changed since it was listed.';
+  return { ok, detail };
+}
 const mbOrZero = b => ((Number(b) || 0) <= 0 ? '0 MB' : mbText(b));
 function backupDetail(b) {
   if (!b) return 'No complete backup of your Orba was found on this PC.';
@@ -504,11 +459,11 @@ function backupDetail(b) {
 /**
  * The pre-flight checklist (F3), from the store state and what the engine knows:
  * env: { looperPhase, scenesBusy, replaying, portChecking, connectOpen (text = open, null = closed),
- * connectCheckedAt, backup ({ id, completedAt, files, bytes, simulated } | null), inceptionOnOrba,
- * ticked, spaceUsed (optional), ledger (settings.onOrbaBytes, optional) }.
+ * connectCheckedAt, backup ({ id, completedAt, files, bytes, simulated } | null), orba ({ ok, detail }:
+ * orbaItemOf; missing = not ok), ticked, spaceUsed (optional), ledger (settings.onOrbaBytes, optional) }.
  * -> { auto: [{ id, label, ok, detail, why, needsFor }], tick: { label, ticked, statements }, spaceUsed,
- *      spaceLimit, backup, allOk(kind, o), whyNot(kind, o) } with kind send|resume|load|rungSend|rungLoad|putBack
- *      and o = { except: [item ids this one call does not need] }.
+ *      spaceLimit, backup, allOk(kind, o), whyNot(kind, o) } with kind one of GATE_KINDS (another kind
+ *      throws) and o = { except: [item ids this one call does not need] }.
  */
 export function preflightItems(s = {}, env = {}) {
   const dv = s?.device || {}, a = s?.addSound || {};
@@ -519,7 +474,8 @@ export function preflightItems(s = {}, env = {}) {
   const latch = a.latch?.reason || a.latchStopped || null;
   const open = env.connectOpen || null;
   const backup = env.backup || null;
-  const used = Number.isFinite(env.spaceUsed) ? env.spaceUsed : spaceUsed(a.mySounds, { inceptionOnOrba: !!env.inceptionOnOrba, bassName: dv.state?.bassName, ledger: env.ledger });
+  const used = Number.isFinite(env.spaceUsed) ? env.spaceUsed : spaceUsed(a.mySounds, { bassName: dv.state?.bassName, ledger: env.ledger });
+  const orba = env.orba && typeof env.orba === 'object' ? env.orba : { ok: false, detail: 'Not listed yet.' };
   const ticked = env.ticked != null ? !!env.ticked : !!a.checklist?.tick?.ticked;
   const modeWhy = readOnlyWhy(dv, env);
   const item = (id, label, ok, detail, why) => ({ id, label, ok: !!ok, detail, why: ok ? null : why, needsFor: { ...NEEDS_FOR[id] } });
@@ -531,11 +487,13 @@ export function preflightItems(s = {}, env = {}) {
     item('latch', 'No stop to check', !latch, latch ? 'A transfer stopped early. Press Check the Orba.' : 'None.', 'An earlier send stopped early. Press Check the Orba first.'),
     item('busy', 'Nothing else is busy', !side, side || 'Nothing else is running.', side),
     item('backup', 'A complete Orba backup on this PC', !!backup, backupDetail(backup), 'There is no complete backup of your Orba on this PC. Help, What is on this PC, says more.'),
-    item('space', `This app has put ${mbOrZero(used)} on your Orba (limit 200 MB)`, used < SPACE_LIMIT, used < SPACE_LIMIT ? 'There is room for more.' : 'The limit is reached.',
-      'This app has put 200 MB on your Orba already. No more sounds can be sent.'),
+    item('space', `Your sounds use ${mbOrZero(used)} of 200 MB on your Orba`, used < SPACE_LIMIT, used < SPACE_LIMIT ? 'There is room for more.' : 'The limit is reached.',
+      'Your sounds use 200 MB on your Orba already. No more sounds can be sent.'),
+    item('orba', ORBA_LABEL, !!orba.ok, orba.detail || (orba.ok ? 'Listed.' : 'Not listed yet.'), ORBA_WHY),
   ];
-  // except: item ids this one call does not need (First time 2 finishing a row whose bytes are counted: 'space').
+  // except: item ids this one call does not need (finishing a row whose bytes are counted: 'space').
   const whyNot = (kind, { except = [] } = {}) => {
+    if (!GATE_KINDS.includes(kind)) throw new Error(`the checklist has no kind "${kind}"`);
     for (const it of auto) if (it.needsFor[kind] && !it.ok && !except.includes(it.id)) return it.why;
     if (TICK_NEEDS[kind] && !ticked) return TICK_TEXT;
     return null;
@@ -547,141 +505,20 @@ export function preflightItems(s = {}, env = {}) {
 }
 
 /**
- * The five first-time checks (F1, R13) as the First time panel shows them.
- * input: { required, saved: settings.inAppRungs-shaped { layout, steps: { r13a: { passedAt }, r13b: { id,
- * passedAt }, r13c: { passedAt, bassBefore }, r13d: { loadedAt, passedAt, failedAt, heard }, r13e: { passedAt } } },
- * session: { checked, checkedAt, mismatch, awaitHeard, errors: { r13x: text } }, layout (the port layout
- * now), inception: { scanned, listed }, bassName, testRow: { id, title, stateKey } | null, latched, job,
- * toneFailed (settings.testToneFailed: the durable mark that the test tone failed on this Orba; Start
- * again never clears it) }.
- * -> { required, steps: [{ id, title, what, state, action, preAction?, ask?, passedAt, error, why }],
- *      allPassed (saved passes + same layout), sessionChecked, unlocked (user sounds may be sent and
- *      loaded), layoutChanged, awaitingHeard, failedForGood, toneFailed, message }.
- */
-export function rungSteps({ required = false, saved = null, session = {}, layout = null, inception = {}, bassName = '', testRow = null, latched = false, job = null, toneFailed = null } = {}) {
-  const st = (saved && typeof saved.steps === 'object' && saved.steps) || {};
-  const at = id => st[id]?.passedAt || null;
-  const errs = session?.errors || {};
-  const mk = (id, state, why = '', extra = {}) => ({ id, title: RUNG_TITLES[id], what: RUNG_WHAT[id], state, action: RUNG_ACTIONS[id], preAction: null, ask: null, passedAt: at(id), error: errs[id] || null, why, ...extra });
-  if (!required) {
-    return { required: false, steps: RUNG_IDS.map(id => mk(id, 'locked', NOT_NEEDED_TEXT)), allPassed: false, sessionChecked: false, unlocked: true,
-      layoutChanged: false, awaitingHeard: false, failedForGood: false, toneFailed: false, toneFailedWhy: '', message: NOT_NEEDED_TEXT };
-  }
-  const running = job && job.phase && job.phase !== 'idle' ? job.rung || null : null;
-  const isInc = norm(bassName) === norm(INCEPTION_NAME);
-  const d = st.r13d || {};
-  // The durable mark keeps First time 4 failed for good whatever inAppRungs holds.
-  const marked = !!toneFailed;
-  const dFailed = !!d.failedAt || marked, dPassed = !!d.passedAt && !dFailed;
-  // First time 3, 4 and 5 need INCEPTION's copy on this PC (the way back), like First time 1.
-  const noInc = !inception?.scanned ? 'Looking for INCEPTION on this PC…' : !inception?.listed ? NO_INCEPTION_TEXT : null;
-  const incLock = x => (noInc && (x.state === 'ready' || x.state === 'failed') ? { ...x, state: 'locked', why: noInc, preAction: null } : x);
-  const awaiting = !dPassed && !dFailed && (!!session?.awaitHeard || !!d.loadedAt);
-  const mismatch = !!session?.mismatch;
-  const checked = !!session?.checked && !mismatch;
-  const layoutChanged = !!(saved?.layout && layout && saved.layout !== layout);
-  const testOn = !!testRow && (testRow.stateKey === 'onorba' || testRow.stateKey === 'bass');
-  const first1 = 'Press Setup 1 first.';
-
-  let a;
-  if (running === 'r13a') a = mk('r13a', 'running', 'Checking INCEPTION on the Orba. It only reads.');
-  else if (!inception?.scanned) a = mk('r13a', 'locked', 'Looking for INCEPTION on this PC…');
-  else if (!inception?.listed) a = mk('r13a', 'locked', NO_INCEPTION_TEXT);
-  else if (mismatch) a = mk('r13a', 'failed', MISMATCH_TEXT);
-  else if (checked) a = mk('r13a', 'passed', 'INCEPTION on your Orba matches the copy on this PC.', { passedAt: session.checkedAt || at('r13a') });
-  else if (errs.r13a) a = mk('r13a', 'failed', errs.r13a);
-  else a = mk('r13a', 'ready', at('r13a') ? 'Press it once each time the app starts. It only reads.' : 'It only reads. Nothing is written.');
-
-  let b;
-  if (running === 'r13b') b = mk('r13b', 'running', 'Sending the test tone.');
-  else if (at('r13b') && (dPassed || dFailed || awaiting || testOn)) b = mk('r13b', 'passed', 'The test tone is on your Orba. Every file was checked.');
-  else if (marked) b = mk('r13b', 'locked', TONE_FAILED_LOCK_TEXT);
-  else if (!checked) b = mk('r13b', 'locked', first1);
-  else if (errs.r13b) b = mk('r13b', 'failed', errs.r13b);
-  else b = mk('r13b', 'ready', at('r13b') ? 'The test tone is not on the Orba any more. It is sent again.' : 'You are asked first. Nothing is loaded.');
-
-  let c;
-  const cPassed = !!at('r13c');
-  const pre = isInc ? { preAction: { action: 'addsound.rungStock', title: RUNG_STOCK_TITLE } } : {};
-  if (running === 'r13c') c = mk('r13c', 'running', 'Loading INCEPTION.');
-  else if (cPassed && (dPassed || dFailed || awaiting || isInc)) c = mk('r13c', 'passed', 'INCEPTION was loaded with the app’s own steps.');
-  else if (marked) c = mk('r13c', 'locked', TONE_FAILED_LOCK_TEXT);
-  else if (b.state !== 'passed') c = mk('r13c', 'locked', 'Finish Setup 2 first.');
-  else if (!checked) c = mk('r13c', 'locked', first1);
-  else if (errs.r13c) c = mk('r13c', 'failed', errs.r13c, pre);
-  else c = mk('r13c', 'ready', isInc ? 'INCEPTION is your Bass sound now. Use the stock Bass for a moment first.' : cPassed ? 'Load INCEPTION again, so the way back is ready.' : 'You are asked first.', pre);
-
-  let dd;
-  if (running === 'r13d') dd = mk('r13d', 'running', 'Loading the test tone.');
-  else if (dFailed) dd = mk('r13d', 'failedForGood', NOT_AGAIN_TEXT);
-  else if (dPassed) dd = mk('r13d', 'passed', 'You heard the test tone.');
-  else if (awaiting) {
-    dd = mk('r13d', 'running', 'Play a few notes on the Orba. Did you hear the test tone?',
-      { ask: [{ action: 'addsound.rungHeard', title: HEARD_TITLE }, { action: 'addsound.rungNotRight', title: NOT_RIGHT_TITLE }] });
-  } else if (c.state !== 'passed') dd = mk('r13d', 'locked', 'Finish Setup 3 first.');
-  else if (!checked) dd = mk('r13d', 'locked', first1);
-  else if (!isInc) dd = mk('r13d', 'locked', 'INCEPTION must be your Bass sound first, so the way back is ready. Press Setup 3.');
-  else if (!testOn) dd = mk('r13d', 'locked', 'The test tone is not on the Orba. Press Setup 2.');
-  else if (errs.r13d) dd = mk('r13d', 'failed', errs.r13d);
-  else dd = mk('r13d', 'ready', 'Read the warning first. You are asked to confirm.');
-
-  let e;
-  if (running === 'r13e') e = mk('r13e', 'running', 'Putting INCEPTION back.');
-  else if (at('r13e') && (dPassed || dFailed)) e = mk('r13e', 'passed', 'INCEPTION is your Bass sound again.');
-  else if (awaiting) e = mk('r13e', 'locked', AWAIT_HEARD_TEXT);
-  else if (!dPassed && !dFailed) e = mk('r13e', 'locked', 'Finish Setup 4 first.');
-  else if (latched) e = mk('r13e', 'locked', 'Press Check the Orba first.');
-  else if (errs.r13e) e = mk('r13e', 'failed', errs.r13e);
-  else e = mk('r13e', 'ready', isInc ? 'INCEPTION is your Bass sound already. This only checks it.' : 'Loads INCEPTION again, so your Orba is as it was.');
-
-  const steps = [a, b, incLock(c), incLock(dd), incLock(e)];
-  const allPassed = RUNG_IDS.every(id => !!at(id)) && dPassed && !layoutChanged;
-  const unlocked = allPassed && checked;
-  let message;
-  if (mismatch) message = MISMATCH_TEXT;
-  // Failed for good comes before a changed layout: Start again cannot help then.
-  else if (dFailed) message = 'The test tone did not work on your Orba. Sending and loading your own sounds stay off. See Help.';
-  else if (layoutChanged) message = 'Your Orba has changed since the setup (it may have been updated). Press Start the setup again.';
-  else if (unlocked) message = 'The setup is done. You can send and load your own sounds.';
-  else if (allPassed) message = 'Press Setup 1 once each time the app starts. It only reads.';
-  else message = 'Do these five checks once, in order. Each one asks first.';
-  // toneFailedWhy: the reason the durable mark kept (F5: the screens and Help say it, toneFailedReason).
-  return { required: true, steps, allPassed, sessionChecked: checked, unlocked, layoutChanged, awaitingHeard: awaiting, failedForGood: dFailed, toneFailed: marked,
-    toneFailedWhy: marked ? String(toneFailed?.why || '') : '', message };
-}
-
-/**
- * The first-time step that is up now, or null; the First time panel, "where am I" and the close
- * question all use it. A step that asks (First time 4 waits for its answer) comes first, then First
- * time 5 once First time 4 is over (after a restart First time 1 is not passed yet, but the answer and
- * the way back must still be the step on screen). Else the first step not passed and not failed for good.
- */
-export function rungUpNow(r) {
-  if (!r?.required) return null;
-  const steps = r.steps || [];
-  const asks = steps.find(x => x.ask);
-  if (asks) return asks;
-  const d = steps.find(x => x.id === 'r13d'), e = steps.find(x => x.id === 'r13e');
-  if (e && e.state !== 'passed' && (d?.state === 'passed' || d?.state === 'failedForGood')) return e;
-  return steps.find(x => x.state !== 'passed' && x.state !== 'failedForGood') || null;
-}
-
-/**
  * What is left to do after a send, load or check stopped early (F5), or null. Non-null while latched,
- * and after the latch clears while the stopped row is unfinished, a first-time step is still to be
- * pressed again, or an unclear load is undecided. At most 3 steps (the view's fixed 3-line block).
+ * and after the latch clears while the stopped row is unfinished, or an unclear load is undecided. At most 3 steps (the view's fixed 3-line block).
  * The unplug step shows only when no job runs, only after the 10 s, and only when a file may be open
  * and the Orba was not replugged, or the last check got no answer. A check that read everything but
  * left the Orba read-only (lastCheck.result 'noControl') asks for a restart of the app instead (O).
  * state.addSound: latch { reason, endedAt, fileMayBeOpen, reconnected, rowId }, stoppedRun { rowId,
- * kind, rung, title }, lastCheck { at, result, replugged }, job, mySounds, lastLoad, rungs, device,
+ * kind, title }, lastCheck { at, result, replugged }, job, mySounds, lastLoad, device,
  * backWay (the way back from an undecided load that is on screen, N).
  * -> { steps: [{ text, state: 'done'|'now'|'later' }], next: { id, args } | null }
  */
 export function recoverySteps(s = {}, now = Date.now()) {
   const a = s?.addSound || {};
   const latch = a.latch || (a.latchStopped ? { reason: a.latchStopped, endedAt: 0, fileMayBeOpen: false, reconnected: false, rowId: null } : null);
-  const run = a.stoppedRun || (latch ? { rowId: latch.rowId ?? null, altId: latch.altId ?? null, kind: latch.kind ?? null, rung: latch.rung ?? null } : null);
+  const run = a.stoppedRun || (latch ? { rowId: latch.rowId ?? null, altId: latch.altId ?? null, kind: latch.kind ?? null } : null);
   const job = a.job || {};
   const busy = !!job.phase && job.phase !== 'idle';
   const final = finalStep(s, run);
@@ -715,20 +552,6 @@ function finalStep(s, run) {
   if (!run) return null;
   const a = s?.addSound || {};
   const rowOf = () => { const rows = a.mySounds || []; return rows.find(r => r.id === run.rowId) || (run.altId ? rows.find(r => r.id === run.altId) : null) || null; };
-  const rung = run.rung ? (a.rungs?.steps || []).find(x => x.id === run.rung) : null;
-  const n = { r13a: 1, r13b: 2, r13c: 3, r13d: 4, r13e: 5 };
-  if (run.rung) {
-    if (run.rung === 'r13d') {
-      if (rung?.state === 'failedForGood') {
-        const e = (a.rungs?.steps || []).find(x => x.id === 'r13e');
-        return e && e.state !== 'passed' ? { text: 'Then press Setup 5 to put INCEPTION back.', next: { id: RUNG_ACTIONS.r13e, args: {} } } : null;
-      }
-      return rung && (rung.state === 'failed' || rung.state === 'ready') ? { text: 'Then press Setup 4 again.', next: { id: RUNG_ACTIONS.r13d, args: {} } } : null;
-    }
-    if (!rung || rung.state === 'passed' || rung.state === 'running') return null;
-    const extra = run.rung === 'r13b' ? ' to finish sending the test tone' : '';
-    return { text: `Then press Setup ${n[run.rung]} again${extra}.`, next: { id: RUNG_ACTIONS[run.rung], args: {} } };
-  }
   if (run.kind === 'install' && run.rowId) {
     const row = rowOf();
     if (!row) return null;
@@ -792,7 +615,7 @@ export function describeState(s = {}) {
     const row = draftRow(a, d.nameStem);
     const key = row && row.source !== 'connect' ? row.stateKey : null;
     parts.push(!d.nameStem ? 'New sound 2 of 3, Change name or note.' : key === 'onorba' ? `New sound 3 of 3, Use ${row.title} as your Bass.`
-      : key === 'bass' ? `${row.title} is your Bass sound.` : key === 'failed' ? `${row.title} did not work on your Orba.`
+      : key === 'bass' ? `${row.title} is your Bass sound.` : key === 'failed' || key === 'failedbass' ? `${row.title} did not work on your Orba.`
         : key === 'stopped' ? `New sound 2 of 3, Finish sending ${row.title}.` : `New sound 2 of 3, Put ${key === 'pc' ? row.title : d.nameStem} on your Orba.`);
     parts.push(`Sound ${d.nameStem || 'not named yet'}${note ? `, note ${note}` : ''}${Number.isFinite(count) ? `, ${plural(count, 'sound file')}` : ''}.`);
   }
@@ -808,6 +631,7 @@ function jobSentence(j = {}, here = true) {
   if (j.phase === 'sending') return `Sending ${t} to the Orba.${prog}${j.stopRequested ? ' Stopping after this file.' : here ? ' You can stop after this file.' : ' To stop it, open Add sound and press Esc.'}`;
   if (j.phase === 'loading') return `Loading ${t} on the Orba.${prog} Keep it plugged in.`;
   if (j.phase === 'checking') return j.kind === 'verify' ? `Checking ${t} on the Orba. It only reads.` : 'Checking the Orba. It only reads.';
+  if (j.phase === 'listing') return `${LISTING_TITLE}. ${LISTING_TEXT}`;
   return '';
 }
 function nextAction(s) {
@@ -822,18 +646,6 @@ function nextAction(s) {
     return ll.bassBefore && ll.backKind ? `press Keep ${ll.title}, or Put ${ll.bassBefore} back.` : `press Keep ${ll.title}, or pick another Bass sound on the Sounds screen.`;
   }
   if (now) return now.text;
-  const r = a.rungs;
-  if (r?.required && !r.unlocked) {
-    if (r.awaitingHeard) return `Play a few notes on the Orba, then press ${HEARD_TITLE}, or ${NOT_RIGHT_TITLE}.`;
-    // A changed Orba (an update): Start again is under the Help text, not in First time. It cannot
-    // help once the test tone failed, or on an Orba that does not match the copy of INCEPTION.
-    if (r.layoutChanged && !r.failedForGood && r.message !== MISMATCH_TEXT) return 'press Start the setup again.';
-    // The same step the First time panel shows (rungUpNow), so both name one button.
-    const up = rungUpNow(r);
-    if (up && (up.state === 'ready' || up.state === 'failed')) return `press ${up.preAction ? up.preAction.title : up.title}.`;
-    if (up?.state === 'locked' && up.why) return up.why;
-    return r.message || LOCKED_TEXT;
-  }
   const d = a.draft || {};
   if (!d.phase || d.phase === 'empty') return 'Choose a sound.';
   if (d.phase === 'reading') return 'Wait until the file is read.';
@@ -842,8 +654,8 @@ function nextAction(s) {
   // P: the draft's name is a My sounds row already (it was sent, or is being finished): its own next step.
   const row = draftRow(a, d.nameStem);
   if (row?.source === 'connect' || row?.stateKey === 'partial') return 'Type another name.';
-  if (row?.stateKey === 'bass' || row?.stateKey === 'failed') return 'press Add another sound.';
-  if (r?.required && a.checklist?.tick && !a.checklist.tick.ticked) return `Check the four things, then press ${TICK_LABEL}.`;
+  if (['bass', 'failed', 'failedbass'].includes(row?.stateKey)) return 'press Add another sound.';
+  if (a.checklist?.gated && a.checklist?.tick && !a.checklist.tick.ticked) return `Check the four things, then press ${TICK_LABEL}.`;
   // The one-step screens name the draft's own sound on their big button (it chooses that row itself).
   if (row?.stateKey === 'onorba') return `press Use ${row.title} as my Bass.`;
   if (row?.stateKey === 'stopped') return `press Finish sending ${row.title}.`;
@@ -854,10 +666,9 @@ function nextAction(s) {
 // ---- enabled / why-not predicates (pure: state + env) -------------------------------------
 // env: { looperPhase, scenesBusy, replaying, portChecking, takenBy(stem) -> { name, stopped, stateKey } | null,
 //        countFor(f0) -> sample count, minCount, maxCount, rangeText,
-//        firstTimeLocked (v1: user sounds wait for the first-time checks; true, or the reason text when
-//        it is not "do the checks first"), preflight (preflightItems result, only where the checklist is
-//        enforced: a real Orba, or --mock-rungs), connectOpen, restartForControl (the read-only mode is
-//        the one a transfer ended in, with nothing latched: only a restart of the app brings control back) }
+//        preflight (preflightItems result, only where the checklist is enforced: realOrba, a real Orba or
+//        --mock-gates), connectOpen, restartForControl (the read-only mode is the one a transfer ended in,
+//        with nothing latched: only a restart of the app brings control back) }
 const jobBusy = s => { const p = s?.addSound?.job?.phase; return !!p && p !== 'idle'; };
 const BUSY_TEXT = 'Wait until the current job on the Orba finishes.';
 const readOnlyWhy = (dv, env = {}) => `Read-only right now: ${dropDot(dv.modeReason) || 'control is paused'}.${env.restartForControl ? ` ${RESTART_TEXT}` : ''}`;
@@ -875,8 +686,9 @@ export function devicePreflight(s, env = {}) {
   return null;
 }
 /**
- * What a read-only check and the way back need (First time 1, 3 and 5, Put back): connected, control
- * on, Artiphon Connect closed, no stop latch, nothing else busy. Never the tick, the backup or space.
+ * What a read-only check, a listing and the way back need (Check {t} on my Orba…, List what is on my
+ * Orba…, Put back): connected, control on, Artiphon Connect closed, no stop latch, nothing else busy.
+ * Never the tick, the backup or space.
  */
 export function wayBackPreflight(s, env = {}) {
   const a = s?.addSound || {}, dv = s?.device || {};
@@ -911,9 +723,8 @@ export function sidePreflight(env = {}) {
   if (env.portChecking) return 'The port map check is playing test notes. Finish or stop it first.';
   return null;
 }
-/** v1 gates for the user's own sounds: the first-time checks, then the checklist for this kind of action. */
-function gateWhy(env = {}, kind, { ladder = false, except = [] } = {}) {
-  if (!ladder && env.firstTimeLocked) return typeof env.firstTimeLocked === 'string' ? env.firstTimeLocked : LOCKED_TEXT;
+/** The gates for the user's own sounds: the checklist for this kind of press (realOrba only). */
+function gateWhy(env = {}, kind, { except = [] } = {}) {
   const pf = env.preflight;
   return pf && typeof pf.whyNot === 'function' ? pf.whyNot(kind, { except }) : null;
 }
@@ -921,7 +732,6 @@ function gateWhy(env = {}, kind, { ladder = false, except = [] } = {}) {
 export function sendBlocker(s, env = {}) {
   const d = s?.addSound?.draft || {};
   if (jobBusy(s)) return BUSY_TEXT;
-  if (env.awaitingHeard) return AWAIT_HEARD_TEXT;
   if (!d.phase || d.phase === 'empty') return 'Choose a sound first.';
   if (d.phase === 'reading') return 'The sound file is still being read.';
   if (d.phase === 'error') return d.error || 'This file cannot be made into a Bass sound. Choose another file.';
@@ -942,29 +752,27 @@ export function sendBlocker(s, env = {}) {
 
 export function loadBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
-  if (env.awaitingHeard) return AWAIT_HEARD_TEXT;
   if (!row) return 'Pick a sound in My sounds first.';
   const st = rowState(row, s?.device?.state?.bassName).key;
   if (st === 'pc') return `Put ${row.title} on your Orba first.`;
   if (st === 'stopped') return `${row.title} is not complete on the Orba. Press ${finishName(row.title)} first.`;
   if (st === 'partial') return PARTIAL_TEXT;
   if (st === 'failed') return `${row.title} did not work on your Orba. Do not load it again.`;
-  if (st === 'bass') return `${row.title} is already your Bass sound.`;
+  if (st === 'bass' || st === 'failedbass') return `${row.title} is already your Bass sound.`;
   return devicePreflight(s, env) || gateWhy(env, 'load');
 }
 
 export function resumeBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
-  if (env.awaitingHeard) return AWAIT_HEARD_TEXT;
   if (!row) return 'Pick a sound in My sounds first.';
   const st = rowState(row, s?.device?.state?.bassName).key;
   if (st === 'partial') return PARTIAL_TEXT;
-  if (st === 'onorba' || st === 'bass' || st === 'failed') return `${row.title} is on your Orba already. Every file was checked.`;
+  if (['onorba', 'bass', 'failed', 'failedbass'].includes(st)) return `${row.title} is on your Orba already. Every file was checked.`;
   // F: finishing a sound whose bytes are counted already adds nothing to the 200 MB (env.spaceCounted).
   return devicePreflight(s, env) || gateWhy(env, 'resume', { except: env.spaceCounted?.(row) ? ['space'] : [] });
 }
 
-/** Check the Orba (after a stop) stays open while First time 4 waits: it is how a latch clears so Heard can be said. */
+/** Check the Orba (after a stop): only while a stop is latched. */
 export function checkBlocker(s, env = {}) {
   if (jobBusy(s)) return BUSY_TEXT;
   if (!s?.addSound?.latchStopped) return 'Nothing to check: no send has stopped early.';
@@ -972,17 +780,20 @@ export function checkBlocker(s, env = {}) {
   return sidePreflight(env);
 }
 
-/** "Check <title> on the Orba" (read-only): a row that should be on the Orba. */
+/** "Check <title> on the Orba" (read-only): a row that should be on the Orba; the `verify` gates (B1). */
 export function verifyBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
-  // A read can be cut off by the Orba restarting on the test tone: not while First time 4 waits (C).
-  if (env.awaitingHeard) return AWAIT_HEARD_TEXT;
   if (!row) return 'Pick a sound in My sounds first.';
   const st = rowState(row, s?.device?.state?.bassName).key;
   if (st === 'pc') return `Put ${row.title} on your Orba first.`;
   if (st === 'partial') return PARTIAL_TEXT;
   if (st === 'stopped' && row.source !== 'connect') return `${row.title} is not complete on the Orba. Press ${finishName(row.title)} first.`;
-  return wayBackPreflight(s, env);
+  return wayBackPreflight(s, env) || gateWhy(env, 'verify');
+}
+/** "List what is on my Orba…" (SPEC 4.3): read-only; the `list` gates (never the `orba` item). */
+export function listBlocker(s, env = {}) {
+  if (jobBusy(s)) return BUSY_TEXT;
+  return wayBackPreflight(s, env) || gateWhy(env, 'list');
 }
 
 export function trashBlocker(s, row = null) {
@@ -1013,6 +824,7 @@ export function jobGoesOn(job = {}) {
   if (job.phase === 'saving' || job.phase === 'sending') return `Sending ${t} goes on.`;
   if (job.phase === 'loading') return `Loading ${t} goes on.`;
   if (job.phase === 'checking') return job.kind === 'verify' ? `Checking ${t} on the Orba goes on.` : 'Checking the Orba goes on.';
+  if (job.phase === 'listing') return 'Listing what is on your Orba goes on.';
   return '';
 }
 
@@ -1022,6 +834,7 @@ export function busyEscText(job = {}) {
   if (job.phase === 'saving') return 'The sound is being saved on this PC. Then it is sent; Esc stops it after the file it is on.';
   if (job.phase === 'loading') return 'The load cannot be stopped. It finishes in a few seconds. Keep the Orba plugged in.';
   if (job.phase === 'checking') return job.kind === 'verify' ? 'The check cannot be stopped. It only reads.' : 'The check cannot be stopped. It only reads, and finishes in a few seconds.';
+  if (job.phase === 'listing') return 'The list cannot be stopped. It only reads, and finishes in about 20 seconds.';
   return '';
 }
 
@@ -1067,7 +880,10 @@ export function resumeWording(row, plan, bytesPerMs = null) {
   };
 }
 
-/** The user-sound load confirm (the same three warning sentences as First time 4, no "rarely"). */
+/**
+ * The user-sound load confirm. countLoaded: a sound with this many sound files was loaded on this Orba
+ * (its content version) before (loadedCountsBy, B1/Q8); when not, the first-load line warns.
+ */
 export function loadWording(row, { backText = '', count = null, countLoaded = true } = {}) {
   return {
     title: `Use ${row.title} as your Bass sound?`,
@@ -1075,23 +891,13 @@ export function loadWording(row, { backText = '', count = null, countLoaded = tr
       `This loads ${row.title} as your Bass sound. First every file on the Orba is checked against the copy on this PC.`,
       'This cannot be made fully safe. A new sound can make the Orba crash. If it then keeps restarting, no fix is known, and the backup on this PC cannot repair it.',
       'Do not unplug the Orba or switch it off while it loads.',
-      (count === 8 || count === 10) && !countLoaded ? `This sound is made of ${count} sound files. No sound made of ${count} sound files has been loaded on your Orba yet.` : '',
+      Number.isInteger(count) && count > 0 && !countLoaded ? `No sound with ${count} sound files has been loaded on this Orba yet.` : '',
       backText,
       'After it loads, try it. Then keep it, or put your old Bass back.',
     ].filter(Boolean),
     confirmLabel: 'Use it as my Bass',
   };
 }
-
-/** First time 4's confirm (contract F1 r13d, word for word). */
-export const RUNG_LOAD_LINES = Object.freeze([
-  'This is the first time this app loads a sound it made on your real Orba.',
-  'This cannot be made fully safe. A new sound can make the Orba crash. If it then keeps restarting, no fix is known, and the backup on this PC cannot repair it.',
-  'Do not unplug the Orba or switch it off while it loads.',
-  'If it works, play a few notes, then put INCEPTION back in the next step.',
-]);
-/** First time 4's first line when this test tone was loaded on the Orba before (after Start again). */
-export const RUNG_RELOAD_LINE = 'This app loaded this test tone on your Orba before. Every load still carries a risk.';
 
 // ---- the engine -----------------------------------------------------------------------------
 /** A refusal this engine words itself (already plain text). */
@@ -1100,19 +906,60 @@ const latin1 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 819
 const toU8 = b => (b instanceof Uint8Array ? b : Uint8Array.from(b?.data ?? b ?? []));
 const iso = () => new Date().toISOString();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-const undecided = ll => !!ll && !!ll.title && (ll.decision == null || ll.decision === 'rung');
-const cleanRungs = v => {
-  const o = v && typeof v === 'object' && !Array.isArray(v) ? v : {};
-  const steps = {};
-  for (const id of RUNG_IDS) if (o.steps?.[id] && typeof o.steps[id] === 'object') steps[id] = { ...o.steps[id] };
-  // tones: every test tone name built so far (kept by Start again), so a rebuilt tone never repeats a name the Orba may have.
-  const tones = Array.isArray(o.tones) ? o.tones.filter(t => typeof t === 'string' && TONE_NAME_RE.test(t)) : [];
-  return { layout: typeof o.layout === 'string' ? o.layout : null, steps, ...(tones.length ? { tones } : {}) };
+const undecided = ll => !!ll && !!ll.title && ll.decision == null;
+/**
+ * B3 (SPEC 5.5): what a load of one of the user's sounds records, from its outcome. -> a patch of
+ * failedAt / failedWhy / unclearAt / loadedAt / lastBassAt (and a Connect row's checkedAt), or {}.
+ * outcome: { ok, assignSent, nameMatches, bassAfter, answeredAfter, noAnswer, unplugged (the Orba went
+ * away during the run), isConnect, at }. failedAt only when the assign went out AND an error answer,
+ * no answer, or the Orba named another sound; never for a refusal before the assign, and never for an
+ * unplug or a close (unclear: unclearAt). A passing load clears all three marks.
+ */
+export function loadRecord(o = {}) {
+  const at = o.at || new Date().toISOString();
+  if (o.ok) return { failedAt: null, failedWhy: null, unclearAt: null, loadedAt: at, lastBassAt: at, ...(o.isConnect ? { checkedAt: at } : {}) };
+  if (!o.assignSent) return {};
+  if (o.unplugged) return { unclearAt: at };
+  const why = o.answeredAfter === false || o.noAnswer ? 'noAnswer' : o.bassAfter != null && o.nameMatches === false ? 'mismatch' : 'error';
+  return { failedAt: at, failedWhy: why };
+}
+/** settings.orbaSeen = { layout, contentVersion, at } (B1), or null. */
+export const cleanOrbaSeen = v => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const cv = typeof v.contentVersion === 'string' && /^[0-9a-f]{40}$/i.test(v.contentVersion.trim()) ? v.contentVersion.trim().toLowerCase() : null;
+  if (!cv) return null;
+  return { layout: typeof v.layout === 'string' ? v.layout.slice(0, 20) : null, contentVersion: cv, at: typeof v.at === 'string' ? v.at.slice(0, 40) : null };
 };
-/** settings.testToneFailed = { at, rowId, why } (the test tone failed on this Orba), or null. */
-const cleanToneFailed = v => {
-  if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.at !== 'string' || !v.at) return null;
-  return { at: v.at.slice(0, 40), rowId: typeof v.rowId === 'string' && SOUND_ID_RE.test(v.rowId) ? v.rowId : null, why: typeof v.why === 'string' ? v.why.slice(0, 200) : '' };
+const CONNECT_KEYS = Object.freeze(['checkedAt', 'loadedAt', 'lastBassAt', 'failedAt', 'failedWhy', 'unclearAt', 'awayCheckedAt', 'removedAt']);
+/** settings.connectSounds = { [Connect preset file]: { checkedAt, loadedAt, lastBassAt, failedAt, failedWhy, unclearAt, awayCheckedAt, removedAt } } (D6). */
+export const cleanConnectSounds = v => {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  let n = 0;
+  for (const [k, r] of Object.entries(v)) {
+    if (!PRESET_RE.test(k) || !r || typeof r !== 'object' || Array.isArray(r)) continue;
+    const rec = {};
+    for (const key of CONNECT_KEYS) {
+      const x = r[key];
+      if (typeof x !== 'string' || !x) continue;
+      if (key === 'failedWhy' ? Object.hasOwn(FAILED_WHY_TEXT, x) : x.length <= 40) rec[key] = x;
+    }
+    if (Object.keys(rec).length) out[k] = rec;
+    if (++n >= LEDGER_MAX) break;
+  }
+  return out;
+};
+/** settings.loadedCountsBy = { [contentVersion]: { [sound file count]: ISO } } (B1, Q8). */
+export const cleanLoadedCountsBy = v => {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [ver, m] of Object.entries(v)) {
+    if (!/^[0-9a-f]{40}$/.test(ver) || !m || typeof m !== 'object' || Array.isArray(m)) continue;
+    const counts = {};
+    for (const [c, at] of Object.entries(m)) if (/^\d{1,3}$/.test(c) && typeof at === 'string' && at) counts[c] = at.slice(0, 40);
+    out[ver] = counts;
+  }
+  return out;
 };
 
 export default {
@@ -1120,11 +967,12 @@ export default {
   async install(ctx) {
     const { store, device, actions, ui, host } = ctx;
     const flags = ctx.flags || {};
-    // The first-time checks and the checklist are enforced on a real Orba, or with --mock --mock-rungs.
-    const required = !flags.mock || !!flags.mockRungs;
+    // D9: the checklist and its gates (the `orba` item, the backup, the tick, the 200 MB) are enforced on a
+    // real Orba always, and on the simulated Orba only with --mock --mock-gates.
+    const realOrba = !flags.mock || !!flags.mockGates;
     const realRun = !flags.mock;
     const settingsApi = ctx.settings && typeof ctx.settings.get === 'function' && typeof ctx.settings.save === 'function' ? ctx.settings : null;
-    const persist = realRun && !!settingsApi;   // mock runs (and --mock-rungs) keep everything in memory only
+    const persist = realRun && !!settingsApi;   // mock runs (also --mock-gates) keep everything in memory only
 
     // ---- the engine log (the last 500 lines go into a problem report) and the Orba's mode history ----
     const logLines = [], modeLog = [];
@@ -1169,8 +1017,6 @@ export default {
     // A run left unfinished by an earlier start (the marker on this PC): which row it was, for recovery.
     let leftover = null;
     let leftoverLoad = null;              // { ids } of a user sound whose load a close or crash cut off (B)
-    let installDone = false, startHeardChecked = false;   // checkStartHeard runs once, after install
-    let heardFailPending = null;          // a disconnect while First time 4 waited and a job ran: failed when it ends
     let ledgerMem = {};                   // F: the space ledger of a mock run (memory only)
     // L: the Bass name the keep-or-put-back rule last acted on, and whether a passing Check read it anew.
     let ruleBass = null, bassFresh = false;
@@ -1180,72 +1026,97 @@ export default {
     }
     noteStop();
 
-    // ---- memory (never on disk): this session's first-time state, the tick, Connect, the backup ----
+    // ---- memory (never on disk): the tick, Connect, the backup, the Orba's changed mark ----
     let memVer = 0;
-    let rungMem = cleanRungs(null);       // the first-time checks for mock runs (memory only)
-    const session = { checked: false, checkedAt: null, mismatch: false, awaitHeard: false, errors: {} };
     let ticked = false;
     let connectState = { open: null, at: null };
     let backupInfo = null;
     let connectScanned = false;
     let pageSize = PAGE;
     let focusTarget = null;
-    let goneSeq = 0;                      // disconnects seen after the Orba was ready (First time 4)
-    let lastRun = null;                  // { rowId, kind, rung, title } of the run started last
-    let loadedCountsMem = {};
-    const readRungs = () => (persist ? cleanRungs(settingsApi.get()?.inAppRungs) : rungMem);
-    const writeRungs = next => {
-      const v = cleanRungs(next);
-      if (persist) { try { settingsApi.save({ inAppRungs: v }); } catch (e) { log(`settings: ${e?.message || e}`); } } else rungMem = v;
-      bump();
-    };
-    // The durable "the test tone failed on this Orba" mark (A): its own settings key, written only by a
-    // real run (memory with --mock-rungs), never cleared by Start again. This version has no way out of it.
-    let toneFailedMem = null;
-    const readToneFailed = () => {
-      const v = persist ? cleanToneFailed(settingsApi.get()?.testToneFailed) : toneFailedMem;
-      if (v) return v;
-      // Settings saved before the mark existed: a saved First time 4 failure counts as the mark.
-      const cur = readRungs();
-      return cur.steps.r13d?.failedAt ? { at: String(cur.steps.r13d.failedAt), rowId: cur.steps.r13b?.id ?? null, why: 'First time 4 failed' } : null;
-    };
-    const writeToneFailed = mark => {
-      const v = cleanToneFailed(mark);
-      if (!v) return;
-      if (persist) { try { settingsApi.save({ testToneFailed: v }); } catch (e) { log(`settings: ${e?.message || e}`); } } else toneFailedMem = v;
-      memVer++;
-    };
+    let goneSeq = 0;                      // disconnects seen after the Orba was ready (an unplug during a load: unclear, B3)
+    let lastRun = null;                  // { rowId, kind, title } of the run started last
+    let orbaChanged = false;              // B1: a session since the last listing read another content version
     const currentLayout = () => { try { return ctx.device?.t?.ports?.layout ?? null; } catch { return null; } };
-    // E7, --mock --mock-rungs=passed only: the five setup steps count as passed before this start, with the
-    // port layout now (memory only, as every --mock-rungs pass), so the start-up check (Setup 1 once each
-    // time the app starts) can be seen on the simulated Orba.
-    if (flags.mock && flags.mockRungs && flags.mockRungsPassed) {
-      const at = iso();
-      rungMem = cleanRungs({ layout: currentLayout(), steps: { r13a: { passedAt: at }, r13b: { passedAt: at }, r13c: { passedAt: at, bassBefore: INCEPTION_NAME },
-        r13d: { loadedAt: at, passedAt: at, heard: true }, r13e: { passedAt: at } } });
-      log('simulated Orba: the five setup steps count as passed before this start (memory only)');
-    }
     const settingsNow = () => (settingsApi ? settingsApi.get() || {} : {});
     const savedRate = () => { const r = Number(settingsNow().transferRate); return persist && Number.isFinite(r) && r > 0 ? r : null; };
-    const loadedCounts = () => (persist ? (settingsNow().loadedCounts || {}) : loadedCountsMem);
-    // F: the bytes this app has put on the Orba, by row id: written by a real run (memory in a mock run)
-    // when a sound first reaches the Orba (fully, stopped or partial) or a Connect sound is finished, and
-    // never taken out (the Recycle Bin leaves the files on the Orba).
-    const readLedger = () => (persist ? cleanLedger(settingsNow().onOrbaBytes) : ledgerMem);
-    const addToLedger = add => {
-      const cur = readLedger();
-      const next = { ...cur };
-      let changed = false;
-      for (const [id, b] of Object.entries(add || {})) {
-        const n = Number(b);
-        if (Object.hasOwn(cur, id) || !Number.isFinite(n) || n <= 0) continue;
-        next[id] = n;
-        changed = true;
-      }
-      if (!changed) return;
-      const v = cleanLedger(next);
-      if (persist) { try { settingsApi.save({ onOrbaBytes: v }); } catch (e) { log(`settings: ${e?.message || e}`); } } else ledgerMem = v;
+    // B1: settings.orbaSeen { layout, contentVersion, at }, written by a listing. A mock run keeps it in
+    // memory, seeded with the simulated Orba's layout and MOCK_CONTENT_VERSION, unless --mock-orba=new
+    // (not listed yet) or --mock-orba=changed (another version than the simulated Orba holds).
+    const MOCK_OTHER_VERSION = '0123456789abcdef0123456789abcdef01234567';
+    // A real run never gets that seed: without saved settings it starts not listed (orbaSeenMem null).
+    let orbaSeenMem = null;
+    if (!persist && flags.mock) {
+      const mo = flags.mockOrba;
+      orbaSeenMem = mo === 'new' ? null : cleanOrbaSeen({ layout: currentLayout(), contentVersion: mo === 'changed' ? MOCK_OTHER_VERSION : MOCK_CONTENT_VERSION, at: iso() });
+    }
+    const saveSetting = (key, v) => { try { settingsApi.save({ [key]: v }); } catch (e) { log(`settings: ${e?.message || e}`); } };
+    const readOrbaSeen = () => (persist ? cleanOrbaSeen(settingsNow().orbaSeen) : orbaSeenMem);
+    const writeOrbaSeen = v => { const c = cleanOrbaSeen(v); if (persist) saveSetting('orbaSeen', c); else orbaSeenMem = c; memVer++; };
+    /** The version every held session must read (B1): null until a listing saw this Orba. */
+    const expectedVersion = () => readOrbaSeen()?.contentVersion ?? null;
+    const orbaItem = () => orbaItemOf(readOrbaSeen(), { layout: currentLayout(), changed: orbaChanged });
+    /** A session read another content version (or none): the `orba` item fails until the next listing. */
+    const noteOrbaChanged = () => {
+      if (!orbaChanged) log('the Orba content version is not the one this app knows: List what is on my Orba first');
+      orbaChanged = true;
       bump();
+    };
+    // B1, Q8: settings.loadedCountsBy { [contentVersion]: { [sound file count]: ISO } }: the first load of
+    // each size of sound on this Orba (its content version) warns.
+    let loadedCountsByMem = {};
+    const loadedCountsBy = () => (persist ? cleanLoadedCountsBy(settingsNow().loadedCountsBy) : loadedCountsByMem);
+    const countLoaded = (version, n) => !!version && !!loadedCountsBy()[version]?.[String(n)];
+    const noteLoadedCount = (version, count) => {
+      if (!version || !Number.isInteger(count) || count <= 0) return;
+      const cur = loadedCountsBy();
+      if (cur[version]?.[String(count)]) return;
+      const next = cleanLoadedCountsBy({ ...cur, [version]: { ...(cur[version] || {}), [String(count)]: iso() } });
+      if (persist) saveSetting('loadedCountsBy', next); else loadedCountsByMem = next;
+    };
+    // D6: settings.connectSounds { [Connect preset file]: record }: what this app knows of each Connect sound
+    // on the Orba (Connect's own folder is never written).
+    let connectSoundsMem = {};
+    const readConnectSounds = () => (persist ? cleanConnectSounds(settingsNow().connectSounds) : connectSoundsMem);
+    const connectRecord = fileName => (fileName ? readConnectSounds()[fileName] || null : null);
+    /** Patch one Connect record: a null value removes that key. */
+    const writeConnectRecord = (fileName, patch) => {
+      if (!PRESET_RE.test(String(fileName || ''))) return;
+      const cur = readConnectSounds();
+      const rec = { ...(cur[fileName] || {}) };
+      for (const [k, v] of Object.entries(patch || {})) { if (v == null) delete rec[k]; else rec[k] = v; }
+      const next = cleanConnectSounds({ ...cur, [fileName]: rec });
+      if (persist) saveSetting('connectSounds', next); else connectSoundsMem = next;
+      memVer++;
+    };
+    /** A row's own record (B3, D6): an app row's manifest (host.sounds.update), a Connect row's connectSounds entry. */
+    const recordFor = async (row, patch) => {
+      if (!row || !patch || !Object.keys(patch).length) return;
+      if (row.source === 'connect') writeConnectRecord(row.fileName, patch);
+      else await update(row.id, patch);
+    };
+    // F, D3: the bytes the user's sounds use on the Orba, by row id: written by a real run (memory in a
+    // mock run). ledgerSet counts a row (its full size); ledgerDrop takes out a row whose record says
+    // nothing of it is on the Orba. The Recycle Bin leaves the files on the Orba, so it never drops one.
+    const readLedger = () => (persist ? cleanLedger(settingsNow().onOrbaBytes) : ledgerMem);
+    const writeLedger = next => {
+      const v = cleanLedger(next);
+      if (persist) saveSetting('onOrbaBytes', v); else ledgerMem = v;
+      bump();
+    };
+    const ledgerSet = (id, bytes) => {
+      const n = Number(bytes);
+      if (!ledgerId(id) || !Number.isFinite(n) || n <= 0) return;
+      const cur = readLedger();
+      if (cur[id] === n) return;
+      writeLedger({ ...cur, [id]: n });
+    };
+    const ledgerDrop = id => {
+      const cur = readLedger();
+      if (!Object.hasOwn(cur, id)) return;
+      const next = { ...cur };
+      delete next[id];
+      writeLedger(next);
     };
     /** A row whose bytes the space count has already: in the ledger, or listed as on the Orba. */
     const spaceCounted = row => !!row && (Object.hasOwn(readLedger(), row.id) || countedOnOrba(row));
@@ -1254,14 +1125,15 @@ export default {
     // errorKind: what kind of problem error is (H2: the file list never offers a retry for one that a retry
     // cannot fix): 'empty', 'tooBig', 'tooLong', 'notAudio' or 'sound' (the analysis found no usable note).
     const blankDraft = () => ({ phase: 'empty', source: null, analysis: null, shift: 0, name: '', nameStem: '', error: null, errorKind: null });
-    const idleJob = () => ({ phase: 'idle', kind: null, rung: null, progress: null, current: null, stopRequested: false, error: null });
-    const startRungs = rungSteps({ required, saved: readRungs(), session, layout: null, inception: {}, bassName: '', toneFailed: readToneFailed() });
+    const idleJob = () => ({ phase: 'idle', kind: null, progress: null, current: null, stopRequested: false, error: null });
     store.set({ addSound: {
       draft: blankDraft(), job: idleJob(), mySounds: [], selected: null, page: 0, pageSize,
       latchStopped: transfer.stopped || null, lastLoad: null, hearing: false, listError: null,
-      rungs: startRungs, checklist: null, latch: null, stoppedRun: null, lastCheck: null, recovery: null, backWay: null,
+      checklist: null, latch: null, stoppedRun: null, lastCheck: null, recovery: null, backWay: null,
+      // lastList: the last listing of this session ({ at, version, complete, rows, unnamedFolders }).
+      lastList: null,
       // The right column's panel changes only on a user press (addsound.panel); set once here.
-      panel: required && !startRungs.allPassed ? 'first' : 'sounds',
+      panel: 'sounds',
       helpSection: null,
     } });
     const A = () => store.get().addSound;
@@ -1279,18 +1151,18 @@ export default {
       if (reason) {
         let info = null;
         try { info = transfer.stopInfo || null; } catch { info = null; }
-        let run = prev ? { rowId: prev.rowId, altId: prev.altId ?? null, kind: prev.kind, rung: prev.rung, title: prev.title } : null;
+        let run = prev ? { rowId: prev.rowId, altId: prev.altId ?? null, kind: prev.kind, title: prev.title } : null;
         if (!prev || prev.reason !== reason) {
           if (lastRun && lastRun.kind !== 'check') run = { ...lastRun, altId: null };
           else if (!run && leftover) run = runOfMarker(leftover);
         }
-        run ||= { rowId: null, altId: null, kind: info?.kind ?? null, rung: null, title: null };
+        run ||= { rowId: null, altId: null, kind: info?.kind ?? null, title: null };
         latch = {
           reason, endedAt: Number(info?.endedAt) || prev?.endedAt || Date.now(),
           fileMayBeOpen: info ? !!info.fileMayBeOpen : (prev?.fileMayBeOpen ?? true), reconnected: !!info?.reconnected,
-          rowId: run.rowId ?? null, altId: run.altId ?? null, kind: run.kind ?? null, rung: run.rung ?? null, title: run.title ?? null,
+          rowId: run.rowId ?? null, altId: run.altId ?? null, kind: run.kind ?? null, title: run.title ?? null,
         };
-        if ((!prev || prev.reason !== reason) && run.kind !== 'check' && (run.rowId || run.rung)) stoppedRun = { rowId: run.rowId, altId: run.altId ?? null, kind: run.kind, rung: run.rung, title: run.title };
+        if ((!prev || prev.reason !== reason) && run.kind !== 'check' && run.rowId) stoppedRun = { rowId: run.rowId, altId: run.altId ?? null, kind: run.kind, title: run.title };
       }
       const patch = {};
       // A new stop (not a check's): an earlier check's answer says nothing about it.
@@ -1302,25 +1174,18 @@ export default {
       if (tell) noteStop();
       derive();
     }
-    // A marker names a preset file. INCEPTION's name also fits the app's id form (a 9-letter stem), so
-    // it maps to its Connect row first (G). Any other name that fits both forms keeps both (rowId, altId);
-    // finalStep uses the one that is in My sounds (the rows are not listed yet at start).
+    // A marker names a preset file. A name that fits both the app's id form and a Connect file keeps both
+    // (rowId, altId); finalStep uses the one that is in My sounds (the rows are not listed yet at start).
     const runOfMarker = m => {
       const p = String(m?.presetName || '');
       const stem = p.replace(/\.artipreset$/i, '');
       const appId = SOUND_ID_RE.test(stem) ? stem : null;
       const connectId = PRESET_RE.test(p) ? `connect:${p}` : null;
-      const isInc = p === INCEPTION_FILE;
-      const rowId = isInc ? INCEPTION_ID : appId || connectId;
-      const altId = !isInc && appId && connectId ? connectId : null;
+      const rowId = appId || connectId;
+      const altId = appId && connectId ? connectId : null;
       const kind = ['install', 'load', 'verify'].includes(m?.kind) ? m.kind : null;
-      const testId = readRungs().steps.r13b?.id;
-      let rung = null;
-      if (rowId && rowId === testId) rung = kind === 'install' ? 'r13b' : kind === 'load' ? 'r13d' : null;
-      else if (rowId === INCEPTION_ID && required) rung = kind === 'verify' ? 'r13a' : kind === 'load' ? (readRungs().steps.r13d?.passedAt || readRungs().steps.r13d?.failedAt || readToneFailed() ? 'r13e' : 'r13c') : null;
-      return { rowId, altId, kind, rung, title: null };
+      return { rowId, altId, kind, title: null };
     };
-
     // ---- names already in use (the Orba's Bass, My sounds, stock and library Bass sounds) ----
     let libCache = { key: null, names: [], loadable: [], files: new Map() };
     const libraryBass = () => {
@@ -1382,48 +1247,29 @@ export default {
       connectOpen: connectState.open || null,
       restartForControl: noControlReason != null && s.device?.mode !== 'control' && (s.device?.modeReason || '') === noControlReason,
     });
-    const inceptionOnOrba = (s = store.get()) => connectOnOrba.has(INCEPTION_FILE) || session.checked || norm(s.device?.state?.bassName) === norm(INCEPTION_NAME);
     const preflightNow = (s = store.get(), base = baseEnv(s)) => preflightItems(s, {
       ...base, connectOpen: connectState.open || null, connectCheckedAt: connectState.at,
       // The plain simulated Orba needs no backup (the checklist is information there, not a gate).
-      backup: !required ? { id: 'simulated', completedAt: null, files: 0, bytes: 0, simulated: true } : backupInfo,
-      inceptionOnOrba: inceptionOnOrba(s), ticked, ledger: readLedger(),
+      backup: !realOrba ? { id: 'simulated', completedAt: null, files: 0, bytes: 0, simulated: true } : backupInfo,
+      orba: orbaItem(), ticked, ledger: readLedger(),
     });
-    const rungsNow = (s = store.get()) => {
-      const rows = s.addSound?.mySounds || [];
-      const saved = readRungs();
-      const testId = saved.steps.r13b?.id;
-      const test = testId ? rows.find(r => r.id === testId) : null;
-      return rungSteps({
-        required, saved, session, layout: currentLayout(),
-        inception: { scanned: connectScanned, listed: rows.some(r => r.source === 'connect' && r.fileName === INCEPTION_FILE) },
-        bassName: s.device?.state?.bassName || '', testRow: test ? { id: test.id, title: test.title, stateKey: test.stateKey } : null,
-        latched: !!s.addSound?.latchStopped, job: s.addSound?.job, toneFailed: readToneFailed(),
-      });
-    };
-    let memo = { s: null, ver: -1, rungs: null, pf: null };
-    const memoFor = s => { if (memo.s !== s || memo.ver !== memVer) memo = { s, ver: memVer, rungs: null, pf: null }; return memo; };
-    const rungsOf = (s = store.get()) => { const m = memoFor(s); return (m.rungs ||= rungsNow(s)); };
+    let memo = { s: null, ver: -1, pf: null };
+    const memoFor = s => { if (memo.s !== s || memo.ver !== memVer) memo = { s, ver: memVer, pf: null }; return memo; };
     const preflightOf = (s = store.get()) => { const m = memoFor(s); return (m.pf ||= preflightNow(s)); };
     const env = (s = store.get()) => {
       const base = baseEnv(s);
-      if (!required) return base;
-      const r = rungsOf(s);
-      // A: once the test tone failed, the first-time checks cannot pass on this Orba: the true reason.
-      const locked = r.unlocked ? false : r.failedForGood || r.toneFailed ? TONE_FAILED_STEPS_TEXT
-        : r.layoutChanged && r.message !== MISMATCH_TEXT ? LAYOUT_LOCKED_TEXT : true;
-      return { ...base, firstTimeLocked: locked, awaitingHeard: !!r.awaitingHeard, preflight: preflightOf(s), spaceCounted };
+      if (!realOrba) return base;
+      return { ...base, preflight: preflightOf(s), spaceCounted };
     };
-
     // ---- My sounds ---------------------------------------------------------------------------
     let connectRows = [];                 // Connect-made user Bass sounds that pass the template check
     const connectOnOrba = new Set();      // Connect sounds checked on the Orba in this session
     const bassNow = () => store.get().device?.state?.bassName || '';
-    const isIncBass = (s = store.get()) => norm(s.device?.state?.bassName) === norm(INCEPTION_NAME);
     // done: the id of a send that has ended but does not show idle yet (runInstall's last list read): its row
     // gets its stored result, as it will once the job shows idle.
     const withState = (r, bn = bassNow(), done = null) => {
-      const row = r.source === 'connect' ? { ...r, onOrba: connectOnOrba.has(r.fileName) } : r;
+      // A Connect row carries its record (D6): checked, failed, last the Bass.
+      const row = r.source === 'connect' ? { ...r, ...(connectRecord(r.fileName) || {}), onOrba: connectOnOrba.has(r.fileName) } : r;
       // The send that is running now: its stored mark reads "sending" until it ends.
       const j = A()?.job;
       if (j && j.phase !== 'idle' && j.kind === 'install' && j.current?.id === r.id && r.id !== done) return { ...row, state: 'Sending now', stateKey: 'sending' };
@@ -1431,12 +1277,16 @@ export default {
       return { ...row, state: st.text, stateKey: st.key };
     };
     const rowById = id => (id ? A().mySounds.find(r => r.id === id) || null : null);
-    const incRow = () => A().mySounds.find(r => r.source === 'connect' && r.fileName === INCEPTION_FILE) || null;
     const strOrNull = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
     const appRow = ({ id, manifest: m } = {}) => {
       if (!SOUND_ID_RE.test(String(id || ''))) return null;
       return {
         id, source: 'app', fileName: null, title: String(m?.title || id.split('_')[0]).slice(0, 40),
+        stem: String(m?.stem || id.split('_')[0]).slice(0, 40),
+        // B3, A10: the load and listing marks (soundstore UPDATE_KEYS).
+        failedAt: strOrNull(m?.failedAt, 40), failedWhy: Object.hasOwn(FAILED_WHY_TEXT, m?.failedWhy ?? '') ? m.failedWhy : null,
+        unclearAt: strOrNull(m?.unclearAt, 40), lastBassAt: strOrNull(m?.lastBassAt, 40),
+        awayCheckedAt: strOrNull(m?.awayCheckedAt, 40), foundAt: strOrNull(m?.foundAt, 40),
         noteName: String(m?.noteName || ''), count: Number(m?.count) || null, totalBytes: Number(m?.totalBytes) || 0,
         createdAt: m?.createdAt || null, installedAt: m?.installedAt || null, loadedAt: m?.loadedAt || null,
         lastResult: typeof m?.lastResult === 'string' ? m.lastResult : null,
@@ -1458,20 +1308,54 @@ export default {
       const page = keep ? Math.min(A().page, pages - 1) : pageOf(rows, selected);
       setA({ mySounds: rows, selected, page, listError });
       if (!listError) listLoaded = true;
-      // F: every sound of this app that is on the Orba (or part of it) goes into the ledger, also one left
-      // by a close during its send or saved before the ledger existed. The row being sent now waits for its result.
-      const onOrba = {};
-      for (const r of rows) if (r.source === 'app' && r.stateKey !== 'sending' && countedOnOrba(r)) onOrba[r.id] = r.totalBytes;
-      addToLedger(onOrba);
+      // F, D3: every sound of the user's that is counted on the Orba (or part of it) is in the ledger, also one
+      // left by a close during its send or saved before the ledger existed; a row whose record says none of
+      // it is on the Orba any more (foundGone) is taken out. The row being sent now waits for its result.
+      for (const r of rows) {
+        if (r.stateKey === 'sending') continue;
+        if (countedOnOrba(r)) ledgerSet(r.id, r.totalBytes);
+        else if (foundGone(r)) ledgerDrop(r.id);
+      }
+      noteLeftoverUnclear();
       checkStartUndecided();
-      checkStartHeard();
     }
+    /** D3: the record says none of the sound is on the Orba: the newer of awayCheckedAt and removedAt is later than installedAt and foundAt. */
+    const foundGone = r => {
+      const away = [r?.awayCheckedAt, r?.removedAt].filter(Boolean).map(String).sort().at(-1);
+      return !!away && (!r.installedAt || away > String(r.installedAt)) && (!r.foundAt || away > String(r.foundAt));
+    };
+    /** B3: a load the app was closed in (the leftover marker) is unclear, never failed: unclearAt on its row, once. */
+    let leftoverNoted = false;
+    function noteLeftoverUnclear() {
+      if (leftoverNoted || !leftoverLoad) return;
+      const row = A().mySounds.find(r => leftoverLoad.ids.includes(r.id));
+      if (!row) return;
+      leftoverNoted = true;
+      recordFor(row, { unclearAt: iso() }).catch(e => log(`unclear: ${e?.message || e}`));
+      log(`start: ${row.title}: the app was closed while it loaded; unclear, not failed`);
+    }
+    /**
+     * B3: lastBassAt, the last time the app knew a sound to be the Bass: on every change of the polled Bass
+     * name to or from it (also one made on the Orba's own buttons), and on the first read after a connect.
+     */
+    const noteLastBass = (names, at = iso()) => {
+      for (const r of A().mySounds) {
+        if (!names.some(n => n && isBassRow(r, n))) continue;
+        recordFor(r, { lastBassAt: at }).catch(e => log(`last bass: ${e?.message || e}`));
+      }
+    };
     // Row states follow the Orba's Bass name ("Your Bass sound now"); so does an undecided load.
     let lastBass = null;
+    let polledBass = null, polledSeq = -1;   // B3: the polled Bass name lastBassAt last saw, and on which connection
     store.subscribe(s => {
       if (noControlReason != null && s.device?.mode === 'control') noControlReason = null;
-      checkStartHeard();
       const bn = s.device?.state?.bassName ?? null;
+      if (s.device?.status === 'ready' && bn && listLoaded && (bn !== polledBass || goneSeq !== polledSeq)) {
+        // To the new name, and (on the same connection) from the one before.
+        noteLastBass(goneSeq === polledSeq ? [bn, polledBass] : [bn]);
+        polledBass = bn;
+        polledSeq = goneSeq;
+      }
       if (bn !== lastBass) {
         lastBass = bn;
         const rows = A().mySounds;
@@ -1519,8 +1403,9 @@ export default {
       const f = Number(ref?.pitch);
       return f > 0 ? noteName(Math.round(midiOf(f))) : '';
     };
-    // The first-time checks need INCEPTION, so where they are required the scan starts at once.
-    let connectWanted = required, connectSeen = null;
+    // 5.2 item 8: Connect's folder (read only) is scanned once at start and again on every library change,
+    // so a Connect sound is in My sounds without opening it first.
+    let connectWanted = true, connectSeen = null;
     async function scanConnect() {
       const lib = store.get().library;
       if (!connectWanted || !lib?.loaded || lib === connectSeen) return;
@@ -1533,6 +1418,7 @@ export default {
           const plan = transfer.planSound(sound);
           out.push({
             id: `connect:${p.fileName}`, source: 'connect', fileName: p.fileName, title: String(p.name || plan.title || p.fileName).slice(0, 40),
+            stem: PRESET_RE.exec(p.fileName)?.[1] || '',
             noteName: noteOfPreset(sound.presetBytes), count: plan.wavs.length, totalBytes: plan.totalBytes,
             createdAt: null, installedAt: null, loadedAt: null, lastResult: null,
           });
@@ -1557,21 +1443,21 @@ export default {
       };
     }
 
-    // ---- --mock --mock-rungs only: the simulated Orba gets INCEPTION, as the real one has it ------
-    // Before the first device read (app.js starts the device after every engine is installed).
-    if (flags.mock && flags.mockRungs) {
+    // ---- --mock --mock-connect=orba|checked only: MockConn1 on the simulated Orba (SPEC 5.1) -------------
+    // MockConn1 is the stand-in Connect sound app.js built (main serves it as a Connect sound); here its
+    // files are copied onto the simulated Orba, as Artiphon Connect would have put them there. With
+    // =checked, this session's in-memory record says it was checked there. Before the first device read.
+    if (flags.mock && (flags.mockConnect === 'orba' || flags.mockConnect === 'checked') && ctx.mockConnectSound) {
       try {
-        const sound = await readConnectSound(INCEPTION_FILE, INCEPTION_NAME);
-        const plan = transfer.planSound(sound);
+        const plan = transfer.planSound(ctx.mockConnectSound);
         const t = ctx.device?.t;
-        if (typeof t?.fs?.addFile !== 'function' || !t.regs) throw new Error('the simulated Orba has no file store');
+        if (typeof t?.fs?.addFile !== 'function') throw new Error('the simulated Orba has no file store');
         for (const w of plan.wavs) t.fs.addFile(w.dir, w.name, w.bytes);
         t.fs.addFile(plan.preset.dir, plan.preset.name, plan.preset.bytes);
-        t.regs.bassName = INCEPTION_NAME;
-        log(`simulated Orba: INCEPTION (${plan.wavs.length} samples and the preset) copied in from this PC, and it is the Bass sound`);
-      } catch (e) { log(`simulated Orba: INCEPTION could not be copied in: ${e?.message || e}`); }
+        if (flags.mockConnect === 'checked') writeConnectRecord(plan.preset.name, { checkedAt: iso() });
+        log(`simulated Orba: the stand-in Connect sound (${plan.wavs.length} sound files and its settings file) is on it${flags.mockConnect === 'checked' ? ', checked' : ''}`);
+      } catch (e) { log(`simulated Orba: the stand-in Connect sound could not be copied in: ${e?.message || e}`); }
     }
-
     // ---- the draft ---------------------------------------------------------------------------
     const noteText = (an, shift = 0) => {
       if (!an?.f0) return 'not found';
@@ -1712,8 +1598,8 @@ export default {
     const setBusy = text => { try { host.setBusy?.(text)?.catch?.(() => {}); } catch { /* best effort */ } };
     const keepAwake = on => { try { host.keepAwake?.(on)?.catch?.(() => {}); } catch { /* best effort */ } };
     const update = async (id, patch) => { try { await host.sounds.update(id, patch); } catch (e) { log(`update ${id}: ${logSafe(e)}`); } };
-    /** A row marked 'load failed' (the test tone did not work): no later run replaces that mark. */
-    const loadFailed = row => /^load failed/.test(String((rowById(row?.id) || row)?.lastResult || ''));
+    /** A row that did not work as the Bass (B3 failedAt, or the old 'load failed' mark): a check never marks it incomplete. */
+    const loadFailed = row => { const r = rowById(row?.id) || row; return !!r?.failedAt || /^load failed/.test(String(r?.lastResult || '')); };
     const failText = (pe, extra = '') => ({ text: `${pe.text}${extra ? ` ${extra}` : ''}`, next: pe.next });
     const doneProgress = text => ({ ...progressView({ phase: 'done', bytesDone: 1, bytesTotal: 1 }), done: true, error: false, text });
     const showError = (err, prog = A().job.progress) => {
@@ -1727,7 +1613,7 @@ export default {
      * sound, never under the sound of an earlier job (F6). kind: the job the press would have started.
      */
     const showErrorFor = (kind, row, err) => {
-      setJob({ kind, rung: null, current: { id: row?.id ?? null, title: row?.title || '' } });
+      setJob({ kind, current: { id: row?.id ?? null, title: row?.title || '' } });
       showError(err, null);
     };
     /** The release's mode says whether control came back (older transfers: the device's mode now). */
@@ -1746,13 +1632,6 @@ export default {
       const r = res?.rate || res?.r?.rate;
       if (!persist || resume || !controlBack(res) || !(r?.bytes > 0 && r?.ms > 0)) return;
       try { settingsApi.save({ transferRate: r.bytes / r.ms }); } catch (e) { log(`settings: ${e?.message || e}`); }
-    };
-    const noteLoadedCount = count => {
-      if (![8, 9, 10].includes(count)) return;
-      const cur = loadedCounts();
-      if (cur[count]) return;
-      const next = { ...cur, [count]: iso() };
-      if (persist) { try { settingsApi.save({ loadedCounts: next }); } catch (e) { log(`settings: ${e?.message || e}`); } } else loadedCountsMem = next;
     };
 
     function stepper() {
@@ -1773,11 +1652,11 @@ export default {
     }
 
     /** Save (new sounds) -> mark 'sending' -> install and verify -> mark the result. -> { ok, res, err } */
-    async function runInstall({ id, title, sound, plan, resume = false, save = null, source = 'app', fileName = null, rung = null, doneStatus = null, onDone = null }) {
-      lastRun = { rowId: id, kind: 'install', rung, title };
+    async function runInstall({ id, title, sound, plan, resume = false, save = null, source = 'app', fileName = null, doneStatus = null, onDone = null }) {
+      lastRun = { rowId: id, kind: 'install', title };
       // A finish that sends nothing (refused before its first file) leaves the row as it was (F9).
       const resultBefore = resume ? String(rowById(id)?.lastResult || '') : '';
-      setJob({ ...idleJob(), phase: 'saving', kind: 'install', rung, current: { id, title },
+      setJob({ ...idleJob(), phase: 'saving', kind: 'install', current: { id, title },
         progress: { ...progressView({ label: save ? 'Saving the sound on this PC…' : 'Getting ready…' }), text: save ? 'Saving the sound on this PC…' : 'Getting ready…' } });
       setBusy(`Sending ${title} to the Orba`);
       keepAwake(true);
@@ -1791,23 +1670,19 @@ export default {
         setJob({ phase: 'sending', progress: { ...progressView({ phase: 'check', label: 'Checking what is on the Orba…' }), text: 'Checking what is on the Orba…' } });
         ui.status(`Sending ${title} to the Orba. Keep it plugged in.`);
         const consent = { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: Date.now() };
-        const res = await transfer.installAndVerify(sound, { consent, resume, isCancelled: () => !!A().job.stopRequested, onStep: stepper() });
+        const res = await transfer.installAndVerify(sound, { consent, resume, expectedVersion: expectedVersion(), isCancelled: () => !!A().job.stopRequested, onStep: stepper() });
         stage = 'done';
         out = { ok: true, res, err: null };
         // F: the sound is on the Orba: its bytes count toward the 200 MB from now on, Recycle Bin or not.
-        addToLedger({ [id]: plan.totalBytes });
+        ledgerSet(id, plan.totalBytes);
         if (source === 'app') await update(id, { installedAt: iso(), lastResult: 'on the Orba' });
-        else if (fileName) connectOnOrba.add(fileName);
+        else if (fileName) { connectOnOrba.add(fileName); writeConnectRecord(fileName, { checkedAt: iso(), awayCheckedAt: null }); }
         noteRate(res, resume);
         if (!controlBack(res)) noteNoControl();
-        // A first-time step passes only with control back (E): then its caller says what went wrong,
-        // and nothing here says "Next" first.
-        if (!rung || controlBack(res)) {
-          const text = `${title} is on your Orba. Every file was checked. Nothing is loaded yet.`;
-          setJob({ progress: doneProgress(text) });
-          ui.status(doneStatus || `${text} Next: use it as your Bass sound.`);
-          ctx.engines.earcons?.play?.('ok');
-        }
+        const text = `${title} is on your Orba. Every file was checked. Nothing is loaded yet.`;
+        setJob({ progress: doneProgress(text) });
+        ui.status(doneStatus || `${text} Next: use it as your Bass sound.`);
+        ctx.engines.earcons?.play?.('ok');
       } catch (e) {
         log(`install ${title}: ${e?.message || e}`);
         out = { ok: false, res: null, err: e };
@@ -1832,21 +1707,21 @@ export default {
           else if (details) { lr = `stopped ${n} of ${total}`; extra = `${n} of ${total} files are on the Orba.`; }
           else lr = 'not sent';
           // F: files of it may be on the Orba (stopped or partial): counted in full, like the row.
-          if (lr !== 'not sent') addToLedger({ [id]: plan.totalBytes });
+          if (lr !== 'not sent') ledgerSet(id, plan.totalBytes);
+          // B1: another content version (or none known): the `orba` item fails until the next listing.
+          if (e?.kind === 'version') noteOrbaChanged();
           // A finish (resume) that sent nothing keeps what the row said before ("stopped 3 of 10"): its files
           // from the earlier send are still on the Orba.
           const stored = lr === 'not sent' && resultBefore ? resultBefore : lr;
           if (source === 'app') await update(id, lr === 'on the Orba' ? { installedAt: iso(), lastResult: lr } : { lastResult: stored });
-          else if (lr === 'on the Orba' && fileName) connectOnOrba.add(fileName);
+          else if (lr === 'on the Orba' && fileName) { connectOnOrba.add(fileName); writeConnectRecord(fileName, { checkedAt: iso(), awayCheckedAt: null }); }
           const cancel = e?.kind === 'cancel';
           if (lr === 'on the Orba' && cancel && !transfer.stopped) {
             const text = `${title} is on your Orba. Every file was checked. Nothing is loaded yet.`;
             out = { ok: true, res: null, err: null };
             if (!controlBack(null)) noteNoControl();
-            if (!rung || controlBack(null)) {
-              setJob({ progress: doneProgress(text) });
-              ui.status(doneStatus || `${text} Next: use it as your Bass sound.`);
-            }
+            setJob({ progress: doneProgress(text) });
+            ui.status(doneStatus || `${text} Next: use it as your Bass sound.`);
             return out;
           }
           const err = lr !== 'on the Orba' ? failText(pe, extra) : {
@@ -1855,14 +1730,13 @@ export default {
           };
           // Nothing was sent: the sound is saved and in My sounds now, under the name step 4 would use.
           // (A finish that sent nothing: the row is still unfinished, so its button is Finish sending.)
-          if (lr === 'not sent' && source === 'app' && !rung) err.next = sendAgainNext(err.next, title, /^(stopped|sending|incomplete)/.test(stored) ? finishName(title, source) : null);
+          // (A version refusal keeps its own next step: List what is on my Orba… first.)
+          if (lr === 'not sent' && source === 'app' && e?.kind !== 'version') err.next = sendAgainNext(err.next, title, /^(stopped|sending|incomplete)/.test(stored) ? finishName(title, source) : null);
           if (lr !== 'partial' && lr !== 'on the Orba' && transfer.stopped && !/Check the Orba/.test(err.next)) {
-            err.next = rung ? 'Press Check the Orba, then Setup 2 again.' : `Press Check the Orba, then ${finishName(title, source)}.`;
+            err.next = `Press Check the Orba, then ${finishName(title, source)}.`;
           }
           // A stop the user asked for: the button that sends the rest, by its name.
-          if (!rung && /^Press Finish sending in My sounds to send the rest/.test(err.next)) err.next = `Press ${finishName(title, source)} to send the rest.`;
-          // A stop the user asked for in First time 2 (no latch): the press that finishes it is First time 2.
-          if (rung && cancel && !transfer.stopped) err.next = 'Press Setup 2 again to send the rest.';
+          if (/^Press Finish sending in My sounds to send the rest/.test(err.next)) err.next = `Press ${finishName(title, source)} to send the rest.`;
           showError(err);
         }
       } finally {
@@ -1870,7 +1744,7 @@ export default {
         keepAwake(false);
         // L2: the rows (this one no longer "Sending now": its stored result) and the caller's record of a pass
         // go first, while the job still shows sending: the first screen after the job is then the next one
-        // (USE, Setup 3), never SEND or Setup 2 again for a moment.
+        // (USE), never SEND again for a moment.
         await refreshList({ done: id }).catch(() => {});
         if (onDone) { try { onDone(out); } catch (e) { log(`onDone: ${e?.message || e}`); } }
         setJob({ phase: 'idle', stopRequested: false });
@@ -1897,10 +1771,10 @@ export default {
         showErrorFor('install', { id: null, title: d.nameStem }, pe);
         return false;
       }
-      if (required) {
+      if (realOrba) {
         const used = preflightNow().spaceUsed;
         if (used + plan.totalBytes > SPACE_LIMIT) {
-          showErrorFor('install', { id: null, title: d.nameStem }, { text: `This sound would take the app over 200 MB on your Orba (it has put ${mbOrZero(used)} there). Nothing was sent.`, next: 'Make a shorter sound.' });
+          showErrorFor('install', { id: null, title: d.nameStem }, { text: overLimitText(used), next: 'Make a shorter sound.' });
           return false;
         }
       }
@@ -1926,6 +1800,8 @@ export default {
       await runInstall({ id, title: built.title, sound: soundOf(built), plan, save: saveBuilt(built, id, { name: src.name || '', seconds: Number(src.seconds) || 0 }) });
       return true;
     }
+    /** C5, 5.6: the two over-limit texts (send and finish): the count holds every sound of the user's on the Orba. */
+    const overLimitText = used => `This sound would take your sounds on your Orba over 200 MB (they use ${mbOrZero(used)} now). Nothing was sent.`;
     const saveBuilt = (built, id, source) => () => host.sounds.save({
       id, presetBytes: built.presetBytes, poolFolder: built.poolFolder,
       samples: [...built.samples].map(([name, bytes]) => ({ name, bytes })),
@@ -1956,10 +1832,10 @@ export default {
       }
       // F: a sound whose bytes are not counted yet (On this PC only, a Connect sound) gets send's own test.
       const over = () => {
-        if (!required || spaceCounted(rowById(row.id) || row)) return null;
+        if (!realOrba || spaceCounted(rowById(row.id) || row)) return null;
         const used = preflightNow().spaceUsed;
         if (used + (Number(plan.totalBytes) || 0) <= SPACE_LIMIT) return null;
-        return { text: `This sound would take the app over 200 MB on your Orba (it has put ${mbOrZero(used)} there). Nothing was sent.`, next: row.source === 'app' ? 'Make a shorter sound.' : '' };
+        return { text: overLimitText(used), next: row.source === 'app' ? 'Make a shorter sound.' : '' };
       };
       const tooBig = over();
       if (tooBig) { showErrorFor('install', row, tooBig); return false; }
@@ -2001,21 +1877,22 @@ export default {
 
     /**
      * One load through the transfer (loadAfterVerify) with the job, busy and keep-awake around it.
-     * mode 'user' (a new decision: keep it or put the old Bass back), 'putBack' (ends the decision) or
-     * 'rung' (a first-time step; its caller decides what passed). -> { ok, res, err, assignSent, controlBack }
+     * mode 'user' (a new decision: keep it or put the old Bass back) or 'putBack' (ends the decision).
+     * The load's record (B3, loadRecord) is written for the row whatever the mode. -> { ok, res, err, assignSent, controlBack }
      */
-    async function runLoad({ row, sound, plan, mode = 'user', rung = null, before = '', back = { kind: null, ref: null }, doneText = null, doneStatus = null, onLoaded = null }) {
+    async function runLoad({ row, sound, plan, mode = 'user', before = '', back = { kind: null, ref: null }, doneText = null, doneStatus = null, onLoaded = null }) {
       const title = row.title;
-      lastRun = { rowId: row.id, kind: 'load', rung, title };
+      lastRun = { rowId: row.id, kind: 'load', title };
+      const seq0 = goneSeq;   // B3: an unplug during the load makes it unclear, never failed
       // F4: the way back is written down before the load, so a close or crash in between still knows it.
-      if (row.source === 'app' && (mode === 'user' || rung === 'r13d')) {
+      if (row.source === 'app' && mode === 'user') {
         // backRef only in the store's forms (a My sounds id, connect:<file>, a name_uuid file): a library
         // file with another name would make the store refuse the whole patch, bassBefore with it.
         const ref = back?.ref ? String(back.ref).slice(0, 120) : null;
         await update(row.id, { bassBefore: String(before || '').slice(0, 60) || null, backRef: ref && backKindOf(ref) ? ref : null, keptAt: null });
       }
       // current.putBack: this load is the way back of the last one ("Put X back…"): RUN says so, under DECIDE's kicker.
-      setJob({ ...idleJob(), phase: 'loading', kind: 'load', rung, current: { id: row.id, title, ...(mode === 'putBack' ? { putBack: true } : {}) },
+      setJob({ ...idleJob(), phase: 'loading', kind: 'load', current: { id: row.id, title, ...(mode === 'putBack' ? { putBack: true } : {}) },
         progress: { ...progressView({ phase: 'check', label: 'Checking the files on the Orba…' }), text: 'Checking the files on the Orba…' } });
       setBusy(`Loading ${title} on the Orba`);
       keepAwake(true);
@@ -2024,7 +1901,7 @@ export default {
       assignNoted = null;
       try {
         const consent = { kind: 'load', presetName: plan.preset.name, at: Date.now() };
-        res = await transfer.loadAfterVerify(sound, { consent, onStep: stepper() });
+        res = await transfer.loadAfterVerify(sound, { consent, expectedVersion: expectedVersion(), onStep: stepper() });
         assignSent = res?.assignSent !== false;
       } catch (e) {
         log(`load ${title}: ${e?.message || e}`);
@@ -2035,6 +1912,14 @@ export default {
         if (onLoaded) {
           try { onLoaded({ ok: !err, cb: !err && controlBack(res), assignSent, err }); } catch (e) { log(`onLoaded: ${e?.message || e}`); }
         }
+        // B3: the row's record of this load, before the job shows idle: did not work (failedAt), unclear
+        // (an unplug after the assign), or a pass (clears both, loadedAt, lastBassAt).
+        const d = err?.details || {};
+        const unplugged = goneSeq !== seq0 || /not connected|disconnected|no orba/i.test(err?.message || '');
+        const noAnswer = ['timeout', 'watchdog'].includes(err?.kind) || /no reply|did not answer|time(d)? ?out/i.test(err?.message || '');
+        await recordFor(row, loadRecord({ ok: !err, assignSent, nameMatches: res?.nameMatches ?? d.nameMatches, bassAfter: d.bassAfter ?? null,
+          answeredAfter: d.answeredAfter, noAnswer, unplugged, isConnect: row.source === 'connect', at: iso() })).catch(e => log(`record: ${e?.message || e}`));
+        if (err?.kind === 'version') noteOrbaChanged();
         // The journal and loaded-file record follow the load through onAssignSent, while the port is
         // still held. Only if the transfer did not report it, it is noted here (late, but not lost).
         if (assignSent && assignNoted !== plan.preset.name) {
@@ -2048,10 +1933,15 @@ export default {
         if (!err) {
           if (mode === 'user') {
             setA({ lastLoad: { id: row.id, title, bassBefore: before || res?.bassBefore || '', backKind: back.kind, backRef: back.ref, decision: null, at: Date.now() } });
-          } else if ((mode === 'putBack' || rung === 'r13c' || rung === 'r13e') && undecided(prevLl)) {
-            // A put back (or a first-time load) never makes a new decision; it ends the one before.
+          } else if (mode === 'putBack' && undecided(prevLl)) {
+            // A put back never makes a new decision; it ends the one before.
             setA({ lastLoad: { ...prevLl, decision: 'putBack' } });
           }
+        } else if (mode === 'putBack' && !assignSent && undecided(prevLl) && err?.kind !== 'version') {
+          // B2: the Put back was refused inside its session before the assign (files differ, no answer):
+          // the stock Bass is the way back now (putBackBlocker says this why for the same load).
+          const pe0 = plainError(err);
+          setA({ lastLoad: { ...prevLl, backRefused: [pe0.text, 'Use the stock Bass now.'].join(' ') } });
         } else if (assignSent && mode === 'user') {
           // The assign went out but the answer was not clear: the new sound may be the Bass now (undecided).
           setA({ lastLoad: { id: row.id, title, bassBefore: before, backKind: back.kind, backRef: back.ref, decision: null, at: Date.now(), unclear: true } });
@@ -2064,11 +1954,9 @@ export default {
       const cb = !err && controlBack(res);
       if (!err && !cb) noteNoControl();
       if (!err) {
-        if (row.source === 'app') await update(row.id, { loadedAt: iso() });
-        noteLoadedCount(plan.wavs.length);
+        noteLoadedCount(res?.contentVersion || expectedVersion(), plan.wavs.length);
         const text = doneText || (mode === 'putBack' ? `${title} is your Bass sound again.` : `${title} is your Bass sound now.`);
-        // doneStatus may be a function: null from it means the caller says what happened (no done text,
-        // no ok sound), e.g. First time 4 failed by an unplug while this load was ending.
+        // doneStatus may be a function: null from it means the caller says what happened (no done text, no ok sound).
         const ds = typeof doneStatus === 'function' ? doneStatus() : doneStatus;
         if (!(typeof doneStatus === 'function' && ds == null)) {
           setJob({ progress: doneProgress(text) });
@@ -2082,11 +1970,10 @@ export default {
         // Files of the sound are missing on the Orba (nothing was loaded): the row says so, and its
         // own button finishes it (Finish sending, or Finish putting <title> on the Orba for a Connect sound).
         if (!assignSent && NOT_COMPLETE_RE.test(err?.message || '')) {
-          // A test tone that did not work stays 'load failed' for good (A), whatever a later run finds.
+          // A sound that did not work keeps that mark, whatever a later run finds.
           if (row.source === 'app') { if (!loadFailed(row)) await update(row.id, { lastResult: 'incomplete' }); }
           else if (row.fileName) connectOnOrba.delete(row.fileName);
-          pe.next = mode !== 'rung' ? `Press ${finishName(row.title, row.source)} first.`
-            : row.source === 'app' ? 'Nothing was loaded. Press Setup 2 again.' : 'Nothing was loaded.';
+          pe.next = `Press ${finishName(row.title, row.source)} first.`;
         }
         showError(pe);
       }
@@ -2111,7 +1998,7 @@ export default {
       const before = s0.device?.state?.bassName || '';
       const back = goBackFor(before);
       const n = plan.wavs.length;
-      const w = loadWording(row, { backText: back.text, count: n, countLoaded: !!loadedCounts()[n] });
+      const w = loadWording(row, { backText: back.text, count: n, countLoaded: countLoaded(expectedVersion(), n) });
       const ok = await confirmHere({ title: w.title, lines: w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now' });
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
       const s1 = store.get();
@@ -2125,8 +2012,6 @@ export default {
     function putBackBlocker(s, e = env(s)) {
       if (jobBusy(s)) return BUSY_TEXT;
       const ll = s.addSound?.lastLoad;
-      if (ll?.decision === 'rung') return 'During the setup, Setup 5 puts INCEPTION back.';
-      if (required && rungsOf(s).awaitingHeard) return AWAIT_HEARD_TEXT;
       // J: the Orba named its Bass before, but no single sound of that name is known to be it (a
       // namesake of this app never loaded here, or two sounds of that name): never "no earlier Bass".
       if (undecided(ll) && ll.bassBefore && !ll.backKind) return `This app cannot tell which ${ll.bassBefore} was your Bass. Use the stock Bass now.`;
@@ -2135,9 +2020,13 @@ export default {
       const w = wayBackPreflight(s, e);
       if (w) return w;
       if (ll.backKind === 'mine') {
+        // B2: refused inside its session already (files differ, the PC copy unreadable, no answer before
+        // the assign), or the session would refuse it (the `orba` item: not listed, or changed).
+        if (ll.backRefused) return ll.backRefused;
+        if (!orbaItem().ok) return ORBA_WHY;
         const row = rowById(ll.backRef);
         if (!row) return `${ll.bassBefore} is not in My sounds here any more. Use the stock Bass instead.`;
-        if (['pc', 'stopped', 'partial', 'failed'].includes(row.stateKey)) return `${row.title} cannot be loaded from here. Use the stock Bass instead.`;
+        if (['pc', 'connect', 'stopped', 'partial', 'failed', 'failedbass'].includes(row.stateKey)) return `${row.title} cannot be loaded from here. Use the stock Bass instead.`;
         // J: a sound of this app is "played before" only if this app loaded it on this Orba (loadedAt);
         // a namesake that was never loaded is not the way back.
         if (row.source === 'app' && !row.loadedAt) return `This app cannot tell which ${ll.bassBefore} was your Bass. Use the stock Bass now.`;
@@ -2155,6 +2044,9 @@ export default {
         let sound, plan;
         try { sound = await readRowSound(row); plan = transfer.planSound(sound); } catch (e) {
           log(`put back read ${row.id}: ${logSafe(e)}`);
+          // B2: the stock Bass is the way back now (putBackBlocker says so for this load).
+          const cur = A().lastLoad;
+          if (cur && cur.at === ll.at && undecided(cur)) setA({ lastLoad: { ...cur, backRefused: `The copy of ${t} on this PC could not be read. Use the stock Bass now.` } });
           // The way back's own row (a load of it would have run): DECIDE matches it by ll.backRef (F6).
           showErrorFor('load', row, { text: `The copy of ${t} on this PC could not be read. Nothing was loaded.`, next: 'Use the stock Bass instead.' });
           return false;
@@ -2213,8 +2105,6 @@ export default {
     function keepBlocker(s) {
       if (jobBusy(s)) return BUSY_TEXT;
       const ll = s.addSound?.lastLoad;
-      if (ll?.decision === 'rung') return 'The test tone is not kept. Setup 5 puts INCEPTION back.';
-      if (required && rungsOf(s).awaitingHeard) return AWAIT_HEARD_TEXT;
       if (!ll || ll.decision != null || !ll.title) return 'There is no new Bass sound to keep.';
       if (norm(s.device?.state?.bassName) !== norm(ll.title)) return `${ll.title} is not your Bass sound now.`;
       return null;
@@ -2253,9 +2143,8 @@ export default {
       const side = sidePreflight(e);
       if (side) return side;
       if (norm(dv.state?.bassName) === norm(STOCK_BASS_NAME)) return `${STOCK_BASS_NAME} is your Bass sound already.`;
-      if (ll.decision === 'rung' && rungsOf(s).awaitingHeard) return 'First say if you heard the test tone (Setup 4).';
-      const inApp = ll.decision === 'rung' ? rungBlocker('r13e', s) : putBackBlocker(s, e);
-      if (!inApp) return ll.decision === 'rung' ? 'Setup 5 can put INCEPTION back. Use that.' : `Put ${ll.bassBefore} back is ready. Use that.`;
+      // B2: only when Put back is refused (also after it was refused inside its session: ll.backRefused).
+      if (!putBackBlocker(s, e)) return `Put ${ll.bassBefore} back is ready. Use that.`;
       return null;
     }
     async function stockNow() {
@@ -2264,7 +2153,7 @@ export default {
       const ll = A().lastLoad;
       const ok = await confirmHere({
         title: 'Use the stock Bass now?',
-        lines: [`This loads ${STOCK_BASS_NAME}, a sound that came with your Orba, in place of ${ll.title}.`, ll.decision === 'rung' ? 'It does not finish Setup 5.' : ''],
+        lines: [`This loads ${STOCK_BASS_NAME}, a sound that came with your Orba, in place of ${ll.title}.`],
         confirmLabel: 'Use the stock Bass',
       });
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
@@ -2276,17 +2165,12 @@ export default {
     }
 
     /**
-     * N: the way back from an undecided load that is on screen now (BACK_WAYS), or null: during the
-     * first-time checks First time 4's answer first, then First time 5; else Put <before> back; the
-     * stock Bass whenever the screen shows "Use the stock Bass now" in its place.
+     * N: the way back from an undecided load that is on screen now (BACK_WAYS), or null: Put <before>
+     * back, or the stock Bass whenever the screen shows "Use the stock Bass now" in its place.
      */
     function wayNow(s = store.get()) {
       const ll = s.addSound?.lastLoad;
       if (!undecided(ll)) return null;
-      if (ll.decision === 'rung') {
-        if (required && rungsOf(s).awaitingHeard) return 'answerFirst';
-        return stockNowBlocker(s) ? 'firstTime' : 'stock';
-      }
       return stockNowBlocker(s) ? 'putBack' : 'stock';
     }
     /** The Orba's Bass name, when it can be trusted: ready, read, and no stop latched (a stopped release reads nothing). */
@@ -2311,7 +2195,7 @@ export default {
     function keepPendingRecord(ll) {
       if (!persist || !ll) return;   // nothing loaded in this session yet: a saved record waits for the start check
       const cur = readPendingRecord();
-      if (undecided(ll) && ll.decision !== 'rung' && String(ll.id || '').startsWith('connect:') && ll.bassBefore) {
+      if (undecided(ll) && String(ll.id || '').startsWith('connect:') && ll.bassBefore) {
         const rec = { id: ll.id, title: String(ll.title).slice(0, 60), before: String(ll.bassBefore).slice(0, 60), backRef: ll.backRef ?? null };
         if (!cur || cur.id !== rec.id || cur.title !== rec.title || cur.before !== rec.before || cur.backRef !== rec.backRef) writePendingRecord({ ...rec, at: iso() });
       } else if (cur) writePendingRecord(null);
@@ -2334,11 +2218,10 @@ export default {
     }
     try {
       host.onShowPutBack?.(() => {
-        // R: the button the close question named (Heard while First time 4 waits, First time 5, the
-        // stock Bass, or Put back). Add sound is shown only when it is not the screen already (a new
-        // mount would drop the focus).
+        // R: the button the close question named (the stock Bass, or Put back). Add sound is shown only
+        // when it is not the screen already (a new mount would drop the focus).
         const s = store.get();
-        focusTarget = focusTargetFor(wayNow(s), s.addSound?.lastLoad);
+        focusTarget = focusTargetFor(wayNow(s));
         if (s.ui?.view !== 'addsound') { try { ctx.showView?.('addsound'); } catch (e) { log(`show put back: ${e?.message || e}`); } }
         setA({ focusSeq: (A().focusSeq || 0) + 1 });
       });
@@ -2374,37 +2257,11 @@ export default {
         return;
       }
       const kind = row.bassBefore ? backKindOf(row.backRef) : null;
-      const rung = required && row.id === readRungs().steps.r13b?.id && !rungsOf().allPassed;
       // cut (F8): DECIDE says the app was closed while it loaded, never that the Orba did not answer.
-      setA({ lastLoad: { id: row.id, title: row.title, bassBefore: row.bassBefore || '', backKind: kind, backRef: kind ? row.backRef : null, decision: rung ? 'rung' : null, at: 0, restored: true, ...(cut ? { unclear: true, cut: true } : {}) } });
+      setA({ lastLoad: { id: row.id, title: row.title, bassBefore: row.bassBefore || '', backKind: kind, backRef: kind ? row.backRef : null, decision: null, at: 0, restored: true, ...(cut ? { unclear: true, cut: true } : {}) } });
       syncPending();
       log(`start: ${row.title} is the Bass sound and was not kept${cut ? ' (the app was closed while it loaded)' : ''}; undecided again`);
     }
-    /**
-     * On start (C): First time 4 loaded the test tone in an earlier session and no answer was given. If
-     * the Orba does not report the test tone as its Bass once it is ready, the Orba may have restarted
-     * on it: failed for good, never asked.
-     */
-    function checkStartHeard() {
-      if (!installDone || startHeardChecked || !required) return;
-      const s = store.get();
-      if (s.device?.status !== 'ready' || jobBusy(s)) return;
-      const bn = s.device?.state?.bassName;
-      if (!bn) return;
-      startHeardChecked = true;
-      const cur = readRungs(), d = cur.steps.r13d || {};
-      if (!d.loadedAt || d.passedAt || d.failedAt || readToneFailed() || session.awaitHeard) return;
-      const title = testTitleOf(s);
-      if (!title || norm(bn) === norm(title)) return;
-      failForGood('the Orba was not playing the test tone when the app started again').catch(e => log(`fail: ${e?.message || e}`));
-      ui.status(`Your Orba is not playing the test tone now, so Setup 4 cannot pass. ${NOT_AGAIN_TEXT} Next: Setup 5 puts INCEPTION back.`, 'warn');
-    }
-    /** The test tone's title: its My sounds row, else the stem of the saved id (TestTone1_<uuid>). */
-    const testTitleOf = (s = store.get()) => {
-      const id = readRungs().steps.r13b?.id;
-      if (!id) return '';
-      return (s.addSound?.mySounds || []).find(r => r.id === id)?.title || String(id).split('_')[0];
-    };
     // One spoken reminder after 45 minutes with no input while undecided.
     let lastInput = Date.now();
     try {
@@ -2417,17 +2274,17 @@ export default {
       const bn = knownBass();
       if (bn && norm(bn) !== norm(ll.title)) return;
       setA({ lastLoad: { ...ll, reminded: true } });
-      // R: it names the way back on screen (while First time 4 waits: the answer first).
+      // R: it names the way back on screen.
       ui.status(remindText(ll, wayNow()), 'warn', { speak: 'now' });
     }, 60000);
     remindTimer?.unref?.();
 
-    // ---- read-only checks: First time 1 and 5, and "Check <title> on the Orba" -------------------
+    // ---- read-only checks: "Check <title> on the Orba" -------------------------------------------------
     /** One verifyOnOrba run with the job, busy and keep-awake around it. -> { ok, res, err } */
-    async function runVerify({ row, sound, plan, rung = null, doneText = null, onDone = null }) {
+    async function runVerify({ row, sound, plan, doneText = null, onDone = null }) {
       const title = row.title;
-      lastRun = { rowId: row.id, kind: 'verify', rung, title };
-      setJob({ ...idleJob(), phase: 'checking', kind: 'verify', rung, current: { id: row.id, title },
+      lastRun = { rowId: row.id, kind: 'verify', title };
+      setJob({ ...idleJob(), phase: 'checking', kind: 'verify', current: { id: row.id, title },
         progress: { ...progressView({ phase: 'check', label: `Checking ${title} on the Orba…` }), text: `Checking ${title} on the Orba…` } });
       setBusy(`Checking ${title} on the Orba`);
       keepAwake(true);
@@ -2435,7 +2292,7 @@ export default {
       let res = null, err = null;
       try {
         if (typeof transfer.verifyOnOrba !== 'function') throw own('Checking a sound on the Orba is not ready in this window yet. Restart the app.');
-        res = await transfer.verifyOnOrba(sound, { consent: { kind: 'verify', presetName: plan.preset.name, at: Date.now() }, onStep: stepper() });
+        res = await transfer.verifyOnOrba(sound, { consent: { kind: 'verify', presetName: plan.preset.name, at: Date.now() }, expectedVersion: expectedVersion(), onStep: stepper() });
       } catch (e) {
         log(`verify ${title}: ${e?.message || e}`);
         err = e;
@@ -2452,22 +2309,26 @@ export default {
       }
       const ok = !err && res?.ok === true && allVerified(res, plan) && controlBack(res);
       const fp = err?.details?.firstProblem || null;
+      if (err?.kind === 'version') noteOrbaChanged();
       if (ok) {
-        if (row.source === 'connect' && row.fileName) connectOnOrba.add(row.fileName);
+        // D6: a Connect sound checked on the Orba is On your Orba (its record keeps it after a restart).
+        if (row.source === 'connect' && row.fileName) { connectOnOrba.add(row.fileName); writeConnectRecord(row.fileName, { checkedAt: iso(), awayCheckedAt: null }); }
+        // D3: every file is there: its bytes count toward the 200 MB.
+        ledgerSet(row.id, plan.totalBytes);
         const text = doneText || `${title} on your Orba matches the copy on this PC.`;
         setJob({ progress: doneProgress(text) });
         ui.status(text);
       } else {
         if (row.source === 'connect' && row.fileName && fp) connectOnOrba.delete(row.fileName);
-        // A test tone that did not work stays 'load failed' for good (A): never 'incomplete', never "Finish sending".
+        // A sound that did not work keeps that mark: never 'incomplete', never "Finish sending".
         const failedRow = row.source === 'app' && loadFailed(row);
-        if (row.source === 'app' && fp?.kind === 'missing' && !rung && !failedRow) await update(row.id, { lastResult: 'incomplete' });
+        if (row.source === 'app' && fp?.kind === 'missing' && !failedRow) await update(row.id, { lastResult: 'incomplete' });
         let pe;
         // O: read everything, but the hold saw an unexpected reply: neither a replug nor Check the
         // Orba brings control back (nothing is latched), a restart of the app does.
-        if (!err && !controlBack(res)) { noteNoControl(); pe = noControlVerify(rung); }
+        if (!err && !controlBack(res)) { noteNoControl(); pe = noControlVerify(); }
         else if (!err) pe = { text: `The check of ${title} did not read every file.`, next: 'Nothing was written. Press it again.' };
-        else if (fp?.kind === 'missing') pe = { text: `${title} is not complete on your Orba.`, next: row.source === 'app' && !rung && !failedRow ? `Press ${finishName(title)}.` : 'Nothing was written.' };
+        else if (fp?.kind === 'missing') pe = { text: `${title} is not complete on your Orba.`, next: row.source === 'app' && !failedRow ? `Press ${finishName(title)}.` : 'Nothing was written.' };
         else if (fp?.kind === 'differs') pe = { text: `A file of ${title} on the Orba is not the same as the copy on this PC.`, next: 'Nothing was written or loaded.' };
         else pe = plainError(err);
         showError(pe);
@@ -2499,23 +2360,21 @@ export default {
       const s0 = store.get();
       const why = checkBlocker(s0, env(s0));
       if (why) throw own(why);
-      lastRun = { rowId: null, kind: 'check', rung: null, title: null };
+      lastRun = { rowId: null, kind: 'check', title: null };
       setJob({ ...idleJob(), phase: 'checking', kind: 'check',
         progress: { ...progressView({ phase: 'check', label: 'Checking the Orba…' }), text: 'Checking the Orba…' } });
       // The close question names what runs (its detail line is never empty while the page asks to stay).
       setBusy('Checking the Orba');
       ui.status('Checking the Orba. Only reading, nothing is written.');
       try {
-        await transfer.healthCheck({ consent: { kind: 'check', at: Date.now() }, onStep: stepper() });
+        const hc = await transfer.healthCheck({ consent: { kind: 'check', at: Date.now() }, onStep: stepper() });
         setA({ lastCheck: { at: Date.now(), result: 'ok' } });
         syncLatch();
         const clear = !transfer.stopped;
         // L: the check read the Orba again; its Bass name settles an undecided load once the job ends.
         if (clear) bassFresh = true;
-        // F3: the stopped setup step's own error ("…Wait 10 seconds, then press Check the Orba.") is done
-        // with: the step shows its recovery line ("Press Setup 2 again…") instead.
-        const rr = A().stoppedRun?.rung;
-        if (clear && rr && session.errors?.[rr]) { delete session.errors[rr]; bump(); }
+        // B3: the check read the Bass name: that sound was the Bass just now.
+        if (hc?.bassName) noteLastBass([hc.bassName]);
         const text = clear ? 'The Orba answered. Sending and loading are on again.' : 'The Orba answered, but sending stays paused.';
         setJob({ progress: { ...progressView({ phase: 'done', bytesDone: 1, bytesTotal: 1 }), done: true, error: !clear, text } });
         ui.status(clear ? text : `${text} Unplug the Orba’s USB cable, plug it back in, then press Check the Orba.`, clear ? 'info' : 'warn');
@@ -2553,7 +2412,7 @@ export default {
       if (!ok) { ui.status('Cancelled. The sound was kept.'); return false; }
       if (jobBusy(store.get())) { ui.status(BUSY_TEXT, 'warn'); return false; }
       // F: its files stay on the Orba, so its bytes stay counted (the ledger keeps them after the row is gone).
-      if (row.source === 'app' && countedOnOrba(row)) addToLedger({ [row.id]: row.totalBytes });
+      if (row.source === 'app' && countedOnOrba(row)) ledgerSet(row.id, row.totalBytes);
       try { await host.sounds.trash(row.id); } catch (e) {
         log(`trash ${row.id}: ${logSafe(e)}`);
         ui.status('The sound could not be moved to the Recycle Bin.', 'error');
@@ -2582,424 +2441,87 @@ export default {
       ui.status(`My sounds, page ${page + 1} of ${n}.`);
     }
 
-    // ---- F1: the first-time checks ----------------------------------------------------------------
-    const passRung = (id, extra = {}) => {
-      const cur = readRungs();
-      const layout = cur.layout || currentLayout();
-      writeRungs({ ...cur, layout, steps: { ...cur.steps, [id]: { ...(cur.steps[id] || {}), ...extra, passedAt: iso() } } });
-      delete session.errors[id];
-    };
-    const setRungError = (id, text) => { session.errors[id] = text; bump(); };
-    const NO_CONTROL_RUNG = n => ({ text: 'It loaded, but control of the Orba did not come back.', next: restartThen(`Setup ${n}`) });
-    const said = p => [p.text, p.next].filter(Boolean).join(' ');
-    const rungErrorText = out => { const j = A().job.error; return j ? said(j) : out?.err ? said(plainError(out.err)) : 'It did not pass. Try again.'; };
-    /** The test tone row First time 2 finishes again (H): still listed, made here, not partial and not 'load failed'. */
-    const reuseRow = (s = store.get()) => {
-      const id = readRungs().steps.r13b?.id;
-      const old = id ? (s.addSound?.mySounds || []).find(r => r.id === id) || null : null;
-      if (!old || old.source !== 'app' || ['partial', 'failed'].includes(old.stateKey)) return null;
-      return /^(partial|load failed)/.test(String(old.lastResult || '')) ? null : old;
-    };
-    function rungBlocker(id, s = store.get()) {
-      if (!required) return NOT_NEEDED_TEXT;
-      if (jobBusy(s)) return BUSY_TEXT;
-      const r = rungsOf(s);
-      // While First time 4 waits for its answer, nothing else on the Orba starts (C).
-      if (r.awaitingHeard && id !== 'r13d') return AWAIT_HEARD_TEXT;
-      const step = r.steps.find(x => x.id === id);
-      if (!step || !['ready', 'failed'].includes(step.state)) return step?.why || 'This step is not available right now.';
-      const e = env(s);
-      // First time 2 is a send (space too, unless it finishes a row whose bytes are counted already);
-      // First time 4 is a load (no space item).
-      if (id === 'r13b') return devicePreflight(s, e) || gateWhy(e, 'rungSend', { ladder: true, except: spaceCounted(reuseRow(s)) ? ['space'] : [] });
-      if (id === 'r13d') return devicePreflight(s, e) || gateWhy(e, 'rungLoad', { ladder: true });
-      const w = wayBackPreflight(s, e);
-      if (w) return w;
-      if (id === 'r13c') return isIncBass(s) ? `INCEPTION is your Bass sound now. Press ${RUNG_STOCK_TITLE} first.` : loadBatteryWhy(s);
-      if (id === 'r13e') return isIncBass(s) ? null : loadBatteryWhy(s);
-      return null;
-    }
-    async function readInception(what) {
-      const row = incRow();
-      if (!row) throw own(NO_INCEPTION_TEXT);
-      try { const sound = await readRowSound(row); return { row, sound, plan: transfer.planSound(sound) }; } catch (e) {
-        log(`INCEPTION read: ${logSafe(e)}`);
-        throw own(`The copy of INCEPTION on this PC could not be read, so ${what}. Make sure the Artiphon folder is on this PC.`);
+    // ---- B1, SPEC 4.3: List what is on my Orba… (read-only) ---------------------------------------------
+    /** The PC copy's settings file of a row (the listing compares names with it): never the sound files. */
+    async function readRowPreset(row) {
+      if (row.source === 'connect') {
+        const pr = await host.readLibraryBytes('bass', row.fileName);
+        if (!pr?.bytes || pr.root !== 'user') throw new Error(`${row.fileName} is not in the Artiphon user folder`);
+        return { presetName: row.fileName, presetBytes: toU8(pr.bytes) };
       }
+      const r = await host.sounds.read(row.id);
+      if (!r?.presetBytes || !r.presetName) throw new Error('The copy of this sound on this PC could not be read.');
+      return { presetName: r.presetName, presetBytes: toU8(r.presetBytes) };
     }
-    // A read error a setup step got before its confirm, by step: a later read that works clears it (the
-    // copy can be read now), while an error from the Orba itself stays until that step runs again.
-    const readErrs = {};
-    const setReadError = (rung, pe) => { readErrs[rung] = said(pe); setRungError(rung, readErrs[rung]); };
-    const clearReadError = rung => {
-      const was = readErrs[rung];
-      delete readErrs[rung];
-      if (was && session.errors[rung] === was) { delete session.errors[rung]; bump(); }
-    };
-    // rung: the setup step that asked; its screen shows the reason as the step's error (not only the status line).
-    const quietRead = async (what, rung = null) => {
-      try { const inc = await readInception(what); if (rung) clearReadError(rung); return inc; } catch (e) { const pe = plainError(e); showError(pe, null); if (rung) setReadError(rung, pe); return null; }
-    };
-
-    async function rungVerify() {
-      const why = rungBlocker('r13a');
-      if (why) throw own(why);
-      const inc = await quietRead('nothing was checked', 'r13a');
-      if (!inc) return false;
-      const ok = await confirmHere({ title: 'Check INCEPTION on your Orba?', lines: ['This only reads. Nothing is written.'], confirmLabel: 'Check INCEPTION' });
-      if (!ok) { ui.status('Cancelled. Nothing was checked.'); return false; }
-      const why2 = rungBlocker('r13a');
-      if (why2) { ui.status(why2, 'warn'); return false; }
-      const hadPassed = !!readRungs().steps.r13a?.passedAt;
-      // L2: the pass is recorded before the job shows idle (onDone), so the first screen after it is the next
-      // step's (CHECKLIST), never Setup 1 again for a moment.
-      let passed = false;
-      const pass = o => {
-        if (passed || !o.ok) return;
-        passed = true;
-        session.checked = true;
-        session.checkedAt = iso();
-        session.mismatch = false;
-        connectOnOrba.add(INCEPTION_FILE);
-        const cur = readRungs();
-        // A pass never hides a changed port layout: the saved one stays until Start again.
-        passRung('r13a', { transcript: o.res?.transcript?.savedAs ?? null });
-        if (cur.layout && currentLayout() && cur.layout !== currentLayout()) log('first time 1: the port layout differs from the saved one');
-      };
-      const out = await runVerify({ ...inc, rung: 'r13a', doneText: 'INCEPTION on your Orba matches the copy on this PC.', onDone: pass });
-      if (out.ok) {
-        pass(out);
-        const r = rungsOf();
-        const nextStep = r.steps.find(x => x.state === 'ready' || x.state === 'failed' || x.ask);
-        ui.status(`INCEPTION on your Orba matches the copy on this PC. ${r.unlocked ? 'You can send and load your own sounds.' : nextStep ? `Next: ${nextStep.title}.` : r.message}`);
-        return true;
-      }
-      session.checked = false;
-      const kind = out.firstProblem?.kind;
-      if ((kind === 'missing' || kind === 'differs') && hadPassed) { session.mismatch = true; setRungError('r13a', MISMATCH_TEXT); ui.status(MISMATCH_TEXT, 'error'); }
-      // F10: the same bytes give the same answer, so the text names the step that can change it.
-      else if (kind === 'missing' || kind === 'differs') setRungError('r13a', `${kind === 'missing' ? 'INCEPTION is not complete on your Orba.' : 'INCEPTION on your Orba is not the same as the copy on this PC.'} ${INCEPTION_AGAIN_TEXT}`);
-      else setRungError('r13a', rungErrorText(out));
-      return true;
-    }
-
     /**
-     * First time 2: TestTone1 is built once; retries, and a press after Start again, finish that same
-     * row (resume), never a fresh build (H). A new name (TestTone2..9, then TestTon10..99) only when
-     * that row is partial, 'load failed' or gone from My sounds.
+     * List what is on my Orba… (addsound.listOrba): one confirm, then soundtransfer.listOnOrba in its own
+     * held, read-only session. It records the content version and port layout (orbaSeen) and says what it
+     * found. Part 1 changes no record of a sound (D1); a listing that stopped latches like a stopped check.
      */
-    const freeToneName = () => {
-      const used = new Set(readRungs().tones || []);
-      return TEST_TONE_NAMES.find(n => !used.has(n) && !takenBy(n)) || '';
-    };
-    async function rungInstall() {
-      const why = rungBlocker('r13b');
-      if (why) throw own(why);
-      const old = reuseRow();
-      const reuse = !!old;
-      let built = null, sound, plan, id, title;
-      try {
-        if (reuse) { sound = await readRowSound(old); plan = transfer.planSound(sound); id = old.id; title = old.title; }
-        else {
-          const name = freeToneName();
-          if (!name) throw own('Every test tone name was used already, so no new one is made. Save a problem report from Help.');
-          built = buildBassSound(analyzeSource(makeTestTone()), { name });
-          sound = soundOf(built);
-          plan = transfer.planSound(sound);
-          title = built.title;
-          id = `${built.stem}_${built.presetName.slice(built.stem.length + 1).replace(/\.artipreset$/, '')}`;
-          if (!SOUND_ID_RE.test(id)) throw own('The test tone got a name this app cannot store.');
-        }
-      } catch (e) {
-        log(`test tone: ${e?.message || e}`);
-        const pe = e?.own ? plainError(e) : { text: 'The test tone could not be made. Nothing was sent.', next: 'Try again. If it keeps happening, look at Diagnostics.' };
-        showError(pe, null);
-        setReadError('r13b', pe);
-        return false;
-      }
-      clearReadError('r13b');
-      const n = plan.wavs.length;
-      const ok = await confirmHere({
-        title: 'Send a test tone to your Orba?',
-        lines: [`It sends ${n + 1} small files (about ${mbText(plan.totalBytes)}) and reads each back.`,
-          reuse ? 'Files already on the Orba are checked, not sent again.' : '', 'Nothing is loaded.', 'The files stay on the Orba; this app cannot remove them.'],
-        confirmLabel: 'Send the test tone',
-      });
-      if (!ok) { ui.status('Cancelled. Nothing was sent to the Orba.'); return false; }
-      const why2 = rungBlocker('r13b');
-      if (why2) { ui.status(why2, 'warn'); return false; }
-      // The row's id is kept before the run, so every later press finishes this same sound.
-      if (!reuse) { const c2 = readRungs(); writeRungs({ ...c2, steps: { ...c2.steps, r13b: { id } } }); }
-      // The name is used up only once the row is really built (saved on this PC), never by a press alone.
-      const saveTone = reuse ? null : async () => {
-        await saveBuilt(built, id, { name: 'test tone', seconds: 2 })();
-        const c3 = readRungs();
-        if (!(c3.tones || []).includes(title)) writeRungs({ ...c3, tones: [...(c3.tones || []), title] });
-      };
-      // Pass = install ok AND control back (E). A retry is a resume: nothing is sent twice.
-      // L2: recorded before the job shows idle (onDone), so the first screen after it is Setup 3, never Setup 2 again.
-      let passed = false;
-      const pass = o => {
-        if (passed || !o.ok || !controlBack(o.res)) return;
-        passed = true;
-        passRung('r13b', { id, rate: o.res?.rate ?? null, transcript: o.res?.r?.transcript?.savedAs ?? o.res?.transcript?.savedAs ?? null });
-      };
-      const out = await runInstall({
-        id, title, sound, plan, resume: reuse, rung: 'r13b', save: saveTone,
-        doneStatus: `${title} is on your Orba. Every file was checked. Next: Setup 3.`, onDone: pass,
-      });
-      if (!passed) pass(out);
-      if (!passed && out.ok) { showError({ ...NO_CONTROL_SEND }); setRungError('r13b', said(NO_CONTROL_SEND)); }
-      else if (!passed) setRungError('r13b', rungErrorText(out));
-      return true;
-    }
-
-    async function rungStock() {
+    async function checkOrba() {
       const s0 = store.get();
-      const step = rungsOf(s0).steps.find(x => x.id === 'r13c');
-      if (!required || !step?.preAction) throw own(step?.why || 'The stock Bass is not needed for this step now.');
-      const w = jobBusy(s0) ? BUSY_TEXT : rungsOf(s0).awaitingHeard ? AWAIT_HEARD_TEXT : wayBackPreflight(s0, env(s0));
-      if (w) throw own(w);
-      const ok = await confirmHere({
-        title: 'Use the stock Bass for a moment?',
-        lines: [`This loads ${STOCK_BASS_NAME}, a sound that came with your Orba. Then INCEPTION can be loaded with the app’s own steps.`],
-        confirmLabel: 'Use the stock Bass',
-      });
-      if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
-      if (jobBusy(store.get())) { ui.status(BUSY_TEXT, 'warn'); return false; }
-      return actions.run('sound.load', { part: 'bass', fileName: STOCK_BASS_FILE }, { source: 'click' });
-    }
-
-    async function rungKnownLoad() {
-      const why = rungBlocker('r13c');
+      const why = listBlocker(s0, env(s0));
       if (why) throw own(why);
-      const inc = await quietRead('nothing was loaded', 'r13c');
-      if (!inc) return false;
-      const ok = await confirmHere({ title: 'Use INCEPTION as your Bass sound?', lines: ['Your Orba has played it before. This checks the app’s own load steps before a new sound.'], confirmLabel: 'Load INCEPTION' });
-      if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
-      const why2 = rungBlocker('r13c');
+      ctx.engines.library?.stopAudition?.();
+      stopPreview();
+      const ok = await confirmHere({ title: LIST_CONFIRM.title, lines: [...LIST_CONFIRM.lines], confirmLabel: LIST_CONFIRM.confirmLabel, cancelLabel: LIST_CONFIRM.cancelLabel });
+      if (!ok) { ui.status('Cancelled. Nothing was read.'); return false; }
+      const s1 = store.get();
+      const why2 = listBlocker(s1, env(s1));
       if (why2) { ui.status(why2, 'warn'); return false; }
-      // L2: the pass is recorded before the job shows idle (onLoaded), so the first screen after it is Setup 4,
-      // never Setup 3 (part 1, with INCEPTION the Bass again) for a moment.
-      let passed = false;
-      const pass = ({ ok, cb }) => { if (passed || !ok || !cb) return; passed = true; passRung('r13c', { bassBefore: INCEPTION_NAME }); };
-      const out = await runLoad({ ...inc, mode: 'rung', rung: 'r13c', doneText: 'INCEPTION is your Bass sound. The app’s own load steps work.', doneStatus: 'INCEPTION is your Bass sound. The app’s own load steps work. Next: Setup 4.', onLoaded: pass });
-      if (out.ok && out.controlBack) { pass({ ok: true, cb: true }); return true; }
-      if (out.ok) showError(NO_CONTROL_RUNG(3));
-      setRungError('r13c', out.ok ? `${NO_CONTROL_RUNG(3).text} ${NO_CONTROL_RUNG(3).next}` : rungErrorText(out));
-      return true;
-    }
-
-    /** First time 4 failed after its assign went out (or did not sound right): never loaded again. */
-    async function failForGood(text) {
-      session.awaitHeard = false;
-      heardFailPending = null;
-      delete session.errors.r13d;
-      const cur = readRungs();
-      const testId = cur.steps.r13b?.id;
-      // The durable mark first (A): Start again never clears it, so this test tone is never loaded again.
-      if (!readToneFailed()) writeToneFailed({ at: iso(), rowId: testId ?? null, why: String(text || '') });
-      writeRungs({ ...cur, steps: { ...cur.steps, r13d: { ...(cur.steps.r13d || {}), failedAt: iso(), heard: false } } });
-      if (testId) await update(testId, { lastResult: 'load failed' });
-      setA({ helpSection: 'restart' });
-      log(`first time 4 failed for good: ${text}`);
-      await refreshList().catch(() => {});
-      bump();
-    }
-    async function rungLoad() {
-      const why = rungBlocker('r13d');
-      if (why) throw own(why);
-      // The way back must be ready: INCEPTION listed, its plan passes, and it is the Bass now.
-      const inc = await quietRead('the way back is not ready. Nothing was loaded', 'r13d');
-      if (!inc) return false;
-      // These two lock Setup 4 by themselves (its screen says why), so they are not kept as its error:
-      // a kept error would come back after Setup 2 or 3 passed again.
-      if (!isIncBass()) throw own('INCEPTION must be your Bass sound first, so the way back is ready. Press Setup 3.');
-      const test = rowById(readRungs().steps.r13b?.id);
-      if (!test) throw own('The test tone is not in My sounds. Press Setup 2.');
-      let sound, plan;
-      try { sound = await readRowSound(test); plan = transfer.planSound(sound); } catch (e) {
-        log(`test tone read: ${logSafe(e)}`);
-        // Setup 2 has passed (the test tone is on the Orba), so its button is not on screen: Setup 4 again.
-        const pe = { text: 'The copy of the test tone on this PC could not be read. Nothing was loaded.', next: 'Press Setup 4 again, or save a problem report.' };
-        showError(pe, null);
-        setReadError('r13d', pe);
+      const rows = [];
+      for (const r of A().mySounds) {
+        try { rows.push({ id: r.id, ...(await readRowPreset(r)) }); }
+        catch (e) { log(`list read ${r.id}: ${logSafe(e)}`); rows.push({ id: r.id, presetName: '', presetBytes: null }); }
+      }
+      lastRun = { rowId: null, kind: 'list', title: null };
+      setJob({ ...idleJob(), phase: 'listing', kind: 'list', current: { id: null, title: '' },
+        progress: { ...progressView({ phase: 'check', label: `${LISTING_TITLE}…` }), text: `${LISTING_TITLE}…` } });
+      setBusy(LISTING_TITLE);
+      keepAwake(true);
+      ui.status(`${LISTING_TITLE}. ${LISTING_TEXT}`);
+      let res = null, err = null, news = false;
+      try {
+        res = await transfer.listOnOrba(rows, { consent: { kind: 'list', at: Date.now() }, onStep: stepper() });
+      } catch (e) {
+        log(`list: ${e?.message || e}`);
+        err = e;
+      } finally {
+        setBusy(null);
+        keepAwake(false);
+        // The version read, before the job shows idle: the first screen after it is the one it opens.
+        if (!err && res?.version) {
+          const before = readOrbaSeen(), layout = currentLayout();
+          news = !before || before.contentVersion !== res.version || (before.layout ?? null) !== (layout ?? null);
+          if (news) writeOrbaSeen({ layout, contentVersion: res.version, at: iso() });
+          orbaChanged = false;
+          setA({ lastList: { at: iso(), version: res.version, complete: !!res.complete, unnamedFolders: Number(res.unnamedFolders) || 0,
+            rows: (res.rows || []).map(x => ({ id: x.id, result: x.result ?? null, found: x.found ?? null, of: x.of ?? null })) } });
+          bump();
+        }
+        setJob({ phase: 'idle' });
+        syncLatch();
+      }
+      if (err) {
+        showError(!err.details?.stopped && /control did not come back/i.test(err?.message || '') ? noControlVerify() : plainError(err));
         return false;
       }
-      clearReadError('r13d');
-      // After Start again the same test tone may load again: then it is not "the first time".
-      const lines = test.loadedAt ? [RUNG_RELOAD_LINE, ...RUNG_LOAD_LINES.slice(1)] : [...RUNG_LOAD_LINES];
-      const ok = await confirmHere({ title: 'Use the test tone as your Bass sound?', lines, confirmLabel: 'Use the test tone' });
-      if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
-      const why2 = rungBlocker('r13d') || (isIncBass() ? null : 'INCEPTION must be your Bass sound first, so the way back is ready. Press Setup 3.');
-      if (why2) { ui.status(why2, 'warn'); return false; }
-      // The load's result is recorded before the job shows idle (no await in between): from then on the
-      // other screens' guards, the unplug rule and a restart all see First time 4 as waiting for its
-      // answer, or as failed for good. Nothing can load another sound, or this one again, in a gap.
-      let failing = null;
-      const goneBefore = goneSeq;
-      const lastLoad = { id: test.id, title: test.title, bassBefore: INCEPTION_NAME, backKind: 'mine', backRef: INCEPTION_ID, decision: 'rung', at: Date.now() };
-      const onLoaded = ({ ok, cb, assignSent, err }) => {
-        // A disconnect since the load started (the Orba may have restarted on the test tone) is a failure,
-        // even when the transfer's last answer said control was back.
-        const gone = goneSeq !== goneBefore || store.get().device?.status !== 'ready';
-        if (ok && cb && !gone) {
-          session.awaitHeard = true;
-          const cur = readRungs();
-          writeRungs({ ...cur, steps: { ...cur.steps, r13d: { ...(cur.steps.r13d || {}), loadedAt: iso() } } });
-          // The answers' settle wait starts now, when the waiting starts.
-          setA({ lastLoad: { ...lastLoad, at: Date.now() } });
-        } else if (assignSent || ok) {
-          // The load went out and did not pass: the Orba may have crashed on it. Never again.
-          failing = failForGood(gone ? 'the Orba was disconnected while the test tone loaded'
-            : ok ? 'control did not come back after the load' : (err?.message || 'no clear answer'));
-          failing.catch(() => {});   // awaited below; this only keeps an early failure from being unhandled
-        }
-      };
-      const waitingNow = () => !!rungsOf().awaitingHeard;
-      const out = await runLoad({
-        row: test, sound, plan, mode: 'rung', rung: 'r13d', before: INCEPTION_NAME, back: { kind: 'mine', ref: INCEPTION_ID },
-        doneText: `${test.title} is your Bass sound now. Play a few notes.`,
-        // Said only while First time 4 still waits (an unplug in the meantime has failed it already).
-        doneStatus: () => (waitingNow() ? `${test.title} is your Bass sound now. Play a few notes on the Orba, then say if you heard the test tone.` : null),
-        onLoaded,
-      });
-      if (out.ok && out.controlBack && waitingNow()) {
-        // The next press is the answer: the focus moves to "I heard it", but only when First time is the
-        // panel on screen (the panel never changes by itself; the answer has a short settle wait).
-        if (A().panel === 'first') focusTarget = BACK_TARGET.answerFirst;
-        delete session.errors.r13d;
-        syncPending();
-        return true;
+      if (!res?.version) {
+        showError({ text: 'The content version of your Orba could not be read.', next: 'Try again in a moment.' });
+        return false;
       }
-      if (out.assignSent || out.ok) {
-        setA({ lastLoad: { ...(A().lastLoad?.id === test.id ? A().lastLoad : lastLoad), unclear: true } });
-        syncPending();
-        // Failed already (in onLoaded, or by an unplug after the load): never a second failForGood.
-        await (failing || (rungsOf().failedForGood ? null : failForGood(out.ok ? 'control did not come back after the load' : (out.err?.message || 'no clear answer'))));
-        const pe = out.ok && out.controlBack ? { text: 'The Orba was disconnected while the test tone loaded, or before you said if you heard it.' }
-          : out.ok ? { text: 'The test tone loaded, but control of the Orba did not come back.' } : plainError(out.err);
-        showError({ text: `${pe.text} ${NOT_AGAIN_TEXT}`, next: transfer.stopped ? 'Wait 10 seconds, press Check the Orba, then Setup 5 puts INCEPTION back.' : 'Next: Setup 5 puts INCEPTION back.' });
-        return true;
-      }
-      setRungError('r13d', rungErrorText(out));
+      const k = (res.rows || []).filter(x => x.result === 'all').length;
+      const n = Number(res.unnamedFolders) || 0;
+      const text = [
+        news ? 'This app now knows your Orba. If it was updated, the first load of each size of sound warns you again.' : '',
+        `Listed just now: ${plural(k, 'of your sounds', 'of your sounds')} ${k === 1 ? 'is' : 'are'} on your Orba.`,
+        n ? `${plural(n, 'sound folder')} on your Orba ${n === 1 ? 'is' : 'are'} not in My sounds.` : '',
+      ].filter(Boolean).join(' ');
+      setJob({ progress: doneProgress(text) });
+      ui.status(text);
+      ctx.engines.earcons?.play?.('ok');
       return true;
     }
-    /** "It did not sound right": any time First time 4 waits for its answer. */
-    function answerBlocker(s = store.get()) {
-      if (!required) return NOT_NEEDED_TEXT;
-      if (jobBusy(s)) return BUSY_TEXT;
-      return rungsOf(s).awaitingHeard ? null : 'Nothing is waiting for an answer.';
-    }
-    /**
-     * "I heard it" (C) also needs the Orba to be playing the test tone right now: nothing latched, the
-     * Orba ready and in control, and its Bass is the test tone. "It did not sound right" never waits for that.
-     */
-    function heardBlocker(s = store.get()) {
-      const why = answerBlocker(s);
-      if (why) return why;
-      if (heardFailPending) return 'The Orba went away before you said if you heard the test tone.';
-      if (s.addSound?.latchStopped) return 'An earlier send stopped early. Press Check the Orba first.';
-      const dv = s.device || {};
-      if (dv.status !== 'ready') return usbWhy(dv);
-      if (dv.mode !== 'control') return readOnlyWhy(dv, env(s));
-      const title = testTitleOf(s);
-      if (!title || norm(dv.state?.bassName) !== norm(title)) return `Your Orba is not playing ${title || 'the test tone'} as its Bass sound now. If it did not sound right, press ${NOT_RIGHT_TITLE}.`;
-      return null;
-    }
-    // Both answers wait a moment after the load result and refuse during a click burst, like Keep: a
-    // stray second Enter or click from the confirm never answers before the user has played.
-    function answerTooSoon() {
-      if (!keepWait(A().lastLoad)) return false;
-      ui.status(ANSWER_WAIT_TEXT, 'warn');
-      return true;
-    }
-    function rungHeard() {
-      const why = heardBlocker();
-      if (why) throw own(why);
-      if (answerTooSoon()) return false;
-      session.awaitHeard = false;
-      const cur = readRungs();
-      writeRungs({ ...cur, steps: { ...cur.steps, r13d: { ...(cur.steps.r13d || {}), passedAt: iso(), heard: true } } });
-      ui.status('Good: the test tone works. Next: Setup 5 puts INCEPTION back.');
-    }
-    async function rungNotRight() {
-      const why = answerBlocker();
-      if (why) throw own(why);
-      if (answerTooSoon()) return false;
-      await failForGood('it did not sound right');
-      ui.status(`The test tone is marked as not working. ${NOT_AGAIN_TEXT} Next: Setup 5 puts INCEPTION back.`, 'warn');
-    }
-
-    async function rungPutBack() {
-      const why = rungBlocker('r13e');
-      if (why) throw own(why);
-      const inc = await quietRead('nothing was loaded', 'r13e');
-      if (!inc) return false;
-      const already = isIncBass();
-      const ok = await confirmHere(already
-        ? { title: 'Check INCEPTION on your Orba?', lines: ['INCEPTION is your Bass sound already. This only reads. Nothing is written.'], confirmLabel: 'Check INCEPTION' }
-        : { title: 'Put INCEPTION back as your Bass sound?', lines: ['Your Orba has played it before. First every file of INCEPTION on the Orba is checked against the copy on this PC.'], confirmLabel: 'Put INCEPTION back' });
-      if (!ok) { ui.status(already ? 'Cancelled. Nothing was checked.' : 'Cancelled. Nothing was loaded.'); return false; }
-      const why2 = rungBlocker('r13e');
-      if (why2) { ui.status(why2, 'warn'); return false; }
-      const failed = !!readRungs().steps.r13d?.failedAt || !!readToneFailed();
-      const doneStatus = failed
-        ? 'INCEPTION is your Bass sound again. The test tone did not work, so sending and loading your own sounds stay off. See Help.'
-        : 'INCEPTION is your Bass sound again. The setup is done. You can send and load your own sounds now.';
-      // L2: the pass is recorded before the job shows idle (onDone, onLoaded), so the first screen after it is
-      // "The setup is done", never Setup 5 again for a moment.
-      let passed = false;
-      const pass = ({ ok, cb }) => {
-        if (passed || !ok || !cb) return;
-        passed = true;
-        passRung('r13e');
-        if (undecided(A().lastLoad)) decide('putBack');
-      };
-      const out = already
-        ? await runVerify({ ...inc, rung: 'r13e', doneText: 'INCEPTION is your Bass sound, and it matches the copy on this PC.', onDone: o => pass({ ok: o.ok, cb: true }) })
-        : await runLoad({ ...inc, mode: 'rung', rung: 'r13e', doneText: 'INCEPTION is your Bass sound again.', doneStatus, onLoaded: pass });
-      if (out.ok && (already || out.controlBack)) {
-        pass({ ok: true, cb: true });
-        if (already) ui.status(doneStatus);
-        return true;
-      }
-      if (out.ok) showError(NO_CONTROL_RUNG(5));
-      setRungError('r13e', out.ok ? `${NO_CONTROL_RUNG(5).text} ${NO_CONTROL_RUNG(5).next}` : rungErrorText(out));
-      return true;
-    }
-
-    /**
-     * Start again (A): refused for good once the test tone failed on this Orba (the durable mark), and
-     * while First time 4 waits for its answer.
-     */
-    function resetBlocker(s = store.get()) {
-      if (!required) return NOT_NEEDED_TEXT;
-      if (jobBusy(s)) return BUSY_TEXT;
-      if (readToneFailed()) return RESET_REFUSED_TEXT;
-      if (rungsOf(s).awaitingHeard) return AWAIT_HEARD_TEXT;
-      return null;
-    }
-    async function rungReset() {
-      const why = resetBlocker();
-      if (why) throw own(why);
-      const ok = await confirmHere({
-        title: 'Start the setup again?',
-        lines: ['This clears the five setup steps on this PC. Sending and loading your own sounds stay off until all five pass again.', 'Nothing on the Orba changes.'],
-        confirmLabel: 'Start again',
-      });
-      if (!ok) { ui.status('Cancelled. The setup was kept.'); return false; }
-      const why2 = resetBlocker();
-      if (why2) { ui.status(why2, 'warn'); return false; }
-      Object.assign(session, { checked: false, checkedAt: null, mismatch: false, awaitHeard: false, errors: {} });
-      // The test tone row is kept (H): First time 2 finishes it again (a resume), so no name is used up.
-      const cur = readRungs();
-      const toneId = cur.steps.r13b?.id;
-      writeRungs({ layout: null, steps: toneId ? { r13b: { id: toneId } } : {}, tones: cur.tones || [] });
-      ui.status('The setup was cleared. Start with Setup 1.');
-      return true;
-    }
-
     // ---- F3: the checklist's own refreshes (Artiphon Connect, the backup) ---------------------------
     let shown = false, refreshTimer = null;
     async function refreshConnect() {
@@ -3042,7 +2564,7 @@ export default {
       if (!PANELS.includes(panel)) throw own('That panel does not exist.');
       const a = A();
       const patch = { panel };
-      // The Help panel opens at a section once (after the test tone failed); leaving it ends that.
+      // The Help panel opens at a section once (after a sound did not work); leaving it ends that.
       if (a.panel === 'help' && panel !== 'help' && a.helpSection) patch.helpSection = null;
       setA(patch);
       ui.status(`${PANEL_NAMES[panel]}.`);
@@ -3063,10 +2585,11 @@ export default {
       try { marker = await host.transferState?.get?.() ?? null; } catch (e) { marker = { unreadable: logSafe(e) }; }
       const a = A();
       const state = {
-        at: iso(), simulated: !!flags.mock, mockRungs: !!flags.mockRungs, required, layout: currentLayout(),
-        // testToneFailed: the durable mark and its reason (F5), so a report made after a restart still says what happened.
-        inAppRungs: readRungs(), testToneFailed: readToneFailed(), session, rungs: a.rungs, checklist: a.checklist, latch: a.latch, stoppedRun: a.stoppedRun,
-        lastCheck: a.lastCheck, recovery: a.recovery, lastLoad: a.lastLoad, transferRate: savedRate(), loadedCounts: loadedCounts(),
+        at: iso(), simulated: !!flags.mock, mockGates: !!flags.mockGates, realOrba, layout: currentLayout(),
+        // B1, B3, D6: what this app knows of the Orba and of each sound on it.
+        orbaSeen: readOrbaSeen(), orbaChanged, connectSounds: readConnectSounds(), loadedCountsBy: loadedCountsBy(),
+        checklist: a.checklist, latch: a.latch, stoppedRun: a.stoppedRun, lastList: a.lastList,
+        lastCheck: a.lastCheck, recovery: a.recovery, lastLoad: a.lastLoad, transferRate: savedRate(),
         job: { phase: a.job.phase, kind: a.job.kind, error: a.job.error }, transferStopped: transfer.stopped || null,
       };
       return [
@@ -3074,7 +2597,7 @@ export default {
         { name: 'device-modes.txt', text: cap(modeLog.join('\n')) },
         { name: 'transfer-marker.json', text: cap(JSON.stringify(marker, null, 1)) },
         { name: 'my-sounds.json', text: cap(JSON.stringify(mf, null, 1)) },
-        { name: 'setup-and-checklist.json', text: cap(JSON.stringify(state, null, 1)) },
+        { name: 'checks-and-orba.json', text: cap(JSON.stringify(state, null, 1)) },
       ];
     }
     async function report() {
@@ -3084,7 +2607,7 @@ export default {
         title: 'Save a problem report?',
         lines: [
           'It goes into a new folder on this PC, and the folder opens. Nothing is uploaded.',
-          'It holds the app’s recent log, the Orba’s mode changes, the state of the last transfer, the details of your sounds (not the names of your audio files), the setup steps and the checklist.',
+          'It holds the app’s recent log, the Orba’s mode changes, the state of the last transfer, the details of your sounds (not the names of your audio files), what this app knows of your Orba and the checks before a change.',
           'The app also adds its newest 3 transfer records and its version. The transfer records hold parts of the sound data and the names of files on the Orba.',
         ],
         confirmLabel: 'Save the report',
@@ -3126,18 +2649,11 @@ export default {
       if (st === 'searching') {
         if (!seenReady) return;   // the start of the app, not a disconnect
         gone = true;
-        goneSeq += 1;   // First time 4 compares it across its load: a disconnect in between fails it
-        // D: the tick says the cable stays put; an unplug ends it (First time 1 stays per app session).
+        goneSeq += 1;   // B3: a load compares it across its run: an unplug in between makes it unclear, never failed
+        // D: the tick says the cable stays put; an unplug ends it.
         const wasTicked = ticked;
         if (wasTicked) { ticked = false; bump(); }
-        // C: a disconnect while First time 4 waits for "I heard it": the Orba may have restarted. Never
-        // again. If a job runs (Check the Orba), it is failed for good as soon as that job ends.
-        if (required && rungsOf().awaitingHeard) {
-          const why = 'the Orba was disconnected before you said if you heard the test tone';
-          if (jobBusy(store.get())) heardFailPending = why;
-          else failForGood(why).catch(e => log(`fail: ${e?.message || e}`));
-          ui.status(`The Orba went away before you said if you heard the test tone. ${NOT_AGAIN_TEXT}`, 'warn');
-        } else if (wasTicked && required) ui.status(UNPLUG_TICK_TEXT, 'warn');
+        if (wasTicked && realOrba) ui.status(UNPLUG_TICK_TEXT, 'warn');
       } else if (st === 'ready') {
         seenReady = true;
         if (!gone) return;
@@ -3148,15 +2664,7 @@ export default {
         syncLatch({ tell: false });
       }
     });
-    // A disconnect seen while a job ran and First time 4 waited: failed for good once that job ends (C).
-    store.subscribe(s => {
-      if (!heardFailPending || jobBusy(s)) return;
-      const why = heardFailPending;
-      heardFailPending = null;
-      if (rungsOf(s).awaitingHeard) failForGood(why).catch(e => log(`fail: ${e?.message || e}`));
-    }, ['addSound']);
-
-    // ---- derived state: the checklist, the first-time checks, the recovery steps ------------------
+    // ---- derived state: the checklist, the recovery steps ------------------------------------------
     let recoveryTimer = null, deriving = false;
     function bump() { memVer++; derive(); }
     function derive() {
@@ -3168,14 +2676,13 @@ export default {
         const s = store.get(), a = s.addSound;
         if (!a) return;
         const pf = preflightNow(s);
-        const checklist = { auto: pf.auto, tick: pf.tick, spaceUsed: pf.spaceUsed, spaceLimit: pf.spaceLimit, backup: pf.backup };
-        const rungs = rungsNow(s);
+        // gated: the checklist is a gate here (realOrba), not information only.
+        const checklist = { auto: pf.auto, tick: pf.tick, spaceUsed: pf.spaceUsed, spaceLimit: pf.spaceLimit, backup: pf.backup, gated: realOrba };
         const now = Date.now();
         const backWay = wayNow(s);
-        const recovery = recoverySteps({ ...s, addSound: { ...a, rungs, checklist, backWay } }, now);
+        const recovery = recoverySteps({ ...s, addSound: { ...a, checklist, backWay } }, now);
         const patch = {};
         if (!same(a.checklist, checklist)) patch.checklist = checklist;
-        if (!same(a.rungs, rungs)) patch.rungs = rungs;
         if (a.backWay !== backWay) patch.backWay = backWay;
         if (!same(a.recovery, recovery)) patch.recovery = recovery;
         if (!recovery && !a.latch && a.stoppedRun) patch.stoppedRun = null;
@@ -3188,13 +2695,13 @@ export default {
           recoveryTimer?.unref?.();
         }
       } finally { deriving = false; }
-      // N: the close question's record follows the way back on screen (battery, latch, first-time state).
+      // N: the close question's record follows the way back on screen (battery, latch).
       syncPending();
     }
     store.subscribe(() => derive(), ['addSound', 'device', 'looper', 'settings', 'library']);
 
     // ---- actions ---------------------------------------------------------------------------
-    const def = d => actions.define({ group: 'Add sound', ...d });
+    const def = d => actions.define({ group: 'My sounds', ...d });
     const draftOf = s => s.addSound?.draft || {};
     const selOf = s => rowById(s.addSound?.selected);
     const quiet = fn => async (...a) => {   // job actions report through job.error; nothing raw reaches the status line
@@ -3243,15 +2750,7 @@ export default {
     } });
     def({ id: 'addsound.panel', label: 'Add sound: show a panel', external: false, noKey: true, burstMs: 150, run: quiet(({ panel } = {}) => setPanel(panel)) });
     def({ id: 'addsound.tick', label: 'Check four things: all four are true', external: false, noKey: true, burstMs: 800, run: args => tick(args) });
-    def({ id: 'addsound.rungVerify', label: RUNG_TITLES.r13a, external: false, noKey: true, enabled: s => !rungBlocker('r13a', s), run: quiet(rungVerify) });
-    def({ id: 'addsound.rungInstall', label: RUNG_TITLES.r13b, external: false, noKey: true, enabled: s => !rungBlocker('r13b', s), run: quiet(rungInstall) });
-    def({ id: 'addsound.rungStock', label: RUNG_STOCK_TITLE, external: false, noKey: true, enabled: s => required && !!rungsOf(s).steps.find(x => x.id === 'r13c')?.preAction && !jobBusy(s) && !rungsOf(s).awaitingHeard && !wayBackPreflight(s, env(s)), run: quiet(rungStock) });
-    def({ id: 'addsound.rungKnownLoad', label: RUNG_TITLES.r13c, external: false, noKey: true, enabled: s => !rungBlocker('r13c', s), run: quiet(rungKnownLoad) });
-    def({ id: 'addsound.rungLoad', label: RUNG_TITLES.r13d, external: false, noKey: true, enabled: s => !rungBlocker('r13d', s), run: quiet(rungLoad) });
-    def({ id: 'addsound.rungHeard', label: HEARD_TITLE, external: false, noKey: true, enabled: s => !heardBlocker(s), run: quiet(rungHeard) });
-    def({ id: 'addsound.rungNotRight', label: NOT_RIGHT_TITLE, external: false, noKey: true, enabled: s => !answerBlocker(s), run: quiet(rungNotRight) });
-    def({ id: 'addsound.rungPutBack', label: RUNG_TITLES.r13e, external: false, noKey: true, enabled: s => !rungBlocker('r13e', s), run: quiet(rungPutBack) });
-    def({ id: 'addsound.rungReset', label: 'Start the setup again', external: false, noKey: true, enabled: s => !resetBlocker(s), run: quiet(rungReset) });
+    def({ id: 'addsound.listOrba', label: LIST_ORBA_LABEL, external: false, noKey: true, enabled: s => !listBlocker(s, env(s)), run: quiet(checkOrba) });
     def({ id: 'addsound.report', label: 'Save a problem report', external: false, noKey: true, enabled: s => !jobBusy(s), run: quiet(report) });
     def({ id: 'addsound.say', label: 'Say where I am and what comes next', keys: ['KeyI'], burstMs: 500, run: () => say() });
 
@@ -3275,16 +2774,7 @@ export default {
         case 'addsound.putBack': return putBackBlocker(s, e);
         case 'addsound.keep': return keepBlocker(s) || (keepWait(s.addSound?.lastLoad) ? KEEP_WAIT_TEXT : null);
         case 'addsound.stockNow': return stockNowBlocker(s, e);
-        case 'addsound.rungVerify': return rungBlocker('r13a', s);
-        case 'addsound.rungInstall': return rungBlocker('r13b', s);
-        case 'addsound.rungKnownLoad': return rungBlocker('r13c', s);
-        case 'addsound.rungLoad': return rungBlocker('r13d', s);
-        case 'addsound.rungPutBack': return rungBlocker('r13e', s);
-        case 'addsound.rungHeard': return heardBlocker(s);
-        case 'addsound.rungNotRight': return answerBlocker(s);
-        case 'addsound.rungStock': return actions.isEnabled(id) ? null : (rungsOf(s).steps.find(x => x.id === 'r13c')?.preAction ? (jobBusy(s) ? BUSY_TEXT : rungsOf(s).awaitingHeard ? AWAIT_HEARD_TEXT : wayBackPreflight(s, e)) : 'The stock Bass is not needed for this step now.');
-        case 'addsound.rungReset': return resetBlocker(s);
-        case 'addsound.report': return jobBusy(s) ? BUSY_TEXT : null;
+        case 'addsound.listOrba': return listBlocker(s, e);        case 'addsound.report': return jobBusy(s) ? BUSY_TEXT : null;
         case 'addsound.lower': return shiftBlocker(d, -1, e);
         case 'addsound.higher': return shiftBlocker(d, +1, e);
         case 'addsound.detected': return shiftBlocker(d, 0, e);
@@ -3295,25 +2785,13 @@ export default {
       }
     }
 
-    // B: a load the app was closed in (the marker left on this PC). The assign may have gone out, so a
-    // First time 4 load of the test tone is failed for good; a user sound's load is unclear (asked on
-    // start once the Orba reports it, checkStartUndecided).
+    // B, B3: a load the app was closed in (the marker left on this PC). The assign may have gone out: the
+    // load is unclear (unclearAt on its row once listed, never failed), and asked on start once the Orba
+    // reports that sound (checkStartUndecided).
     if (leftover?.kind === 'load') {
       const run = runOfMarker(leftover);
-      const d = readRungs().steps.r13d || {};
-      if (required && run.rung === 'r13d' && !d.passedAt) {
-        if (!readToneFailed() && !d.failedAt) {
-          try { await failForGood('the app was closed while the test tone was loading'); } catch (e) { log(`fail: ${e?.message || e}`); }
-          ui.status(`The app was closed while the test tone was loading, so Setup 4 cannot pass. ${NOT_AGAIN_TEXT} Next: press Check the Orba, then Setup 5 puts INCEPTION back.`, 'warn');
-        }
-      } else if (!run.rung || run.rung === 'r13d') {
-        leftoverLoad = { ids: [run.rowId, run.altId].filter(Boolean) };
-        // It may be a Connect sound: read the Connect sounds on this PC now (read-only), so the start
-        // check can find its row.
-        if (leftoverLoad.ids.some(id => id.startsWith('connect:'))) connectWanted = true;
-      }
+      leftoverLoad = { ids: [run.rowId, run.altId].filter(Boolean) };
     }
-    installDone = true;
 
     onView(store.get());
     syncLatch({ tell: false });   // the device was told about a leftover stop right after init
@@ -3341,9 +2819,9 @@ export default {
       recheckConnect: () => refreshConnect(),
       /**
        * E6: read the Artiphon library on this PC again (as app.js does at start), then the Connect-made
-       * sounds in it ("Look again" when INCEPTION was not found). ensureConnectScan alone does nothing
-       * once that library was read. -> true when read again; false when this window cannot read it or
-       * the read failed (the library in the store is left as it was).
+       * sounds in it ("Look again"). ensureConnectScan alone does nothing once that library was read.
+       * -> true when read again; false when this window cannot read it or the read failed (the library
+       * in the store is left as it was).
        */
       async rescanLibrary() {
         if (typeof host.scanLibrary !== 'function') return false;
@@ -3366,12 +2844,14 @@ export default {
         setA({ pageSize, page: pageOf(rows, A().selected) });
       },
       pageSize: () => pageSize,
-      /** The one-shot focus target after "Go back to the app" (addsound.putBack / addsound.rungPutBack), then null. */
+      /** The one-shot focus target after "Go back to the app" (addsound.putBack / addsound.stockNow), then null. */
       takeFocusTarget() { const t = focusTarget; focusTarget = null; return t; },
       /** "Where am I" for the current state (the text addsound.say says). */
       describe: () => describeState(store.get()),
       /** The checklist with its allOk / whyNot functions (the store keeps only its data). */
       preflight: () => preflightNow(),
+      /** B1: what this app knows of the Orba: orbaSeen, the changed mark, and the `orba` item now. */
+      orba: () => ({ seen: readOrbaSeen(), changed: orbaChanged, item: orbaItem(), expectedVersion: expectedVersion() }),
     };
   },
 };

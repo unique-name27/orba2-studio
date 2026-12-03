@@ -1,10 +1,10 @@
 // Add sound, one step at a time: the screen model (src/renderer/views/addsound-model.js), in node. No DOM,
-// no Orba, no engine instance: each fixture is a store state made with the engine's own rungSteps,
-// preflightItems and recoverySteps, plus a stand-in env (whyNot from that checklist, unless a fixture
-// names a reason). The matrix gives one row per screen and variant of the redesign's screen cards; the
-// ten invariants are then checked on every fixture. The model versions of the old view-source tests
-// (Esc, screen-6, A-ui, First time words, T-view, U-view/V/Q, R, Help, final J/T-view/C, after-fix)
-// are at the end.
+// no Orba, no engine instance: each fixture is a store state made with the engine's own preflightItems
+// and recoverySteps, plus a stand-in env (whyNot from that checklist, unless a fixture names a reason).
+// The matrix gives one row per screen and variant of the screen cards; the invariants are then checked
+// on every fixture. The model versions of the old view-source tests (Esc, screen-6, T-view, U-view/V/Q,
+// R, Help, final J/T-view, after-fix) are at the end. P1: no setup screens; the `orba` item and its
+// ORBAWAIT screen, and the listing's RUN screen.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,57 +17,35 @@ const { STARTERS, MOCK_LISTING, sawWav } = await import('../src/core/starters.js
 const NOW = 1_800_000_000_000;
 const ID = 'Bass1_' + 'a'.repeat(32);
 const ID2 = 'Deep_' + 'b'.repeat(32);
-const TEST_ID = 'TestTone1_' + 'c'.repeat(32);
 const CONNECT_ID = 'connect:Boomy_' + 'd'.repeat(32) + '.artipreset';
 const BACKUP = { id: 'b', completedAt: '2026-11-29T22:21:09.036Z', files: 10, bytes: 1 };
 const vn = M.visibleName;
+/** The `orba` item as the engine hands it to preflightItems: listed (ok), or not listed yet. */
+const ORBA_OK = Object.freeze({ ok: true, detail: 'Listed 1 Dec 2026.' });
+const ORBA_NEW = Object.freeze({ ok: false, detail: 'Not listed yet.' });
 
 // ---- fixtures ---------------------------------------------------------------------------------------
 const row = (o = {}) => ({ id: ID, source: 'app', title: 'Bass1', stateKey: 'onorba', state: 'On your Orba', noteName: 'A1', count: 9, totalBytes: 1_000_000, createdAt: '2026-11-30T10:00:00Z', ...o });
 const connectRow = (o = {}) => ({ id: CONNECT_ID, source: 'connect', title: 'Boomy', fileName: 'Boomy.artipreset', stateKey: 'connect', state: 'Made in Artiphon Connect', noteName: 'E1', count: 10, totalBytes: 800_000, ...o });
 const READY = (o = {}) => ({ phase: 'ready', name: 'Bass1', nameStem: 'Bass1', shift: 0, error: null,
   analysis: { f0: 55, rootNote: 33, seconds: 2, noteName: 'A1', cappedFrom: null }, source: { name: 'Bass1.wav', size: 192_044, seconds: 2 }, ...o });
-const RS = (o = {}) => E.rungSteps({ required: true, saved: { layout: null, steps: {} }, session: {}, layout: 'single', inception: { scanned: true, listed: true }, bassName: 'Epic', testRow: null, ...o });
-const SIM = () => E.rungSteps({ required: false });
-const ST = { a: { passedAt: 'a' }, b: { passedAt: 'b', id: TEST_ID }, c: { passedAt: 'c', bassBefore: 'INCEPTION' }, dLoaded: { loadedAt: 'd' },
-  dHeard: { loadedAt: 'd', passedAt: 'd', heard: true }, dFailed: { loadedAt: 'd', failedAt: 'e' }, e: { passedAt: 'e' } };
-const saved = steps => ({ layout: 'single', steps });
-const CHECKED = { checked: true, checkedAt: 'now' };
-const TONE_FAILED = { at: 'e', rowId: TEST_ID, why: 'x' };
-const tone = stateKey => ({ id: TEST_ID, title: 'TestTone1', stateKey });
-const R = {
-  s1: () => RS(),
-  s1start: () => RS({ saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dHeard, r13e: ST.e }) }),
-  s2: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a }) }),
-  s3stock: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b }), bassName: 'INCEPTION', testRow: tone('onorba') }),
-  s3: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b }), bassName: 'TestTone1', testRow: tone('bass') }),
-  s4: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c }), bassName: 'INCEPTION', testRow: tone('onorba') }),
-  answer: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dLoaded }), bassName: 'TestTone1', testRow: tone('bass') }),
-  s5: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dHeard }), bassName: 'TestTone1', testRow: tone('bass') }),
-  s5failed: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dFailed }), bassName: 'TestTone1', testRow: tone('failed'), toneFailed: TONE_FAILED }),
-  toneFailedNew: () => RS({ session: {}, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dFailed, r13e: ST.e }), bassName: 'INCEPTION', testRow: tone('failed'), toneFailed: TONE_FAILED }),
-  done: () => RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dHeard, r13e: ST.e }) }),
-  layout: () => RS({ session: CHECKED, saved: { layout: 'multi', steps: { r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dHeard, r13e: ST.e } } }),
-};
-/** A rungs object made by hand: one step that is locked for a reason no card covers. */
-const lockedRungs = why => ({ required: true, unlocked: false, allPassed: false, sessionChecked: false, layoutChanged: false, awaitingHeard: false, failedForGood: false, toneFailed: false,
-  message: 'Do these five checks once, in order. Each one asks first.',
-  steps: E.RUNG_IDS.map((id, i) => ({ id, title: E.RUNG_TITLES[id], state: 'locked', action: E.RUNG_ACTIONS[id], why: i === 0 ? why : 'Press Setup 1 first.', preAction: null, ask: null })) });
 
 /**
  * One fixture: { s, V, env }. why: { [action id]: reason } (or a function returning a reason or
- * undefined) wins over the checklist; pf: what preflightItems is told (ticked, backup, connectOpen…);
- * recovery: true computes addSound.recovery with the engine's recoverySteps.
+ * undefined) wins over the checklist; pf: what preflightItems is told (ticked, backup, connectOpen, orba…;
+ * the `orba` item is listed unless pf.orba says otherwise); recovery: true computes addSound.recovery
+ * with the engine's recoverySteps. The checklist is a gate (gated: true), as on a real Orba or with
+ * --mock-gates.
  */
-function fx({ rungs = SIM(), device = {}, addSound = {}, V = {}, why = {}, pf = {}, env = {}, recovery = false } = {}) {
+function fx({ device = {}, addSound = {}, V = {}, why = {}, pf = {}, env = {}, recovery = false } = {}) {
   const dev = { status: 'ready', mode: 'control', modeReason: '', ...device, state: { battery: 87, bassName: 'Epic', ...(device.state || {}) } };
   const s = {
     ui: { view: 'addsound' }, device: dev, looper: { phase: 'idle' },
     addSound: { draft: { phase: 'empty' }, job: { phase: 'idle', stopRequested: false }, mySounds: [], selected: null, lastLoad: null, latch: null, latchStopped: null,
-      recovery: null, backWay: null, stoppedRun: null, lastCheck: null, helpSection: null, hearing: false, page: 0, pageSize: 4, listError: null, ...addSound, rungs },
+      recovery: null, backWay: null, stoppedRun: null, lastCheck: null, helpSection: null, hearing: false, page: 0, pageSize: 4, listError: null, ...addSound },
   };
-  const p = E.preflightItems(s, { backup: BACKUP, ticked: true, connectCheckedAt: 1, ...pf });
-  s.addSound.checklist = { auto: p.auto, tick: p.tick, spaceUsed: p.spaceUsed, spaceLimit: p.spaceLimit, backup: p.backup };
+  const p = E.preflightItems(s, { backup: BACKUP, ticked: true, connectCheckedAt: 1, orba: ORBA_OK, ...pf });
+  s.addSound.checklist = { auto: p.auto, tick: p.tick, spaceUsed: p.spaceUsed, spaceLimit: p.spaceLimit, backup: p.backup, gated: true };
   if (recovery) s.addSound.recovery = E.recoverySteps(s, NOW);
   const whyNot = (id, args) => {
     if (typeof why === 'function') { const w = why(id, args); if (w !== undefined) return w; } else if (Object.hasOwn(why, id)) return why[id];
@@ -94,110 +72,53 @@ const bt = b => (b ? `${b.id || `wz:${b.wz}`}|${b.label}` : null);
 
 const progress = { fraction: 0.4, valueNow: 40, valueText: '40 %, about 1 minute left', eta: 'about 1 minute left', phase: 'send', text: 'Sending file 4 of 10' };
 const LOAD_LL = (o = {}) => ({ id: ID, title: 'Bass1', bassBefore: 'Epic', backKind: 'library', backRef: 'Orba2Bass_x.artipreset', decision: null, at: NOW - 5000, ...o });
-const TONE_LL = (o = {}) => ({ id: TEST_ID, title: 'TestTone1', bassBefore: 'INCEPTION', backKind: 'mine', backRef: 'x', decision: 'rung', at: NOW - 5000, ...o });
 const LATCH = (o = {}) => ({ reason: 'Sending Bass1 stopped early: the Orba stopped answering.', endedAt: NOW - 20_000, fileMayBeOpen: false, reconnected: false, rowId: ID, ...o });
 const STOPPED_ROW = () => row({ stateKey: 'stopped', state: 'Stopped: 3 of 10 files on the Orba' });
+/** SEND with its draft ready: the screen every gate case guards (its Main is a send). */
+const SENDING = (o = {}) => fx({ ...o, addSound: { draft: READY(), ...(o.addSound || {}) } });
 
 // ---- the matrix: one row per screen and variant -------------------------------------------------------
 // want: key, main / alt / ans0 / ans1 / back as bt() strings (null: gone), report (the R spot).
 const CASES = [
-  // 4.1 one-time setup
-  { name: 's1', f: () => fx({ rungs: R.s1() }), want: { key: 's1', main: 'addsound.rungVerify|Setup 1: Check INCEPTION…', alt: null, ans0: null, ans1: null, back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup 1 of 5'); assert.equal(sc.steps.length, 5); assert.equal(sc.result, 'Five short steps, once. Each one asks you first.'); assert.equal(sc.facts, 'Ready: USB connected · Control on · Connect closed'); assert.equal(sc.sounds, null, 'My sounds is gone during the setup'); } },
-  { name: 's1-start', f: () => fx({ rungs: R.s1start() }), want: { key: 's1-start', main: 'addsound.rungVerify|Setup 1: Check INCEPTION…', back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Start-up check'); assert.equal(sc.steps, null, 'the boxes are hidden'); assert.equal(sc.result, 'Then you can add your own sounds.'); assert.match(sc.text, /^Do this once each time the app starts\./); } },
-  { name: 's1 failed', f: () => fx({ rungs: RS({ session: { errors: { r13a: 'The Orba did not answer.' } } }) }), want: { key: 's1', main: 'addsound.rungVerify|Setup 1: Check INCEPTION…', report: true },
-    more: sc => { assert.equal(sc.result, 'The Orba did not answer.'); assert.equal(sc.resultCls, 'bad'); } },
-  { name: 's1-look', f: () => fx({ rungs: RS({ inception: { scanned: false } }) }), want: { key: 's1-look', main: null, alt: null, back: null, report: false },
-    more: sc => { assert.equal(sc.text, 'Looking for INCEPTION on this PC…'); assert.equal(sc.enter, 'where'); assert.equal(sc.focus, 'frame'); } },
-  { name: 's1-noinc', f: () => fx({ rungs: RS({ inception: { scanned: true, listed: false } }) }), want: { key: 's1-noinc', main: 'wz:rescan|Look again', report: true },
-    more: sc => { assert.equal(sc.title, 'INCEPTION is not on this PC'); assert.equal(sc.text, `${E.NO_INCEPTION_TEXT} When it is there again, press Look again.`); assert.equal(sc.help, 'backups'); } },
-  { name: 'mismatch', f: () => fx({ rungs: RS({ session: { mismatch: true } }) }), want: { key: 'mismatch', main: 'addsound.rungVerify|Setup 1: Check INCEPTION…', alt: 'addsound.rungReset|Start the setup again…', back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup 1 of 5'); assert.equal(sc.text, E.MISMATCH_TEXT); } },
-  { name: 's2', f: () => fx({ rungs: R.s2() }), want: { key: 's2', main: 'addsound.rungInstall|Setup 2: Send a test tone…', alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup 2 of 5'); assert.deepEqual(sc.steps.map(x => x.cls), ['done', 'now', '', '', '']); assert.equal(sc.result, 'Setup 1 passed: INCEPTION on your Orba matches the copy on this PC.');
-      // Short words, so the whole line fits on one line (the step 9 shots): the backup's day, the room left.
-      assert.match(sc.facts, /^Ready: USB connected · Control on · Battery 87 % · Connect closed · Backup \S+ \S+,? \d{4} · 200 MB free$/);
-      assert.ok(sc.facts.length <= 104, sc.facts); } },
-  { name: 's2 stopped part way', f: () => fx({ rungs: R.s2(), addSound: { stoppedRun: { rung: 'r13b', kind: 'install', rowId: TEST_ID } }, recovery: true }), want: { key: 's2', main: 'addsound.rungInstall|Setup 2: Send a test tone…', report: true },
-    more: sc => assert.equal(sc.result, 'Sending the test tone stopped part way. This finishes it: files already on the Orba are checked, not sent again.') },
-  { name: 's3stock', f: () => fx({ rungs: R.s3stock(), device: { state: { bassName: 'INCEPTION' } } }), want: { key: 's3stock', main: 'addsound.rungStock|Setup 3: Use the stock Bass for a moment…', back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup 3 of 5 · part 1 of 2'); assert.equal(sc.title, 'Use the stock Bass for a moment'); } },
-  { name: 's3', f: () => fx({ rungs: R.s3(), device: { state: { bassName: 'TestTone1' } } }), want: { key: 's3', main: 'addsound.rungKnownLoad|Setup 3: Load INCEPTION…', back: null, report: true },
-    more: sc => assert.equal(sc.facts, 'Ready: USB connected · Control on · Connect closed') },
-  { name: 's4', f: () => fx({ rungs: R.s4(), device: { state: { bassName: 'INCEPTION' } } }), want: { key: 's4', main: 'addsound.rungLoad|Setup 4: Use the test tone as your Bass…', back: null, report: true },
-    more: sc => { assert.equal(sc.result, 'The next window has a warning. Read it before you say yes.'); assert.equal(sc.resultCls, 'warn'); } },
-  { name: 'answer', f: () => fx({ rungs: R.answer(), device: { state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL() } }),
-    want: { key: 'answer', main: 'addsound.say|Say what to do', ans0: `addsound.rungHeard|${E.HEARD_TITLE}`, ans1: 'addsound.rungNotRight|It did not sound right…', alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup 4 of 5'); assert.equal(sc.title, 'Did you hear the test tone?'); assert.equal(sc.result, '“It did not sound right” cannot be undone.'); assert.equal(sc.ans1.confirm, 'notRight');
-      assert.equal(sc.ans0.confirm, undefined, 'I heard it has no confirm (engine rule)'); assert.equal(sc.ans0.why, null); assert.equal(sc.esc, 'say');
-      // Esc names the answers by their own labels (one name for one thing).
-      assert.equal(sc.escSay, `Choose one answer: ${E.HEARD_TITLE}, or It did not sound right.`); } },
-  { name: 'answer-wait', f: () => fx({ rungs: R.answer(), device: { state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL({ at: NOW - 1000 }) } }),
-    want: { key: 'answer-wait', main: 'addsound.say|Say what to do', ans0: `addsound.rungHeard|${E.HEARD_TITLE}`, ans1: 'addsound.rungNotRight|It did not sound right…', report: true },
-    // The wait's own line ("Play a few notes" is the text's already): the answers stay in place, dimmed (timed).
-    more: sc => { assert.equal(sc.result, M.ANSWER_READY_SOON); assert.equal(sc.ans0.why, M.ANSWER_READY_SOON); assert.equal(sc.ans1.why, M.ANSWER_READY_SOON);
-      assert.equal(sc.ans0.timed, true); assert.equal(sc.ans1.timed, true); assert.equal(sc.repaintAt, NOW - 1000 + E.KEEP_WAIT_MS); } },
-  { name: 'answer, the Orba plays another sound', f: () => fx({ rungs: R.answer(), device: { state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL() },
-    why: { 'addsound.rungHeard': 'Your Orba is not playing TestTone1 now. Load it again, or press It did not sound right.' } }),
-    want: { key: 'answer', main: 'addsound.say|Say what to do', report: true },
-    more: sc => { assert.equal(sc.result, 'Your Orba is not playing TestTone1 now. Load it again, or press It did not sound right.'); assert.equal(sc.resultCls, 'warn');
-      // G1: refused for a reason that is not the wait: gone (the line says why); the other answer stays.
-      assert.equal(sc.spots.ans0, null); assert.equal(sc.ans0, null); assert.equal(bt(sc.spots.ans1), 'addsound.rungNotRight|It did not sound right…');
-      // Esc: the reason names the shown answer already, so it is said once, and the hidden one is not named.
-      assert.equal(sc.escSay, 'Your Orba is not playing TestTone1 now. Load it again, or press It did not sound right.'); } },
-  { name: 's5', f: () => fx({ rungs: R.s5(), device: { state: { bassName: 'TestTone1' } } }), want: { key: 's5', main: 'addsound.rungPutBack|Setup 5: Put INCEPTION back…', alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.result, 'Setup 4 passed: the test tone works. This is the last setup step.'); assert.equal(sc.text, 'The app loads INCEPTION again, so your Orba is as it was.'); } },
-  { name: 's5, INCEPTION is the Bass', f: () => fx({ rungs: RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dHeard }), bassName: 'INCEPTION', testRow: tone('onorba') }), device: { state: { bassName: 'INCEPTION' } } }),
-    want: { key: 's5', main: 'addsound.rungPutBack|Setup 5: Put INCEPTION back…', report: true },
-    more: sc => assert.equal(sc.text, 'INCEPTION is your Bass sound already. This only checks it. Nothing is written.') },
-  { name: 's5 with the stock Bass', f: () => fx({ rungs: R.s5(), device: { state: { bassName: 'TestTone1', battery: 40 } }, addSound: { lastLoad: TONE_LL({ decision: 'rung' }) },
-    why: { 'addsound.rungPutBack': 'Charge the Orba to at least 50 % (now 40 %). Or use the stock Bass now.', 'addsound.stockNow': null } }),
-    want: { key: 'orbawait-battery', main: null, alt: 'addsound.stockNow|Use the stock Bass now…', back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup 5 of 5'); assert.equal(sc.title, 'Charge your Orba'); } },
-  { name: 's5-failed', f: () => fx({ rungs: R.s5failed(), device: { state: { bassName: 'TestTone1' } } }), want: { key: 's5-failed', main: 'addsound.rungPutBack|Setup 5: Put INCEPTION back…', back: null, report: true },
-    more: sc => { assert.equal(sc.title, 'The test tone did not work'); assert.equal(sc.resultCls, 'bad'); assert.equal(sc.help, 'restart'); } },
-  { name: 'setupnote', f: () => fx({ rungs: lockedRungs('Something on the Orba is not ready.') }), want: { key: 'setupnote', main: null, alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup'); assert.equal(sc.title, 'Check INCEPTION'); assert.equal(sc.text, 'Something on the Orba is not ready.'); assert.equal(sc.enter, 'where'); } },
-  { name: 'setupnote, restart', f: () => fx({ rungs: lockedRungs(`The Orba answered, but control did not come back. ${E.RESTART_TEXT}`) }), want: { key: 'setupnote', main: null, report: true },
-    more: sc => assert.equal(sc.title, 'Close the app and start it again') },
-  { name: 'tonefailed (a new session: Setup 1 is not passed yet)', f: () => fx({ rungs: R.toneFailedNew(), device: { state: { bassName: 'INCEPTION' } } }),
-    want: { key: 'tonefailed', main: 'view.sounds|Go to the Sounds screen', alt: 'wz:help|Read why', back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup ended'); assert.equal(sc.title, 'Your own sounds stay off on this Orba');
-      assert.equal(sc.text, 'The test tone did not work on this Orba, so this app does not send or load your own sounds here. Sounds from Artiphon Connect and the stock sounds still load on the Sounds screen.');
-      assert.deepEqual(sc.alt.args, { topic: 'update' }); assert.equal(sc.help, 'update'); } },
-  { name: 'layout', f: () => fx({ rungs: R.layout() }), want: { key: 'layout', main: 'addsound.rungReset|Start the setup again…', alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.title, 'Your Orba has changed'); assert.equal(sc.help, 'update'); } },
-  { name: 'setupdone', f: () => fx({ rungs: R.done(), V: { justUnlocked: true } }), want: { key: 'setupdone', main: 'wz:setupDone|Add a sound', back: null, report: false },
-    more: sc => { assert.equal(sc.kicker, 'Setup 5 of 5'); assert.ok(sc.steps.every(x => x.cls === 'done'));
-      // G4: the engine's message without its sentence that repeats the title.
-      assert.match(R.done().message, /^The setup is done\. /); assert.equal(sc.result, R.done().message.replace(/^The setup is done\. /, ''));
-      assert.doesNotMatch(M.where(sc, {}, {}), /setup is done\..*setup is done/i); } },
-  // 4.3 gates
-  { name: 'checklist', f: () => fx({ rungs: R.s2(), pf: { ticked: false } }), want: { key: 'checklist', main: `addsound.tick|${E.TICK_LABEL}…`, alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'Setup 2 of 5'); assert.equal(sc.title, 'Check four things'); assert.equal(sc.block, true); assert.equal(sc.main.confirm, 'tick'); assert.deepEqual(sc.main.args, { ticked: true });
-      assert.equal(sc.text, E.TICK_STATEMENTS.map((t, i) => `${i + 1}. ${t}`).join('\n')); assert.match(sc.facts, /^Checked: USB connected · Control on · /); assert.ok(sc.facts.length <= 104, sc.facts); assert.equal(sc.help, 'checks'); } },
-  { name: 'orbawait-usb', f: () => fx({ rungs: R.s2(), device: { status: 'disconnected' } }), want: { key: 'orbawait-usb', main: null, alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.title, 'Plug in your Orba'); assert.equal(sc.result, '', 'the text says it already'); assert.equal(sc.focus, 'frame'); assert.equal(sc.enter, 'where'); } },
-  { name: 'orbawait-control', f: () => fx({ rungs: R.s2(), device: { mode: 'observe', modeReason: 'the Orba is busy' } }), want: { key: 'orbawait-control', main: null, report: true },
+  // 4.5 gates, on SEND (a send needs every automatic check, the `orba` item and the tick)
+  { name: 'checklist', f: () => SENDING({ pf: { ticked: false } }), want: { key: 'checklist', main: `addsound.tick|${E.TICK_LABEL}…`, alt: null, back: 'wz:place|Back', report: true },
+    more: sc => { assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.title, 'Check four things'); assert.equal(sc.block, true); assert.equal(sc.main.confirm, 'tick'); assert.deepEqual(sc.main.args, { ticked: true });
+      assert.deepEqual(sc.back.args, { place: 'files' }, 'the guarded screen\'s Back');
+      assert.equal(sc.text, E.TICK_STATEMENTS.map((t, i) => `${i + 1}. ${t}`).join('\n'));
+      // Short words, so the whole line fits on one line: the backup's day, the room left.
+      assert.match(sc.facts, /^Checked: USB connected · Control on · Battery 87 % · Connect closed · Backup \S+ \S+,? \d{4} · 200 MB free$/); assert.ok(sc.facts.length <= 104, sc.facts); assert.equal(sc.help, 'checks'); } },
+  { name: 'orbawait-usb', f: () => SENDING({ device: { status: 'disconnected' } }), want: { key: 'orbawait-usb', main: null, alt: 'addsound.hear|Hear it on this PC', back: 'wz:place|Back', report: true },
+    more: sc => { assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.title, 'Plug in your Orba'); assert.equal(sc.result, '', 'the text says it already'); assert.equal(sc.focus, 'frame'); assert.equal(sc.enter, 'where'); } },
+  { name: 'orbawait-control', f: () => SENDING({ device: { mode: 'observe', modeReason: 'the Orba is busy' } }), want: { key: 'orbawait-control', main: null, report: true },
     more: sc => { assert.equal(sc.title, 'Waiting for the Orba'); assert.equal(sc.text, 'Read-only right now: the Orba is busy. This screen goes on by itself when control is back.'); assert.equal(sc.result, ''); } },
-  { name: 'orbawait-control, restart', f: () => fx({ rungs: R.s2(), device: { mode: 'observe', modeReason: 'no control' }, pf: { restartForControl: true } }), want: { key: 'orbawait-control', main: null, report: true },
+  { name: 'orbawait-control, restart', f: () => SENDING({ device: { mode: 'observe', modeReason: 'no control' }, pf: { restartForControl: true } }), want: { key: 'orbawait-control', main: null, report: true },
     more: sc => assert.equal(sc.title, 'Close the app and start it again') },
-  { name: 'orbawait-battery', f: () => fx({ rungs: R.s2(), device: { state: { battery: 30 } } }), want: { key: 'orbawait-battery', main: null, report: true },
+  { name: 'orbawait-battery', f: () => SENDING({ device: { state: { battery: 30 } } }), want: { key: 'orbawait-battery', main: null, report: true },
     more: sc => assert.equal(sc.text, 'Charge the Orba to at least 50 % (now 30 %). This screen goes on by itself at 50 %.') },
-  { name: 'orbawait-connect', f: () => fx({ rungs: R.s2(), pf: { connectOpen: 'Artiphon Connect' } }), want: { key: 'orbawait-connect', main: 'wz:recheck|Check again', report: true },
+  { name: 'orbawait-connect', f: () => SENDING({ pf: { connectOpen: 'Artiphon Connect' } }), want: { key: 'orbawait-connect', main: 'wz:recheck|Check again', report: true },
     more: sc => { assert.equal(sc.title, 'Close Artiphon Connect'); assert.equal(sc.enter, 'main'); } },
-  { name: 'orbawait-connect, the check did not work', f: () => fx({ rungs: R.s2(), pf: { connectOpen: 'This app could not check whether Artiphon Connect is open. Close Connect if it is open, then try again.' } }),
+  { name: 'orbawait-connect, the check did not work', f: () => SENDING({ pf: { connectOpen: 'This app could not check whether Artiphon Connect is open. Close Connect if it is open, then try again.' } }),
     want: { key: 'orbawait-connect', main: 'wz:recheck|Check again', report: true },
     // Never "Artiphon Connect is open. Close it." for a Connect that may not run: the check's own words.
     more: sc => { assert.equal(sc.title, M.CONNECT_UNCHECKED_TITLE); assert.equal(sc.text, M.CONNECT_UNCHECKED_CARD); assert.match(sc.text, /then press Check again./, 'only this card has Check again, so only it names it'); assert.doesNotMatch(sc.text, /Connect is open\. Close it/); } },
-  { name: 'orbawait-busy', f: () => fx({ rungs: R.s2(), pf: { looperPhase: 'recording' } }), want: { key: 'orbawait-busy', main: null, report: true },
+  { name: 'orbawait-busy', f: () => SENDING({ pf: { looperPhase: 'recording' } }), want: { key: 'orbawait-busy', main: null, report: true },
     more: sc => assert.equal(sc.text, 'The looper is busy with a take. Wait until it stops.') },
-  { name: 'orbawait-backup', f: () => fx({ rungs: R.s2(), pf: { backup: null } }), want: { key: 'orbawait-backup', main: null, report: true },
+  { name: 'orbawait-backup', f: () => SENDING({ pf: { backup: null } }), want: { key: 'orbawait-backup', main: null, report: true },
     more: sc => assert.equal(sc.title, 'No Orba backup on this PC') },
-  { name: 'orbawait-space', f: () => fx({ rungs: R.s2(), pf: { spaceUsed: 200e6 } }), want: { key: 'orbawait-space', main: null, report: true },
+  { name: 'orbawait-space', f: () => SENDING({ pf: { spaceUsed: 200e6 } }), want: { key: 'orbawait-space', main: null, report: true },
     more: sc => { assert.equal(sc.help, 'space'); assert.match(sc.text, / Help, Space on your Orba, says more\.$/); } },
-  // 4.2 adding a sound (the simulated Orba: no setup)
+  // B1: the Orba was not listed yet (or it changed): the read-only listing is this screen's Main.
+  { name: 'orbawait-orba', f: () => SENDING({ pf: { orba: ORBA_NEW } }), want: { key: 'orbawait-orba', main: `addsound.listOrba|${E.LIST_ORBA_LABEL}`, alt: 'addsound.hear|Hear it on this PC', back: 'wz:place|Back', report: true },
+    more: sc => { assert.equal(sc.title, 'List what is on your Orba first'); assert.equal(sc.text, E.ORBA_WHY); assert.equal(sc.result, '', 'the text says the reason once');
+      assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.help, 'update'); assert.equal(sc.focus, 'main'); assert.equal(sc.enter, 'main'); assert.equal(sc.main.why, null, 'the listing needs no `orba` item');
+      assert.equal(sc.main.confirm, undefined, 'the engine asks first (its own confirm), not the view'); } },
+  { name: 'orbawait-orba, on one sound', f: () => fx({ addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' }, pf: { orba: { ok: false, detail: 'Changed since 1 Dec 2026.' } } }),
+    want: { key: 'orbawait-orba', main: `addsound.listOrba|${E.LIST_ORBA_LABEL}`, back: 'wz:place|Back', report: true },
+    more: sc => { assert.equal(sc.kicker, 'My sounds'); assert.deepEqual(sc.back.args, { place: 'sounds' }); assert.equal(sc.alt, null, 'Check needs the `orba` item too: gone, never dimmed'); } },
+  { name: 'orbawait-orba refused itself', f: () => SENDING({ pf: { orba: ORBA_NEW }, why: { 'addsound.listOrba': 'Wait until the current job on the Orba finishes.' } }),
+    want: { key: 'orbawait-orba', main: `addsound.listOrba|${E.LIST_ORBA_LABEL}`, report: true },
+    more: sc => assert.equal(sc.main.why, 'Wait until the current job on the Orba finishes.', 'Main keeps its dimmed look with the reason') },
+  // 4.4 adding a sound
   { name: 'files (Starter sounds first)', f: () => fx(), want: { key: 'files', main: 'wz:useRow|Use Saw bass A1', alt: 'addsound.pick|Other file…', ans0: null, ans1: null, back: null, report: false },
     more: sc => { assert.equal(sc.kicker, 'New sound 1 of 3 · Starter sounds, page 1 of 1'); assert.equal(sc.list.filter, 'starter'); assert.equal(sc.list.cells.filter(Boolean).length, 4);
       assert.equal(sc.facts, 'Pick one low note that rings for 1 to 5 seconds, like a bass note. Not songs, drums or talking.'); assert.equal(sc.help, 'pick');
@@ -306,10 +227,10 @@ const CASES = [
     more: sc => { assert.equal(sc.kicker, 'New sound 3 of 3'); assert.equal(sc.title, 'Loading Bass1 on your Orba'); } },
   { name: 'run-check', f: () => fx({ addSound: { job: { phase: 'checking', kind: 'check' } } }), want: { key: 'run-check', main: null, report: false },
     more: sc => { assert.equal(sc.title, 'Checking the Orba'); assert.equal(sc.text, 'It only reads. Nothing is written. If it answers, sending and loading are on again.'); } },
-  { name: 'run, Setup 2 sending', f: () => fx({ rungs: R.s2(), addSound: { job: { phase: 'sending', kind: 'install', rung: 'r13b', current: { id: TEST_ID, title: 'TestTone1' }, progress } } }), want: { key: 'run-send', main: null, report: false },
-    more: sc => { assert.equal(sc.kicker, 'Setup 2 of 5'); assert.equal(sc.title, 'Sending the test tone'); } },
-  { name: 'run, Setup 4 loading', f: () => fx({ rungs: R.s4(), addSound: { job: { phase: 'loading', kind: 'load', rung: 'r13d', current: { id: TEST_ID, title: 'TestTone1' }, progress } } }), want: { key: 'run-load', report: false },
-    more: sc => { assert.equal(sc.title, 'Loading the test tone'); assert.match(sc.text, / Then play a few notes\.$/); } },
+  { name: 'run-list', f: () => fx({ addSound: { job: { phase: 'listing', kind: 'list' } } }), want: { key: 'run-list', main: null, alt: null, ans0: null, ans1: null, back: null, report: false },
+    more: sc => { assert.equal(sc.title, E.LISTING_TITLE); assert.equal(sc.text, E.LISTING_TEXT); assert.equal(sc.spots.stop, null, 'a listing only reads: no Stop'); assert.equal(sc.kicker, 'My sounds');
+      assert.equal(sc.focus, 'frame'); assert.equal(sc.enter, 'where'); assert.equal(sc.spots.sounds, null, 'refused: gone (F2)');
+      assert.equal(M.where(sc, {}, {}), `${E.LISTING_TITLE}. Starting. ${E.busyEscText({ phase: 'listing', kind: 'list' })}`.trim()); } },
   { name: 'stop-wait', f: () => fx({ addSound: { latch: LATCH({ endedAt: NOW - 2000 }), latchStopped: 'Sending Bass1 stopped early.', mySounds: [STOPPED_ROW()], stoppedRun: { kind: 'install', rowId: ID } }, recovery: true }),
     want: { key: 'stop-wait', main: 'addsound.check|Check the Orba', alt: null, ans0: null, ans1: null, back: null, report: true },
     more: sc => { assert.equal(sc.kicker, 'Stopped early'); assert.equal(sc.title, 'Wait 10 seconds'); assert.equal(sc.main.why, E.RECOVERY_TEXT.wait); assert.equal(sc.repaintAt, NOW - 2000 + 10_000);
@@ -321,10 +242,7 @@ const CASES = [
     more: sc => { assert.equal(sc.title, 'Unplug the Orba, then plug it back in'); assert.equal(sc.main.why, null, 'an unplug the app did not see never locks Check'); } },
   { name: 'stop-restart', f: () => fx({ addSound: { latch: LATCH(), latchStopped: 'Sending Bass1 stopped early.', lastCheck: { at: 1, result: 'noControl' } }, recovery: true }), want: { key: 'stop-restart', main: null, report: true },
     more: sc => { assert.equal(sc.title, 'Close the app and start it again'); assert.equal(sc.help, 'restart'); } },
-  { name: 'stop while Setup 4 waits', f: () => fx({ rungs: R.answer(), device: { state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL(), latch: LATCH({ rowId: TEST_ID }), latchStopped: 'Loading the test tone stopped early.' }, recovery: true }),
-    want: { key: 'stop-check', main: 'addsound.check|Check the Orba', ans0: null, ans1: 'addsound.rungNotRight|It did not sound right…', report: true },
-    more: sc => assert.equal(sc.ans1.confirm, 'notRight') },
-  // 4.5 places
+  // places
   { name: 'sounds', f: () => fx({ addSound: { mySounds: [row(), row({ id: ID2, title: 'Deep' }), connectRow(), row({ id: 'Sub_' + 'e'.repeat(32), title: 'Sub', stateKey: 'pc', state: 'On this PC only' }), row({ id: 'Low_' + 'f'.repeat(32), title: 'Low', stateKey: 'stopped', state: 'Stopped: 1 of 9 files on the Orba' })] }, V: { place: 'sounds' } }),
     want: { key: 'sounds', main: 'wz:openSound|Open Bass1', alt: null, back: 'wz:place|Back', report: false },
     more: sc => { assert.equal(sc.list.count, '5 sounds · page 1 of 2'); assert.equal(sc.list.cells.filter(Boolean).length, 4); assert.equal(sc.list.cells[0].aria, 'Bass1. On your Orba. Note A1.');
@@ -351,23 +269,23 @@ const CASES = [
     want: { key: 'sound', main: null, alt: 'addsound.verify|Check Bass1 on the Orba…', report: false }, more: sc => assert.equal(sc.focus, 'alt') },
   { name: 'sound partial', f: () => fx({ addSound: { mySounds: [row({ stateKey: 'partial', state: E.PARTIAL_TEXT })], selected: ID }, V: { place: 'sound' } }),
     want: { key: 'sound', main: null, alt: null, report: false }, more: sc => assert.equal(sc.text, E.PARTIAL_TEXT) },
-  { name: 'sound, before the setup', f: () => fx({ addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' }, why: { 'addsound.load': E.LOCKED_TEXT } }),
-    want: { key: 'sound', main: null, alt: 'addsound.verify|Check Bass1 on the Orba…', report: false },
-    more: sc => { assert.equal(sc.result, 'Your own sounds can be sent and loaded after the setup.'); assert.equal(sc.resultCls, 'warn'); } },
+  { name: 'sound, the load refused for a reason of its own', f: () => fx({ addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' }, why: { 'addsound.load': 'Wait until the current job on the Orba finishes.' } }),
+    want: { key: 'sound', main: 'addsound.load|Use Bass1 as my Bass…', alt: 'addsound.verify|Check Bass1 on the Orba…', report: false },
+    more: sc => { assert.equal(sc.result, 'Wait until the current job on the Orba finishes.'); assert.equal(sc.resultCls, 'warn'); assert.equal(sc.main.why, sc.result, 'Main keeps its dimmed look with the reason'); } },
   { name: 'sound, the tick first', f: () => fx({ addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' }, pf: { ticked: false } }),
     want: { key: 'checklist', main: `addsound.tick|${E.TICK_LABEL}…`, back: 'wz:place|Back', report: true },
     more: sc => { assert.equal(sc.kicker, 'My sounds'); assert.deepEqual(sc.back.args, { place: 'sounds' }); } },
   { name: 'sound, the Orba is unplugged', f: () => fx({ device: { status: 'disconnected' }, addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' } }),
     want: { key: 'orbawait-usb', main: null, back: 'wz:place|Back', report: true } },
-  { name: 'help', f: () => fx({ rungs: R.s2(), V: { place: 'help' } }), want: { key: 'help', main: 'wz:place|Back to Send a test tone', alt: null, back: 'wz:place|Back', report: true },
+  { name: 'help', f: () => SENDING({ V: { place: 'help' } }), want: { key: 'help', main: 'wz:place|Back to Put Bass1 on your Orba', alt: null, back: 'wz:place|Back', report: true },
     more: sc => { assert.equal(sc.kicker, 'Help · 1 of 10'); assert.equal(sc.title, 'What to do now'); assert.equal(sc.focus, 'helpbox'); assert.equal(sc.result, '');
-      assert.equal(sc.spots.help, null, 'G3: Help on Help is gone'); assert.deepEqual(sc.extras.map(x => x.label), ['Previous topic', 'Next topic', 'Start the setup again…']);
-      assert.deepEqual(sc.extras.map(x => x.args?.key ?? null), ['keys', 'pick', null]); assert.ok(sc.helpText.startsWith('Setup 2 of 5. Send a test tone.'), sc.helpText); } },
+      assert.equal(sc.spots.help, null, 'G3: Help on Help is gone'); assert.deepEqual(sc.extras.map(x => x.label), ['Previous topic', 'Next topic'], 'P1: no Start the setup again');
+      assert.deepEqual(sc.extras.map(x => x.args?.key ?? null), ['keys', 'pick']); assert.ok(sc.helpText.startsWith('New sound 2 of 3. Put Bass1 on your Orba.'), sc.helpText); } },
   { name: 'help over a send', f: () => fx({ V: { place: 'help', helpTopic: 'stop' }, addSound: { job: { phase: 'sending', kind: 'install', current: { title: 'Bass1' }, progress } } }),
     want: { key: 'help-stop', main: 'wz:place|Back to Sending Bass1 to your Orba', back: 'wz:place|Back', report: true },
     more: sc => { assert.equal(sc.result, 'Waiting for you: Sending Bass1 to your Orba. My sounds opens when the send ends.'); assert.equal(sc.resultCls, 'warn'); assert.equal(bt(sc.spots.stop), 'addsound.stop|Stop after this file');
       assert.equal(sc.spots.sounds, null, 'K1: the send covers every place, so Help has no My sounds');
-      assert.equal(sc.extras.length, 2, 'Start the setup again only while the setup is needed'); } },
+      assert.equal(sc.extras.length, 2, 'Previous topic and Next topic only'); } },
   { name: 'help at the engine\'s section', f: () => fx({ addSound: { helpSection: 'restart' }, V: { place: 'help' } }), want: { key: 'help-restart', report: true },
     more: sc => { assert.equal(sc.title, 'If the Orba keeps restarting'); assert.match(sc.helpText, /Press Save a problem report at the bottom\.$/); } },
   { name: 'nostart', f: () => fx({ env: { whyNot: undefined } }), want: { key: 'nostart', main: null, alt: null, ans0: null, ans1: null, back: null, report: false },
@@ -389,18 +307,21 @@ test('model matrix: every screen card of the redesign, with its key, buttons and
   }
   // Every screen id and variant of the cards is in the matrix.
   const keys = new Set(ALL().map(x => x.sc.key));
-  for (const k of ['s1', 's1-start', 's1-look', 's1-noinc', 'mismatch', 's2', 's3stock', 's3', 's4', 'answer', 'answer-wait', 's5', 's5-failed', 'setupnote', 'tonefailed', 'layout', 'setupdone',
-    'files', 'files-looking', 'files-empty', 'files-reading', 'edit', 'send', 'send-stopped', 'send-pc', 'use', 'decide', 'decide-wait', 'decide-stock', 'donekept', 'doneback', 'soundfailed', 'finish',
-    'checklist', 'orbawait-usb', 'orbawait-control', 'orbawait-battery', 'orbawait-connect', 'orbawait-busy', 'orbawait-backup', 'orbawait-space',
-    'run-send', 'run-save', 'run-load', 'run-check', 'run-stopping', 'stop-wait', 'stop-unplug', 'stop-check', 'stop-restart', 'sounds', 'sounds-empty', 'sound', 'help', 'nostart']) {
+  for (const k of ['files', 'files-looking', 'files-empty', 'files-reading', 'edit', 'send', 'send-stopped', 'send-pc', 'use', 'decide', 'decide-wait', 'decide-stock', 'donekept', 'doneback', 'soundfailed', 'finish',
+    'checklist', 'orbawait-usb', 'orbawait-control', 'orbawait-battery', 'orbawait-connect', 'orbawait-busy', 'orbawait-backup', 'orbawait-space', 'orbawait-orba',
+    'run-send', 'run-save', 'run-load', 'run-check', 'run-list', 'run-stopping', 'stop-wait', 'stop-unplug', 'stop-check', 'stop-restart', 'sounds', 'sounds-empty', 'sound', 'help', 'nostart']) {
     assert.ok(keys.has(k), k);
   }
+  // P1: the setup screens are gone (4.9): no fixture can reach one.
+  for (const k of ['s1', 's1-start', 's1-look', 's1-noinc', 'mismatch', 's2', 's3stock', 's3', 's4', 'answer', 'answer-wait', 's5', 's5-failed', 'setupnote', 'tonefailed', 'layout', 'setupdone']) assert.ok(!keys.has(k), k);
+  const ids = new Set(ALL().map(x => x.sc.id));
+  assert.deepEqual([...ids].sort(), ['checklist', 'decide', 'donekept', 'doneback', 'edit', 'files', 'finish', 'help', 'nostart', 'orbawait', 'run', 'send', 'sound', 'sounds', 'soundfailed', 'stop', 'use'].sort());
 });
 
-// ---- the 10 invariants, on every fixture ------------------------------------------------------------
-const ANSWER_IDS = new Set(['addsound.rungHeard', 'addsound.rungNotRight', 'addsound.keep']);
-const ORBA_IDS = new Set(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.rungInstall', 'addsound.rungStock', 'addsound.rungKnownLoad', 'addsound.rungLoad',
-  'addsound.rungPutBack', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
+// ---- the invariants, on every fixture ------------------------------------------------------------
+const ANSWER_IDS = new Set(['addsound.keep']);
+// The Orba-changing presses (P1: the setup's own are gone).
+const ORBA_IDS = new Set(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
 const BIG = new Set(['main', 'alt', 'ans0', 'ans1']);
 /** Every shown press on a screen with where it sits: { b, at } (at: a spot name, 'extras' or 'list'). */
 function pressesOf(sc) {
@@ -422,20 +343,21 @@ function textsOf(sc, f) {
 const BANNED = /\b(rung|latch|preset|sample pool|R13|transcript)\b|First time \d|first-time/i;
 
 test('invariants 1 to 4: answers only in the answer row, Orba changes only in the big spots, Stop and the tick in their places, automatic focus never on an answer', () => {
-  const targets = [...Object.values(E.BACK_TARGET), ...ORBA_IDS, 'addsound.rungNotRight', 'addsound.rungHeard'];
+  const targets = [...Object.values(E.BACK_TARGET), ...ORBA_IDS, ...M.OWN_CONFIRM_IDS];
   for (const { name, sc } of ALL()) {
     for (const { b, at } of pressesOf(sc)) {
-      // 1. Heard, Not right and Keep only in ans0 / ans1.
+      // 1. Keep only in ans0 / ans1.
       if (ANSWER_IDS.has(b.id)) assert.ok(at === 'ans0' || at === 'ans1', `${name}: ${b.id} in ${at}`);
       // 2. Orba-changing presses only in main, alt, ans0 or ans1 (each one opens the engine's confirm: below).
       if (ORBA_IDS.has(b.id)) { assert.ok(BIG.has(at), `${name}: ${b.id} in ${at}`); assert.ok(M.CONFIRMED_IDS.includes(b.id), b.id); }
+      // The listing asks first too (its run holds the Orba's port): a big spot, never the answer row.
+      if (M.OWN_CONFIRM_IDS.includes(b.id)) assert.ok(at === 'main' || at === 'alt', `${name}: ${b.id} in ${at}`);
       // 3. Stop only in the stop spot; the tick only as CHECKLIST's Main, behind the view's confirm.
       if (b.id === 'addsound.stop') assert.equal(at, 'stop', name);
       if (at === 'stop') assert.equal(b.id, 'addsound.stop', name);
       if (b.id === 'addsound.tick') { assert.equal(sc.id, 'checklist', name); assert.equal(at, 'main', name); assert.equal(b.confirm, 'tick', name); }
-      if (b.id === 'addsound.rungNotRight') assert.equal(b.confirm, 'notRight', `${name}: It did not sound right always asks once more`);
     }
-    if (sc.id === 'answer' || sc.id === 'decide') assert.equal(sc.main.id, 'addsound.say', name);
+    if (sc.id === 'decide') assert.equal(sc.main.id, 'addsound.say', name);
     // 4. The automatic focus (a screen opens, Enter on the frame, "Go back to the app") never lands on an answer.
     assert.ok(!M.ANSWER_SPOTS.includes(sc.focus), `${name}: focus ${sc.focus}`);
     for (const t of targets) assert.ok(!M.ANSWER_SPOTS.includes(M.goBackSpot(sc, t)), `${name}: go back to ${t}`);
@@ -451,10 +373,14 @@ test('invariants 1 to 4: answers only in the answer row, Orba changes only in th
   assert.doesNotMatch(view, /spot\[[^\]]*\]\.tabIndex|spot\.\w+\.tabIndex/);
 });
 
-test('invariant 2: each Orba-changing press opens the engine\'s own confirm first (engine source)', () => {
+test('invariant 2: each Orba-changing press, and each press in OWN_CONFIRM_IDS, opens the engine\'s own confirm first (engine source)', () => {
   const src = readFileSync(new URL('../src/renderer/engines/addsound.js', import.meta.url), 'utf8');
   assert.deepEqual([...M.CONFIRMED_IDS].sort(), [...ORBA_IDS].sort());
-  for (const id of M.CONFIRMED_IDS) {
+  // SPEC 4.3: the listing changes nothing on the Orba, so it is not in CONFIRMED_IDS, but it still asks first.
+  assert.deepEqual([...M.OWN_CONFIRM_IDS], ['addsound.listOrba']);
+  assert.ok(!M.CONFIRMED_IDS.includes('addsound.listOrba'));
+  assert.ok(Object.isFrozen(M.OWN_CONFIRM_IDS));
+  for (const id of [...M.CONFIRMED_IDS, ...M.OWN_CONFIRM_IDS]) {
     const line = src.split('\n').find(l => l.includes(`def({ id: '${id}'`));
     assert.ok(line, id);
     const fn = /run: quiet\((?:args => )?(\w+)/.exec(line)?.[1];
@@ -493,28 +419,42 @@ test('invariants 5 to 7: unique names, plain words, short texts', () => {
 });
 
 test('invariant 8: gated() turns a refused forward step into the screen that says what to fix', () => {
-  // Each automatic check failing alone, on Setup 2 (it needs every one of them).
+  // Each automatic check failing alone, on SEND (a send needs every one of them, the `orba` item too).
   const each = {
     usb: { device: { status: 'disconnected' } }, control: { device: { mode: 'observe', modeReason: 'paused' } }, battery: { device: { state: { battery: 30 } } },
     connect: { pf: { connectOpen: 'open' } }, busy: { pf: { scenesBusy: true } }, backup: { pf: { backup: null } }, space: { pf: { spaceUsed: 250e6 } },
+    orba: { pf: { orba: ORBA_NEW } },
   };
   for (const [id, o] of Object.entries(each)) {
-    const f = fx({ rungs: R.s2(), ...o });
+    const f = SENDING(o);
     const failing = f.s.addSound.checklist.auto.filter(x => !x.ok).map(x => x.id);
     assert.ok(failing.includes(id), id);
     const sc = screenOf(f);
     assert.equal(sc.key, `orbawait-${id}`, id);
-    assert.equal(sc.kicker, 'Setup 2 of 5', id);
+    assert.equal(sc.kicker, 'New sound 2 of 3', id);
     // The same through gated() itself, on a card that is not refused.
-    const X = { id: 's2', key: 's2', kicker: 'Setup 2 of 5', title: 'Send a test tone', main: { label: 'Setup 2: Send a test tone…', id: 'addsound.rungInstall' } };
+    const X = { id: 'send', key: 'send', kicker: 'New sound 2 of 3', title: 'Put Bass1 on your Orba', main: { label: 'Put Bass1 on my Orba…', id: 'addsound.send' } };
     assert.equal(M.gated(X, f.s, f.env).key, `orbawait-${id}`, id);
   }
+  // 4.5: the `orba` item guards send, resume, load and verify; never the listing itself, nor the way back
+  // (putBack: the engine's putBackBlocker adds it for a way back of the user's own, B2).
+  const nl = SENDING({ pf: { orba: ORBA_NEW } });
+  for (const id of ['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.verify']) assert.equal(nl.env.whyNot(id, { id: ID }), E.ORBA_WHY, id);
+  for (const id of ['addsound.listOrba', 'addsound.putBack', 'addsound.stockNow']) assert.equal(nl.env.whyNot(id), null, id);
+  // The listing needs the Orba plugged in, with control, Connect closed and nothing busy; not the battery,
+  // the backup, the space or the tick.
+  for (const [o, want] of [[{ device: { status: 'disconnected' } }, 'usb'], [{ pf: { connectOpen: 'open' } }, 'connect'], [{ pf: { scenesBusy: true } }, 'busy']]) {
+    const g = SENDING({ ...o, pf: { orba: ORBA_NEW, ...(o.pf || {}) } });
+    assert.equal(g.env.whyNot('addsound.listOrba'), g.s.addSound.checklist.auto.find(x => x.id === want).why, want);
+  }
+  for (const pf of [{ backup: null }, { spaceUsed: 250e6 }, { ticked: false }]) assert.equal(SENDING({ pf: { orba: ORBA_NEW, ...pf } }).env.whyNot('addsound.listOrba'), null, JSON.stringify(pf));
+  assert.equal(SENDING({ device: { state: { battery: 30 } }, pf: { orba: ORBA_NEW } }).env.whyNot('addsound.listOrba'), null, 'battery');
   // A load's battery reason ends in "Or use the stock Bass now.": still the battery screen.
-  const low = fx({ rungs: R.s2(), device: { state: { battery: 30 } } });
+  const low = fx({ device: { state: { battery: 30 } } });
   const X = { id: 'use', key: 'use', kicker: 'New sound 3 of 3', main: { label: 'Use Bass1 as my Bass…', id: 'addsound.load', args: { id: ID } } };
   assert.equal(M.gated(X, low.s, { ...low.env, whyNot: () => E.loadBatteryWhy(low.s) }).key, 'orbawait-battery');
   // The tick alone: CHECKLIST, keeping the guarded screen's kicker, boxes and Back.
-  const tick = fx({ rungs: R.s2(), pf: { ticked: false } });
+  const tick = fx({ pf: { ticked: false } });
   const Y = { id: 'send', key: 'send', kicker: 'New sound 2 of 3', steps: [{ cls: 'done' }], back: { label: 'Back', wz: 'place', args: { place: 'files' } }, main: { label: 'Put Bass1 on my Orba…', id: 'addsound.send' } };
   const ck = M.gated(Y, tick.s, tick.env);
   assert.equal(ck.key, 'checklist');
@@ -529,10 +469,10 @@ test('invariant 8: gated() turns a refused forward step into the screen that say
   assert.equal(other.resultCls, 'warn');
   // Not refused, or no forward step: the screen as it is.
   assert.equal(M.gated(Y, tick.s, { ...tick.env, whyNot: () => null }), Y);
-  const noMain = { id: 'answer', key: 'answer', main: { label: 'Say what to do', wz: 'say' } };
+  const noMain = { id: 'decide', key: 'decide', main: { label: 'Say what to do', wz: 'say' } };
   assert.equal(M.gated(noMain, tick.s, tick.env), noMain);
   // The stop's own item is never an ORBAWAIT screen: STOP comes first.
-  const latched = fx({ rungs: R.s2(), addSound: { latch: LATCH(), latchStopped: 'Sending stopped early.' }, recovery: true });
+  const latched = fx({ addSound: { draft: READY(), latch: LATCH(), latchStopped: 'Sending stopped early.' }, recovery: true });
   assert.ok(screenOf(latched).key.startsWith('stop-'));
 });
 
@@ -540,18 +480,25 @@ test('invariant 9: the report spot is shown exactly on the R screens', () => {
   for (const { name, sc } of ALL()) assert.equal(!!sc.report, M.REPORT_SCREENS.includes(sc.id), `${name}: ${sc.id}`);
 });
 
-test('invariant 10: TONEFAILED whenever the test tone failed and Setup 5 passed, even when Setup 1 is up again', () => {
-  for (const session of [{}, CHECKED]) {
-    const rungs = RS({ session, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dFailed, r13e: ST.e }), bassName: 'INCEPTION', testRow: tone('failed'), toneFailed: TONE_FAILED });
-    assert.equal(E.rungUpNow(rungs)?.id ?? null, session.checked ? null : 'r13a');
-    assert.equal(screenOf(fx({ rungs, device: { state: { bassName: 'INCEPTION' } } })).key, 'tonefailed', JSON.stringify(session));
+test('P1 (4.9): no screen offers a setup press, and no text names the setup, a test tone or a check of INCEPTION', () => {
+  const seen = new Set();
+  for (const { name, sc, f } of ALL()) {
+    for (const { b } of pressesOf(sc)) {
+      if (b.id) seen.add(b.id);
+      assert.doesNotMatch(String(b.id || b.wz || ''), /rung|setup|rescan|answer/i, `${name}: ${b.id || b.wz}`);
+      assert.notEqual(b.slot, 'helpReset', name);
+    }
+    for (const t of textsOf(sc, f)) assert.doesNotMatch(t, /\bSetup \d|\bsetup\b|test tone|Check INCEPTION|INCEPTION check|Add sound screen|heard it/i, `${name}: ${t}`);
   }
-  // Only the durable mark (toneFailed), r13d not yet saved as failed: the same.
-  const marked = RS({ session: {}, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dLoaded, r13e: ST.e }), toneFailed: TONE_FAILED });
-  assert.equal(marked.toneFailed, true);
-  assert.equal(screenOf(fx({ rungs: marked })).key, 'tonefailed');
-  // Setup 5 not passed yet: the "test tone did not work, put it back" step instead.
-  assert.equal(screenOf(fx({ rungs: R.s5failed(), device: { state: { bassName: 'TestTone1' } } })).key, 's5-failed');
+  // Every engine press the matrix shows is one the engine defines (no press is left from the setup).
+  assert.ok(seen.has('addsound.listOrba') && seen.has('addsound.tick'), [...seen].join(' '));
+  // The model's own setup names are gone.
+  for (const k of ['ANSWER_READY_SOON', 'RUNG_SCREENS', 'setupStep', 'rungScreen']) assert.equal(M[k], undefined, k);
+  assert.ok(!M.REPORT_SCREENS.some(x => /^s\d|answer|setup|tone|layout|mismatch/.test(x)), M.REPORT_SCREENS.join(' '));
+  assert.deepEqual([...M.REPORT_SCREENS], ['decide', 'soundfailed', 'finish', 'checklist', 'orbawait', 'stop', 'help']);
+  // The model source has no setup words left in its texts.
+  const src = readFileSync(new URL('../src/renderer/views/addsound-model.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /Setup \d|rungSteps|RUNG_|test tone|TestTone/);
 });
 
 // ---- the old view-source tests, as model tests ------------------------------------------------------
@@ -560,8 +507,8 @@ test('Esc (escapeFor): Stop while sending, even over a take and on Help; nothing
   const help = screenOf(fx({ V: { place: 'help' } }));
   const send = screenOf(fx({ addSound: { draft: READY() } }));
   const edit = screenOf(fx({ addSound: { draft: READY() }, V: { place: 'edit' } }));
-  const answer = screenOf(CASES.find(c => c.name === 'answer').f());
-  const s2 = screenOf(fx({ rungs: R.s2() }));
+  const decide = screenOf(CASES.find(c => c.name === 'decide').f());
+  const finishSc = screenOf(CASES.find(c => c.name === 'finish').f());
   assert.equal(M.escapeFor({ phase: 'sending', screen: run }), 'stop');
   assert.equal(M.escapeFor({ phase: 'sending', sideBusy: true, screen: run }), 'stop');
   // J1: Esc closes the topmost thing: on Help it leaves Help, never stops the send under it (Stop stays on Help).
@@ -577,14 +524,16 @@ test('Esc (escapeFor): Stop while sending, even over a take and on Help; nothing
   assert.equal(M.escapeFor({ screen: edit, inBox: true, boxText: 'Bass1' }), 'done');
   assert.equal(M.escapeFor({ screen: edit, inBox: true, boxText: '' }), 'done');
   assert.equal(M.escapeFor({ screen: edit }), 'done');
-  assert.equal(M.escapeFor({ screen: answer }), 'say');
-  assert.equal(M.escapeFor({ screen: s2 }), null, 'the setup goes forward only');
+  assert.equal(M.escapeFor({ screen: decide }), 'say');
+  assert.equal(M.escapeFor({ screen: finishSc }), null, 'FINISH has no Back: Esc does nothing');
   assert.equal(M.escapeFor({}), null);
 });
 
 test('screen-6: the focus falls back Main, then Alt, then the frame; the spots are one frozen table and no screen sets a rectangle', () => {
   const focusOf = c => screenOf(CASES.find(x => x.name === c).f()).focus;
-  assert.equal(focusOf('s2'), 'main');
+  assert.equal(focusOf('send'), 'main');
+  assert.equal(focusOf('orbawait-orba'), 'main', 'the listing is its Main');
+  assert.equal(focusOf('run-list'), 'frame');
   assert.equal(focusOf('sound failed'), 'alt');
   assert.equal(focusOf('orbawait-usb'), 'frame');
   assert.equal(focusOf('run-send'), 'frame');
@@ -629,40 +578,12 @@ test('screen-6: the focus falls back Main, then Alt, then the frame; the spots a
   assert.ok(!main.classList.has('as-gone'));
 });
 
-test('A-ui: "Start the setup again" is only in Help\'s extras, LAYOUT\'s Main and MISMATCH\'s Alt', () => {
-  const where = new Set();
-  for (const { name, sc } of ALL()) {
-    for (const { b, at } of pressesOf(sc)) {
-      if (b.id !== 'addsound.rungReset') continue;
-      const ok = (sc.id === 'help' && at === 'extras' && b.slot === 'helpReset') || (sc.id === 'layout' && at === 'main') || (sc.id === 'mismatch' && at === 'alt');
-      assert.ok(ok, `${name}: ${at}`);
-      assert.equal(b.label, 'Start the setup again…');
-      where.add(`${sc.id}:${at}`);
-    }
-  }
-  assert.deepEqual([...where].sort(), ['help:extras', 'layout:main', 'mismatch:alt']);
-  // H3: said on Help itself, so the button is named as it is there, never "in Help".
-  assert.match(E.updateHelpText(false), /press Start the setup again, the button under this text\./);
-  assert.doesNotMatch(E.updateHelpText(false), /in Help/);
-});
-
-test('First time words: a refused send says the engine\'s own reason; TONEFAILED says what stays off and what still works', () => {
-  for (const why of [E.TONE_FAILED_STEPS_TEXT, E.LAYOUT_LOCKED_TEXT, E.LOCKED_TEXT, 'Type a name: letters and numbers, up to 9.']) {
+test('a refused send says the engine\'s own reason on SEND itself (no setup screen, no ORBAWAIT for a reason no check has)', () => {
+  for (const why of ['Type a name: letters and numbers, up to 9.', 'This note is outside the range this app can make Bass sounds for (F#0 to F#3).']) {
     const sc = screenOf(fx({ addSound: { draft: READY() }, why: { 'addsound.send': why } }));
     assert.equal(sc.key, 'send');
     assert.equal(sc.main.why, why);
     assert.equal(sc.result, why);
-  }
-  const tf = screenOf(fx({ rungs: R.toneFailedNew(), device: { state: { bassName: 'INCEPTION' } } }));
-  assert.equal(tf.title, 'Your own sounds stay off on this Orba');
-  assert.match(tf.text, /Sounds from Artiphon Connect and the stock sounds still load on the Sounds screen\.$/);
-  // F5: the result line says why (TONE_FAILED's reason 'x' is no known cause: the no-clear-answer sentence).
-  assert.equal(tf.result, E.toneFailedReason('x'));
-  assert.equal(M.where(tf, {}, {}), `Setup ended. Your own sounds stay off on this Orba. The test tone did not work on this Orba, so this app does not send or load your own sounds here. Sounds from Artiphon Connect and the stock sounds still load on the Sounds screen. ${E.toneFailedReason('x')} Press Enter for Go to the Sounds screen. Or press Read why.`);
-  // Every Main label of the setup is RUNG_TITLES' "Setup N: ..." plus "…".
-  for (const c of ['s1', 's2', 's3', 's4', 's5']) {
-    const sc = screenOf(CASES.find(x => x.name === c).f());
-    assert.equal(sc.main.label, `${E.RUNG_TITLES[{ s1: 'r13a', s2: 'r13b', s3: 'r13c', s4: 'r13d', s5: 'r13e' }[c]]}…`, c);
   }
 });
 
@@ -722,60 +643,57 @@ test('U-view, V, Q: each press\'s own row; Use and Check choose their row first;
   for (const c of ['files (Starter sounds first)', 'sounds']) assert.equal(screenOf(CASES.find(x => x.name === c).f()).list.cells.length, 4, c);
 });
 
-test('R: "Go back to the app" shows the flow and focuses the spot holding the way back; the answer to Setup 4 is never focused by itself', () => {
+test('R: "Go back to the app" shows the flow and focuses the spot holding the way back; an answer is never focused by itself', () => {
   const pick = n => CASES.find(c => c.name === n).f();
   // From My sounds: the place becomes the flow.
   const from = fx({ addSound: { draft: READY(), mySounds: [row()] }, V: { place: 'sounds' } });
   const g = M.goBack(from.s, from.V, from.env, 'addsound.putBack');
   assert.equal(g.V.place, 'flow');
   assert.equal(g.screen.key, 'use');
-  // answerFirst -> rungHeard: Main ("Say what to do"), never the answer.
-  const ans = pick('answer');
-  assert.equal(M.goBack(ans.s, ans.V, ans.env, E.focusTargetFor('answerFirst')).focus, 'main');
-  // firstTime -> Setup 5's Main; stock -> the spot that holds Use the stock Bass now.
-  const s5 = pick('s5');
-  assert.equal(M.goBack(s5.s, s5.V, s5.env, E.focusTargetFor('firstTime')).focus, 'main');
-  const stock = pick('s5 with the stock Bass');
-  assert.equal(M.goBack(stock.s, stock.V, stock.env, E.focusTargetFor('stock')).focus, 'alt');
-  assert.equal(M.goBack(stock.s, stock.V, stock.env, E.focusTargetFor('putBack')).focus, 'alt', 'Put back also matches Use the stock Bass now');
   // DECIDE: the way back sits in the answer row, so the automatic focus is Main (the planner's amendment).
   for (const n of ['decide', 'decide-stock']) {
     const d = pick(n);
-    for (const t of ['addsound.putBack', 'addsound.stockNow', 'addsound.keep']) assert.equal(M.goBack(d.s, d.V, d.env, t).focus, 'main', `${n}: ${t}`);
+    for (const t of ['addsound.putBack', 'addsound.stockNow', 'addsound.keep', E.focusTargetFor('stock'), E.focusTargetFor('putBack')]) assert.equal(M.goBack(d.s, d.V, d.env, t).focus, 'main', `${n}: ${t}`);
   }
   // A target that is not on the screen: the screen's own focus.
-  const s2 = pick('s2');
-  assert.equal(M.goBack(s2.s, s2.V, s2.env, 'addsound.putBack').focus, 'main');
+  const send = pick('send');
+  assert.equal(M.goBack(send.s, send.V, send.env, 'addsound.putBack').focus, 'main');
   const usb = pick('orbawait-usb');
-  assert.equal(M.goBack(usb.s, usb.V, usb.env, 'addsound.rungInstall').focus, 'frame');
+  assert.equal(M.goBack(usb.s, usb.V, usb.env, 'addsound.send').focus, 'frame');
+  // The listing is ORBAWAIT-orba's Main.
+  const ob = pick('orbawait-orba');
+  assert.equal(M.goBack(ob.s, ob.V, ob.env, 'addsound.listOrba').focus, 'main');
 });
 
-test('Help: the same sentences, from HELP_TOPICS (Start again, the Recycle Bin, Setup 4 waiting), in order, with each screen\'s topic', () => {
+test('Help: the same sentences, from HELP_TOPICS (the update, the Recycle Bin, the checks), in order, with each screen\'s topic', () => {
   assert.deepEqual(M.HELP_TOPICS.map(t => t.key), ['now', 'pick', 'checks', 'stop', 'restart', 'update', 'space', 'backups', 'report', 'keys']);
-  const f = fx({ rungs: R.s2() });
+  // 4.7: the titles of the checks and the stop.
+  assert.equal(M.HELP_TOPICS.find(t => t.key === 'checks').title, 'Checks before a change');
+  assert.equal(M.HELP_TOPICS.find(t => t.key === 'stop').title, 'If a send or load stops early');
+  const f = SENDING();
   const text = k => M.helpText(k, f.s, f.V, f.env);
-  assert.equal(text('update'), E.updateHelpText(false));
-  assert.match(text('update'), /press Start the setup again, the button under this text\./);
-  // H3: while the engine refuses Start again (it is hidden then), the topic says so and why.
-  const waitF = fx({ rungs: R.s2(), why: { 'addsound.rungReset': E.AWAIT_HEARD_TEXT } });
-  assert.equal(M.helpText('update', waitF.s, waitF.V, waitF.env), `${E.updateHelpText(false)} That button is not shown now. ${E.AWAIT_HEARD_TEXT}`);
-  const helpOn = screenOf(fx({ rungs: R.s2(), V: { place: 'help', helpTopic: 'update' }, why: { 'addsound.rungReset': E.AWAIT_HEARD_TEXT } }));
-  assert.ok(!helpOn.extras.some(x => x.slot === 'helpReset'), 'the refused button is gone, as the topic says');
-  assert.ok(screenOf(fx({ rungs: R.s2(), V: { place: 'help', helpTopic: 'update' } })).extras.some(x => x.slot === 'helpReset' && x.label === 'Start the setup again…'), 'the button under the text');
-  assert.match(text('space'), /A sound you move to the Recycle Bin still counts: its files stay on the Orba, and this app cannot remove them\./);
-  assert.match(text('space'), /Checks before a send shows how much is used\.$/);
-  assert.match(text('checks'), /This app has put 0 MB on your Orba \(limit 200 MB\): yes\. There is room for more\. Sounds moved to the Recycle Bin still count\./);
+  // The update topic is the listing's (B1), the same on a real and a simulated Orba; no button under it.
+  assert.equal(text('update'), E.UPDATE_HELP_TEXT);
+  assert.equal(M.helpText('update', fx().s, {}, fx().env), E.UPDATE_HELP_TEXT);
+  assert.match(text('update'), /press List what is on my Orba… before it sends, uses or checks one of your sounds\. That list only reads\./);
+  assert.deepEqual(screenOf(SENDING({ V: { place: 'help', helpTopic: 'update' } })).extras.map(x => x.slot), ['helpPrev', 'helpNext']);
+  assert.equal(text('space'), 'Your sounds may use at most 200 MB on your Orba. This counts every sound of yours that is on it: the ones this app sent, a send that stopped part way, and sounds made in Artiphon Connect that were checked there. Only a sound with no files on your Orba can go to the Recycle Bin.');
+  // The checks topic lists every automatic item, the `orba` item too, then the four ticks.
+  const lines = text('checks').split('\n');
+  assert.equal(lines.length, f.s.addSound.checklist.auto.length + 1);
+  assert.equal(lines[0], 'Orba connected over USB: yes. Connected.');
+  assert.ok(lines.includes(`${E.ORBA_LABEL}: yes. Listed 1 Dec 2026.`), lines.join('\n'));
+  assert.match(text('checks'), /Your sounds use 0 MB of 200 MB on your Orba: yes\. There is room for more\. Sounds moved to the Recycle Bin still count\./);
+  const nl = SENDING({ pf: { orba: ORBA_NEW } });
+  assert.ok(M.helpText('checks', nl.s, nl.V, nl.env).split('\n').includes(`${E.ORBA_LABEL}: no. Not listed yet.`));
   assert.match(text('checks'), /You check these four: 1\. No phone or tablet/);
   assert.match(text('pick'), /The note must be from F#0 to F#3 \(about 23 to 180 Hz\)\./);
-  assert.match(text('report'), /the setup steps and the checklist/);
+  assert.match(text('report'), /what this app knows of your Orba and the checks before a change/);
   assert.match(text('backups'), /^The Orba backup on this PC is from /);
-  assert.equal(M.helpText('update', fx().s, {}, fx().env), 'After an update of a real Orba, the five setup steps are done again. They are not needed on the simulated Orba.');
-  // F5: once the test tone failed, the topic says first what happened.
-  assert.equal(M.helpText('update', fx({ rungs: R.s5failed() }).s, {}, {}), `${E.toneFailedReason('x')} ${E.updateHelpText(true)}`);
   // Each screen opens Help at its own topic; the engine's section wins.
   const topicOf = n => screenOf(CASES.find(c => c.name === n).f()).help;
-  const want = { 'stop-wait': 'stop', 'stop-restart': 'restart', 's5-failed': 'restart', soundfailed: 'restart', layout: 'update', 'tonefailed (a new session: Setup 1 is not passed yet)': 'update',
-    'files (Starter sounds first)': 'pick', edit: 'pick', send: 'pick', checklist: 'checks', 'orbawait-usb': 'checks', 'orbawait-space': 'space', 's1-noinc': 'backups', s2: 'now', decide: 'now', use: 'now' };
+  const want = { 'stop-wait': 'stop', 'stop-restart': 'restart', soundfailed: 'restart', 'orbawait-orba': 'update', 'orbawait-orba, on one sound': 'update',
+    'files (Starter sounds first)': 'pick', edit: 'pick', send: 'pick', checklist: 'checks', 'orbawait-usb': 'checks', 'orbawait-space': 'space', decide: 'now', use: 'now', 'run-list': 'now' };
   for (const [n, k] of Object.entries(want)) assert.equal(topicOf(n), k, n);
   const sec = fx({ addSound: { draft: READY(), helpSection: 'restart' } });
   assert.deepEqual(screenOf(sec).spots.help.args, { topic: 'pick' }, 'SEND names its topic: it wins (F7)');
@@ -793,34 +711,21 @@ test('final J: DECIDE, with the stock Bass as the way back, says stockStep5Text 
   assert.doesNotMatch(sc.text, /no earlier Bass/);
 });
 
-test('final T-view: RUN comes before STOP, STOP before ANSWER, ANSWER before DECIDE', () => {
-  const base = { rungs: R.answer(), device: { state: { bassName: 'Bass1' } }, recovery: true };
+test('final T-view: RUN comes before STOP, STOP before DECIDE', () => {
+  const base = { device: { state: { bassName: 'Bass1' } }, recovery: true };
   const addSound = { draft: READY(), mySounds: [row({ stateKey: 'bass' })], lastLoad: LOAD_LL(), backWay: 'putBack', latch: LATCH(), latchStopped: 'x', job: { phase: 'checking', kind: 'check' } };
   assert.equal(screenOf(fx({ ...base, addSound })).id, 'run');
+  assert.equal(screenOf(fx({ ...base, addSound: { ...addSound, job: { phase: 'listing', kind: 'list' } } })).key, 'run-list', 'the listing too');
   assert.equal(screenOf(fx({ ...base, addSound: { ...addSound, job: { phase: 'idle' } } })).id, 'stop');
-  assert.equal(screenOf(fx({ ...base, addSound: { ...addSound, job: { phase: 'idle' }, latch: null, latchStopped: null } })).id, 'answer');
-  assert.equal(screenOf(fx({ ...base, rungs: SIM(), addSound: { ...addSound, job: { phase: 'idle' }, latch: null, latchStopped: null } })).id, 'decide');
+  assert.equal(screenOf(fx({ ...base, addSound: { ...addSound, job: { phase: 'idle' }, latch: null, latchStopped: null } })).id, 'decide');
   // My sounds, the file list and the name box are covered by those screens; Help never is.
   for (const place of ['sounds', 'sound', 'files', 'edit']) {
-    assert.equal(screenOf(fx({ ...base, rungs: SIM(), addSound: { ...addSound, job: { phase: 'idle' }, latch: null, latchStopped: null }, V: { place } })).id, 'decide', place);
+    assert.equal(screenOf(fx({ ...base, addSound: { ...addSound, job: { phase: 'idle' }, latch: null, latchStopped: null }, V: { place } })).id, 'decide', place);
   }
   assert.equal(screenOf(fx({ ...base, addSound, V: { place: 'help' } })).id, 'help');
 });
 
-test('final C: while Setup 4 waits, Help\'s first topic says that this app loads no other sound and another Bass means Setup 4 cannot pass', () => {
-  const f = CASES.find(c => c.name === 'answer').f();
-  const t = M.helpText('now', f.s, f.V, f.env);
-  assert.ok(t.endsWith('Until you answer, this app loads no other sound. Do not pick another Bass sound on the Orba either: then Setup 4 cannot pass.'), t);
-  assert.ok(t.startsWith('Setup 4 of 5. Did you hear the test tone?'), t);
-  // Said once (step 12): the question screen's own "Until you answer…" is left out of the topic text.
-  assert.equal(t.split('Until you answer').length - 1, 1, t);
-  assert.match(screenOf(f).text, /Until you answer, this app loads no other sound\. Do not pick another Bass sound on the Orba\.$/, 'ANSWER itself still says it');
-  const sc = screenOf({ ...f, V: { place: 'help' } });
-  assert.equal(sc.result, 'Waiting for you: Did you hear the test tone? Press Back to see it.');
-  assert.doesNotMatch(M.helpText('now', fx({ rungs: R.s2() }).s, {}, fx({ rungs: R.s2() }).env), /Until you answer/);
-});
-
-test('after-fix: USE says the Bass the Orba plays now; one button per (id, args) (above); the where line of S2', () => {
+test('after-fix: USE says the Bass the Orba plays now; one button per (id, args) (above); the where line of ORBAWAIT-orba', () => {
   const use = b => screenOf(fx({ device: { state: { bassName: b } }, addSound: { draft: READY(), mySounds: [row()] } }));
   assert.equal(use('Epic').result, 'Your Bass sound now: Epic.');
   assert.equal(use('Orba 2 Bass').result, 'Your Bass sound now: Orba 2 Bass.');
@@ -830,18 +735,9 @@ test('after-fix: USE says the Bass the Orba plays now; one button per (id, args)
     why: { 'addsound.load': 'Wait a moment.' } }));
   assert.equal(failed.result, 'The load did not finish. Press Check the Orba.');
   assert.equal(failed.main.why, 'Wait a moment.');
-  // The spoken line, the redesign's own example.
-  const f = fx({ rungs: R.s2() });
-  assert.equal(M.where(screenOf(f), f.s, f.env), 'Setup 2 of 5. Send a test tone. The app puts a short test tone on your Orba and reads every file back to check it. Nothing is loaded. The test tone stays on the Orba; this app cannot remove it. Setup 1 passed: INCEPTION on your Orba matches the copy on this PC. Press Enter for Setup 2: Send a test tone.');
-  // A refused Main says why; the two answers are named; the simulated Orba says so first.
-  const ans = CASES.find(c => c.name === 'answer-wait').f();
-  const w = M.where(screenOf(ans), ans.s, ans.env);
-  assert.match(w, /^Setup 4 of 5\. Did you hear the test tone\? /);
-  // The text says "choose one of the two answers": the line only names them ("choose one" once, G4).
-  assert.match(w, / The two answers: I played some notes and heard the test tone, or It did not sound right\.$/);
-  assert.equal(w.split(/choose one/i).length - 1, 1, w);
-  assert.equal(w.split(M.ANSWER_READY_SOON).length - 1, 1, 'the wait is said once (it is the result line)');
-  assert.equal(w.split(/Play a few notes/).length - 1, 1, 'and "Play a few notes" once');
+  // The spoken line of the listing's gate: the reason once, then what Enter does, then Alt.
+  const f = CASES.find(c => c.name === 'orbawait-orba').f();
+  assert.equal(M.where(screenOf(f), f.s, f.env), `New sound 2 of 3. List what is on your Orba first. ${E.ORBA_WHY} Press Enter for List what is on my Orba. Or press Hear it on this PC.`);
   const mock = fx({ addSound: { draft: READY() }, env: { flags: { mock: true } } });
   const msc = screenOf(mock);
   assert.equal(msc.mock, true);
@@ -849,10 +745,8 @@ test('after-fix: USE says the Bass the Orba plays now; one button per (id, args)
   const refused = fx({ addSound: { draft: READY() }, why: { 'addsound.send': 'Choose a sound first.' } });
   // The reason is the result line already: said once.
   assert.match(M.where(screenOf(refused), refused.s, refused.env), / Choose a sound first\. Put Bass1 on my Orba cannot run yet\. Or press Hear it on this PC\.$/);
-  assert.match(M.where(screenOf(fx({ rungs: RS({ inception: { scanned: false } }) })), {}, {}), / Nothing to press now\.$/);
+  assert.match(M.where(screenOf(CASES.find(c => c.name === 'sound, the Orba is unplugged').f()), {}, {}), / Nothing to press now\.$/);
   // One answer alone is named after what Enter does, never with a leading "Or".
-  const stopAns = screenOf(CASES.find(c => c.name === 'stop while Setup 4 waits').f());
-  assert.match(M.where(stopAns, {}, {}), / Press Enter for Check the Orba\. Or press It did not sound right\.$/);
   const keepOnly = screenOf(CASES.find(c => c.name === 'decide, no way back').f());
   assert.match(M.where(keepOnly, {}, {}), /Decide before you switch the Orba off\. If you close the app before you decide, it asks first\. Press Keep Bass1\.$/);
   // FILES and SOUNDS say the list.
@@ -868,11 +762,15 @@ test('the model is pure (no DOM, no logging, no native disabled), and the view r
   assert.doesNotMatch(src, /new FileSession\(|\.writeFile\s*\(|\.mkdir\s*\(|\.deleteFile\s*\(/);
   assert.match(src, /import \{[^}]*\bundecidedNow\b[^}]*\bdraftRow\b[^}]*\} from '\.\.\/engines\/addsound\.js'/, 'the engine\'s own undecidedNow and draftRow (E4), never a copy');
   for (const n of ['SPOTS', 'AREAS', 'SCREEN_ARM_MS', 'OWN_ARGS', 'screenFor', 'gated', 'facts', 'where', 'enterFor', 'escapeFor', 'HELP_TOPICS', 'helpTopicFor',
-    'rowAction', 'step4Next', 'step4Side', 'step4NextLabel', 'firstButtons', 'rungWord', 'stockStep5Text', 'currentRung', 'visibleName', 'showKeepingFocus',
-    'escapeKind', 'outMode', 'TONE_FAILED_STEPS_TEXT']) {
+    'rowAction', 'step4Next', 'step4Side', 'step4NextLabel', 'stockStep5Text', 'visibleName', 'showKeepingFocus',
+    'escapeKind', 'outMode', 'CONFIRMED_IDS', 'OWN_CONFIRM_IDS', 'REPORT_SCREENS', 'JOB_WORD', 'kindOf']) {
     assert.ok(n in M, `model exports ${n}`);
     assert.equal(VIEW[n], M[n], `the view re-exports ${n}`);
   }
+  // P1: the setup's model helpers are gone.
+  for (const n of ['firstButtons', 'rungWord', 'currentRung', 'TONE_FAILED_STEPS_TEXT']) assert.ok(!(n in M), `${n} is gone`);
+  // The listing's job word (4.3).
+  assert.equal(M.JOB_WORD.listing, 'list');
   assert.equal(VIEW.sawWav, sawWav);
   assert.equal(VIEW.default.id, 'addsound');
   // escapeKind and outMode stay for their tests, marked for the cleanup.
@@ -889,27 +787,31 @@ test('the model is pure (no DOM, no logging, no native disabled), and the view r
 // ---- step 9: the screenshot hook's parser and tools/check-spots.mjs ----------------------------------
 test('shot hook: the file name says the shot; sizes and "focus" are dropped, the old names map to the new ones, and each has a recipe', async () => {
   const p = VIEW.parseShot;
-  assert.deepEqual(p('C:/x/shots/addsound-s2-1088x688.png'), { name: 's2', raw: 's2', focus: false });
+  assert.deepEqual(p('C:/x/shots/addsound-send-1088x688.png'), { name: 'send', raw: 'send', focus: false });
   assert.deepEqual(p('addsound-checklist-1360x860.png'), { name: 'checklist', raw: 'checklist', focus: false });
   // The old parser took "-1088x688" as part of the name; now every size form is dropped.
   for (const f of ['addsound-decide-1088.png', 'addsound-decide-688.png', 'addsound-decide-1360x860-1088x688.png', 'ADDSOUND-DECIDE-1360X860.PNG']) assert.equal(p(f)?.name, 'decide', f);
-  assert.deepEqual(p('addsound-first-r13b-1088x688-focus.png'), { name: 's2', raw: 'first-r13b', focus: true });
-  assert.deepEqual(p('addsound-answer-notright.png'), { name: 'answer-notright', raw: 'answer-notright', focus: false });
-  for (const f of ['addsound-1088x688.png', 'addsound-focus.png', 'now-1088x688.png', 'addsound-s2.jpg', '', null, undefined]) assert.equal(p(f), null, String(f));
+  assert.deepEqual(p('addsound-orbawait-orba-1088x688-focus.png'), { name: 'orbawait-orba', raw: 'orbawait-orba', focus: true });
+  for (const f of ['addsound-1088x688.png', 'addsound-focus.png', 'now-1088x688.png', 'addsound-send.jpg', '', null, undefined]) assert.equal(p(f), null, String(f));
+  // P1 (4.9): the setup's old names have no alias and no recipe any more.
   const want = {
     ready: 'send', confirm: 'send-confirm', progress: 'run-send', sent: 'use', loaded: 'decide', keep: 'donekept', checklist: 'checklist',
-    first: 's1', 'first-r13a': 's1', 'first-r13b': 's2', 'first-r13c': 's3', 'first-stock': 's3stock', 'first-r13d': 's4', 'first-heard': 's5',
-    'first-r13e': 's5', 'first-done': 'setupdone', 'first-notright': 's5-failed', help: 'help', 'help-restart': 'help-restart', recovery: 'stop-wait', 'recovery-checked': 'finish',
+    help: 'help', recovery: 'stop-wait', 'recovery-checked': 'finish',
   };
   assert.deepEqual({ ...VIEW.SHOT_ALIASES }, want);
   for (const [old, now] of Object.entries(want)) {
     assert.equal(p(`addsound-${old}-1088x688.png`).name, now, old);
     assert.ok(VIEW.SHOTS[now], `the new name ${now} has a recipe`);
   }
-  // The step 9 shots, with the screen each capture must show.
-  for (const n of ['s2', 'answer', 'decide', 'files', 'send', 'checklist']) assert.equal(VIEW.SHOTS[n][1], n, n);
+  for (const n of ['s1', 's1-start', 's1-noinc', 's2', 's2-confirm', 'run-s2', 's3stock', 's3', 's4', 'answer', 'answer-wait', 'answer-notright', 's5', 's5-failed', 'tonefailed', 'setupdone', 'help-answer', 'help-restart']) {
+    assert.equal(VIEW.SHOTS[n], undefined, n);
+  }
+  assert.equal(p('addsound-first-r13b-1088x688.png').name, 'first-r13b', 'an old setup name stays itself (no recipe: the hook says so)');
+  // The P1 shots, with the screen each capture must show.
+  for (const n of ['decide', 'files', 'send', 'checklist', 'orbawait-orba', 'run-list', 'sounds', 'sound', 'help', 'use', 'donekept', 'stop-wait']) assert.equal(VIEW.SHOTS[n][1], n, n);
+  assert.deepEqual(VIEW.SHOTS['list-confirm'], ['gates', 'orbawait-orba', true], 'the listing\'s confirm, left open over ORBAWAIT-orba');
   for (const [n, [walk, key]] of Object.entries(VIEW.SHOTS)) {
-    assert.ok(['setup', 'add', 'files', 'help', 'stop'].includes(walk), n);
+    assert.ok(['gates', 'add', 'files', 'help', 'stop'].includes(walk), n);
     assert.match(key, /^[a-z0-9]+(-[a-z0-9]+)*$/, n);
   }
   // The hook runs only on the simulated Orba.
@@ -922,9 +824,9 @@ test('tools/check-spots.mjs: one rectangle per spot per window size; drift and a
   assert.deepEqual(SPOT_NAMES, [...M.SPOT_NAMES]);
   const line = (u, o = {}) => `[renderer] [shot-hook] spots ${M.SPOT_NAMES.map(n => {
     const r = M.SPOTS[n], v = o[n] || [r.x * u, r.y * u, r.w * u, r.h * u];
-    return `${n}=${v.join(',')}|-|${n === 'main' ? 'Setup 2: Send a test tone' : ''}|${n === 'main' ? 'on' : 'gone'}`;
+    return `${n}=${v.join(',')}|-|${n === 'main' ? 'Put Bass1 on my Orba: ready' : ''}|${n === 'main' ? 'on' : 'gone'}`;
   }).join(' ')}`;
-  const log = (u, vp, o, drift = 'none') => [`[renderer] [shot-hook] screen=s2 want=s2 ok`, line(u, o), `[renderer] [shot-hook] spot drift: ${drift}`,
+  const log = (u, vp, o, drift = 'none') => [`[renderer] [shot-hook] screen=send want=send ok`, line(u, o), `[renderer] [shot-hook] spot drift: ${drift}`,
     `[renderer] [shot-hook] #main scroll: 0 | horizontal: 0 | viewport ${vp} | --u ${u}px | frame at 232,76`].join('\r\n');
   const r = readShotLog(log(8, '1088x688'));
   assert.equal(r.size, '1088x688 (--u 8px)');
@@ -937,7 +839,7 @@ test('tools/check-spots.mjs: one rectangle per spot per window size; drift and a
   assert.equal(moved.ok, false);
   assert.deepEqual(moved.problems, ['1088x688 (--u 8px): alt is 0,320,400,96 in a but 0,322,400,96 in b']);
   assert.match(checkSpots([{ name: 'a', text: log(8, '1088x688', {}, 'main 0,2,0,0') }]).problems.join(), /a: spot drift main 0,2,0,0/);
-  assert.match(checkSpots([{ name: 'a', text: '[renderer] [shot-hook] screen=s2 want=s2 ok' }]).problems.join(), /a: no spots line/);
+  assert.match(checkSpots([{ name: 'a', text: '[renderer] [shot-hook] screen=send want=send ok' }]).problems.join(), /a: no spots line/);
   assert.equal(checkSpots([]).ok, false);
   // It only reads.
   const src = readFileSync(new URL('../tools/check-spots.mjs', import.meta.url), 'utf8');
@@ -978,7 +880,8 @@ test('fix F2: a refused bar spot is gone, not dimmed; Main and the answers keep 
     assert.equal(sc.sounds, null, n);
   }
   // The report refused (the engine refuses it while a job runs): gone.
-  const rep = screenOf(fx({ rungs: R.s2(), why: { 'addsound.report': 'Wait until the current job on the Orba finishes.' } }));
+  const rep = screenOf(SENDING({ pf: { ticked: false }, why: { 'addsound.report': 'Wait until the current job on the Orba finishes.' } }));
+  assert.equal(rep.key, 'checklist', 'a screen with the report spot');
   assert.equal(rep.spots.report, null);
   assert.equal(rep.report, null);
   // Main refused: shown, with its reason as the result line.
@@ -1050,7 +953,7 @@ test('fix F5: while the way back loads through the library, DECIDE says so and r
   // The view: Put back is a library load too; no new Orba action; the line and the waiting spots show once
   // the press's own confirm is closed.
   const view = VIEW_SRC();
-  assert.match(view, /const LIBRARY_LOADS = new Set\(\['addsound\.rungStock', 'addsound\.stockNow', 'addsound\.putBack'\]\);/);
+  assert.match(view, /const LIBRARY_LOADS = new Set\(\['addsound\.stockNow', 'addsound\.putBack'\]\);/);
   assert.match(view, /const libNow = \(\) => libraryBusy && !ui\.confirmOpen\?\.\(\);/);
   assert.match(view, /if \(libraryBusy && libGuarded\(b\)\) \{ ui\.status\(LIBRARY_BUSY, 'warn'\); return; \}/);
 });
@@ -1085,33 +988,33 @@ test('fix F6: FINISH, SOUND and DECIDE show the last job error for their own sou
   assert.equal(sc.resultCls, 'warn');
 });
 
-test('fix F7: Help opens at the card\'s own topic; the engine\'s section only when the card names none; Read why is "After an Orba update"', () => {
-  const base = { rungs: R.toneFailedNew(), device: { state: { bassName: 'INCEPTION' } }, addSound: { helpSection: 'restart' } };
-  const tf = screenOf(fx(base));
-  assert.equal(tf.key, 'tonefailed');
-  assert.deepEqual(tf.spots.help.args, { topic: 'update' });
-  assert.deepEqual(tf.spots.alt.args, { topic: 'update' });
+test('fix F7: Help opens at the card\'s own topic; the engine\'s section only when the card names none; ORBAWAIT-orba opens "After an Orba update"', () => {
+  const base = { addSound: { draft: READY(), helpSection: 'restart' }, pf: { orba: ORBA_NEW } };
+  const ob = screenOf(fx(base));
+  assert.equal(ob.key, 'orbawait-orba');
+  assert.deepEqual(ob.spots.help.args, { topic: 'update' }, 'the card names its topic: it wins over the engine\'s section');
   const h = screenOf(fx({ ...base, V: { place: 'help', helpTopic: 'update' } }));
   assert.equal(h.title, 'After an Orba update');
   assert.equal(h.help, 'update');
+  assert.equal(h.helpText, E.UPDATE_HELP_TEXT);
   assert.match(VIEW_SRC(), /V\.place = 'help'; V\.helpTopic = a\.topic \|\| null;/);
 });
 
 test('fix F10, F11: Help paging is never dropped by the arm guard, the focus stays on the same screen, and Back is armed', () => {
   assert.deepEqual([...M.ARMED_SPOTS], ['main', 'alt', 'ans0', 'ans1', 'back'], 'Back too: where it goes changes with the screen');
   assert.deepEqual([...M.UNARMED_EXTRAS], ['helpPrev', 'helpNext']);
-  const help = screenOf(fx({ rungs: R.s2(), V: { place: 'help' } }));
+  const help = screenOf(SENDING({ V: { place: 'help' } }));
   assert.deepEqual(help.extras.filter(x => x.wz === 'helpTopic').map(x => x.slot), ['helpPrev', 'helpNext']);
   const view = VIEW_SRC();
   assert.match(view, /\(EXTRA_SLOTS\.includes\(b\.dataset\.area\) && !UNARMED\.has\(b\.dataset\.area\)\)/);
-  const next = screenOf(fx({ rungs: R.s2(), V: { place: 'help', helpTopic: 'pick' } }));
+  const next = screenOf(SENDING({ V: { place: 'help', helpTopic: 'pick' } }));
   assert.equal(next.key, 'help-pick');
   assert.equal(M.focusStays(help, next), true, 'Next topic keeps the focus where it is');
-  assert.equal(M.focusStays(screenOf(pickCase('answer-wait')), screenOf(pickCase('answer'))), true);
   assert.equal(M.focusStays(screenOf(pickCase('decide-wait')), screenOf(pickCase('decide'))), true);
-  assert.equal(M.focusStays(screenOf(pickCase('answer')), screenOf(pickCase('answer-wait'))), false);
-  assert.equal(M.focusStays(screenOf(pickCase('answer')), screenOf(pickCase('answer'))), false, 'no change');
-  assert.equal(M.focusStays(screenOf(pickCase('s2')), screenOf(pickCase('checklist'))), false);
+  assert.equal(M.focusStays(screenOf(pickCase('decide')), screenOf(pickCase('decide-wait'))), false);
+  assert.equal(M.focusStays(screenOf(pickCase('decide')), screenOf(pickCase('decide'))), false, 'no change');
+  assert.equal(M.focusStays(screenOf(pickCase('send')), screenOf(pickCase('checklist'))), false);
+  assert.equal(M.focusStays(screenOf(pickCase('orbawait-orba')), screenOf(pickCase('run-list'))), false, 'the listing starts: a new screen');
   assert.equal(M.focusStays(screenOf(pickCase('send')), screenOf(pickCase('files (Starter sounds first)'))), false);
   assert.equal(M.focusStays(null, help), false);
   // The view keeps a focused shown button in the frame then; the arm guard still re-arms (armedAt is set on every change).
@@ -1120,11 +1023,11 @@ test('fix F10, F11: Help paging is never dropped by the arm guard, the focus sta
   assert.match(view, /if \(changed\) \{\n\s+curKey = ak;\n\s+armedAt = performance\.now\(\);/);
 });
 
-test('fix F13: the report spot on MISMATCH, LAYOUT, TONEFAILED, SETUPNOTE and S1NOINC', () => {
-  for (const id of ['mismatch', 'layout', 'tonefailed', 'setupnote', 's1noinc']) assert.ok(M.REPORT_SCREENS.includes(id), id);
-  for (const n of ['mismatch', 'layout', 'tonefailed (a new session: Setup 1 is not passed yet)', 'setupnote', 'setupnote, restart', 's1-noinc']) {
+test('fix F13 (P1): the report spot on CHECKLIST and every ORBAWAIT, the `orba` one too; never on RUN, the listing\'s included', () => {
+  for (const n of ['checklist', 'orbawait-usb', 'orbawait-orba', 'orbawait-orba, on one sound', 'orbawait-space']) {
     assert.equal(bt(screenOf(pickCase(n)).spots.report), 'addsound.report|Save a problem report…', n);
   }
+  for (const n of ['run-list', 'run-send']) assert.equal(screenOf(pickCase(n)).spots.report, null, n);
 });
 
 test('fix: SEND\'s Main for a saved sound chooses its row first, so the engine never refuses what the screen shows as ready', () => {
@@ -1136,46 +1039,12 @@ test('fix: SEND\'s Main for a saved sound chooses its row first, so the engine n
   assert.deepEqual(M.pressPlan(sc.main, f.s.addSound.selected), [{ id: 'addsound.select', args: { id: ID } }, { id: 'addsound.resume', args: { id: ID } }]);
 });
 
-test('fix: while Setup 4 waits, no button of any screen sits over "I heard the test tone" except that answer itself', () => {
-  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-  const f0 = pickCase('answer');
-  const fixtures = [f0, pickCase('answer-wait'), pickCase('stop while Setup 4 waits'),
-    ...M.HELP_TOPICS.map(t => ({ ...f0, V: { ...f0.V, place: 'help', helpTopic: t.key } })), { ...f0, V: { ...f0.V, place: 'sounds' } }, { ...f0, V: { ...f0.V, place: 'files' } }];
-  let help = 0;
-  for (const f of fixtures) {
-    assert.ok(f.s.addSound.rungs.awaitingHeard);
-    const sc = screenOf(f);
-    if (sc.id === 'help') help++;
-    assert.ok(!sc.list, `${sc.key}: no list while Setup 4 waits`);
-    for (const { b, at } of pressesOf(sc)) {
-      if (at === 'ans0' && b.id === 'addsound.rungHeard') continue;
-      const r = M.SPOTS[at] || M.AREAS[b.slot];
-      assert.ok(r, `${sc.key}: ${b.label} has a rectangle`);
-      assert.ok(!hit(r, M.SPOTS.ans0), `${sc.key}: ${b.label} (${at}) is over the answer`);
-    }
-  }
-  assert.equal(help, M.HELP_TOPICS.length);
-  // Help's paging sits in the Alt rectangle (Help has no Alt).
-  assert.deepEqual({ ...M.AREAS.helpPrev }, { x: 0, y: 40, w: 24, h: 12 });
-  assert.deepEqual({ ...M.AREAS.helpNext }, { x: 26, y: 40, w: 24, h: 12 });
-  assert.equal(screenOf({ ...f0, V: { ...f0.V, place: 'help' } }).spots.alt, null);
-});
-
-test('fix: a setup step that failed before its window shows its error on its own screen (S4), and each read names its step', () => {
-  const err = 'The copy of the test tone on this PC could not be read. Nothing was loaded. Press Setup 4 again, or save a problem report.';
-  const s4 = screenOf(fx({ rungs: RS({ session: { ...CHECKED, errors: { r13d: err } }, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c }), bassName: 'INCEPTION', testRow: tone('onorba') }),
-    device: { state: { bassName: 'INCEPTION' } } }));
-  assert.equal(s4.key, 's4');
-  assert.equal(s4.result, err);
-  assert.equal(s4.resultCls, 'bad');
+test('fix (P1): the setup\'s quiet reads are gone from the engine; no step names a setup step', () => {
   const src = ENGINE_SRC();
-  const calls = src.match(/await quietRead\(/g) || [];
-  assert.equal(calls.length, 4);
-  assert.equal((src.match(/await quietRead\('[^']+', 'r13[acde]'\)/g) || []).length, calls.length, 'every caller names its step');
-  assert.doesNotMatch(src, /next: 'Press Setup 2 again\.' \}/, 'Setup 2 is not on screen when Setup 4 reads the test tone');
+  assert.doesNotMatch(src, /quietRead\(|'r13[a-e]'|Press Setup \d/);
 });
 
-test('fix: DECIDE says why its way back is refused (Orba unplugged), as ANSWER does', () => {
+test('fix: DECIDE says why its way back is refused (Orba unplugged)', () => {
   const f = fx({ device: { status: 'disconnected', state: { bassName: 'Bass1' } }, addSound: { mySounds: [row({ stateKey: 'bass' })], lastLoad: LOAD_LL(), backWay: 'putBack' } });
   const sc = screenOf(f);
   assert.equal(sc.id, 'decide');
@@ -1214,10 +1083,10 @@ test('fix: the job error after a send that sent nothing names SEND\'s own Main; 
   for (const { name, sc: s } of ALL()) if (s.id === 'stop') assert.doesNotMatch(s.text, /Next: Then|Now: Then/, name);
 });
 
-test('fix: the where line says a file that could not be read (FILES) and never says a sentence twice (ORBAWAIT, answer-wait)', () => {
+test('fix: the where line says a file that could not be read (FILES) and never says a sentence twice (ORBAWAIT, decide-wait)', () => {
   const f = fx({ addSound: { draft: { phase: 'error', source: { name: 'song.mp3' }, error: 'This file could not be read as audio.' } } });
   assert.match(M.where(screenOf(f), f.s, f.env), /^Choose a sound\. song\.mp3: This file could not be read as audio\. Starter sounds, page 1 of 1, 4 files\./);
-  for (const [n, t] of [['orbawait-backup', 'There is no complete backup of your Orba on this PC'], ['orbawait-connect', 'Artiphon Connect is open'], ['answer-wait', M.ANSWER_READY_SOON], ['answer-wait', 'Play a few notes'], ['stop-wait', E.RECOVERY_TEXT.wait]]) {
+  for (const [n, t] of [['orbawait-backup', 'There is no complete backup of your Orba on this PC'], ['orbawait-connect', 'Artiphon Connect is open'], ['orbawait-orba', E.ORBA_TEXT], ['decide-wait', E.KEEP_WAIT_TEXT], ['decide-wait', 'Play a few notes'], ['stop-wait', E.RECOVERY_TEXT.wait]]) {
     const g = pickCase(n);
     const w = M.where(screenOf(g), g.s, g.env);
     assert.equal(w.split(t).length - 1, 1, `${n}: ${w}`);
@@ -1238,12 +1107,9 @@ test('fix (recheck): a refused Alt or extra is gone, never dimmed; only Main and
     assert.ok(!sc.spots.alt?.why, `${name}: alt shown refused`);
     for (const x of sc.extras) assert.ok(x.kind === 'input' || !x.why, `${name}: ${x.slot} shown refused`);
   }
-  // Help: "Start the setup again…" after the test tone failed on this Orba (refused for good), and while
-  // Setup 4 waits: gone; the paging stays. Allowed: in its place.
-  const helpAt = why => screenOf(fx({ rungs: R.s2(), V: { place: 'help' }, why }));
+  // Help: the paging only (P1: no "Start the setup again…").
   const slots = sc => sc.extras.map(x => x.slot);
-  assert.deepEqual(slots(helpAt({})), ['helpPrev', 'helpNext', 'helpReset']);
-  for (const why of [E.RESET_REFUSED_TEXT, E.AWAIT_HEARD_TEXT]) assert.deepEqual(slots(helpAt({ 'addsound.rungReset': why })), ['helpPrev', 'helpNext'], why);
+  assert.deepEqual(slots(screenOf(SENDING({ V: { place: 'help' } }))), ['helpPrev', 'helpNext']);
   // DONEBACK with the Orba unplugged (or the four things not ticked): "Use Bass1 as my Bass…" is gone.
   const f = pickCase('doneback');
   const db = screenOf({ ...f, env: { ...f.env, whyNot: id => (id === 'addsound.load' ? 'Connect your Orba with USB first.' : f.env.whyNot(id)) } });
@@ -1252,11 +1118,6 @@ test('fix (recheck): a refused Alt or extra is gone, never dimmed; only Main and
   assert.equal(db.alt, null);
   assert.equal(db.focus, 'main');
   assert.doesNotMatch(M.where(db, f.s, f.env), /Use Bass1/);
-  // MISMATCH's "Start the setup again…" refused (the tone failed, Setup 5 not passed): gone; Main stays.
-  const mm = screenOf(fx({ rungs: RS({ session: { mismatch: true } }), why: { 'addsound.rungReset': E.RESET_REFUSED_TEXT } }));
-  assert.equal(mm.key, 'mismatch');
-  assert.equal(mm.spots.alt, null);
-  assert.equal(bt(mm.spots.main), 'addsound.rungVerify|Setup 1: Check INCEPTION…');
   // EDIT: "Detected note" while the note is the detected one, "Note lower" at the lowest note: gone; the name box stays.
   const ed = screenOf(fx({ addSound: { draft: READY() }, V: { place: 'edit' }, why: { 'addsound.detected': 'The note is already the detected one.', 'addsound.lower': 'This is the lowest note this app can make a Bass sound for (F#0 to F#3).' } }));
   assert.deepEqual(ed.extras.map(x => x.slot), ['edInput', 'edHigher']);
@@ -1638,40 +1499,10 @@ test('step 12: one sound: its own presses go through the engine (each with its c
   assert.equal(at(row(), { why: { 'addsound.trash': 'Wait until the current job on the Orba finishes.' } }).extras.length, 0);
 });
 
-test('step 12: after the test tone failed, My sounds opens again; sending and loading stay off there', () => {
-  const tf = { rungs: R.toneFailedNew(), device: { state: { bassName: 'INCEPTION' } } };
-  const flow = screenOf(fx({ ...tf, addSound: { mySounds: [row()] } }));
-  assert.equal(flow.key, 'tonefailed');
-  assert.equal(bt(flow.spots.sounds), 'wz:place|My sounds');
-  assert.deepEqual(flow.spots.sounds.args, { place: 'sounds' });
-  assert.equal(screenOf(fx({ ...tf, addSound: { mySounds: [row()] }, V: { place: 'sounds' } })).key, 'sounds');
-  // One sound: Main gone with the reason, also with the Orba unplugged (never "Plug in your Orba" for it).
-  for (const device of [tf.device, { status: 'disconnected', state: { bassName: 'INCEPTION' } }]) {
-    for (const r of [row(), row({ stateKey: 'pc', state: 'On this PC only' }), connectRow({ stateKey: 'onorba', state: 'On your Orba' })]) {
-      const sc = screenOf(fx({ rungs: tf.rungs, device, addSound: { mySounds: [r], selected: r.id }, V: { place: 'sound' } }));
-      assert.equal(sc.key, 'sound', `${r.title} ${device.status || 'ready'}`);
-      assert.equal(sc.main, null);
-      assert.equal(sc.result, E.TONE_FAILED_STEPS_TEXT);
-      assert.equal(sc.resultCls, 'warn');
-    }
-  }
-  // Check (read only) and the Recycle Bin stay.
-  const sc = screenOf(fx({ ...tf, addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' } }));
-  assert.equal(bt(sc.alt), 'addsound.verify|Check Bass1 on the Orba…');
-  assert.equal(sc.extras[0].id, 'addsound.trash');
-  // "Help says why": Help opens at the topic that says why (never the restart topic the engine left).
-  const left = { ...tf, addSound: { mySounds: [row({ stateKey: 'pc', state: 'On this PC only' })], selected: ID, helpSection: 'restart' } };
-  assert.deepEqual(screenOf(fx({ ...left, V: { place: 'sound' } })).spots.help.args, { topic: 'update' });
-  assert.deepEqual(screenOf(fx({ ...left, V: { place: 'sounds' } })).spots.help.args, { topic: 'update' });
-  // Before INCEPTION is back (Setup 5 still to do), and during the setup: My sounds stays gone.
-  assert.equal(screenOf(fx({ rungs: R.s5failed(), device: { state: { bassName: 'TestTone1' } } })).spots.sounds, null);
-  for (const r of [R.s1(), R.s2(), R.s4()]) assert.equal(screenOf(fx({ rungs: r })).spots.sounds, null);
-});
-
 test('step 12: Help has 10 topics that wrap, and goes back to the place it was opened from', () => {
   const keys = M.HELP_TOPICS.map(t => t.key);
   for (const [i, k] of keys.entries()) {
-    const sc = screenOf(fx({ rungs: R.s2(), V: { place: 'help', helpTopic: k } }));
+    const sc = screenOf(SENDING({ V: { place: 'help', helpTopic: k } }));
     assert.equal(sc.kicker, `Help · ${i + 1} of 10`, k);
     assert.equal(sc.key, k === 'now' ? 'help' : `help-${k}`);
     assert.equal(sc.help, k);
@@ -1702,19 +1533,15 @@ test('step 12: Help has 10 topics that wrap, and goes back to the place it was o
   // No place, or one Help cannot go back to: the flow.
   for (const p of [undefined, 'help', 'nowhere']) assert.deepEqual(screenOf(from(p)).back.args, { place: 'flow' }, String(p));
   // On the simulated Orba "Simulated Orba." is said once: by Help's own line, not again by the topic text.
-  const mock = fx({ rungs: R.s2(), V: { place: 'help' }, env: { flags: { mock: true } } });
+  const mock = SENDING({ V: { place: 'help' }, env: { flags: { mock: true } } });
   const ms = screenOf(mock);
-  assert.ok(ms.helpText.startsWith('Setup 2 of 5. Send a test tone.'), ms.helpText);
+  assert.ok(ms.helpText.startsWith('New sound 2 of 3. Put Bass1 on your Orba.'), ms.helpText);
   assert.equal(M.where(ms, mock.s, mock.env).split('Simulated Orba.').length - 1, 1);
-  assert.ok(M.where(ms, mock.s, mock.env).startsWith('Simulated Orba. Help, 1 of 10: What to do now. Setup 2 of 5.'));
-  // "Start the setup again…": only while the setup is needed, in its own slot, with the engine's confirm.
+  assert.ok(M.where(ms, mock.s, mock.env).startsWith('Simulated Orba. Help, 1 of 10: What to do now. New sound 2 of 3.'));
+  // P1: Help has only its paging, from anywhere; the engine has no "Start the setup again".
   assert.equal(screenOf(from('sounds')).extras.length, 2);
-  const reset = screenOf(fx({ rungs: R.s2(), V: { place: 'help' } })).extras[2];
-  assert.equal(bt(reset), 'addsound.rungReset|Start the setup again…');
-  assert.equal(reset.slot, 'helpReset');
-  const src = ENGINE_SRC();
-  const start = src.indexOf('async function rungReset(');
-  assert.match(src.slice(start, src.indexOf('\n    }\n', start)), /await confirmHere\(\{/);
+  assert.equal(ms.extras.length, 2);
+  assert.doesNotMatch(ENGINE_SRC(), /function rungReset\(|'addsound\.rungReset'/);
   // What sound to pick: the range in plain words, also when it is not known.
   const pick = rt => M.helpText('pick', {}, {}, { rangeText: rt });
   assert.match(pick('F#0 to F#3'), /The note must be from F#0 to F#3 \(about 23 to 180 Hz\)\./);
@@ -1722,41 +1549,6 @@ test('step 12: Help has 10 topics that wrap, and goes back to the place it was o
     assert.match(pick(rt), /The note must be a low Bass note \(about 23 to 180 Hz\)\./, String(rt));
     assert.doesNotMatch(pick(rt), /from the low|between/);
   }
-});
-
-test('step 12: while the Setup 4 question waits, nothing on Help sits in the ans0 rectangle (I heard the test tone, no confirm)', () => {
-  const waiting = { rungs: R.answer(), device: { state: { bassName: 'TestTone1' } } };
-  // The screens that can be up while it waits, each with Help over it at every topic (the engine refuses
-  // Start the setup again then, so that one is gone).
-  const behind = {
-    answer: { addSound: { lastLoad: TONE_LL() } },
-    'answer-wait': { addSound: { lastLoad: TONE_LL({ at: NOW - 1000 }) } },
-    'stop-check': { addSound: { lastLoad: TONE_LL(), latch: LATCH({ rowId: TEST_ID }), latchStopped: 'Loading the test tone stopped early.' }, recovery: true },
-    'run-check': { addSound: { lastLoad: TONE_LL(), job: { phase: 'checking', kind: 'check' } } },
-  };
-  const why = { 'addsound.rungReset': E.AWAIT_HEARD_TEXT };
-  for (const [k, o] of Object.entries(behind)) {
-    const under = screenOf(fx({ ...waiting, ...o, why }));
-    assert.equal(under.key, k);
-    if (under.id === 'answer') assert.equal(under.spots.ans0.id, 'addsound.rungHeard', k);
-    for (const t of M.HELP_TOPICS) {
-      const sc = screenOf(fx({ ...waiting, ...o, why, V: { place: 'help', helpTopic: t.key } }));
-      assert.equal(sc.id, 'help');
-      const hit = rectsOf(sc).filter(x => inRect(x.r, M.SPOTS.ans0));
-      assert.deepEqual(hit, [], `${k} / ${t.key}: ${hit.map(x => `${x.name} at ${x.at}`).join(', ')}`);
-      // Nor in the right answer's rectangle ("It did not sound right…"): Start the setup again is gone.
-      assert.deepEqual(rectsOf(sc).filter(x => inRect(x.r, M.SPOTS.ans1)), [], `${k} / ${t.key}: ans1`);
-      assert.match(sc.result, /^Waiting for you: .+ Press Back to see it\.$/, `${k} / ${t.key}`);
-    }
-  }
-  // Previous topic and Next topic are in the Alt rectangle (HELP has no Alt), below the answer row.
-  for (const n of ['helpPrev', 'helpNext']) {
-    const r = M.AREAS[n], a = M.SPOTS.alt;
-    assert.ok(r.x >= a.x && r.y >= a.y && r.x + r.w <= a.x + a.w && r.y + r.h <= a.y + a.h, n);
-    assert.ok(!inRect(r, M.SPOTS.ans0) && !inRect(r, M.SPOTS.ans1), n);
-  }
-  // And on ANSWER the Alt rectangle is empty, so a click remembered from Help's paging lands on nothing.
-  assert.equal(screenOf(fx({ ...waiting, ...behind.answer })).spots.alt, null);
 });
 
 test('step 12 (view): Help remembers where it was opened; a row opens only when chosen; the Recycle Bin goes back to the list; shots', () => {
@@ -1774,20 +1566,19 @@ test('step 12 (view): Help remembers where it was opened; a row opens only when 
   assert.deepEqual(VIEW.SHOTS.sound, ['add', 'sound']);
   assert.deepEqual(VIEW.SHOTS.help, ['help', 'help']);
   assert.deepEqual(VIEW.SHOTS['help-update'], ['help', 'help-update']);
-  assert.deepEqual(VIEW.SHOTS['help-restart'], ['setup', 'help-restart']);
-  assert.deepEqual(VIEW.SHOTS['help-answer'], ['setup', 'help'], 'Help over the Setup 4 question');
-  assert.match(view, /if \(to === 'help-answer'\) \{ await pressSpot\('help'\); await screenIs\('help', 3000\); return; \}/);
+  for (const n of ['help-restart', 'help-answer']) assert.equal(VIEW.SHOTS[n], undefined, `${n}: a setup shot, gone (4.9)`);
+  assert.doesNotMatch(view, /help-answer|'setup'/);
   assert.match(view, /helpOverAns0\.length && `Help has \$\{helpOverAns0\.join\(', '\)\} in the ans0 rectangle`/);
 });
 
-// ---- step 13: the gates and the rest (CHECKLIST, ORBAWAIT, S1NOINC, FINISH, DONE*, the setup's end) --------
+// ---- step 13: the gates and the rest (CHECKLIST, ORBAWAIT, FINISH, DONE*) ---------------------------------
 const ENGINE_IDS = () => new Set([...ENGINE_SRC().matchAll(/def\(\{ id: '(addsound\.\w+)'/g)].map(m => m[1]));
 
 test('step 13: ORBAWAIT with no Main gives the automatic focus to the frame (Enter says where), never to Alt or Back', () => {
-  // S5's "Use the stock Bass now…" (it changes the Orba, behind its confirm) stays Alt, but is never focused by itself.
-  const stock = screenOf(pickCase('s5 with the stock Bass'));
-  assert.equal(stock.key, 'orbawait-battery');
-  assert.equal(bt(stock.spots.alt), 'addsound.stockNow|Use the stock Bass now…');
+  // SEND's "Hear it on this PC" stays Alt on a gate with no Main, but is never focused by itself.
+  const stock = screenOf(pickCase('orbawait-usb'));
+  assert.equal(stock.key, 'orbawait-usb');
+  assert.equal(bt(stock.spots.alt), 'addsound.hear|Hear it on this PC');
   assert.equal(stock.focus, 'frame');
   assert.equal(stock.enter, 'where');
   // A gate over one sound keeps its Back, which is never the automatic focus either.
@@ -1802,19 +1593,17 @@ test('step 13: ORBAWAIT with no Main gives the automatic focus to the frame (Ent
   for (const { name, sc } of ALL()) if (sc.id === 'orbawait') assert.equal(sc.focus, sc.spots.main ? 'main' : 'frame', name);
   // "Go back to the app" (the close question's own choice to put the old Bass back) still goes to the spot
   // that holds that way back (§2.6, the R test); any other target on a gate with no Main: the frame.
-  for (const t of ['addsound.rungPutBack', 'addsound.rungInstall', null]) assert.equal(M.goBackSpot(stock, t), 'frame', String(t));
-  assert.equal(M.goBackSpot(stock, 'addsound.putBack'), 'alt');
-  // The same with a refused Main of the card's own (S5, not a gate).
-  const s5 = screenOf(fx({ rungs: R.s5(), device: { state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL({ decision: 'rung' }) },
-    why: { 'addsound.rungPutBack': 'Something else is not ready.', 'addsound.stockNow': null } }));
-  assert.equal(s5.key, 's5');
-  assert.equal(bt(s5.spots.alt), 'addsound.stockNow|Use the stock Bass now…');
-  assert.equal(M.goBackSpot(s5, 'addsound.putBack'), 'alt');
+  for (const t of ['addsound.send', 'addsound.putBack', null]) assert.equal(M.goBackSpot(stock, t), 'frame', String(t));
+  // ORBAWAIT-orba has a Main (the listing): the focus, Enter and "Go back" to it are on it.
+  const ob = screenOf(pickCase('orbawait-orba'));
+  assert.equal(ob.focus, 'main');
+  assert.equal(M.goBackSpot(ob, 'addsound.listOrba'), 'main');
 });
 
 test('step 13 (view): every view-only press of every screen does something; every engine press is an engine action', () => {
   const view = VIEW_SRC();
-  const body = view.slice(view.indexOf('async function doWz(p)'), view.indexOf('// ---- S1NOINC "Look again"'));
+  const body = view.slice(view.indexOf('async function doWz(p)'), view.indexOf('// ---- ORBAWAIT-connect "Check again"'));
+  assert.ok(body.length > 200, 'doWz found');
   const cases = new Set([...body.matchAll(/case '(\w+)':/g)].map(m => m[1]));
   const ids = ENGINE_IDS();
   const seen = new Set();
@@ -1825,31 +1614,29 @@ test('step 13 (view): every view-only press of every screen does something; ever
     }
   }
   // The step 13 screens' own view presses are among them.
-  for (const w of ['rescan', 'recheck', 'setupDone', 'another', 'later', 'skipFinish', 'help']) assert.ok(seen.has(w), w);
+  for (const w of ['recheck', 'another', 'later', 'skipFinish', 'help']) assert.ok(seen.has(w), w);
+  // P1: the setup's own view presses have no case any more.
+  for (const w of ['rescan', 'setupDone']) assert.ok(!cases.has(w), w);
 });
 
-test('step 13 (view): Look again (E6) and Check again (E5) read once at a time and say a plain warning when nothing changed', () => {
+test('step 13 (view): Check again (E5) reads once at a time and says a plain warning when nothing changed; Look again (E6) is gone with the setup', () => {
   const view = VIEW_SRC();
-  assert.match(view, /case 'rescan': await lookAgain\(\); return;/);
   assert.match(view, /case 'recheck': await checkAgain\(\); return;/);
-  const look = view.slice(view.indexOf('async function lookAgain()'), view.indexOf('async function checkAgain()'));
-  assert.match(look, /if \(looking\) \{ ui\.status\(LOOKING_INC\); return; \}/, 'a second press while it reads only says so');
-  assert.match(look, /ok = \(await eng\?\.rescanLibrary\?\.\(\)\) === true;/);
-  assert.match(look, /if \(!ok\) ui\.status\(NO_RESCAN, 'warn'\);/, 'false: a plain warning');
-  assert.match(look, /else if \(cur\?\.id === 's1noinc'\) ui\.status\(STILL_NO_INC, 'warn'\);/);
-  const check = view.slice(view.indexOf('async function checkAgain()'), view.indexOf("// ---- the two confirms of the view's own"));
+  const check = view.slice(view.indexOf('async function checkAgain()'), view.indexOf("// ---- the confirm of the view's own"));
+  assert.ok(check.length > 100, 'checkAgain found');
   assert.match(check, /if \(checking\) \{ ui\.status\(CHECKING_CONNECT\); return; \}/);
   assert.match(check, /await eng\?\.recheckConnect\?\.\(\);/);
   // Still open, or the check itself still did not work: its own words, never "still open" (F).
   assert.match(check, /if \(alive && cur\?\.key === 'orbawait-connect'\) ui\.status\(cur\.title === CONNECT_UNCHECKED_TITLE \? STILL_UNCHECKED : STILL_CONNECT, 'warn'\);/);
   // The words: plain, and none of the banned ones.
-  for (const n of ['LOOKING_INC', 'NO_RESCAN', 'STILL_NO_INC', 'CHECKING_CONNECT', 'STILL_CONNECT', 'STILL_UNCHECKED', 'PRESS_BUSY']) {
+  for (const n of ['CHECKING_CONNECT', 'STILL_CONNECT', 'STILL_UNCHECKED', 'PRESS_BUSY']) {
     const t = new RegExp(`const ${n} = '([^']+)';`).exec(view)?.[1];
     assert.ok(t, n);
     assert.doesNotMatch(t, BANNED, n);
   }
-  assert.equal(/const NO_RESCAN = '([^']+)';/.exec(view)[1], 'The app could not read the Artiphon folder on this PC again. Close the app and start it again.');
   assert.equal(/const STILL_CONNECT = '([^']+)';/.exec(view)[1], 'Artiphon Connect is still open. Close it, then press Check again.');
+  // 4.9: INCEPTION's "Look again" is gone (the view no longer looks for INCEPTION).
+  assert.doesNotMatch(view, /lookAgain|LOOKING_INC|NO_RESCAN|STILL_NO_INC|case 'rescan'/);
 });
 
 test('step 13 (view): CHECKLIST\'s Main asks first (the view\'s confirm, word for word), then ticks; SETUPDONE outlives the screen', () => {
@@ -1860,26 +1647,18 @@ test('step 13 (view): CHECKLIST\'s Main asks first (the view\'s confirm, word fo
   assert.match(tick, /confirmLabel: 'All four are true', cancelLabel: 'Not yet', returnFocus: /);
   assert.match(tick, /if \(!ok\) \{ ui\.status\('Cancelled\. Nothing was changed\.'\); return; \}\n\s+await run\('addsound\.tick', \{ ticked: true \}\);/);
   assert.match(view, /if \(p\.confirm === 'tick'\) \{ await tick\(\); return; \}/);
-  // Setup 5 that ends while another screen is shown: the setup state and the screen outlive the mount.
-  assert.match(view, /const setupSeen = \{ rungs: null, done: false \};/);
-  assert.match(view, /justUnlocked: setupSeen\.done,/);
-  assert.match(view, /prevRungs = setupSeen\.rungs;/);
-  assert.match(view, /prevRungs = setupSeen\.rungs = \{ unlocked: !!r\.unlocked, allPassed: !!r\.allPassed \};\n\s+setupSeen\.done = !!V\.justUnlocked;/);
-  assert.match(view, /if \(r\.required && !r\.unlocked\) V\.justUnlocked = false;/);
-  assert.match(view, /case 'setupDone': V\.justUnlocked = setupSeen\.done = false; break;/);
-  // The model: SETUPDONE only after the setup (never over a setup step), FILES after "Add a sound".
-  assert.equal(screenOf(fx({ rungs: R.s5(), device: { state: { bassName: 'TestTone1' } }, V: { justUnlocked: true } })).key, 's5');
-  assert.equal(screenOf(fx({ rungs: R.done(), V: { justUnlocked: false } })).key, 'files');
+  // 4.9: the setup state of the view is gone (setupWalk, justUnlocked, setupSeen).
+  assert.doesNotMatch(view, /setupSeen|justUnlocked|setupDone|setupWalk/);
 });
 
 test('step 13: the gate screens and the rest say only plain words, keep the report spot where the cards say, and name real buttons', () => {
-  const ids = ['checklist', 'orbawait', 's1noinc', 'finish', 'donekept', 'doneback', 'soundfailed', 'tonefailed', 'layout', 'mismatch', 'setupdone', 'setupnote'];
+  const ids = ['checklist', 'orbawait', 'finish', 'donekept', 'doneback', 'soundfailed'];
   const seen = new Set();
   for (const { name, sc, f } of ALL()) {
     if (!ids.includes(sc.id)) continue;
     seen.add(sc.id);
     for (const t of textsOf(sc, f)) assert.doesNotMatch(t, BANNED, `${name}: ${t}`);
-    assert.equal(!!sc.report, !['donekept', 'doneback', 'setupdone'].includes(sc.id), `${name}: report`);
+    assert.equal(!!sc.report, !['donekept', 'doneback'].includes(sc.id), `${name}: report`);
     // A "press X" in the screen's own words names a button that is on the screen.
     const labels = pressesOf(sc).map(({ b }) => vn(b.label));
     for (const m of `${sc.text} ${sc.result}`.matchAll(/press ([A-Z][^.,:]*)/g)) {
@@ -1890,15 +1669,15 @@ test('step 13: the gate screens and the rest say only plain words, keep the repo
   assert.deepEqual([...seen].sort(), [...ids].sort());
 });
 
-test('step 13: the last shots have recipes (E7 s1-start, the unplugged Orba, the name screen, a stop on its way)', () => {
-  assert.deepEqual(VIEW.SHOTS['s1-start'], ['setup', 's1-start']);
-  assert.deepEqual(VIEW.SHOTS['orbawait-usb'], ['setup', 'orbawait-usb']);
+test('step 13: the last shots have recipes (the unplugged Orba, the name screen, a stop on its way, the listing)', () => {
+  assert.deepEqual(VIEW.SHOTS['orbawait-usb'], ['gates', 'orbawait-usb']);
+  assert.deepEqual(VIEW.SHOTS['orbawait-orba'], ['gates', 'orbawait-orba']);
+  assert.deepEqual(VIEW.SHOTS['run-list'], ['gates', 'run-list']);
   assert.deepEqual(VIEW.SHOTS.edit, ['add', 'edit']);
   assert.deepEqual(VIEW.SHOTS['run-stopping'], ['add', 'run-stopping']);
-  // Every shot of the spec's table (§8.4) that is not a model test only has a recipe.
-  for (const n of ['s1', 's1-start', 'checklist', 'checklist-confirm', 's2', 's2-confirm', 'run-s2', 's3stock', 's3', 's4', 's4-confirm', 'answer-wait', 'answer', 'answer-notright',
-    's5', 's5-failed', 'tonefailed', 'setupdone', 'orbawait-usb', 'files', 'files-documents', 'files-error', 'files-empty', 'edit', 'send', 'send-confirm', 'run-send', 'run-stopping',
-    'use', 'use-confirm', 'run-load', 'decide-wait', 'decide', 'donekept', 'doneback', 'stop-wait', 'stop-check', 'finish', 'sounds', 'sound', 'help', 'help-update', 'help-restart']) {
+  // Every shot of P1 (SPEC 9) and the rest of the table has a recipe.
+  for (const n of ['checklist', 'checklist-confirm', 'orbawait-usb', 'orbawait-orba', 'list-confirm', 'run-list', 'files', 'files-documents', 'files-error', 'files-empty', 'edit', 'send', 'send-confirm', 'run-send', 'run-stopping',
+    'use', 'use-confirm', 'deep-confirm', 'run-load', 'decide-wait', 'decide', 'donekept', 'doneback', 'stop-wait', 'stop-check', 'finish', 'sounds', 'sound', 'help', 'help-update']) {
     assert.ok(VIEW.SHOTS[n], n);
   }
   const view = VIEW_SRC();
@@ -1906,29 +1685,14 @@ test('step 13: the last shots have recipes (E7 s1-start, the unplugged Orba, the
   // runs only on the simulated Orba (the shot hook test).
   assert.match(view, /const slow = ms => \{\n\s+const t = ctx\.device\?\.t;\n\s+if \(!t\?\.fopts\) \{[^\n]*\}\n\s+t\.fopts\.latencyMs = ms;/);
   assert.match(view, /if \(to === 'orbawait-usb'\) \{[\s\S]{0,300}t\.emit\('disconnected'\);/);
-  assert.match(view, /if \(to === 's1-start'\) \{\n\s+if \(!ctx\.flags\?\.mockRungsPassed\)/);
+  // The gates walk needs --mock-gates; the listing's shots need --mock-orba=new (said in the log).
+  assert.match(view, /if \(!ctx\.flags\?\.mockGates\) \{ log\(`\$\{want\.name\} needs --mock-gates/);
+  assert.match(view, /if \(ctx\.flags\?\.mockOrba !== 'new' && ctx\.flags\?\.mockOrba !== 'changed'\) log\(/);
+  assert.doesNotMatch(view, /mockRungs/);
 });
 
 // ---- final pass: G1 to G7 and the reviewers' findings ---------------------------------------------------
 test('final G1: an answer refused for a reason that is not a wait is gone, and the line says why; the timed ones stay dimmed', () => {
-  // ANSWER with the Orba unplugged: "I heard it" is refused (not the wait): gone, the line says why.
-  const unplugged = fx({ rungs: R.answer(), device: { status: 'disconnected', state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL() },
-    why: { 'addsound.rungHeard': 'Connect your Orba with USB first.' } });
-  const a = screenOf(unplugged);
-  assert.equal(a.key, 'answer');
-  assert.equal(a.spots.ans0, null);
-  assert.equal(bt(a.spots.ans1), 'addsound.rungNotRight|It did not sound right…', 'never refused here: stays');
-  assert.equal(a.result, 'Connect your Orba with USB first.');
-  assert.equal(a.resultCls, 'warn');
-  // Esc never names the hidden answer: it says why, and names the one on screen.
-  assert.equal(a.escSay, `Connect your Orba with USB first. Or press ${E.NOT_RIGHT_TITLE}.`);
-  assert.ok(!a.escSay.includes(E.HEARD_TITLE));
-  // Both refused (not a wait): both gone, the line and Esc say why.
-  const both = screenOf(fx({ rungs: R.answer(), device: { state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL() },
-    why: { 'addsound.rungHeard': 'Connect your Orba with USB first.', 'addsound.rungNotRight': 'Connect your Orba with USB first.' } }));
-  assert.equal(both.spots.ans0, null);
-  assert.equal(both.spots.ans1, null);
-  assert.equal(both.escSay, 'Connect your Orba with USB first.');
   // DECIDE during its wait with the Orba unplugged: Keep stays dimmed (timed), Put back is gone, and the line says both.
   const dw = fx({ device: { status: 'disconnected', state: { bassName: 'Bass1' } }, addSound: { mySounds: [row({ stateKey: 'bass' })], lastLoad: LOAD_LL({ at: NOW - 1000 }), backWay: 'putBack' } });
   const d = screenOf(dw);
@@ -1986,16 +1750,17 @@ test('final G4: plain words: sound files, never samples; minutes; Help says Ente
   for (const { name, sc, f } of ALL()) {
     for (const t of [sc.title, sc.text, sc.result, sc.facts, sc.helpText || '', M.where(sc, f.s, f.env)]) assert.doesNotMatch(t, /\bsamples?\b/i, `${name}: ${t}`);
   }
-  for (const t of M.HELP_TOPICS) assert.doesNotMatch(t.text({ s: fx({ rungs: R.s2() }).s, env: {}, behind: null }), /\bsamples?\b/i, t.key);
+  for (const t of M.HELP_TOPICS) assert.doesNotMatch(t.text({ s: SENDING().s, env: {}, behind: null }), /\bsamples?\b/i, t.key);
   // Help's "What to do now": the screen behind's Enter sentence is true on Help.
-  const h = fx({ rungs: R.s2(), V: { place: 'help' } });
-  assert.match(screenOf(h).helpText, /Press Enter to go back, then press Enter again for Setup 2: Send a test tone\.$/);
+  const h = SENDING({ V: { place: 'help' } });
+  assert.match(screenOf(h).helpText, /Press Enter to go back, then press Enter again for Put Bass1 on my Orba\. Or press Hear it on this PC\.$/);
   assert.equal(M.onHelp('A. Press Enter to use it. Or press Other file.'), 'A. Press Enter to go back, then press Enter again to use it. Or press Other file.');
-  // Help over the Setup 4 question: "choose one" is said once.
-  const ha = fx({ rungs: R.answer(), device: { state: { bassName: 'TestTone1' } }, addSound: { lastLoad: TONE_LL() }, V: { place: 'help' } });
-  assert.equal(screenOf(ha).helpText.split(/choose one/i).length - 1, 1, screenOf(ha).helpText);
-  // SETUPDONE: no sentence that repeats the title.
-  assert.equal(M.dropSentence('The setup is done. You can send and load your own sounds.', 'Setup is done'), 'You can send and load your own sounds.');
+  // Help over DECIDE: "choose" is said once.
+  const hd = pickCase('decide');
+  const hdHelp = screenOf({ ...hd, V: { ...hd.V, place: 'help' } }).helpText;
+  assert.equal(hdHelp.split(/choose/i).length - 1, 1, hdHelp);
+  // A sentence that repeats the title is dropped (G4).
+  assert.equal(M.dropSentence('Bass1 is your Bass now. Play a few notes to try it.', 'Bass1 is your Bass now'), 'Play a few notes to try it.');
   // The dead panel helpers are gone.
   assert.ok(!('rungLoadText' in M) && !('firstText' in M));
   assert.equal(M.durText(720), '12 min');
@@ -2024,14 +1789,15 @@ test('final G6: on one sound a refused Alt or extra is gone, never dimmed (the r
   assert.equal(sc.extras.length, 0);
 });
 
-test('final G7 and the cut-text findings: the shots orbawait-connect, s1-noinc, files-long and sounds-empty', () => {
-  assert.deepEqual(VIEW.SHOTS['orbawait-connect'], ['setup', 'orbawait-connect'], 'the checklist gates only with --mock-rungs');
-  assert.deepEqual(VIEW.SHOTS['s1-noinc'], ['setup', 's1-noinc']);
+test('final G7 and the cut-text findings: the shots orbawait-connect, files-long and sounds-empty', () => {
+  assert.deepEqual(VIEW.SHOTS['orbawait-connect'], ['gates', 'orbawait-connect'], 'the checklist gates only with --mock-gates');
+  assert.equal(VIEW.SHOTS['s1-noinc'], undefined, 'a setup shot, gone (4.9)');
   assert.deepEqual(VIEW.SHOTS['files-long'], ['files', 'files', false, 'documents']);
   assert.deepEqual(VIEW.SHOTS['sounds-empty'], ['add', 'sounds-empty']);
   const view = VIEW_SRC();
-  // s1-noinc: only the store of this window (simulated, --mock-rungs); nothing on disk.
-  assert.match(view, /store\.set\(\{ library: \{ \.\.\.lib, presets: \(lib\.presets \|\| \[\]\)\.filter\(x => x\?\.fileName !== INCEPTION_FILE\) \} \}\);/);
+  // sounds-empty: only the store of this window (simulated); nothing on disk. The view no longer knows INCEPTION.
+  assert.match(view, /store\.set\(\{ library: \{ \.\.\.lib, presets: \(lib\.presets \|\| \[\]\)\.filter\(x => x\?\.source !== 'user'\) \} \}\);/);
+  assert.doesNotMatch(view, /INCEPTION/);
   assert.match(view, /if \(!ctx\.flags\?\.mockConnectOpen\) log\('orbawait-connect needs --mock-connect-open'\);/);
   // While Add sound is up the header's status line holds two lines (a result said only there is read in full).
   assert.match(view, /body:has\(\.as\) #statusLine \{[^}]*-webkit-line-clamp: 2;/);
@@ -2059,9 +1825,12 @@ test('final F: a slow row read is used only when nothing else was chosen meanwhi
 
 test('recheck: hearing on this PC never makes the screen wait, and Stop hearing runs while it plays', () => {
   // Every press that opens a confirm or changes the Orba holds the screen's own spots while it runs.
-  for (const id of [...M.CONFIRMED_IDS, 'addsound.rungStock', 'addsound.stockNow', 'addsound.putBack', 'addsound.verify', 'addsound.rungVerify', 'addsound.trash', 'addsound.rungReset', 'addsound.report']) {
+  for (const id of [...M.CONFIRMED_IDS, ...M.OWN_CONFIRM_IDS, 'addsound.stockNow', 'addsound.putBack', 'addsound.verify', 'addsound.trash', 'addsound.report']) {
     assert.ok(VIEW.HOLDS_PRESSES.has(id), id);
   }
+  // 4.3: the listing holds the presses while its run goes; no setup press is left in the set.
+  assert.ok(VIEW.HOLDS_PRESSES.has('addsound.listOrba'));
+  for (const id of VIEW.HOLDS_PRESSES) assert.doesNotMatch(id, /rung/, id);
   // Hearing runs as long as the sound plays (up to about 5 s): it holds nothing, nor do the edit presses.
   for (const id of ['addsound.hear', 'addsound.hearStop', 'addsound.lower', 'addsound.higher', 'addsound.detected', 'addsound.setName', 'addsound.say', 'addsound.pick']) {
     assert.ok(!VIEW.HOLDS_PRESSES.has(id), id);
@@ -2075,9 +1844,9 @@ test('recheck: hearing on this PC never makes the screen wait, and Stop hearing 
   assert.deepEqual(M.pressPlan(sc.spots.alt, null).map(x => x.id), ['addsound.hearStop']);
   // Stop hearing runs even while a holding press runs.
   assert.equal(VIEW.pressWaits({ pressing: true, armed: true, id: 'addsound.hearStop' }), false);
-  // While a holding press runs (a send's confirm and job, a setup step): the screen's own engine presses wait
+  // While a holding press runs (a send's confirm and job, the listing): the screen's own engine presses wait
   // (a second confirm of the same step never opens), and a bar spot never waits.
-  for (const id of ['addsound.send', 'addsound.load', 'addsound.putBack', 'addsound.rungReset']) assert.equal(VIEW.pressWaits({ pressing: true, armed: true, id }), true, id);
+  for (const id of ['addsound.send', 'addsound.load', 'addsound.putBack', 'addsound.listOrba']) assert.equal(VIEW.pressWaits({ pressing: true, armed: true, id }), true, id);
   assert.equal(VIEW.pressWaits({ pressing: true, armed: false, id: 'addsound.send' }), false, 'a bar spot (My sounds, Help) never waits');
   // Round 3: a view-only press never waits: Help opened over a send is left by its "Back to X", its Back or
   // Enter in its text box (all view-only), never only by waiting for the send or by Esc (which stops it).
@@ -2129,13 +1898,12 @@ test('final F: SOUND re-arms when its row changes; EDIT opens on Done; Help\'s E
   assert.equal(VIEW.whereForFocus('Line.', ''), 'Line.');
 });
 
-test('final F: the words the reviewers found: battery on Setup 3, Connect not checked, the same sentence once, RUN after Stop', () => {
-  // ORBAWAIT-battery before Setup 3 (no stock Bass button there): never "Or use the stock Bass now."
-  const s3 = screenOf(fx({ rungs: R.s3(), device: { state: { bassName: 'TestTone1', battery: 40 } }, why: { 'addsound.rungKnownLoad': 'Charge the Orba to at least 50 % (now 40 %). Or use the stock Bass now.' } }));
-  assert.equal(s3.key, 'orbawait-battery');
-  assert.doesNotMatch(`${s3.text} ${s3.result} ${M.where(s3, {}, {})}`, /stock Bass/);
-  // On S5 with its "Use the stock Bass now…" Alt the line keeps it (that button is there).
-  assert.match(screenOf(pickCase('s5 with the stock Bass')).text, /Or use the stock Bass now\./);
+test('final F: the words the reviewers found: battery on a load, Connect not checked, the same sentence once, RUN after Stop', () => {
+  // ORBAWAIT-battery over USE (no stock Bass button there): never "Or use the stock Bass now."
+  const lowUse = screenOf(fx({ device: { state: { battery: 40 } }, addSound: { draft: READY(), mySounds: [row()] }, why: { 'addsound.load': 'Charge the Orba to at least 50 % (now 40 %). Or use the stock Bass now.' } }));
+  assert.equal(lowUse.key, 'orbawait-battery');
+  assert.equal(bt(lowUse.spots.alt), 'wz:later|Do it later');
+  assert.doesNotMatch(`${lowUse.text} ${lowUse.result} ${M.where(lowUse, {}, {})}`, /stock Bass/);
   // STOP's wait: the where line says "Wait 10 seconds" once.
   const sw = pickCase('stop-wait');
   const w = M.where(screenOf(sw), sw.s, sw.env);
@@ -2144,8 +1912,6 @@ test('final F: the words the reviewers found: battery on Setup 3, Connect not ch
   // ORBAWAIT-control and SETUPNOTE restart: the title says "Close the app and start it again", the text not again.
   const ctl = screenOf(pickCase('orbawait-control, restart'));
   assert.equal(ctl.text.split(E.RESTART_TEXT).length - 1, 0, ctl.text);
-  const note = screenOf(pickCase('setupnote, restart'));
-  assert.equal(note.text, 'The Orba answered, but control did not come back.');
   // RUN after Stop while the Orba rests (recover): the line on screen, never a time left from the bytes.
   const rec = { ...progress, phase: 'recover', text: 'Waiting 10 seconds for the Orba, then tidying up. Keep it plugged in.', valueText: '0 percent, about 6 minutes left' };
   const run = screenOf(fx({ addSound: { job: { phase: 'sending', kind: 'install', current: { id: ID, title: 'Bass1' }, progress: rec, stopRequested: true } } }));
@@ -2155,7 +1921,8 @@ test('final F: the words the reviewers found: battery on Setup 3, Connect not ch
   // The fourth check holds for a send and a load alike (the same four come before both, TICK_NEEDS):
   // the RUN screens say Sending or Loading, so it never names a screen only a send has.
   assert.equal(E.TICK_STATEMENTS[3], 'I will keep my hands off the cable while the app sends or loads a sound.');
-  assert.equal(E.TICK_NEEDS.load, true); assert.equal(E.TICK_NEEDS.rungLoad, true);
+  assert.equal(E.TICK_NEEDS.load, true); assert.equal(E.TICK_NEEDS.rungLoad, undefined, 'the setup kinds are gone (4.5)');
+  for (const k of ['verify', 'list', 'putBack']) assert.equal(E.TICK_NEEDS[k], false, k);
   for (const t of E.TICK_STATEMENTS) assert.doesNotMatch(t, /sending screen/);
   // The connect check that did not work: its own reason on the checklist and the way back.
   const unchecked = 'This app could not check whether Artiphon Connect is open. Close Connect if it is open, then try again.';
@@ -2254,23 +2021,23 @@ test('round 3 F1: Enter on the file list picks Saw bass A1 (9 sound files, the t
 });
 
 test('round 3 F3: "Put X back…" from DECIDE as a load job is shown under the kicker of DECIDE, titled Putting X back', () => {
-  const INC = E.INCEPTION_ID;
-  const job = { phase: 'loading', kind: 'load', current: { id: INC, title: 'INCEPTION', putBack: true }, progress };
-  const ll = LOAD_LL({ bassBefore: 'INCEPTION', backKind: 'mine', backRef: INC });
+  // The way back is one of the user's own (a Connect row): 'mine', a load job that RUN covers.
+  const job = { phase: 'loading', kind: 'load', current: { id: CONNECT_ID, title: 'Boomy', putBack: true }, progress };
+  const ll = LOAD_LL({ bassBefore: 'Boomy', backKind: 'mine', backRef: CONNECT_ID });
   const f = fx({ device: { state: { bassName: 'Bass1' } }, addSound: { draft: READY(), mySounds: [row({ stateKey: 'bass', state: 'Your Bass sound now' })], lastLoad: ll, job } });
   const sc = screenOf(f);
   assert.equal(sc.key, 'run-load');
   assert.equal(sc.kicker, 'New sound 3 of 3');
-  assert.equal(sc.title, 'Putting INCEPTION back');
+  assert.equal(sc.title, 'Putting Boomy back');
   assert.deepEqual(sc.steps.map(x => x.cls), ['done', 'done', 'now']);
   // A load started from My sounds (not this draft's): the kicker DECIDE has for it ("Try your new Bass").
   const other = screenOf(fx({ device: { state: { bassName: 'Bass1' } }, addSound: { mySounds: [row({ stateKey: 'bass' })], lastLoad: ll, job } }));
   assert.equal(other.kicker, 'Try your new Bass');
-  assert.equal(other.title, 'Putting INCEPTION back');
+  assert.equal(other.title, 'Putting Boomy back');
   // Any other load of a sound that is not the draft's is still "My sounds".
-  const plain = screenOf(fx({ addSound: { draft: READY(), job: { ...job, current: { id: INC, title: 'INCEPTION' } } } }));
+  const plain = screenOf(fx({ addSound: { draft: READY(), job: { ...job, current: { id: CONNECT_ID, title: 'Boomy' } } } }));
   assert.equal(plain.kicker, 'My sounds');
-  assert.equal(plain.title, 'Loading INCEPTION on your Orba');
+  assert.equal(plain.title, 'Loading Boomy on your Orba');
   const engine = ENGINE_SRC();
   assert.match(engine, /current: \{ id: row\.id, title, \.\.\.\(mode === 'putBack' \? \{ putBack: true \} : \{\}\) \}/);
 });
@@ -2352,7 +2119,7 @@ test('round 3 F7: DECIDE and the status line never name "Check again" for a Conn
   assert.equal(E.CONNECT_UNCHECKED_WHY, 'This app could not check whether Artiphon Connect is open. Close Connect if it is open. The app checks again every 10 seconds.');
   assert.doesNotMatch(E.CONNECT_UNCHECKED_WHY, /Check again/);
   const f = pickCase('decide');
-  const d = fx({ device: { state: { bassName: 'Bass1' } }, addSound: { ...f.s.addSound, rungs: SIM() }, why: { 'addsound.putBack': E.CONNECT_UNCHECKED_WHY } });
+  const d = fx({ device: { state: { bassName: 'Bass1' } }, addSound: { ...f.s.addSound }, why: { 'addsound.putBack': E.CONNECT_UNCHECKED_WHY } });
   const sc = screenOf(d);
   assert.equal(sc.key, 'decide');
   assert.equal(sc.spots.ans0, null, 'the way back is gone (G1)');
@@ -2579,17 +2346,7 @@ test('round 4 J7: Help names the exact Enter sentence of the screen under it, so
   assert.equal(M.enterSentence(screenOf(fx({ V: { place: 'help', helpTopic: 'keys' } }))), '');
 });
 
-test('round 4 F5, F6, F7, F8, F14: the screens say the kept reason, Close Connect, the not-answering Orba, a closed load, a stock Bass load', () => {
-  // F5: S5-failed and TONEFAILED say why the test tone counts as not working.
-  const failed = rs => fx({ rungs: rs, device: { state: { bassName: 'TestTone1' } } });
-  const s5 = screenOf(failed(RS({ session: CHECKED, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dFailed }), bassName: 'TestTone1', testRow: tone('failed'),
-    toneFailed: { ...TONE_FAILED, why: 'the Orba was disconnected before you said if you heard the test tone' } })));
-  assert.equal(s5.key, 's5-failed');
-  assert.ok(s5.text.startsWith('The Orba was unplugged, or went away, while the test tone was tried, so the app counts it as not working. '), s5.text);
-  const tf = screenOf(fx({ rungs: RS({ session: {}, saved: saved({ r13a: ST.a, r13b: ST.b, r13c: ST.c, r13d: ST.dFailed, r13e: ST.e }), bassName: 'INCEPTION', testRow: tone('failed'),
-    toneFailed: { ...TONE_FAILED, why: 'the app was closed while the test tone was loading' } }), device: { state: { bassName: 'INCEPTION' } } }));
-  assert.equal(tf.key, 'tonefailed');
-  assert.equal(tf.result, 'The app was closed while the test tone was loading, so the app counts it as not working.');
+test('round 4 F6, F7, F8, F14: the screens say Close Connect, the not-answering Orba, a closed load, a stock Bass load', () => {
   // F6: Connect open while STOP says to check: closing Connect is the step now; the check comes next.
   const st = fx({ addSound: { latch: LATCH(), latchStopped: 'Sending Bass1 stopped early.' }, recovery: true, pf: { connectOpen: 'Artiphon Connect is open. Close it, then try again.' } });
   const stop = screenOf(st);
@@ -2601,11 +2358,11 @@ test('round 4 F5, F6, F7, F8, F14: the screens say the kept reason, Close Connec
   assert.equal(stop.escSay, M.CLOSE_CONNECT_STEP);
   assert.equal(screenOf(fx({ addSound: { latch: LATCH(), latchStopped: 'Sending Bass1 stopped early.' }, recovery: true })).key, 'stop-check', 'Connect closed: as before');
   // F7: plugged in but not answering: its own card, and STOP says the reason Main cannot run.
-  const wait = screenOf(fx({ rungs: R.s2(), device: { status: 'error' } }));
+  const wait = screenOf(SENDING({ device: { status: 'error' } }));
   assert.equal(wait.key, 'orbawait-usb');
   assert.equal(wait.title, 'Plug the Orba in again');
   assert.equal(wait.text, `${E.NO_ANSWER_PLUGGED} This screen goes on by itself when the Orba answers.`);
-  assert.equal(screenOf(fx({ rungs: R.s2(), device: { status: 'disconnected' } })).title, 'Plug in your Orba');
+  assert.equal(screenOf(SENDING({ device: { status: 'disconnected' } })).title, 'Plug in your Orba');
   const stopErr = screenOf(fx({ device: { status: 'error' }, addSound: { latch: LATCH(), latchStopped: 'Sending Bass1 stopped early.' }, recovery: true, why: { 'addsound.check': E.NO_ANSWER_PLUGGED } }));
   assert.equal(stopErr.main.why, E.NO_ANSWER_PLUGGED);
   assert.equal(stopErr.result, `Sending Bass1 stopped early: the Orba stopped answering. ${E.NO_ANSWER_PLUGGED}`);
@@ -2614,16 +2371,14 @@ test('round 4 F5, F6, F7, F8, F14: the screens say the kept reason, Close Connec
   const d = screenOf(fx({ device: { state: { bassName: 'Bass1' } }, addSound: { draft: READY(), mySounds: [row({ stateKey: 'bass' })], lastLoad: LOAD_LL({ at: 0, restored: true, unclear: true, cut: true }), backWay: 'putBack' } }));
   assert.equal(d.result, 'The app was closed while it loaded. Try it, then decide.');
   assert.notEqual(d.result, E.LOAD_NO_ANSWER.text);
-  // F14: Setup 3 part 1 while the stock Bass loads: the line says so, and Main waits with that reason.
-  const s3 = screenOf(fx({ rungs: R.s3stock(), device: { state: { bassName: 'INCEPTION' } }, V: { libLoad: 'addsound.rungStock' } }));
-  assert.equal(s3.key, 's3stock');
-  assert.equal(s3.result, 'Loading the stock Bass…');
-  assert.equal(s3.main.why, 'Loading the stock Bass…');
-  assert.equal(s3.enter, 'main');
-  assert.match(M.where(s3, {}, {}), /Setup 3: Use the stock Bass for a moment cannot run yet\./);
-  assert.doesNotMatch(M.where(s3, {}, {}), /Press Enter for Setup 3/);
-  const s5b = screenOf(fx({ rungs: R.s5failed(), device: { state: { bassName: 'TestTone1' } }, V: { libLoad: 'addsound.stockNow' } }));
-  assert.equal(s5b.result, 'Loading the stock Bass…');
+  // F14: DECIDE while the stock Bass loads: the line says so, and its presses wait with that reason.
+  const ds = pickCase('decide-stock');
+  const lib = screenOf({ ...ds, V: { ...ds.V, libLoad: 'addsound.stockNow' } });
+  assert.equal(lib.key, 'decide-stock');
+  assert.equal(lib.result, 'Loading the stock Bass…');
+  assert.equal(lib.main.why, 'Loading the stock Bass…');
+  assert.equal(lib.spots.ans0.why, 'Loading the stock Bass…');
+  assert.equal(lib.spots.ans0.timed, true);
 });
 
 test('round 4 F11, F12, F15, F16: confirm buttons off the spots\' middles; Where am I? on itself or outside; filter and page lines; the row\'s name', () => {
@@ -2633,9 +2388,9 @@ test('round 4 F11, F12, F15, F16: confirm buttons off the spots\' middles; Where
   assert.doesNotMatch(view, /margin-left: auto; \}/, 'the old row at the window\'s right edge is gone');
   assert.match(view, /overMid\.length && `confirm buttons over a spot's middle: \$\{overMid\.join\(', '\)\}`/);
   // F12: the focus on Where am I? itself, or outside the screen.
-  const line = 'Setup 1 of 5. Check INCEPTION. Press Enter for Setup 1: Check INCEPTION.';
-  assert.equal(VIEW.whereForFocus(line, '', 'Press Enter for Setup 1: Check INCEPTION.', 'again'), 'Setup 1 of 5. Check INCEPTION. Enter says this again.');
-  assert.equal(VIEW.whereForFocus(line, 'Add sound', 'Press Enter for Setup 1: Check INCEPTION.', 'outside'), 'Setup 1 of 5. Check INCEPTION. The focus is not on this screen. Enter presses Add sound.');
+  const line = 'New sound 2 of 3. List what is on your Orba first. Press Enter for List what is on my Orba.';
+  assert.equal(VIEW.whereForFocus(line, '', 'Press Enter for List what is on my Orba.', 'again'), 'New sound 2 of 3. List what is on your Orba first. Enter says this again.');
+  assert.equal(VIEW.whereForFocus(line, 'Sounds', 'Press Enter for List what is on my Orba.', 'outside'), 'New sound 2 of 3. List what is on your Orba first. The focus is not on this screen. Enter presses Sounds.');
   assert.match(view, /if \(ae === spot\.where && !isGone\(ae\)\) return whereForFocus\(line, '', enterSentence\(sc\), 'again', mainSentence\(sc\)\);/);
   // F15: the starter filter and the page buttons say what is shown.
   assert.match(view, /ui\.status\(`Starter sounds: \$\{STARTERS\.length === 1 \? '1 file' : `\$\{STARTERS\.length\} files`\}\.`\);/);
@@ -2677,7 +2432,7 @@ test('round 5: Where am I? with the focus off Main (a click on it, a filter, the
   assert.equal(VIEW.whereForFocus('A. Press Enter for X. B.', '', 'Press Enter for X.', 'again', 'Press Use $& at the bottom right.'), 'A. Press Use $& at the bottom right. B. Enter says this again.');
   // Not said: no Main, "Say what to do" (ANSWER, DECIDE), a Main that cannot run now. On Help (round 6, K3) it is
   // the next step of the screen behind ("What to do now"; the round 6 K3 test has the rest).
-  assert.equal(M.mainSentence(screenOf(pickCase('help'))), 'Press Back to go back, then press Setup 2: Send a test tone.');
+  assert.equal(M.mainSentence(screenOf(pickCase('help'))), 'Press Back to go back, then press Put Bass1 on my Orba.');
   assert.equal(M.mainSentence({ id: 'x', spots: { main: { id: 'addsound.say', label: 'Say what to do' } } }), '');
   assert.equal(M.mainSentence({ id: 'x', spots: { main: { id: 'addsound.send', label: 'Send', why: 'Wait.' } } }), '');
   assert.equal(M.mainSentence({ id: 'x', spots: {} }), '');
@@ -2709,7 +2464,7 @@ test('round 6 K1: while a job, a stop or the Keep question covers every place, H
   const job = { phase: 'sending', kind: 'install', current: { id: ID, title: 'Bass1' }, progress };
   // The engine refuses these while a job runs (BUSY_TEXT): hidden, as on every screen.
   const BUSY = 'Wait until the current job on the Orba finishes.';
-  const busy = { 'addsound.report': BUSY, 'addsound.rungReset': BUSY };
+  const busy = { 'addsound.report': BUSY };
   // Help opened over a send started on SEND (the flow).
   const over = (addSound, o = {}) => fx({ V: { place: 'help', helpFrom: 'flow' }, addSound: { draft: READY(), ...addSound }, why: busy, ...o });
   const f = over({ job });
@@ -2741,10 +2496,11 @@ test('round 6 K1: while a job, a stop or the Keep question covers every place, H
   const dc = screenOf(fx({ V: { place: 'help' }, device: { state: { bassName: 'Bass1' } }, addSound: { draft: READY(), mySounds: [row({ stateKey: 'bass' })], lastLoad: LOAD_LL(), backWay: 'putBack' } }));
   assert.equal(dc.spots.sounds, null);
   assert.equal(dc.result, 'Waiting for you: Bass1 is your Bass now. My sounds opens when you have decided.');
-  // Not said where My sounds is gone for another reason: during the setup, and Help opened from My sounds.
-  const setup = screenOf(fx({ rungs: R.s2(), V: { place: 'help' }, addSound: { job: { ...job, rung: 'r13b', current: { title: 'TestTone1' } } }, why: busy }));
-  assert.equal(setup.spots.sounds, null);
-  assert.doesNotMatch(setup.result, /My sounds/);
+  // The listing covers every place too: its own word (4.3).
+  const ls = screenOf(fx({ V: { place: 'help' }, addSound: { job: { phase: 'listing', kind: 'list' } }, why: busy }));
+  assert.equal(ls.spots.sounds, null);
+  assert.equal(ls.result, `Waiting for you: ${E.LISTING_TITLE}. My sounds opens when the list ends.`);
+  // Not said where My sounds is gone for another reason: Help opened from My sounds.
   const fromSounds = screenOf(fx({ V: { place: 'help', helpFrom: 'sounds' }, addSound: { mySounds: [row()], job } }));
   assert.equal(fromSounds.result, 'Waiting for you: Sending Bass1 to your Orba. Press Back to see it.');
   // The job ends while Help is open: Back and "Back to X" go to the job's next screen (USE after a send),
@@ -2855,7 +2611,8 @@ test('round 6 K2: a confirm over Add sound is placed by the frame; its row of bu
   assert.match(view, /useStarter\(tenFiles \? 'Deep sub E1' : 'Saw bass A1'\)/);
   assert.match(view, /box\.value = 'WWWWWWWWW';/);
   assert.ok(STARTERS.some(s => s.name === 'Deep sub E1'));
-  assert.ok(E.loadWording({ title: 'WWWWWWWWW' }, { count: 10, countLoaded: false }).lines.includes('This sound is made of 10 sound files. No sound made of 10 sound files has been loaded on your Orba yet.'));
+  // B1: the first-load line (loadedCountsBy of this Orba's version).
+  assert.ok(E.loadWording({ title: 'WWWWWWWWW' }, { count: 10, countLoaded: false }).lines.includes('No sound with 10 sound files has been loaded on this Orba yet.'));
 });
 
 test('round 6 K3: Help\'s "What to do now" with the focus off Main still says the next step on the screen behind', () => {
@@ -2873,8 +2630,8 @@ test('round 6 K3: Help\'s "What to do now" with the focus off Main still says th
     `${files} Press Back to go back, then press Use Saw bass A1. ${tail} Enter presses Next topic.`);
   assert.equal(VIEW.whereForFocus(line, 'Add sound', M.enterSentence(sc), 'outside', M.mainSentence(sc)),
     `${files} Press Back to go back, then press Use Saw bass A1. ${tail} The focus is not on this screen. Enter presses Add sound.`);
-  // Other screens behind: a setup step, USE, My sounds, a stop.
-  assert.equal(M.mainSentence(screenOf(fx({ rungs: R.s2(), V: { place: 'help' } }))), 'Press Back to go back, then press Setup 2: Send a test tone.');
+  // Other screens behind: the listing's gate, USE, My sounds, a stop.
+  assert.equal(M.mainSentence(screenOf(SENDING({ pf: { orba: ORBA_NEW }, V: { place: 'help' } }))), 'Press Back to go back, then press List what is on my Orba.');
   const use = fx({ V: { place: 'help' }, addSound: { draft: READY(), mySounds: [row()] } });
   const us = screenOf(use);
   assert.equal(M.mainSentence(us), 'Press Back to go back, then press Use Bass1 as my Bass.');
@@ -2930,6 +2687,7 @@ test('round 7 L1: Help\'s one-line result over a job, a stop or the Keep questio
   helpOver(job('loading', 'load', { putBack: true }));
   helpOver(job('checking', 'verify'));
   helpOver(job('checking', 'check'));
+  helpOver({ addSound: { draft: READY(), job: { phase: 'listing', kind: 'list' } } });
   // Every STOP title: wait, check, unplug, restart, and Close Artiphon Connect.
   const stop = (o = {}, x = {}) => ({ addSound: { latch: LATCH(o), latchStopped: 'Sending Bass1 stopped early.', ...x }, recovery: true });
   helpOver(stop({ endedAt: NOW - 2000 }));
@@ -2943,23 +2701,24 @@ test('round 7 L1: Help\'s one-line result over a job, a stop or the Keep questio
   helpOver({ device: { state: { bassName: W } }, addSound: { draft: READY({ name: W, nameStem: W }), mySounds: [row({ title: W, stateKey: 'bass' })], lastLoad: LOAD_LL({ title: W }), backWay: 'stock' } });
   const titles = new Set(lines.map(l => l.replace(/^Waiting for you: /, '').replace(/\. My sounds .*$/, '')));
   for (const t of ['Unplug the Orba, then plug it back in', 'Close the app and start it again', 'Close Artiphon Connect', 'Wait 10 seconds', 'Check the Orba',
-    `Sending ${W} to your Orba`, `Checking ${W} on your Orba`, `${W} is your Bass now`]) assert.ok(titles.has(t), t);
+    `Sending ${W} to your Orba`, `Checking ${W} on your Orba`, `${W} is your Bass now`, E.LISTING_TITLE]) assert.ok(titles.has(t), t);
   for (const l of lines) assert.ok(px(l) <= MAX, `${Math.round(px(l))} px: ${l}`);
-  // Without the My sounds sentence (during the setup; Help opened from My sounds) the line keeps "Press Back to see it.".
-  const setup = screenOf(fx({ rungs: R.s2(), V: { place: 'help' }, addSound: { job: { phase: 'sending', kind: 'install', rung: 'r13b', current: { title: 'TestTone1' }, progress } } }));
-  assert.equal(setup.result, 'Waiting for you: Sending the test tone. Press Back to see it.');
+  // Without the My sounds sentence (Help opened from My sounds) the line keeps "Press Back to see it.".
+  const fromSounds = screenOf(fx({ V: { place: 'help', helpFrom: 'sounds' }, addSound: { mySounds: [row()], job: { phase: 'sending', kind: 'install', current: { id: ID, title: 'Bass1' }, progress } } }));
+  assert.equal(fromSounds.result, 'Waiting for you: Sending Bass1 to your Orba. Press Back to see it.');
 });
 
-test('round 7 L3: Put back is a library load only when the way back is a library sound; INCEPTION\'s way back (a Connect row) is a job', () => {
+test('round 7 L3: Put back is a library load only when the way back is a library sound; a way back of the user\'s own (a Connect row) is a job', () => {
   assert.equal(VIEW.libraryLoad('addsound.putBack', { backKind: 'library' }), true);
   assert.equal(VIEW.libraryLoad('addsound.putBack', { backKind: 'mine' }), false);
   assert.equal(VIEW.libraryLoad('addsound.putBack', null), false);
   assert.equal(VIEW.libraryLoad('addsound.stockNow', { backKind: 'mine' }), true);
-  assert.equal(VIEW.libraryLoad('addsound.rungStock', null), true);
+  assert.equal(VIEW.libraryLoad('addsound.rungStock', null), false, 'the setup\'s stock load is gone');
   assert.equal(VIEW.libraryLoad('addsound.keep', { backKind: 'library' }), false);
-  // On a real Orba INCEPTION's way back is a Connect row: 'mine', a load job that RUN covers.
-  assert.equal(E.backKindOf(E.INCEPTION_ID), 'mine');
-  // runPress asks with the load the press is about, so DECIDE never says "Putting INCEPTION back…" before the
+  // A Connect row's way back is 'mine', a load job that RUN covers.
+  assert.equal(E.backKindOf(CONNECT_ID), 'mine');
+  assert.equal(E.backKindOf(ID), 'mine');
+  // runPress asks with the load the press is about, so DECIDE never says "Putting Boomy back…" before the
   // confirm, and DONEBACK's buttons are never held as a library load after the job.
   const view = VIEW_SRC();
   assert.match(view, /const lib = libraryLoad\(p\.id, A\(\)\.lastLoad\);\n\s+\/\/ G5:/);

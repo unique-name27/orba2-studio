@@ -11,7 +11,6 @@
 import { PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
-import { heardWaitWhy } from './addsound.js';
 
 export const SCENE_PARTS = ['drum', 'bass', 'chord', 'lead'];   // display + apply order
 export const QNAMES = ['As played', 'Grid', 'Swing'];
@@ -541,18 +540,14 @@ export default {
     const control = s => isReady(s) && s.device.mode === 'control';
     const idle = s => !s.scenes?.busy;
     const def = d => actions.define({ group: 'Scenes', ...d });
-    // While First time 4 waits for its answer the test tone must stay the Bass: no scene changes the
-    // sounds then. The press says why.
-    const heardWait = () => { const why = heardWaitWhy(store.get()); if (why) throw new Error(why); };
-
     def({ id: 'scene.recall', label: 'Apply scene', enabled: s => control(s) && idle(s),
-      run: ({ id } = {}) => { heardWait(); return recall(id); } });
+      run: ({ id } = {}) => recall(id) });
     def({ id: 'scene.undoRecall', label: 'Undo recall (put back what you had)', enabled: s => control(s) && idle(s) && (s.scenes?.undoCount || 0) > 0,
-      run: () => { heardWait(); return undoRecall(); } });
+      run: () => undoRecall() });
     def({ id: 'scene.saveCurrent', label: 'Save current as a scene', enabled: s => isReady(s) && idle(s),
       run: ({ name } = {}) => saveCurrent(name) });
-    def({ id: 'scene.next', label: 'Next scene (applies it)', enabled: s => control(s) && idle(s), run: () => { heardWait(); return step(1); } });
-    def({ id: 'scene.prev', label: 'Previous scene (applies it)', enabled: s => control(s) && idle(s), run: () => { heardWait(); return step(-1); } });
+    def({ id: 'scene.next', label: 'Next scene (applies it)', enabled: s => control(s) && idle(s), run: () => step(1) });
+    def({ id: 'scene.prev', label: 'Previous scene (applies it)', enabled: s => control(s) && idle(s), run: () => step(-1) });
     def({ id: 'scene.delete', label: 'Delete saved scene', danger: 'confirm', external: false,
       confirmTitle: 'Delete this saved scene?', confirmLabel: 'Delete scene',
       confirmBody: 'This removes the scene from My scenes on this computer. Your Orba and its sounds are not changed. This cannot be undone.',

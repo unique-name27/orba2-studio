@@ -1,7 +1,8 @@
 // Orba 2 Studio — renderer bootstrap: device, store, actions, input, shell, views, engines.
 import { OrbaDevice } from '../core/device.js';
 import { OrbaTransport } from '../core/transport.js';
-import { MockTransport } from '../core/mock.js';
+import { MockTransport, applyMockFault } from '../core/mock.js';
+import { mockConnectSound, mockStoreSounds } from '../core/mockconnect.js';
 import { PART_KEYS, PART_NAMES, SCALES, TRANSPORT_STATE_NAMES, isRecordingState } from '../core/registers.js';
 import { keyName, rootOf } from '../core/scales.js';
 import stock from '../core/vendor/stock-library.json' with { type: 'json' };
@@ -11,7 +12,6 @@ import { createInput, DEFAULT_KEYS, prettyKey } from './input.js';
 import { createUI, h, clear, PARTS_UI, setActionDisabled } from './ui.js';
 import { VIEWS } from './views/index.js';
 import { ENGINES } from './engines/index.js';
-import { heardWaitWhy } from './engines/addsound.js';
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
@@ -71,6 +71,8 @@ store.subscribe(s => {
 }, ['settings', 'library']);
 
 const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, files: { latencyMs: flags.mockLatency ?? 2 } }) : new OrbaTransport();
+// --mock --mock-fault=<name> (SPEC 5.1): a load fault on the simulated Orba (core/mock.js MOCK_FAULTS).
+if (flags.mock && flags.mockFault && !applyMockFault(transport, flags.mockFault)) console.error('mock fault: unknown name', flags.mockFault);
 const device = new OrbaDevice(transport, {
   host: flags.mock ? null : { getBaseline: host.getBaseline, saveBaseline: host.saveBaseline, appendJournal: host.appendJournal },
   allowedFiles,
@@ -185,15 +187,12 @@ def({ id: 'metronome.cycle', label: 'Metronome', group: 'Timing', enabled: contr
 } });
 // Undo never rewrites a persistent Orba device setting (safety rule 6): those go back only through
 // the Advanced confirm on the Settings screen, whatever the source (U, pipe, CLI, hotkey).
-// It is also off while an Add sound job runs (send, load or check), even between its steps when
+// It is also off while a My sounds job runs (send, load, check or listing), even between its steps when
 // the Orba is in control for a moment: an undo could select a sound in the middle of the job.
 const ADVANCED_IDS = new Set(['midiMode', 'pitchBendRange', 'haptics', 'usbPortLayout', 'speaker']);
 const addSoundIdle = s => { const p = s.addSound?.job?.phase; return !p || p === 'idle'; };
 def({ id: 'undo', label: 'Undo last change', group: 'General', enabled: s => control(s) && s.device.journal > 0 && addSoundIdle(s), run: async () => {
   const top = device.journal.at(-1);
-  // While First time 4 waits for its answer the test tone must stay the Bass: no sound is put back then.
-  const wait = top && String(top.id).startsWith('preset.') ? heardWaitWhy(store.get()) : null;
-  if (wait) throw new Error(wait);
   if (top && ADVANCED_IDS.has(top.id)) {
     throw new Error(`The last change was an Orba device setting (${top.label || top.id}). Change it back on the Settings screen, under the Orba settings.`);
   }
@@ -220,8 +219,8 @@ def({ id: 'panic', label: 'Stop all sound', group: 'General', enabled: () => tru
 // Closing or reloading the window must not leave notes sounding (audition, replay, port check),
 // and a settings save still waiting on its debounce (a mute's saved level, a key remap) goes out now.
 // While a sound is being sent, loaded or checked on the Orba (a check reads files, so one can be
-// open), closing or reloading asks first (the main process shows the question).
-const UNLOAD_GUARDED = new Set(['sending', 'loading', 'checking']);
+// open), or the Orba is listed, closing or reloading asks first (the main process shows the question).
+const UNLOAD_GUARDED = new Set(['sending', 'loading', 'checking', 'listing']);
 window.addEventListener('beforeunload', e => {
   const jp = store.get().addSound?.job?.phase;
   if (UNLOAD_GUARDED.has(jp)) { e.preventDefault(); e.returnValue = ''; }
@@ -366,6 +365,27 @@ store.subscribe(applyAppearance, ['settings']);
 applyAppearance(store.get());
 
 // ---- engines, library, device ------------------------------------------------------------
+// SPEC 5.1, simulated runs only: MockConn1 (--mock-connect) goes to main before the first library scan,
+// and the engine copies it onto the simulated Orba (=orba|checked); --mock-sounds seeds the sound store.
+if (flags.mock && flags.mockConnect) {
+  try {
+    const mc = mockConnectSound();
+    await host.mockConnect({ presetName: mc.presetName, presetBytes: mc.presetBytes, samples: Object.fromEntries(mc.samples) });
+    ctx.mockConnectSound = mc;
+  } catch (e) { console.error('mock connect', e); }
+}
+if (flags.mock && flags.mockSounds > 0) {
+  try { for (const s of mockStoreSounds(flags.mockSounds)) await host.sounds.save(s); } catch (e) { console.error('mock sounds', e); }
+}
+// --mock --mock-readonly: once the simulated Orba is ready, it stays out of control (core/device.js observe).
+if (flags.mock && flags.mockReadonly) {
+  let readonlyDone = false;
+  store.subscribe(s => {
+    if (readonlyDone || s.device?.status !== 'ready') return;
+    readonlyDone = true;
+    device.observe('Simulated: read-only');
+  }, ['device']);
+}
 for (const eng of ENGINES) {
   try { ctx.engines[eng.id] = await eng.install(ctx); } catch (e) { console.error('engine', eng.id, e); }
 }

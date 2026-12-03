@@ -8,13 +8,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { joinPath, GET, SET } from '../src/core/files.js';
-import { MockTransport } from '../src/core/mock.js';
+import { MockTransport, MOCK_CONTENT_VERSION } from '../src/core/mock.js';
 import { filenameBytes } from '../src/core/vendor/orba-protocol.js';
 import { USER_POOLS, planUserPresetInstall, parseSampleRefs } from '../src/core/install.js';
 import { presetTextToBytes, presetBytesToText, parseXml, writeXml } from '../src/core/artipreset.js';
 import { buildPresetText, buildBassSound, analyzeSource, connectT0, sampleCount } from '../src/core/soundbuild.js';
 import { testWav } from '../src/renderer/filewrite.js';
-import { createSoundTransfer, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP } from '../src/renderer/soundtransfer.js';
+import { createSoundTransfer, listTargetOf, listResultOf, VERSION_FILE, VERSION_STEP, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP } from '../src/renderer/soundtransfer.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../src/core/device.js';
 
 const mock = (files = {}) => new MockTransport({ files: { latencyMs: 0, ...files } });
@@ -36,6 +36,8 @@ const appSets = t => t.requests.filter(p => p[0] === SET && p[1] === 0x03).map(p
 const fileMutations = t => t.requests.filter(p => (p[0] === SET && p[1] === 0x09 && [0x0001, 0x0003, 0x0008].includes((p[2] << 8) | p[3])) || isCmd(p, SET, 0x01, 0x0005));
 const settle = p => p.then(r => ({ r }), e => ({ e, r: e.details }));
 const RX_FAILED = [0x02, 0x01, 0x00, 0x0a, 0x01];
+const V = MOCK_CONTENT_VERSION;   // the content version the simulated Orba holds (B1)
+const VERSION_PATH = joinPath(VERSION_FILE.dir, VERSION_FILE.name);
 
 // ---- test sounds ------------------------------------------------------------------------------------
 /**
@@ -114,7 +116,7 @@ async function harness({ t = mock(), connect = () => null, marker = null, holdRe
   // A fresh confirmation each time (a new `at`), as the screen makes one per confirm.
   const consent = (kind, sound) => {
     const at = clock - back++;
-    if (kind === 'check') return { kind, at };
+    if (kind === 'check' || kind === 'list') return { kind, at };
     const plan = tr.planSound(sound);
     return kind === 'install' ? { kind, presetName: plan.preset.name, totalBytes: plan.totalBytes, at } : { kind, presetName: plan.preset.name, at };   // load, verify
   };
@@ -124,9 +126,10 @@ async function harness({ t = mock(), connect = () => null, marker = null, holdRe
     get clock() { return clock; },
     connectCalls: () => connectCalls,
     advance: ms => { clock += ms; },
-    install: (sound, o = {}) => settle(tr.installAndVerify(sound, { consent: consent('install', sound), ...o })),
-    load: (sound, o = {}) => settle(tr.loadAfterVerify(sound, { consent: consent('load', sound), ...o })),
-    verify: (sound, o = {}) => settle(tr.verifyOnOrba(sound, { consent: consent('verify', sound), ...o })),
+    install: (sound, o = {}) => settle(tr.installAndVerify(sound, { consent: consent('install', sound), expectedVersion: V, ...o })),
+    load: (sound, o = {}) => settle(tr.loadAfterVerify(sound, { consent: consent('load', sound), expectedVersion: V, ...o })),
+    verify: (sound, o = {}) => settle(tr.verifyOnOrba(sound, { consent: consent('verify', sound), expectedVersion: V, ...o })),
+    list: (rows = [], o = {}) => settle(tr.listOnOrba(rows, { consent: consent('list'), ...o })),
     check: (o = {}) => settle(tr.healthCheck({ consent: consent('check'), ...o })),
   };
 }
@@ -145,11 +148,11 @@ test('confirmation: missing, wrong kind or form, stale, from the future, for ano
     { ...inst, at: now - CONSENT_MAX_MS - 1 }, { ...inst, at: now + 1 }, { ...inst, at: String(now) }, { ...inst, at: NaN },
     { ...inst, presetName: `X${plan.preset.name}` }, { ...inst, totalBytes: plan.totalBytes + 1 }, { ...inst, totalBytes: String(plan.totalBytes) }];
   for (const c of badInstall) {
-    const { e } = await settle(x.tr.installAndVerify(sound, { consent: c }));
+    const { e } = await settle(x.tr.installAndVerify(sound, { consent: c, expectedVersion: V }));
     assert.match(e.message, /^refused: .*nothing was sent/, JSON.stringify(c));
   }
   for (const c of [undefined, inst, check, { ...load, totalBytes: plan.totalBytes }, { ...load, at: now - CONSENT_MAX_MS - 5 }, { ...load, presetName: 'Other_00000000000000000000000000000000.artipreset' }]) {
-    const { e } = await settle(x.tr.loadAfterVerify(sound, { consent: c }));
+    const { e } = await settle(x.tr.loadAfterVerify(sound, { consent: c, expectedVersion: V }));
     assert.match(e.message, /^refused: /, JSON.stringify(c));
   }
   for (const c of [undefined, load, { kind: 'check' }, { ...check, at: now + 5 }, { ...check, at: now - CONSENT_MAX_MS - 1 }, { ...check, presetName: plan.preset.name }]) {
@@ -169,9 +172,9 @@ test('confirmation: exactly 2 minutes old still counts; each one is used once, e
   const sound = makeSound();
   const plan = x.tr.planSound(sound);
   const c = { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: x.clock - CONSENT_MAX_MS };
-  let { e } = await settle(x.tr.installAndVerify(sound, { consent: c }));
+  let { e } = await settle(x.tr.installAndVerify(sound, { consent: c, expectedVersion: V }));
   assert.match(e.message, /Artiphon Connect is open/, 'it passed the confirmation, then Connect refused');
-  ({ e } = await settle(x.tr.installAndVerify(sound, { consent: c })));
+  ({ e } = await settle(x.tr.installAndVerify(sound, { consent: c, expectedVersion: V })));
   assert.match(e.message, /already used/, 'the same confirmation cannot be used again');
   assert.equal(x.t.requests.length, 0);
   const ok = await x.install(sound);
@@ -210,7 +213,7 @@ test('plan: a chord part, a missing sample, or a preset the template gate refuse
     assert.throws(() => x.tr.planSound(sound), re);
     // the run is refused the same way, before the confirmation is even looked at
     const c = { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: x.clock };
-    const { e } = await settle(x.tr.installAndVerify(sound, { consent: c }));
+    const { e } = await settle(x.tr.installAndVerify(sound, { consent: c, expectedVersion: V }));
     assert.match(e.message, re);
     assert.match(e.message, /^refused: /);
   }
@@ -219,7 +222,7 @@ test('plan: a chord part, a missing sample, or a preset the template gate refuse
   assert.equal(x.connectCalls(), 0);
   // the confirmation was never used by those refusals
   const c = { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: x.clock };
-  const { e } = await settle(x.tr.installAndVerify(good, { consent: c }));
+  const { e } = await settle(x.tr.installAndVerify(good, { consent: c, expectedVersion: V }));
   assert.equal(e, undefined, e?.message);
 });
 
@@ -337,7 +340,7 @@ test('install of a NEW sound: its preset or its pool folder already on the Orba 
   let { r, e } = await x.install(sound);
   assert.match(e.message, /^refused: .*is already on the Orba, but this is a new sound/);
   assert.deepEqual(mutations(x.t), []);
-  assert.equal(count(x.t, SET, 0x09, 0x0000), 0, 'not even read back');
+  assert.deepEqual(opened(x.t), [VERSION_PATH], 'not even read back (only the content version is read, first)');
   assert.equal(x.tr.stopped, null, 'a refusal is not a stop');
   assert.equal(x.marker, null);
   assert.deepEqual(x.h.releases.map(c => c.stopped), [null]);
@@ -453,11 +456,12 @@ test('install: a lost ProcessRx reply -> wait 10 s, one recovery Close (00), the
 test('install: the Close and the recovery Close get no reply -> nothing more is sent; Check the Orba needs an unplug first', async () => {
   const x = await harness();
   const sound = makeSound();
-  x.t.fault(isClose, { mode: 'drop-reply', times: 2 });
+  let closes = 0;
+  x.t.fault(p => isClose(p) && ++closes > 1, { mode: 'drop-reply', times: 2 });   // the content version's Close answers
   const { r, e } = await x.install(sound);
   assert.match(e.message, /no reply/);
   assert.deepEqual(x.slept, [10000]);
-  assert.equal(count(x.t, SET, 0x09, 0x0002), 2, 'the write Close, then the one recovery Close');
+  assert.equal(count(x.t, SET, 0x09, 0x0002), 3, "the content version's Close, the write Close, then the one recovery Close");
   assert.ok(isClose(x.t.requests.at(-1)), 'the recovery Close is the last thing sent');
   assert.equal(count(x.t, SET, 0x09, 0x0003), 0, 'never a DeleteFile next to a file that may be open');
   assert.equal(r.cleanup.lastLook, undefined, 'no last look either');
@@ -509,7 +513,7 @@ test('load after install: every file read back, then exactly the assign 03@0027 
   const { r, e } = await x.load(sound, { onStep: s => steps.push(s) });
   assert.equal(e, undefined, e?.message);
   // v1 (contract G1): the result also carries the mode after the release (the fake hold gives none) and the rate.
-  assert.deepEqual({ ...r, transcript: null, rate: null }, { ok: true, presetName: plan.preset.name, title: 'TESTSND', assignSent: true, loadSent: true, bassBefore: 'Orba 2 Bass', bassAfter: 'TESTSND', nameMatches: true, mode: null, rate: null, transcript: null });
+  assert.deepEqual({ ...r, transcript: null, rate: null }, { ok: true, presetName: plan.preset.name, title: 'TESTSND', assignSent: true, loadSent: true, bassBefore: 'Orba 2 Bass', bassAfter: 'TESTSND', nameMatches: true, contentVersion: V, mode: null, rate: null, transcript: null });
   assert.ok(r.rate.bytes > plan.totalBytes && r.rate.ms >= 0, JSON.stringify(r.rate));
   assert.deepEqual(fileMutations(x.t), [], 'no write, mkdir, delete or ProcessRx');
   assert.deepEqual(appSets(x.t), [0x0027, 0x0022]);
@@ -707,7 +711,7 @@ test('verify: lists and reads back every file under its own hold and marker; not
   assert.equal(r.ok, true);
   const all = [joinPath('/Presets/Bass', plan.preset.name), ...plan.wavs.map(w => joinPath(plan.poolDir, w.name))];
   assert.deepEqual(r.verified, all, 'the preset first, then every sample');
-  assert.deepEqual(opened(t), all, 'each file opened for reading once, nothing else');
+  assert.deepEqual(opened(t), [VERSION_PATH, ...all], 'the content version first, then each file opened for reading once, nothing else');
   assert.deepEqual(fileMutations(t), [], 'no write, mkdir, delete or ProcessRx');
   assert.deepEqual(appSets(t), [], 'no assign, no select, no other app SET');
   assert.equal(count(t, GET, 0x03, 0x000f), 0, 'no battery read: it only reads files');
@@ -750,20 +754,20 @@ test('verify: the confirmation is exactly { kind: verify, presetName, at }, used
   const ok = { kind: 'verify', presetName: plan.preset.name, at: now };
   for (const c of [undefined, null, {}, { ...ok, kind: 'load' }, { kind: 'load', presetName: plan.preset.name, at: now }, { ...ok, totalBytes: plan.totalBytes },
     { kind: 'verify', at: now }, { ...ok, at: now - CONSENT_MAX_MS - 1 }, { ...ok, at: now + 1 }, { ...ok, presetName: 'Other_00000000000000000000000000000000.artipreset' }]) {
-    const { e } = await settle(x.tr.verifyOnOrba(sound, { consent: c }));
+    const { e } = await settle(x.tr.verifyOnOrba(sound, { consent: c, expectedVersion: V }));
     assert.match(e.message, /^refused: .*nothing was sent/, JSON.stringify(c));
   }
   // and a load or install confirmation for the same sound is not one for a check
-  assert.match((await settle(x.tr.loadAfterVerify(sound, { consent: { ...ok } }))).e.message, /^refused: no confirmation for this/);
+  assert.match((await settle(x.tr.loadAfterVerify(sound, { consent: { ...ok }, expectedVersion: V }))).e.message, /^refused: no confirmation for this/);
   // the template gate refuses before the confirmation is looked at
-  assert.match((await settle(x.tr.verifyOnOrba(makeSound({ edit: t2 => `${t2} ` }), { consent: ok }))).e.message, /^refused: this preset does not match the Bass template/);
+  assert.match((await settle(x.tr.verifyOnOrba(makeSound({ edit: t2 => `${t2} ` }), { consent: ok, expectedVersion: V }))).e.message, /^refused: this preset does not match the Bass template/);
   assert.equal(t.requests.length, 0);
   assert.equal(x.h.calls.length, 0);
   assert.equal(x.connectCalls(), 0);
   // exactly 2 minutes old still counts, once
   const edge = { ...ok, at: now - CONSENT_MAX_MS };
-  assert.equal((await settle(x.tr.verifyOnOrba(sound, { consent: edge }))).e, undefined);
-  assert.match((await settle(x.tr.verifyOnOrba(sound, { consent: edge }))).e.message, /already used/);
+  assert.equal((await settle(x.tr.verifyOnOrba(sound, { consent: edge, expectedVersion: V }))).e, undefined);
+  assert.match((await settle(x.tr.verifyOnOrba(sound, { consent: edge, expectedVersion: V }))).e.message, /already used/);
 
   // busy: one run at a time, whichever kind
   const first = x.verify(sound);
@@ -806,7 +810,7 @@ test('verify: the first file missing or different is named; nothing is read afte
     assert.equal(e.kind, undefined, `${label}: not a refusal or a lost reply`);
     assert.deepEqual(r.firstProblem, problem, label);
     assert.equal(r.verified.length, verifiedCount, label);
-    assert.deepEqual(opened(t), reads, `${label}: no extra reads after the first problem`);
+    assert.deepEqual(opened(t), [VERSION_PATH, ...reads], `${label}: the content version first; no extra reads after the first problem`);
     assert.equal(r.mode, 'control', label);
     assert.ok(r.rate && typeof r.rate.bytes === 'number', label);
     assert.match(r.transcript.savedAs, /^app-verify-/, label);
@@ -816,7 +820,8 @@ test('verify: the first file missing or different is named; nothing is read afte
     assert.equal(x.marker, null, `${label}: the marker is cleared`);
     assert.deepEqual(x.h.releases.map(c => c.stopped), [null], label);
     assert.deepEqual(appSets(t), [], label);
-    assert.deepEqual(Object.keys(r).sort(), ['firstProblem', 'mode', 'rate', 'stopped', 'transcript', 'verified'], label);
+    assert.deepEqual(Object.keys(r).sort(), ['contentVersion', 'firstProblem', 'mode', 'rate', 'stopped', 'transcript', 'verified'], label);
+    assert.equal(r.contentVersion, V, label);
   }
 });
 
@@ -1138,18 +1143,202 @@ test('the held transport: every request goes out with retries 0 and no priority,
   await tr.init();
   const sound = makeSound();
   const plan = tr.planSound(sound);
-  await tr.installAndVerify(sound, { consent: { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: 5000 } });
+  await tr.installAndVerify(sound, { consent: { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: 5000 }, expectedVersion: V });
   assert.equal(seen.length, t.requests.length);
   assert.ok(seen.every(o => o.retries === 0 && o.timeout === 60 && !('priority' in o)), JSON.stringify(seen[0]));
 });
 
 test('hold reasons fit the mode box (28 characters at most)', () => {
-  assert.deepEqual(HOLD_REASONS, { install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba' });
+  assert.deepEqual(HOLD_REASONS, { install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba', list: 'Listing what is on the Orba' });
   for (const r of Object.values(HOLD_REASONS)) assert.ok(r.length <= 28, r);
   // The check of a sound has its own reason, outside HOLD_REASONS (which stays as pinned above).
   assert.equal(VERIFY_HOLD_REASON, 'Checking a sound on the Orba');
   assert.ok(VERIFY_HOLD_REASON.length <= 28);
   assert.ok(!Object.values(HOLD_REASONS).includes(VERIFY_HOLD_REASON));
+});
+
+// ---- (B1) the content version, read first in every held run but Check the Orba; the listing ------------------------
+const isOpenWrite = p => isCmd(p, SET, 0x09, 0x0001);
+const VERSION_FAULTS = [
+  ['another version', { expectedVersion: 'a'.repeat(40) }, null, /^refused: the content version of your Orba is not the one this app knows; nothing was written or loaded$/],
+  ['no version known', { expectedVersion: null }, null, /^refused: this app does not know the content version of your Orba yet; nothing was written or loaded$/],
+  ['the file is not there', {}, t => t.fs.remove(VERSION_FILE.dir, VERSION_FILE.name), /^refused: the content version of your Orba could not be read; nothing was written or loaded$/],
+  ['not plain text', {}, t => t.fs.addFile(VERSION_FILE.dir, VERSION_FILE.name, Uint8Array.from([0, 1, 2, 0xff])), /^refused: the content version of your Orba could not be read; nothing was written or loaded$/],
+];
+
+test('B1: install, load and check of a sound read the content version first (step 1, the first file opened); Check the Orba never reads it', async () => {
+  const sound = makeSound();
+  for (const kind of ['install', 'load', 'verify']) {
+    const t = kind === 'install' ? mock() : installedMock(sound);
+    const x = await harness({ t });
+    const { r, e } = await x[kind](sound);
+    assert.equal(e, undefined, `${kind}: ${e?.message}`);
+    const firstFileOp = t.requests.findIndex(p => p[0] === SET && p[1] === 0x09);
+    assert.ok(firstFileOp >= 0 && isOpenRead(t.requests[firstFileOp]), kind);
+    assert.equal(opened(t)[0], VERSION_PATH, `${kind}: the content version is the first file opened`);
+    assert.equal(opened(t).filter(f => f === VERSION_PATH).length, 1, `${kind}: read once`);
+    const saved = JSON.parse(x.saved.at(-1).text);
+    assert.equal(saved.result.steps[0].label, VERSION_STEP, `${kind}: the first step`);
+    assert.equal(saved.result.contentVersion, V, kind);
+    assert.equal((r.contentVersion ?? r.r?.contentVersion), V, `${kind}: the result carries the version read`);
+  }
+  const x = await harness();
+  assert.equal((await x.check()).e, undefined);
+  assert.deepEqual(opened(x.t), [], 'Check the Orba stays minimal: no file read');
+  assert.ok(!x.logs.some(l => /content version/.test(l)));
+});
+
+test('B1: a version that differs, is unknown or cannot be read stops install, load and check before any write, assign or select; a refusal, no latch', async () => {
+  const sound = makeSound();
+  for (const kind of ['install', 'load', 'verify']) {
+    for (const [label, opts, spoil, msg] of VERSION_FAULTS) {
+      const t = kind === 'install' ? mock() : installedMock(sound);
+      if (spoil) spoil(t);
+      const x = await harness({ t });
+      const { r, e } = await x[kind](sound, opts);
+      const what = `${kind}, ${label}`;
+      assert.ok(e, what);
+      assert.match(e.message, msg, what);
+      assert.equal(e.kind, 'version', what);
+      assert.deepEqual(opened(t), [VERSION_PATH], `${what}: nothing read after the version`);
+      assert.equal(t.requests.filter(isOpenWrite).length, 0, `${what}: no OpenForWrite`);
+      assert.deepEqual(fileMutations(t), [], `${what}: no write, mkdir, delete or ProcessRx`);
+      assert.equal(t.requests.filter(isAssign).length + t.requests.filter(isSelect).length, 0, `${what}: no assign, no select`);
+      assert.deepEqual(appSets(t), [], `${what}: no app SET`);
+      assert.equal(count(t, GET, 0x03, 0x000f), 0, `${what}: not even the battery`);
+      assert.equal(x.tr.stopped, null, `${what}: a refusal is not a stop`);
+      assert.equal(x.tr.stopInfo, null, what);
+      assert.equal(x.marker, null, `${what}: the marker is cleared`);
+      assert.deepEqual(x.h.releases.map(c => c.stopped), [null], what);
+      if (kind === 'load') assert.equal(r.assignSent, false, what);
+      if (kind === 'install') assert.deepEqual(r.onOrba, [], `${what}: nothing of it on the Orba`);
+      if (kind === 'verify') assert.equal(r.firstProblem, null, `${what}: no file named as the problem`);
+      if (!spoil) { const ok = await x[kind](sound); assert.equal(ok.e, undefined, `${what}: then with the version read: ${ok.e?.message}`); }
+    }
+  }
+});
+
+test('B1: a lost reply while the version is read is a stop: latched, nothing after it', async () => {
+  const sound = makeSound();
+  const t = installedMock(sound);
+  const x = await harness({ t });
+  let pulls = 0;
+  t.fault(p => isCmd(p, GET, 0x01, 0x0010) && ++pulls === 1, { mode: 'drop-reply' });
+  const { e } = await x.load(sound);
+  assert.match(e.message, /no reply/);
+  assert.equal(x.tr.stopped, 'Loading TESTSND stopped early: a file may still be open on the Orba.');
+  assert.equal(t.requests.filter(isAssign).length, 0);
+  assert.deepEqual(fileMutations(t), []);
+});
+
+/** A My sounds row for the listing: the PC copy's settings file. */
+const rowOf = (sound, id = sound.title) => ({ id, presetName: sound.presetName, presetBytes: sound.presetBytes });
+
+test('listOnOrba: the version first, then /Presets/Bass, /SamplePools/User and the folders of the rows that are there; all, some, none, odd', async () => {
+  const a = makeSound({ stem: 'ALLHERE', seed: 1 }), b = makeSound({ stem: 'SOMEHERE', seed: 2 }), c = makeSound({ stem: 'NOTHERE', seed: 3 });
+  const d = makeSound({ stem: 'EXTRA', seed: 4 }), f = makeSound({ stem: 'CHANGED', seed: 5 });
+  const t = installedMock(a);
+  const add = s => { const p = planUserPresetInstall(s); for (const w of p.wavs) t.fs.addFile(p.poolDir, w.name, w.bytes); t.fs.addFile(p.presetDir, p.preset.name, p.preset.bytes); return p; };
+  const pb = add(b), pd = add(d), pf = add(f);
+  t.fs.remove(pb.poolDir, pb.wavs[3].name);
+  t.fs.addFile(pd.poolDir, 'stray.wav', testWav(480, 7));
+  const flipped = Uint8Array.from(pf.preset.bytes); flipped[100] ^= 1;
+  t.fs.addFile(pf.presetDir, pf.preset.name, flipped);
+  t.fs.addFile(`${USER_POOLS}/Other_${'9'.repeat(32)}`, `Other0_${'8'.repeat(32)}.wav`, testWav(480, 9));
+  const x = await harness({ t, releaseValue: { mode: 'control', modeReason: '' } });
+  const steps = [];
+  const { r, e } = await x.list([rowOf(a), rowOf(b), rowOf(c), rowOf(d), rowOf(f), { id: 'nofile', presetName: 'Gone_0123456789abcdef0123456789abcdef.artipreset', presetBytes: null }], { onStep: s => steps.push(s) });
+  assert.equal(e, undefined, e?.message);
+  assert.equal(r.ok, true);
+  assert.equal(r.version, V, 'the version is recorded');
+  assert.equal(r.complete, true);
+  assert.equal(r.mode, 'control');
+  const n = planUserPresetInstall(a).wavs.length + 1;
+  assert.deepEqual(r.rows.map(x2 => [x2.id, x2.result, x2.found ?? null, x2.of ?? null]), [
+    ['ALLHERE', 'all', n, n], ['SOMEHERE', 'some', n - 1, n], ['NOTHERE', 'none', 0, n], ['EXTRA', 'odd', n, n], ['CHANGED', 'odd', n, n], ['nofile', null, null, null],
+  ]);
+  assert.equal(r.rows[3].extra, 1);
+  assert.equal(r.rows[4].crcDiffers, true);
+  assert.equal(r.rows[5].why, 'the PC copy could not be read');
+  assert.equal(r.unnamedFolders, 1, 'one user sound folder no row names');
+  const saved = JSON.parse(x.saved.at(-1).text);
+  assert.deepEqual(saved.result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', `list ${USER_POOLS}`,
+    `list ${planUserPresetInstall(a).poolDir}`, `list ${pb.poolDir}`, `list ${pd.poolDir}`, `list ${pf.poolDir}`], 'NOTHERE\'s folder is not there, so it is not listed');
+  assert.deepEqual(opened(t), [VERSION_PATH], 'names only: no file is read but the version');
+  assert.match(x.saved.at(-1).file, /^app-list-/);
+  assert.deepEqual(x.h.calls.map(k => k.reason), ['Listing what is on the Orba']);
+  assert.equal(steps.at(-1).phase, 'done');
+});
+
+test('listOnOrba: read-only (no write, mkdir, delete, assign, select or app SET), no marker, any version; the confirmation is { kind: list, at }, once', async () => {
+  const sound = makeSound();
+  for (const expectedVersion of [undefined, null, 'b'.repeat(40)]) {
+    const t = installedMock(sound);
+    const x = await harness({ t });
+    const { r, e } = await x.list([rowOf(sound)], { expectedVersion });
+    assert.equal(e, undefined, e?.message);
+    assert.equal(r.version, V, 'never refused: it only records the version');
+    assert.deepEqual(fileMutations(t), []);
+    assert.deepEqual(appSets(t), []);
+    assert.equal(t.requests.filter(isOpenWrite).length, 0);
+    const sets = t.requests.filter(p => p[0] === SET);
+    assert.ok(sets.every(p => isOpenRead(p) || isClose(p) || isCmd(p, SET, 0x01, 0x0004) || isCmd(p, SET, 0x01, 0x0011)),
+      'only OpenForRead, Close and the read requests of the windowed pulls: ' + [...new Set(sets.map(p => p.slice(0, 4).join('.')))].join(' '));
+    assert.deepEqual(opened(t), [VERSION_PATH], 'no file but the version is opened');
+    assert.deepEqual(x.marks, [], 'no transfer marker is written or cleared for a listing');
+    assert.equal(x.tr.stopped, null);
+  }
+  const x = await harness();
+  const at = x.clock;
+  for (const bad of [null, { kind: 'check', at }, { kind: 'list' }, { kind: 'list', at, presetName: 'x' }, { kind: 'list', at: at + 1 }, { kind: 'list', at: at - CONSENT_MAX_MS - 1 }]) {
+    const { e } = await settle(x.tr.listOnOrba([], { consent: bad }));
+    assert.match(e.message, /^refused: .*this needs a new confirmation to list what is on the Orba; nothing was sent$/, JSON.stringify(bad));
+  }
+  assert.equal(x.t.requests.length, 0);
+  assert.equal((await settle(x.tr.listOnOrba([], { consent: { kind: 'list', at } }))).e, undefined);
+  assert.match((await settle(x.tr.listOnOrba([], { consent: { kind: 'list', at } }))).e.message, /already used/);
+});
+
+test('listOnOrba: a lost reply latches as "Listing what is on your Orba stopped early: {why}."; later runs are refused until Check the Orba', async () => {
+  const sound = makeSound();
+  const t = installedMock(sound);
+  const x = await harness({ t });
+  let versionDone = false;
+  t.fault(p => { if (isClose(p)) versionDone = true; return versionDone && isCmd(p, GET, 0x01, 0x0010); }, { mode: 'drop-reply' });
+  const { r, e } = await x.list([rowOf(sound)]);
+  assert.match(e.message, /no reply/);
+  assert.equal(r.complete, false);
+  assert.equal(r.stopped, 'the Orba stopped answering');
+  assert.equal(x.tr.stopped, 'Listing what is on your Orba stopped early: the Orba stopped answering.');
+  assert.equal(x.tr.stopInfo.kind, 'list');
+  assert.equal(x.tr.stopInfo.fileMayBeOpen, false);
+  assert.deepEqual(x.h.releases.map(c => c.stopped), ['the Orba stopped answering']);
+  assert.deepEqual(x.marks, [], 'still no marker');
+  assert.match((await x.list([rowOf(sound)])).e.message, /^refused: Listing what is on your Orba stopped early: .* Press Check the Orba first\.$/);
+  assert.match((await x.load(sound)).e.message, /Press Check the Orba first/);
+  x.advance(CHECK_WAIT_MS);
+  assert.equal((await x.check()).e, undefined);
+  assert.equal(x.tr.stopped, null);
+  assert.equal((await x.list([rowOf(sound)])).e, undefined);
+});
+
+test('listResultOf: names and the settings file\'s listed CRC; 0x4040 is no CRC', () => {
+  const sound = makeSound();
+  const t = listTargetOf(rowOf(sound));
+  const plan = planUserPresetInstall(sound);
+  const bass = [{ name: plan.preset.name, dir: false, crc: plan.preset.crc }];
+  const pools = [{ name: plan.poolFolder, dir: true, crc: 0 }];
+  const folder = plan.wavs.map(w => ({ name: w.name, dir: false, crc: 0x4040 }));
+  assert.equal(listResultOf(t, bass, pools, folder).result, 'all');
+  assert.equal(listResultOf(t, [{ ...bass[0], crc: 0x4040 }], pools, folder).result, 'all', '0x4040: unchecked, not a difference');
+  assert.equal(listResultOf(t, [{ ...bass[0], crc: plan.preset.crc ^ 1 }], pools, folder).result, 'odd');
+  assert.equal(listResultOf(t, [], pools, folder).result, 'some');
+  assert.equal(listResultOf(t, bass, [], null).result, 'some');
+  assert.equal(listResultOf(t, [], [], null).result, 'none');
+  assert.equal(listResultOf(t, [], pools, []).result, 'none');
+  assert.equal(listResultOf(t, [], pools, [{ name: 'x.wav', dir: false, crc: 0x4040 }]).result, 'odd', 'its folder holds only files the PC copy does not name');
+  assert.equal(listResultOf(t, bass, pools, folder.map(f => ({ ...f, name: f.name.toUpperCase() }))).result, 'all', 'names compare without case');
+  assert.equal(listTargetOf({ id: 1, presetName: 'bad name', presetBytes: sound.presetBytes }).why, 'the PC copy could not be read');
 });
 
 // ---- static guards ------------------------------------------------------------------------------------------------
@@ -1170,12 +1359,14 @@ test('static: soundtransfer.js makes exactly 3 sessions and 1 load call, checks 
   assert.match(src, /function planSound\(sound\) \{[\s\S]*?planUserPresetInstall\([\s\S]*?checkPresetAgainstTemplate\(plan\.preset\.bytes/);
   // source order inside each run: plan, then the confirmation, then held() (Connect check, then the hold)
   const body = name => { const i = src.indexOf(`async ${name}(`); assert.ok(i > 0, name); const j = src.indexOf('} finally { busy = false; }', i); return src.slice(i, j); };
-  for (const name of ['installAndVerify', 'loadAfterVerify', 'verifyOnOrba', 'healthCheck']) {
+  for (const name of ['installAndVerify', 'loadAfterVerify', 'verifyOnOrba', 'healthCheck', 'listOnOrba']) {
     const b = body(name);
     const at = re => { const m = re.exec(b); assert.ok(m, `${name}: ${re}`); return m.index; };
     assert.ok(at(/begin\('/) < at(/takeConsent\(consent, /), `${name}: refusals first`);
     assert.ok(at(/takeConsent\(consent, /) < at(/await held\(/), `${name}: the confirmation before the Connect check and the hold`);
-    if (name !== 'healthCheck') assert.ok(at(/planSound\(sound\)/) < at(/takeConsent\(/), `${name}: the plan and its gate before the confirmation`);
+    if (name !== 'healthCheck' && name !== 'listOnOrba') assert.ok(at(/planSound\(sound\)/) < at(/takeConsent\(/), `${name}: the plan and its gate before the confirmation`);
+    if (name !== 'healthCheck') assert.ok(at(/lookSession\(tx\)|writableSession\(tx\)|loadSession\(tx\)/) < at(/await readVersion\(s, step, r, /), `${name}: the version read inside the session`);
+    if (name === 'healthCheck') assert.doesNotMatch(b, /readVersion/, 'Check the Orba stays minimal');
   }
   // verifyOnOrba: its own consent kind and hold kind; inside the hold only the read-only look session
   // and the load's own read-only check, then the release (held's finally), then the transcript.
@@ -1187,6 +1378,15 @@ test('static: soundtransfer.js makes exactly 3 sessions and 1 load call, checks 
   assert.ok(vAt(/lookSession\(tx\)/) < vAt(/verifyUserPresetOnOrba\(s, plan/), 'the read-only look session');
   assert.ok(vAt(/verifyUserPresetOnOrba\(s, plan/) < vAt(/saveRun\('app-verify', /), 'the transcript after the run (and its release)');
   for (const bad of [/writableSession/, /loadSession/, /loadBassPreset/, /installUserPreset/, /recover\(/, /lastLook\(/, /getBassName/, /checkBattery/]) assert.doesNotMatch(v, bad, `verifyOnOrba: ${bad}`);
+  // listOnOrba: the look session only, names only (no readFile but the version's), never a write, load or plan.
+  const l = body('listOnOrba');
+  assert.match(l, /begin\('list'\)/);
+  assert.match(l, /takeConsent\(consent, \{ kind: 'list' \}\)/);
+  assert.match(l, /await held\('list', null, /);
+  assert.match(l, /readVersion\(s, step, r, null, \{ record: true \}\)/);
+  for (const bad of [/writableSession/, /loadSession/, /loadBassPreset/, /installUserPreset/, /verifyUserPresetOnOrba/, /recover\(/, /readFile\(/, /planSound/, /getBassName/]) assert.doesNotMatch(l, bad, `listOnOrba: ${bad}`);
+  assert.match(src, /if \(RUN_KINDS\.has\(kind\)\) \{\s*try \{ await host\.transferState\.set\(/, 'the marker only for install, load and verify');
+  assert.match(src, /const RUN_KINDS = new Set\(\['install', 'load', 'verify'\]\);/, 'never check or list');
   const held = src.slice(src.indexOf('async function held('), src.indexOf('const failWith'));
   assert.ok(held.indexOf('await connectBlocked()') > 0 && held.indexOf('await connectBlocked()') < held.indexOf('await hold('), 'Connect is checked before the port is taken');
   assert.ok(held.indexOf('await hold(') < held.indexOf('host.transferState.set('), 'the marker right after the hold');

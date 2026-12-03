@@ -79,6 +79,13 @@ export function mockWav(samples = 10) {
   return b;
 }
 
+/**
+ * The simulated Orba's factory content version (/temari_factory_content_version.txt): 40 hex digits like the
+ * real file, but not the real Orba's value, so a test can never pass by matching the user's Orba by chance.
+ */
+export const MOCK_CONTENT_VERSION = 'f00dfeedf00dfeedf00dfeedf00dfeedf00dfeed';
+export const MOCK_VERSION_FILE = Object.freeze({ dir: '/', name: 'temari_factory_content_version.txt' });
+
 /** Folder tree: { dir: true, name, children: Map(lower-case name -> node) } / { dir: false, name, data, attr, listCrc }. */
 export class MockFs {
   constructor({ seed = true } = {}) {
@@ -134,6 +141,8 @@ export class MockFs {
     this.addFile('/Songs', '1981_c97ef3cee4104a5795dd2f54f939da82.artisong', mockText('1981 Song', 1100), { attr: ATTR.ARCHIVE });
     this.addFile('/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav', mockWav(120));
     this.addFile('/', 'Orba2_factory_content_version.txt', Uint8Array.from('1.0.5\r\n', c => c.charCodeAt(0)));
+    // The real Orba (firmware 1.1.17) holds the 40-character version text with no line end.
+    this.addFile(MOCK_VERSION_FILE.dir, MOCK_VERSION_FILE.name, Uint8Array.from(MOCK_CONTENT_VERSION, c => c.charCodeAt(0)));
   }
 }
 
@@ -441,4 +450,17 @@ export class MockTransport extends Emitter {
       this.emit('midi', new Uint8Array([0xe0, pb & 0x7f, pb >> 7]), performance.now());
     }, 50);
   }
+}
+
+/**
+ * Named faults for simulated runs (--mock-fault=<name>, app.js): what the next load's assign (SET 03/0027,
+ * AssignBassPreset) gets. 'load-noanswer': the Orba acts on it, but its answer is lost. 'load-error': the
+ * Orba answers with an error and does nothing. One load each; never on a real Orba.
+ */
+export const MOCK_FAULTS = Object.freeze(['load-noanswer', 'load-error']);
+export function applyMockFault(t, name) {
+  const assign = MockTransport.match(0x03, 0x03, 0x0027);
+  if (name === 'load-noanswer') { t.fault(assign, { mode: 'drop-reply', times: 1 }); return true; }
+  if (name === 'load-error') { t.fault(assign, { mode: 'reply', reply: [0x01, 0x00, E.UnableToCreate], times: 1 }); return true; }
+  return false;
 }

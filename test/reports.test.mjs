@@ -90,7 +90,9 @@ test('saveReport: the page files, versions.txt, transfer-state.json, the newest 
   const readme = fs.readFileSync(path.join(r.dir, 'README.txt'), 'utf8');
   for (const n of want) assert.ok(readme.includes(`\r\n- ${n}: `), `README.txt names ${n}`);
   assert.ok(readme.includes('- sounds.json: The My sounds list, with your file names left out.'));
-  assert.ok(readme.includes('- engine-log.txt: From the Add sound screen.'));
+  // P1: the page files come from My sounds (the Add sound screen is no more).
+  assert.ok(readme.includes('- engine-log.txt: From My sounds.'));
+  assert.doesNotMatch(readme, /Add sound screen/);
   assert.ok(readme.includes('Saved on 30 November 2026 at 10:42 (UTC).'));
   assert.ok(readme.includes('Nothing was uploaded.'));
   assert.ok(readme.includes('the transfer records (the files whose names start with app-) hold parts of the sound data and the names of files on the Orba.'));
@@ -235,11 +237,15 @@ test('newestTranscripts: by the time stamp in the name across every app kind; ve
   for (const ok of ['app-install-2026-11-30T10-00-00-000Z.json', 'app-verify-2026-01-01T00-00-00-000Z.json', 'app-some-kind-2026-01-01T00-00-00-000Z.json']) assert.ok(TRANSCRIPT_RE.test(ok), ok);
   for (const bad of ['files-install-2026-11-30T10-00-00-000Z.json', 'app-2026-11-30T10-00-00-000Z.json', 'app-check-2026-11-30T10-00-00-000Z.json.tmp',
     'app-check-2026-11-30T10-00-00Z.json', 'app-Check-2026-11-30T10-00-00-000Z.json', '../app-check-2026-11-30T10-00-00-000Z.json']) assert.ok(!TRANSCRIPT_RE.test(bad), bad);
-  const v = versionsText({ ...VERSIONS, simulated: true, mockRungs: true, app: '1.0\n0' }, AT);
+  const v = versionsText({ ...VERSIONS, simulated: true, mockGates: true, app: '1.0\n0' }, AT);
   assert.ok(v.includes('Orba 2 Studio 1.0 0\r\n'), 'one line per value');
   assert.ok(v.includes('Orba: simulated (this run had no real Orba)'));
-  assert.ok(v.includes('Setup checks on the simulated Orba: on'));
-  assert.ok(!versionsText({ ...VERSIONS, mockRungs: true }, AT).includes('Setup checks'), 'never shown for a real Orba');
+  // P1 (5.1): --mock-gates is named in plain words; the old setup line is gone.
+  assert.ok(v.includes('Checks on the simulated Orba: on'));
+  assert.doesNotMatch(v, /Setup/);
+  assert.ok(!versionsText({ ...VERSIONS, mockGates: true }, AT).includes('Checks on'), 'never shown for a real Orba');
+  assert.ok(!versionsText({ ...VERSIONS, simulated: true }, AT).includes('Checks on'), 'only with --mock-gates');
+  assert.ok(!versionsText({ ...VERSIONS, simulated: true, mockRungs: true }, AT).includes('Checks on'), 'the old flag means nothing');
   const code = src('reports.js');
   assert.doesNotMatch(code, /require\('electron'\)|\bunlink\(|\brm\(|rmdir|rename\(|copyFile|appendFile|Sync\(/);
   assert.doesNotMatch(code, /require\('node:(https?|net|http2|dgram|child_process)'\)|fetch\(|XMLHttpRequest/);
@@ -340,7 +346,8 @@ const PENDING = { id: `Bassy_${'a'.repeat(32)}`, title: 'Bassy', before: 'INCEPT
 
 test('main.js: app:pendingBass is main-window only and checked; closing asks, and "Go back to the app" shows Put back', async () => {
   const h = await loadMain(['--mock']);
-  assert.equal((await h.invoke('app:flags')).mockRungs, false);
+  assert.equal((await h.invoke('app:flags')).mockGates, false);
+  assert.equal(Object.hasOwn(await h.invoke('app:flags'), 'mockRungs'), false, 'P1: --mock-rungs is gone');
   await assert.rejects(h.invokeFrom(99, 'app:pendingBass', PENDING), /not allowed from this window/);
   assert.equal(h.win.close(), true, 'nothing pending: the window just closes');
   assert.deepEqual([h.calls.box.length, h.calls.boxSync.length], [0, 0]);
@@ -428,7 +435,10 @@ test('main.js: the busy question wins; a reload or a crashed page clears the pen
 test('main.js round 3: the close question names the real risk: only a send can leave a half-written file; a load or a check stops part way', async () => {
   const SEND_Q = 'A sound is still being sent to the Orba. Closing now can leave a half-written file on it. Close anyway?';
   const OTHER_Q = 'The app is still working with your Orba. Closing now stops it part way. Close anyway?';
-  for (const [busy, want] of [['Sending Bassy to the Orba', SEND_Q], ['Loading Bassy on the Orba', OTHER_Q], ['Checking INCEPTION on the Orba', OTHER_Q], ['Checking the Orba', OTHER_Q]]) {
+  // P1 (4.3): a listing only reads; its question says what runs, with no risk to the Orba.
+  const LIST_Q = 'Close the app while it lists what is on your Orba?';
+  for (const [busy, want] of [['Sending Bassy to the Orba', SEND_Q], ['Loading Bassy on the Orba', OTHER_Q], ['Checking INCEPTION on the Orba', OTHER_Q], ['Checking the Orba', OTHER_Q],
+    ['Listing what is on the Orba', LIST_Q], ['Listing what is on your Orba', LIST_Q], ['Sending a sound to the Orba', SEND_Q], ['Loading a sound on the Orba', OTHER_Q]]) {
     const h = await loadMain(['--mock']);
     await h.invoke('app:busy', busy);
     h.answers.boxSync.push(1);   // No
@@ -439,7 +449,7 @@ test('main.js round 3: the close question names the real risk: only a send can l
   }
 });
 
-test('main.js: backup:latest is null or the newest complete backup; simulated only with --mock --mock-rungs', async () => {
+test('main.js: backup:latest is null or the newest complete backup; simulated only with --mock --mock-gates', async () => {
   const putBackup = (userData, id) => {
     const dir = path.join(userData, 'device-backup', id);
     fs.mkdirSync(dir, { recursive: true });
@@ -455,24 +465,35 @@ test('main.js: backup:latest is null or the newest complete backup; simulated on
   await assert.rejects(plain.invokeFrom(99, 'backup:latest'), /not allowed from this window/);
 
   const t0 = Date.now();
-  const rungs = await loadMain(['--mock', '--mock-rungs']);
-  assert.equal((await rungs.invoke('app:flags')).mockRungs, true);
+  const rungs = await loadMain(['--mock', '--mock-gates']);
+  assert.equal((await rungs.invoke('app:flags')).mockGates, true);
   putBackup(rungs.paths.userData, '2026-11-29T22-21-09-036Z');
   const sim = await rungs.invoke('backup:latest');
   assert.deepEqual({ ...sim, completedAt: null }, { id: 'simulated', completedAt: null, files: 0, bytes: 0, simulated: true });
   assert.ok(Math.abs(Date.parse(sim.completedAt) - t0) < 60000, 'the app start');
-
-  // E7: --mock --mock-rungs=passed is --mock-rungs too (the simulated backup), and says the steps passed
-  const passed = await loadMain(['--mock', '--mock-rungs=passed']);
-  assert.deepEqual([(await passed.invoke('app:flags')).mockRungs, (await passed.invoke('app:flags')).mockRungsPassed], [true, true]);
-  assert.equal((await passed.invoke('backup:latest'))?.simulated, true);
-  assert.equal((await rungs.invoke('app:flags')).mockRungsPassed, false);
-  // --mock-rungs without --mock, or not literal: off (these loads still use only the stand-in electron)
-  for (const args of [['--mock-rungs'], ['--mock-rungs=passed'], ['--mock', '--mock-rungs=1'], ['--mock', '--mock-rungs=passe'], ['--mock', '--mock-rung']]) {
+  // P1 (5.1): --mock-gates without --mock, or not literal, is off; the old --mock-rungs does nothing.
+  for (const args of [['--mock-gates'], ['--mock', '--mock-gates=1'], ['--mock', '--mock-gate'], ['--mock', '--mock-rungs'], ['--mock', '--mock-rungs=passed']]) {
     const off = await loadMain(args);
-    assert.equal((await off.invoke('app:flags')).mockRungs, false, args.join(' '));
-    assert.equal((await off.invoke('app:flags')).mockRungsPassed, false, args.join(' '));
+    const f = await off.invoke('app:flags');
+    assert.equal(f.mockGates, false, args.join(' '));
+    assert.equal(Object.hasOwn(f, 'mockRungs') || Object.hasOwn(f, 'mockRungsPassed'), false, args.join(' '));
     assert.equal(await off.invoke('backup:latest'), null, args.join(' '));
+  }
+  // P1 (5.1): every other --mock-* flag is read only with --mock, and only in its listed forms.
+  const FLAG_CASES = [
+    ['mockOrba', ['--mock', '--mock-orba=new'], 'new'], ['mockOrba', ['--mock', '--mock-orba=changed'], 'changed'],
+    ['mockOrba', ['--mock-orba=new'], null], ['mockOrba', ['--mock', '--mock-orba=old'], null], ['mockOrba', ['--mock', '--mock-orba'], null],
+    ['mockFault', ['--mock', '--mock-fault=load-noanswer'], 'load-noanswer'], ['mockFault', ['--mock', '--mock-fault=load-error'], 'load-error'],
+    ['mockFault', ['--mock-fault=load-error'], null], ['mockFault', ['--mock', '--mock-fault=send-error'], null],
+    ['mockConnect', ['--mock', '--mock-connect=pc'], 'pc'], ['mockConnect', ['--mock', '--mock-connect=orba'], 'orba'], ['mockConnect', ['--mock', '--mock-connect=checked'], 'checked'],
+    ['mockConnect', ['--mock-connect=pc'], null], ['mockConnect', ['--mock', '--mock-connect'], null], ['mockConnect', ['--mock', '--mock-connect=real'], null],
+    ['mockReadonly', ['--mock', '--mock-readonly'], true], ['mockReadonly', ['--mock-readonly'], false], ['mockReadonly', ['--mock', '--mock-readonly=1'], false],
+    ['mockSounds', ['--mock', '--mock-sounds=12'], 12], ['mockSounds', ['--mock', '--mock-sounds=999'], 200], ['mockSounds', ['--mock-sounds=12'], 0],
+    ['mockSounds', ['--mock', '--mock-sounds=x'], 0], ['mockSounds', ['--mock', '--mock-sounds=-3'], 0],
+  ];
+  for (const [key, args, want] of FLAG_CASES) {
+    const h = await loadMain(args);
+    assert.equal((await h.invoke('app:flags'))[key], want, args.join(' '));
   }
   // --mock-connect-open (the ORBAWAIT-connect screenshot): the simulated Connect check says it is open;
   // only literally, and only with --mock (a real run always asks the real check).
@@ -503,7 +524,9 @@ test('main.js: report:save writes under userData/reports and opens the folder; r
   await h.invoke('app:busy', 'Sending Bassy to the Orba');
   await assert.rejects(h.invoke('report:save', { files: [] }), /refused: a transfer is running/);
   // J5: a check of the Orba is named as a check; a load keeps the transfer words.
-  for (const [busy, want] of [['Checking the Orba', /refused: a check of the Orba is running/], ['Checking Bassy on the Orba', /refused: a check of the Orba is running/], ['Loading Bassy on the Orba', /refused: a transfer is running/]]) {
+  // P1 (4.3): a listing is named as a listing.
+  for (const [busy, want] of [['Checking the Orba', /refused: a check of the Orba is running/], ['Checking Bassy on the Orba', /refused: a check of the Orba is running/], ['Loading Bassy on the Orba', /refused: a transfer is running/],
+    ['Listing what is on the Orba', /^Error: refused: a listing of the Orba is running; save the report after it ends$/]]) {
     await h.invoke('app:busy', busy);
     await assert.rejects(h.invoke('report:save', { files: [] }), want, busy);
   }
@@ -543,8 +566,10 @@ test('preload.js: the v1 host functions call the named channels; onShowPutBack u
   host.saveReport({ files: [{ name: 'a.txt', text: 'x' }] });
   host.listAudio('downloads');
   host.openListedAudio('0123456789abcdef');
+  const stand = { presetName: `MockConn1_${'0'.repeat(32)}.artipreset`, presetBytes: new Uint8Array(2), samples: {} };
+  host.mockConnect(stand);   // P1 (5.1): main refuses it unless --mock --mock-connect
   assert.deepEqual(invoked, [['backup:latest'], ['app:pendingBass', PENDING], ['app:pendingBass', null], ['report:save', { files: [{ name: 'a.txt', text: 'x' }] }],
-    ['audio:list', 'downloads'], ['audio:openListed', '0123456789abcdef']]);
+    ['audio:list', 'downloads'], ['audio:openListed', '0123456789abcdef'], ['library:mockConnect', stand]]);
   const got = [];
   const off = host.onShowPutBack((...a) => got.push(a));
   assert.equal(listeners.get('app:showPutBack').size, 1);
@@ -616,8 +641,6 @@ test('E2-N main.js: the close question names the way back that is on screen', as
   const want = {
     putBack: 'To put Old back, go back to the app and press Put Old back.',
     stock: 'To change it, go back to the app and press Use the stock Bass now.',
-    firstTime: 'To put Old back, go back to the app and press Setup 5: Put INCEPTION back.',
-    answerFirst: 'To put Old back, go back to the app and first say whether you heard the test tone (Setup 4).',
   };
   for (const [way, detail] of Object.entries(want)) {
     const h = await loadMain(['--mock']);
@@ -628,9 +651,59 @@ test('E2-N main.js: the close question names the way back that is on screen', as
     assert.equal(h.calls.box.at(-1).message, 'Bassy is your Bass sound now. Your Orba may start with it next time.');
     assert.deepEqual(h.calls.box.at(-1).buttons, ['Go back to the app', 'Close, and decide next time']);
   }
-  const k = await loadMain(['--mock']);
-  await assert.rejects(k.invoke('app:pendingBass', { ...PENDING, way: 'somewhere' }), /^Error: refused: /);
-  assert.equal(k.win.close(), true, 'a refused record sets nothing');
+  // P1 (B2): the setup's two ways back (Setup 4, Setup 5) are gone: refused like any other.
+  for (const way of ['somewhere', 'firstTime', 'answerFirst']) {
+    const k = await loadMain(['--mock']);
+    await assert.rejects(k.invoke('app:pendingBass', { ...PENDING, way }), /^Error: refused: /, way);
+    assert.equal(k.win.close(), true, 'a refused record sets nothing');
+  }
+});
+
+// P1 (5.1): a simulated run never lists this PC's own Connect sounds; with --mock-connect the page hands
+// main MockConn1, which the library then serves from memory as a Connect (user) Bass sound.
+test('main.js P1 (5.1): a simulated run leaves out the user folders; MockConn1 only with --mock --mock-connect, served from memory', async () => {
+  const { mockConnectSound } = await import('../src/core/mockconnect.js');
+  const mc = mockConnectSound();
+  const handed = { presetName: mc.presetName, presetBytes: mc.presetBytes, samples: Object.fromEntries(mc.samples) };
+  // A real (not simulated) run lists the user folders (present or not); nothing stand-in.
+  const real = await loadMain([]);
+  assert.ok((await real.invoke('library:scan')).roots.some(r => r.kind === 'user'), 'a real run reads the user folders');
+  await assert.rejects(real.invoke('library:mockConnect', handed), /^Error: refused: /);
+  // A simulated run without --mock-connect: no user folder, and the stand-in is refused.
+  const plain = await loadMain(['--mock']);
+  const s0 = await plain.invoke('library:scan');
+  assert.deepEqual(s0.roots.filter(r => r.kind === 'user'), [], 'no user folder in a simulated run');
+  assert.ok(s0.presets.every(p => p.source !== 'user'), 'no Connect sound of this PC');
+  await assert.rejects(plain.invoke('library:mockConnect', handed), /^Error: refused: only a simulated run with --mock-connect/);
+  assert.equal(await plain.invoke('library:readPresetBytes', 'bass', mc.presetName), null);
+  // --mock --mock-connect=pc: MockConn1 is listed as a user Bass sound and read from memory, byte for byte.
+  const h = await loadMain(['--mock', '--mock-connect=pc']);
+  await assert.rejects(h.invokeFrom(99, 'library:mockConnect', handed), /not allowed from this window/);
+  assert.equal((await h.invoke('library:scan')).presets.some(p => p.fileName === mc.presetName), false, 'not before the page hands it over');
+  assert.equal(await h.invoke('library:mockConnect', handed), true);
+  const s = await h.invoke('library:scan');
+  assert.deepEqual(s.roots.filter(r => r.kind === 'user'), [], 'still no user folder');
+  const listed = s.presets.filter(p => p.source === 'user');
+  assert.equal(listed.length, 1, 'only MockConn1');
+  assert.equal(listed[0].part, 'bass');
+  const got = await h.invoke('library:readPresetBytes', 'bass', mc.presetName);
+  assert.equal(got.root, 'user');
+  assert.deepEqual([...got.bytes], [...mc.presetBytes]);
+  assert.equal(await h.invoke('library:readPreset', 'bass', mc.presetName), Buffer.from(mc.presetBytes).toString('latin1'));
+  assert.equal(await h.invoke('library:readPresetBytes', 'lead', mc.presetName), null, 'a Bass sound only');
+  for (const [name, bytes] of mc.samples) {
+    const w = await h.invoke('library:readUserSampleBytes', mc.poolFolder, name);
+    assert.deepEqual([w.root, w.bytes.length], ['user', bytes.length], name);
+    assert.ok(Buffer.from(bytes).equals(w.bytes), name);
+  }
+  assert.equal(await h.invoke('library:readUserSampleBytes', mc.poolFolder, `Other_${'0'.repeat(32)}.wav`), null);
+  // Refused: anything that is not a Connect-named Bass sound with one pool folder and its sound files.
+  for (const [what, bad] of Object.entries({
+    'no name': { ...handed, presetName: '' }, 'a path': { ...handed, presetName: `../${mc.presetName}` },
+    'no bytes': { ...handed, presetBytes: new Uint8Array(0) }, 'no pool': { ...handed, presetBytes: Buffer.from('<Preset/>') },
+    'no sound files': { ...handed, samples: {} }, 'a bad file name': { ...handed, samples: { 'x.wav': new Uint8Array(4) } },
+  })) await assert.rejects(h.invoke('library:mockConnect', bad), /^Error: refused: /, what);
+  assert.deepEqual([...(await h.invoke('library:readPresetBytes', 'bass', mc.presetName)).bytes], [...mc.presetBytes], 'a refusal keeps the one handed over');
 });
 
 // ---- M1: the file list (audio:list / audio:openListed); the page gets tokens, never a path ----------

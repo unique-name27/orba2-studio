@@ -7,23 +7,31 @@
 // While the port is held, the simulated Orba must get nothing that did not come through the held
 // transport (no polling, resync or SET from the device next to a session).
 // Reads the two transcripts and INCEPTION's PC copy only (skipped when absent); never hardware.
+// The DeepSubE1 case (2026-12-02, an app-made sound) reads its evidence from test/fixtures, so it runs
+// everywhere and never skips: the app's send and load of DeepSubE1 on the real Orba, the PC copy it sent,
+// and the real Orba's read of its content version file (2026-11-29), for ALLOWLIST item 5.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { OrbaDevice } from '../src/core/device.js';
-import { MockTransport } from '../src/core/mock.js';
+import { MockTransport, MOCK_CONTENT_VERSION } from '../src/core/mock.js';
 import { parseSampleRefs, planUserPresetInstall } from '../src/core/install.js';
 import { presetBytesToText } from '../src/core/artipreset.js';
 import { analyzeSource, buildBassSound } from '../src/core/soundbuild.js';
-import { createSoundTransfer, HOLD_REASONS, VERIFY_HOLD_REASON } from '../src/renderer/soundtransfer.js';
+import { createSoundTransfer, HOLD_REASONS, VERIFY_HOLD_REASON, VERSION_FILE } from '../src/renderer/soundtransfer.js';
 
 const TRANSCRIPTS = join(process.env.APPDATA ?? join(homedir(), 'AppData', 'Roaming'), 'orba2-studio', 'file-transcripts');
 const HW_INSTALL = join(TRANSCRIPTS, 'files-install-inception-2026-11-30T00-42-50-524Z.json');
 const HW_LOAD = join(TRANSCRIPTS, 'files-load-inception-2026-11-30T02-10-38-281Z.json');
 const LIB = join(homedir(), 'OneDrive', 'Documents', 'Artiphon', 'Common');
 const INCEPTION = 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset';
+const FIXTURES = fileURLToPath(new URL('./fixtures/', import.meta.url));
+const HW_1202 = join(FIXTURES, 'hw-2026-12-02');
+const VERSION_READ = JSON.parse(readFileSync(join(FIXTURES, 'hw-2026-11-29', 'version-read.json'), 'utf8'));
 const wait = (ms = 0) => new Promise(r => setTimeout(r, ms));
 
 // ---- the comparison -----------------------------------------------------------------------------------
@@ -48,6 +56,13 @@ const ALLOWLIST = Object.freeze({
   // 4. Host-side Artiphon Connect checks: the app asks the PC before the hold and before every write
   //    and read-back step; they send nothing to the Orba, so neither transcript has frames for them.
   hostConnectChecks: 'no frames',
+  // 5. contentVersionRead: every held session but Check the Orba now starts by reading
+  //    /temari_factory_content_version.txt (B1). The hardware send and load transcripts are older than
+  //    that read, so it is cut from the FRONT of the app's session (its OpenForRead, every exchange of
+  //    the read, its Close) and compared, by the same rules (items 1-4 and the token rule), with the read
+  //    of the same file on the real Orba: test/fixtures/hw-2026-11-29/version-read.json. So the read
+  //    itself is proven on the hardware, and nothing else is ignored.
+  contentVersionRead: 'cut from the front, compared with hw-2026-11-29/version-read.json',
 });
 const VALUE_OPS = new Set(ALLOWLIST.replyValues);
 const BUSY_OPS = new Set(ALLOWLIST.busyPolls);
@@ -104,6 +119,27 @@ function tokens(transcript, label) {
   return out;
 }
 
+/**
+ * ALLOWLIST.contentVersionRead: split a session's transcript into its leading version read (the first
+ * frame must be the OpenForRead of a file in "/", up to and including the reply to its Close) and the rest.
+ */
+function cutVersionRead(transcript, label) {
+  const first = transcript[0];
+  assert.ok(first?.dir === 'out' && first.op === 'OpenForRead', `${label}: the session starts with an OpenForRead (the content version read)`);
+  const b = bytesOf(first);
+  assert.deepEqual(b.slice(4, 6), [0x2f, 0x00], `${label}: the first read is of a file in "/"`);
+  const k = transcript.findIndex(e => e.dir === 'in' && e.op === 'Close');
+  assert.ok(k > 0, `${label}: the version read ends with a Close`);
+  return { read: transcript.slice(0, k + 1), rest: transcript.slice(k + 1) };
+}
+/** The cut version read, compared with the real Orba's read of the same file (the token rule, item 5). */
+function sameVersionRead(transcript, label) {
+  const { read, rest } = cutVersionRead(transcript, label);
+  sameTokens(tokens(read, `${label} version read`), tokens(VERSION_READ.transcript, 'hardware version read'), `${label}: contentVersionRead`);
+  assert.ok(!rest.some(e => e.dir === 'out' && e.op === 'OpenForRead' && bytesOf(e)[5] === 0x00 && bytesOf(e)[4] === 0x2f), `${label}: the version is read once, at the start`);
+  return rest;
+}
+
 /** deepEqual, but on failure name the first differing token with a little context. */
 function sameTokens(got, want, label) {
   const k = got.findIndex((x, i) => x !== want[i]);
@@ -150,26 +186,30 @@ async function inApp(t) {
   await tr.init();
   const onStep = s => { seen.push({ phase: s.phase, held: dev.held, polling: !!dev._pollTimer }); };
   let at = Date.now() - 1000;
-  const consent = (kind, plan) => ({ kind, presetName: plan.preset.name, ...(kind === 'install' ? { totalBytes: plan.totalBytes } : {}), at: ++at });
+  const consent = (kind, plan) => (kind === 'list' ? { kind, at: ++at } : { kind, presetName: plan.preset.name, ...(kind === 'install' ? { totalBytes: plan.totalBytes } : {}), at: ++at });
   return {
     dev, tr, spans, calls, saved, seen, onStep, consent, connectChecks: () => connectChecks, marker: () => state,
     stop: () => { dev._stopPolling(); clearTimeout(dev._resyncTimer); },
   };
 }
 
-/** installAndVerify (resume: true), loadAfterVerify, then the read-only verifyOnOrba, each its own run. */
-async function runAll(t, sound) {
+/**
+ * installAndVerify (resume: true unless told), loadAfterVerify, then the read-only verifyOnOrba, each its
+ * own run, each with the simulated Orba's content version as the one the app knows.
+ */
+async function runAll(t, sound, { resume = true } = {}) {
   const x = await inApp(t);
+  const expectedVersion = new TextDecoder().decode(t.fs.get(VERSION_FILE.dir, VERSION_FILE.name).data).trim();
   try {
     const plan = x.tr.planSound(sound);
-    const install = await x.tr.installAndVerify(sound, { consent: x.consent('install', plan), resume: true, onStep: x.onStep });
+    const install = await x.tr.installAndVerify(sound, { consent: x.consent('install', plan), resume, expectedVersion, onStep: x.onStep });
     assert.equal(install.ok, true);
     assert.equal(install.mode, 'control', 'control is back after the install');
     assert.equal(x.dev.mode, 'control', x.dev.modeReason);
-    const load = await x.tr.loadAfterVerify(sound, { consent: x.consent('load', plan), onStep: x.onStep });
+    const load = await x.tr.loadAfterVerify(sound, { consent: x.consent('load', plan), expectedVersion, onStep: x.onStep });
     assert.equal(load.nameMatches, true);
     assert.equal(load.mode, 'control', 'control is back after the load');
-    const verify = await x.tr.verifyOnOrba(sound, { consent: x.consent('verify', plan), onStep: x.onStep });
+    const verify = await x.tr.verifyOnOrba(sound, { consent: x.consent('verify', plan), expectedVersion, onStep: x.onStep });
     assert.equal(verify.ok, true);
     assert.equal(verify.mode, 'control');
     assert.equal(x.tr.stopped, null);
@@ -239,7 +279,16 @@ test('parity allowlist: another folder content, counters, battery, Bass and busy
   }
   assertOnlyHeld(a.x);
   assertOnlyHeld(b.x);
-  sameTokens(tokens(a.x.saved['app-verify'].transcript, 'verify'), verifyPart(tokens(a.x.saved['app-load'].transcript, 'load')), 'verify vs the load\'s check');
+  sameTokens(tokens(sameVersionRead(a.x.saved['app-verify'].transcript, 'verify'), 'verify'), verifyPart(tokens(sameVersionRead(a.x.saved['app-load'].transcript, 'load'), 'load')), 'verify vs the load\'s check');
+  // ALLOWLIST.contentVersionRead is not an empty word: every session starts with the read, it equals the
+  // real Orba's read, and the simulated Orba's version is not the real one (only its length is shared).
+  for (const kind of ['app-install', 'app-load', 'app-verify']) sameVersionRead(a.x.saved[kind].transcript, kind);
+  assert.equal(MOCK_CONTENT_VERSION.length, 40);
+  assert.ok(/^[0-9a-f]{40}$/.test(MOCK_CONTENT_VERSION) && MOCK_CONTENT_VERSION !== '9a06f24f6375a01aa59b63a9f8fcddb46c7a934e');
+  // and a different read (another file, or one more window) is caught by the same rule
+  const vr = structuredClone(VERSION_READ.transcript);
+  vr[0].len = 261;
+  assert.throws(() => sameTokens(tokens(vr, 'changed'), tokens(VERSION_READ.transcript, 'hardware'), 'version read'), /first difference at token/);
 
   // A real difference: one sample already on the Orba, so the resume reads it back instead of writing it.
   const tc = simulator();
@@ -298,7 +347,8 @@ test('hardware parity: the in-app INCEPTION install and load send what the prove
   assert.equal(x.saved['app-load'].summary.transcriptDropped, 0);
   assert.equal(verify.verified.length, 10);
 
-  const app = { install: tokens(x.saved['app-install'].transcript, 'app install'), load: tokens(x.saved['app-load'].transcript, 'app load') };
+  // ALLOWLIST.contentVersionRead: the read that starts each session is cut and compared with the real Orba's.
+  const app = { install: tokens(sameVersionRead(x.saved['app-install'].transcript, 'app install'), 'app install'), load: tokens(sameVersionRead(x.saved['app-load'].transcript, 'app load'), 'app load') };
   const hw = { install: tokens(hwInstall.transcript, 'hardware install'), load: tokens(hwLoad.transcript, 'hardware load') };
   sameTokens(app.install, hw.install, 'install');
   sameTokens(app.load, hw.load, 'load');
@@ -307,6 +357,61 @@ test('hardware parity: the in-app INCEPTION install and load send what the prove
   assert.ok(hw.install.filter(s => s.startsWith('OUT ProcessRxBulkTransfer')).length === hwInstall.summary.byOp.ProcessRxBulkTransfer.out);
   assert.ok(hw.load.some(s => s.startsWith('OUT AssignBassPreset')) && hw.load.some(s => s.startsWith('OUT SelectBassSlot')));
   // The read-only check of a sound (first-time step 1) is the load's own check, frame for frame.
-  sameTokens(tokens(x.saved['app-verify'].transcript, 'app verify'), verifyPart(hw.load), 'verify vs the hardware load\'s check');
+  sameTokens(tokens(sameVersionRead(x.saved['app-verify'].transcript, 'app verify'), 'app verify'), verifyPart(hw.load), 'verify vs the hardware load\'s check');
+  assertOnlyHeld(x);
+});
+
+// ---- DeepSubE1, 2026-12-02 (fixtures in the repo: runs everywhere, never skips) ---------------------------
+const sha = b => createHash('sha256').update(b).digest('hex');
+/** The PC copy of DeepSubE1 as the app saved it (settings file + 10 sound files), checked against its sound.json. */
+function readDeepSub() {
+  const dir = join(HW_1202, 'deepsube1');
+  const meta = JSON.parse(readFileSync(join(dir, 'sound.json'), 'utf8'));
+  for (const f of meta.files) assert.equal(sha(readFileSync(join(dir, ...f.rel.split('/')))), f.sha256, `fixture ${f.rel} is the saved PC copy`);
+  const presetRel = meta.files.find(f => f.rel.endsWith('.artipreset')).rel;
+  const presetBytes = new Uint8Array(readFileSync(join(dir, presetRel)));
+  const samples = {};
+  for (const r of parseSampleRefs(presetBytesToText(presetBytes))) samples[r.fileName] = new Uint8Array(readFileSync(join(dir, r.subdirectory, r.fileName)));
+  return { meta, sound: { part: 'bass', presetName: presetRel, presetBytes, samples } };
+}
+
+test('hardware parity, DeepSubE1 (2026-12-02): the in-app send and load of an app-made sound send what the real Orba got, after the version read; nothing else talks while held', async () => {
+  const hwInstall = JSON.parse(readFileSync(join(HW_1202, 'deepsube1-install.json'), 'utf8'));
+  const hwLoad = JSON.parse(readFileSync(join(HW_1202, 'deepsube1-load.json'), 'utf8'));
+  assert.equal(hwInstall.test, 'app-install');
+  assert.equal(hwLoad.test, 'app-load');
+  for (const hw of [hwInstall, hwLoad]) {
+    assert.equal(hw.error, null, `${hw.test} passed on the hardware`);
+    assert.equal(hw.summary.timeouts, 0);
+    assert.equal(hw.summary.transcriptDropped, 0);
+  }
+  const { meta, sound } = readDeepSub();
+  // [E5] 11 files: 10 sound files and the settings file, 393,974 bytes.
+  assert.equal(meta.files.length, 11);
+  assert.equal(meta.count, 10);
+  assert.equal(meta.totalBytes, 393974);
+  const t = simulator();
+  assert.equal(t.fs.get('/Presets/Bass', sound.presetName), null, 'DeepSubE1 is not on the simulated Orba');
+  // The hardware send was a new sound (resume: false), as every send of a newly made sound is.
+  assert.equal(hwInstall.result.resume, false);
+  const { x, plan, verify } = await runAll(t, sound, { resume: false });
+  assert.equal(plan.title, 'DeepSubE1');
+  assert.equal(plan.wavs.length + 1, 11);
+  assert.equal(plan.totalBytes, 393974);
+  assert.equal(hwInstall.result.totalBytes, 393974);
+  assert.equal(verify.verified.length, 11);
+  assert.equal(x.saved['app-install'].summary.transcriptDropped, 0);
+  assert.equal(x.saved['app-load'].summary.transcriptDropped, 0);
+
+  const app = { install: tokens(sameVersionRead(x.saved['app-install'].transcript, 'app install'), 'app install'), load: tokens(sameVersionRead(x.saved['app-load'].transcript, 'app load'), 'app load') };
+  const hw = { install: tokens(hwInstall.transcript, 'hardware install'), load: tokens(hwLoad.transcript, 'hardware load') };
+  sameTokens(app.install, hw.install, 'install');
+  sameTokens(app.load, hw.load, 'load');
+  // Not vacuous: thousands of frames compared, every write, read-back, assign and select among them.
+  assert.ok(hw.install.length > 8000, String(hw.install.length));
+  assert.equal(hw.install.filter(s => s.startsWith('OUT OpenForWrite')).length, 11);
+  assert.ok(hw.install.filter(s => s.startsWith('OUT ProcessRxBulkTransfer')).length === hwInstall.summary.byOp.ProcessRxBulkTransfer.out);
+  assert.ok(hw.load.some(s => s.startsWith('OUT AssignBassPreset')) && hw.load.some(s => s.startsWith('OUT SelectBassSlot')));
+  sameTokens(tokens(sameVersionRead(x.saved['app-verify'].transcript, 'app verify'), 'app verify'), verifyPart(hw.load), 'verify vs the hardware load\'s check');
   assertOnlyHeld(x);
 });

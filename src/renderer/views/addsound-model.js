@@ -3,15 +3,12 @@
 // The view (views/addsound.js) creates the 10 fixed spot buttons once and paints whatever screenFor()
 // returns: which screen is up, every text on it and every press it offers are decided here. A press is
 // { label, id?, args?, wz?, why?, confirm?, aria? }: id is an engine action, wz a view-only action, why a
-// refusal (null: allowed), confirm the view's own "are you sure" window (notRight, tick) before the id.
+// refusal (null: allowed), confirm the view's own "are you sure" window (tick) before the id.
 // Rectangles live in SPOTS and AREAS only; a screen names an area (slot), never a rectangle.
 import {
-  RESUME_LABEL, connectResumeName, verifyLabel, rungUpNow, NOT_NEEDED_TEXT, TONE_FAILED_LOCK_TEXT, NO_INCEPTION_TEXT,
-  TONE_FAILED_STEPS_TEXT, RUNG_IDS, RUNG_TITLES, RUNG_STOCK_TITLE, HEARD_TITLE, NOT_RIGHT_TITLE, TICK_TEXT, TICK_LABEL,
-  TICK_STATEMENTS, MISMATCH_TEXT, RESTART_TEXT, AWAIT_HEARD_TEXT, ANSWER_WAIT_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
-  LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, LOCKED_TEXT, LAYOUT_LOCKED_TEXT, PARTIAL_TEXT, INCEPTION_NAME, INCEPTION_FILE,
-  SPACE_LIMIT, busyEscText, mbText, norm, updateHelpText, undecidedNow, draftRow, connectUnchecked, toneFailedReason, MAX_WAV_SECONDS,
-  NO_ANSWER_PLUGGED,
+  RESUME_LABEL, connectResumeName, verifyLabel, TICK_TEXT, TICK_LABEL, TICK_STATEMENTS, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
+  LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, SPACE_LIMIT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
+  draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
 import { STARTERS } from '../../core/starters.js';
@@ -57,23 +54,14 @@ export function showKeepingFocus(node, on, fallback, doc = globalThis.document) 
   node.classList.toggle('as-gone', !on);
 }
 
-// Step 4 shows the next step after a stop in Send's place while the stop is latched (Check the Orba)
-// and for a first-time step. Its own actions keep their names; a first-time step gets a name of its
-// own here, because the same step's button in First time is called "First time N: ...". Once the
-// latch is clear, Finish sending <row> is in step 4's side slot and Send's place is Send again (a new
-// sound can be sent). Put back and Keep live in step 5 only.
-const RUNG_NEXT_NAME = Object.freeze({
-  'addsound.rungVerify': 'Check INCEPTION again…',
-  'addsound.rungInstall': 'Finish sending the test tone…',
-  'addsound.rungKnownLoad': 'Load INCEPTION again…',
-  'addsound.rungLoad': 'Load the test tone again…',
-  'addsound.rungPutBack': 'Put INCEPTION back…',
-});
+// Step 4 shows the next step after a stop in Send's place while the stop is latched (Check the Orba).
+// Once the latch is clear, Finish sending <row> is in step 4's side slot and Send's place is Send again
+// (a new sound can be sent). Put back and Keep live in step 5 only.
 /** The recovery step's next press, when step 4 shows it in Send's place ({ id, args }), else null. */
 export function step4Next(recovery) {
   const n = recovery?.next;
   if (!n?.id) return null;
-  if (n.id === 'addsound.check' || RUNG_NEXT_NAME[n.id]) return { id: n.id, args: n.args || {} };
+  if (n.id === 'addsound.check') return { id: n.id, args: n.args || {} };
   return null;
 }
 /** The recovery step's Finish sending <row> press ({ id, args: { id } }) for step 4's side slot, else null. */
@@ -90,7 +78,7 @@ export function step4NextLabel(next, rows = []) {
     if (!r) return RESUME_LABEL.stopped;
     return r.source === 'connect' ? `${connectResumeName(r.title)}…` : `Finish sending ${r.title}…`;
   }
-  return RUNG_NEXT_NAME[next.id] || '';
+  return '';
 }
 /**
  * @deprecated kept for its test; remove in the cleanup (the new view uses screenFor).
@@ -110,42 +98,6 @@ export function outMode(job = {}, recovery = null, { undecided = false } = {}) {
   return 'split';
 }
 /**
- * The first-time step that is up now, or null. A step that asks (First time 4 waits for its answer)
- * comes first, and First time 5 once First time 4 is over: after a restart First time 1 is not
- * passed yet, but the answer and the way back must still be on screen. Else the first step not
- * passed and not failed for good.
- */
-export function currentRung(rungs) {
-  return rungUpNow(rungs);   // the engine's rule, shared with "where am I" and the close question
-}
-const RUNG_WORD = Object.freeze({ passed: 'Done', ready: 'Ready', running: 'Running', failed: 'Did not pass', failedForGood: 'Did not work', locked: 'Not yet' });
-// A lock that no later step opens: the test tone failed on this Orba, or INCEPTION is not on this PC.
-const LOCKED_FOR_GOOD = new Set([TONE_FAILED_LOCK_TEXT, NO_INCEPTION_TEXT]);
-/** A first-time step's state in one or two words ("Cannot run" for a lock no other step opens). */
-export const rungWord = (step, required = true) => (!required ? 'Not needed' : step?.ask ? 'Your answer'
-  : step?.state === 'locked' && LOCKED_FOR_GOOD.has(step.why) ? 'Cannot run' : RUNG_WORD[step?.state] || '');
-
-/**
- * The First time panel's three presses (each { id, label } or null): main is the step that is up now
- * (its stock-Bass press first, while INCEPTION is the Bass); left and right are "I played some notes
- * and heard the test tone" and "It did not sound right" while First time 4 waits for that answer, and
- * the left one is "Use the stock Bass now" while the test tone is the Bass and First time 5 cannot
- * run (stockNow: that action is available). "Start the first-time checks again" is never one of them
- * (it is under the Help text): a second press on an answer must never reach it.
- */
-export function firstButtons(rungs = {}, { stockNow = false, decision = null } = {}) {
-  const cur = currentRung(rungs);
-  const pre = cur?.preAction && (cur.state === 'ready' || cur.state === 'failed') ? cur.preAction : null;
-  const main = cur ? (pre ? { id: pre.action, label: `${pre.title}…` } : { id: cur.action, label: `${cur.title}…` }) : null;
-  const ask = cur?.ask || null;
-  const left = ask?.[0] ? { id: ask[0].action, label: ask[0].title }
-    : decision === 'rung' && stockNow ? { id: 'addsound.stockNow', label: 'Use the stock Bass now…' } : null;
-  const right = ask?.[1] ? { id: ask[1].action, label: ask[1].title } : null;
-  return { cur, pre, main, left, right };
-}
-/** Steps 4 and 5 once the test tone failed on this Orba: the engine's reason for a send or load (A). */
-export { TONE_FAILED_STEPS_TEXT };
-/**
  * Step 5's text while a new sound is undecided and the in-app put back cannot run (the stock Bass is
  * shown instead). why is that put back's reason; its own "use the stock Bass" ending is left out,
  * because this text ends with it (J).
@@ -160,7 +112,7 @@ export function stockStep5Text(ll = {}, why = '', { lead = true } = {}) {
 export function rowAction(row) {
   if (!row) return { id: 'addsound.resume', label: RESUME_LABEL.stopped };
   const k = row.stateKey;
-  if (k === 'onorba' || k === 'bass' || k === 'failed') return { id: 'addsound.verify', label: verifyLabel(row.title) };
+  if (k === 'onorba' || k === 'bass' || k === 'failed' || k === 'failedbass') return { id: 'addsound.verify', label: verifyLabel(row.title) };
   if (row.source === 'connect') return { id: 'addsound.resume', label: `${connectResumeName(row.title)}…` };
   if (k === 'pc') return { id: 'addsound.resume', label: RESUME_LABEL.pc };
   return { id: 'addsound.resume', label: RESUME_LABEL.stopped };
@@ -225,20 +177,23 @@ export const AREAS = Object.freeze({
   edInput: rect(0, 26, 40, 8), edLower: rect(42, 26, 19, 8), edHigher: rect(63, 26, 19, 8), edDetected: rect(84, 26, 20, 8),
   sendEdit: rect(0, 26, 50, 8),
   trash: rect(0, 26, 30, 8),
-  // Help's topic paging sits in the Alt rectangle (HELP has no Alt): never under ans0, where "I heard the
-  // test tone" (no confirm) is while Setup 4 waits, so a click remembered from Help never answers.
-  helpPrev: rect(0, 40, 24, 12), helpNext: rect(26, 40, 24, 12), helpReset: rect(54, 26, 50, 8),
+  // Help's topic paging sits in the Alt rectangle (HELP has no Alt): never under an answer spot, so a click
+  // remembered from Help never answers DECIDE.
+  helpPrev: rect(0, 40, 24, 12), helpNext: rect(26, 40, 24, 12),
 });
 /** Presses on the screen's own spots are dropped this long after the screen changed (§2.6). */
 export const SCREEN_ARM_MS = 700;
 /** Actions whose refusal depends on the button's own row (eng.whyNot(id, args)). */
 export const OWN_ARGS = new Set(['addsound.resume', 'addsound.load', 'addsound.verify']);
 /** Every action that changes the Orba. Each one opens the engine's own confirm first. */
-export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.rungInstall', 'addsound.rungStock',
-  'addsound.rungKnownLoad', 'addsound.rungLoad', 'addsound.rungPutBack', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
+export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
+/**
+ * Presses that change nothing on the Orba but still ask first (SPEC 4.3): their run holds the Orba's port.
+ * Each one's engine function calls confirmHere( (the same source scan as CONFIRMED_IDS).
+ */
+export const OWN_CONFIRM_IDS = Object.freeze(['addsound.listOrba']);
 /** The screens with the fixed "Save a problem report…" spot (the R cards of §4). */
-export const REPORT_SCREENS = Object.freeze(['s1', 's1noinc', 'mismatch', 's2', 's3stock', 's3', 's4', 's5', 'setupnote', 'tonefailed', 'layout', 'answer', 'decide',
-  'soundfailed', 'finish', 'checklist', 'orbawait', 'stop', 'help']);
+export const REPORT_SCREENS = Object.freeze(['decide', 'soundfailed', 'finish', 'checklist', 'orbawait', 'stop', 'help']);
 const REPORT_ON = new Set(REPORT_SCREENS);
 const BAR = Object.freeze({ back: 'Back', sounds: 'My sounds', help: 'Help', report: 'Save a problem report…', where: 'Where am I?' });
 
@@ -252,9 +207,8 @@ const backTo = place => wz(BAR.back, 'place', { place });
 
 /** The checklist kind of a press (NEEDS_FOR / TICK_NEEDS keys). */
 const KIND_OF = Object.freeze({
-  'addsound.rungInstall': 'rungSend', 'addsound.rungLoad': 'rungLoad', 'addsound.send': 'send', 'addsound.resume': 'resume', 'addsound.load': 'load',
-  'addsound.rungVerify': 'putBack', 'addsound.rungKnownLoad': 'putBack', 'addsound.rungPutBack': 'putBack', 'addsound.putBack': 'putBack',
-  'addsound.verify': 'putBack', 'addsound.rungStock': 'putBack', 'addsound.stockNow': 'putBack',
+  'addsound.send': 'send', 'addsound.resume': 'resume', 'addsound.load': 'load', 'addsound.verify': 'verify', 'addsound.listOrba': 'list',
+  'addsound.putBack': 'putBack', 'addsound.stockNow': 'putBack',
 });
 export const kindOf = id => KIND_OF[id] || null;
 // The words the line shows. "No stop to check" and "Nothing else busy" are left out: a stop or a busy
@@ -290,9 +244,6 @@ export function facts(kind, s = {}, prefix = 'Ready: ') {
 // Help topics (§6.1)
 // =====================================================================================================
 
-const AWAIT_HELP = 'Until you answer, this app loads no other sound. Do not pick another Bass sound on the Orba either: then Setup 4 cannot pass.';
-// ANSWER's own last two sentences: Help's "What to do now" leaves them out, because AWAIT_HELP says them (and more).
-const ANSWER_AWAIT = 'Until you answer, this app loads no other sound. Do not pick another Bass sound on the Orba.';
 const rangeOf = env => (typeof env?.rangeText === 'function' ? env.rangeText() : env?.rangeText) || '';
 // "from F#0 to F#3" when the range is known; the engine's stand-in ("the low Bass notes") reads as plain words.
 const rangeLine = env => { const rg = String(rangeOf(env)).trim(); return /\S to \S/.test(rg) ? `The note must be from ${rg} (about 23 to 180 Hz).` : 'The note must be a low Bass note (about 23 to 180 Hz).'; };
@@ -313,42 +264,29 @@ export const HELP_TOPICS = Object.freeze([
   topic('now', 'What to do now', ({ s, env, behind }) => {
     // The screen behind, without "Simulated Orba." (Help's own kicker row and where line say that once).
     // Its "Press Enter for X" is said as it is true on Help: Enter here goes back first (G4).
-    const line = behind ? onHelp(where({ ...behind, mock: false }, s, { ...env, flags: { ...(env?.flags || {}), mock: false } })) : '';
-    const awaiting = !!s?.addSound?.rungs?.awaitingHeard;
-    // A sentence is never said twice: the question screen's own "Until you answer…" goes, AWAIT_HELP says it.
-    return [awaiting ? line.replace(ANSWER_AWAIT, '').replace(/\s+/g, ' ').trim() : line, awaiting ? AWAIT_HELP : ''].filter(Boolean).join(' ');
+    return behind ? onHelp(where({ ...behind, mock: false }, s, { ...env, flags: { ...(env?.flags || {}), mock: false } })) : '';
   }),
   topic('pick', 'What sound to pick', ({ env }) => `Pick one low note that rings for 1 to 5 seconds: a bass note, a sub-bass sound, a low synth note or a low hum. Not a song, a drum loop, chords, talking or a high note. ${rangeLine(env)} WAV works best. Silence at the start and end is cut, and at most 20 seconds is used. Not sure? Try a starter sound.`),
-  topic('checks', 'Checks before a send', ({ s }) => {
+  topic('checks', 'Checks before a change', ({ s }) => {
     const cl = s?.addSound?.checklist || {};
     const lines = (cl.auto || []).map(it => `${it.label}: ${it.ok ? 'yes' : 'no'}. ${it.detail || ''}${it.id === 'space' ? ' Sounds moved to the Recycle Bin still count.' : ''}`.trim());
     const st = cl.tick?.statements?.length === TICK_STATEMENTS.length ? cl.tick.statements : TICK_STATEMENTS;
     return [...lines, `You check these four: ${st.map((t, i) => `${i + 1}. ${t}`).join(' ')}`].join('\n');
   }),
-  topic('stop', 'If sending stops early', () => 'Keep the Orba plugged in and wait 10 seconds. Then press Check the Orba. Unplug the USB cable only when the app asks you to. When the check has passed, press Finish sending: files already on the Orba are checked, not sent again.'),
+  topic('stop', 'If a send or load stops early', () => 'Keep the Orba plugged in and wait 10 seconds. Then press Check the Orba. Unplug the USB cable only when the app asks you to. When the check has passed, press Finish sending: files already on the Orba are checked, not sent again.'),
   topic('restart', 'If the Orba keeps restarting', () => 'This can happen after a new sound is loaded. Let each restart finish, and do not load that sound again. To switch the Orba off, hold Volume down and Power together for 15 seconds. No fix is known for an Orba that keeps restarting. The backups on this PC (the Orba backup, the copy of INCEPTION in the Artiphon folder, and My sounds) cannot repair it. Press Save a problem report at the bottom.'),
-  topic('update', 'After an Orba update', ({ s, env }) => {
-    const r = s?.addSound?.rungs || {};
-    if (!r.required) return 'After an update of a real Orba, the five setup steps are done again. They are not needed on the simulated Orba.';
-    const failed = !!(r.toneFailed || r.failedForGood);
-    // "Start the setup again" is under this text only while the engine allows it (a refused one is gone,
-    // §2.6): then the text says so, and why, so it never names a button that is not there (H3).
-    const why = !failed && typeof env?.whyNot === 'function' ? env.whyNot('addsound.rungReset') || null : null;
-    // Once the test tone failed, the topic says what happened first (unplugged, closed, your answer…).
-    const reason = failed ? toneFailedReason(r.toneFailedWhy) : '';
-    return why ? `${updateHelpText(false)} That button is not shown now. ${sentence(why)}` : [reason, updateHelpText(failed)].filter(Boolean).join(' ');
-  }),
-  topic('space', 'Space on your Orba', () => 'This app puts at most 200 MB of sounds on your Orba. It counts every sound it has put there, also a send that stopped part way. A sound you move to the Recycle Bin still counts: its files stay on the Orba, and this app cannot remove them. Checks before a send shows how much is used.'),
+  topic('update', 'After an Orba update', () => UPDATE_HELP_TEXT),
+  topic('space', 'Space on your Orba', () => 'Your sounds may use at most 200 MB on your Orba. This counts every sound of yours that is on it: the ones this app sent, a send that stopped part way, and sounds made in Artiphon Connect that were checked there. Only a sound with no files on your Orba can go to the Recycle Bin.'),
   topic('backups', 'What is on this PC', ({ s }) => {
     const a = s?.addSound || {};
     const bk = a.checklist?.backup;
     const when = bk?.completedAt ? new Date(bk.completedAt) : null;
     const bkText = !bk ? 'No complete backup of your Orba was found on this PC.' : bk.simulated ? 'The simulated Orba needs no backup.'
       : `The Orba backup on this PC is from ${when && !Number.isNaN(when.getTime()) ? when.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : 'an earlier day'}.`;
-    const inc = (a.mySounds || []).some(x => x.source === 'connect' && x.fileName === INCEPTION_FILE);
+    const inc = (a.mySounds || []).some(x => x.source === 'connect' && norm(x.title) === 'inception');
     return `${bkText} ${inc ? 'A copy of INCEPTION is in the Artiphon folder on this PC.' : 'INCEPTION was not found in the Artiphon folder on this PC.'} Every sound made here is kept in My sounds (Open the folder shows it). None of these can repair an Orba that keeps restarting.`;
   }),
-  topic('report', 'Problem report', () => 'Save a problem report puts the app’s recent log, the Orba’s mode changes, the state of the last transfer, the details of your sounds (not the names of your audio files), the setup steps and the checklist into a new folder on this PC. The app adds its newest 3 transfer records, which hold parts of the sound data and the names of files on the Orba. Nothing is uploaded.'),
+  topic('report', 'Problem report', () => 'Save a problem report puts the app’s recent log, the Orba’s mode changes, the state of the last transfer, the details of your sounds (not the names of your audio files), what this app knows of your Orba and the checks before a change into a new folder on this PC. The app adds its newest 3 transfer records, which hold parts of the sound data and the names of files on the Orba. Nothing is uploaded.'),
   topic('keys', 'Keys and buttons', () => 'Enter presses the big button at the bottom right. Esc goes back, or stops a send. On Help, Esc only closes Help. I, or Where am I?, says where you are and what comes next. Stop after this file is at the top right while a sound is sent, also on Help. Space is the looper key.'),
 ]);
 const TOPIC_KEYS = new Set(HELP_TOPICS.map(t => t.key));
@@ -357,13 +295,13 @@ const validTopic = k => (TOPIC_KEYS.has(k) ? k : null);
 /** The Help topic a screen opens Help at (§6.1, "Topic per screen"). */
 export function helpTopicFor(screen = {}, s = {}) {
   const k = screen?.key || '', id = screen?.id || '';
-  if (k === 'stop-restart' || k === 's5-failed' || id === 'soundfailed') return validTopic(s?.addSound?.helpSection) || 'restart';
+  if (k === 'stop-restart' || id === 'soundfailed') return validTopic(s?.addSound?.helpSection) || 'restart';
   if (id === 'stop') return 'stop';
-  if (id === 'layout' || id === 'tonefailed') return 'update';
   if (id === 'files' || id === 'edit' || id === 'send') return 'pick';
   if (k === 'orbawait-space') return 'space';
+  // The `orba` item: Help's "After an Orba update" says why the listing comes first.
+  if (k === 'orbawait-orba') return 'update';
   if (id === 'checklist' || id === 'orbawait') return 'checks';
-  if (id === 's1noinc') return 'backups';
   return 'now';
 }
 /** A topic's text for the state now (the 'now' topic describes the screen behind Help). */
@@ -502,15 +440,6 @@ export function pressPlan(b, selected = null) {
 // Kickers and step boxes
 // =====================================================================================================
 
-const RUNG_N = Object.freeze({ r13a: 1, r13b: 2, r13c: 3, r13d: 4, r13e: 5 });
-function setupBoxes(r, nowId, all = false) {
-  return RUNG_IDS.map(id => {
-    const st = (r?.steps || []).find(x => x.id === id) || { state: 'locked' };
-    const cls = all || st.state === 'passed' ? 'done' : id === nowId ? 'now' : st.state === 'failedForGood' ? 'bad' : '';
-    return { cls, sr: all ? 'Done' : rungWord(st, true) };
-  });
-}
-const setupKicker = (c, nowId, { all = false, suffix = '' } = {}) => ({ kicker: RUNG_N[nowId] ? `Setup ${RUNG_N[nowId]} of 5${suffix}` : 'Setup', steps: setupBoxes(c.r, nowId, all) });
 const NEW_STEPS = ['Pick', 'Send', 'Use'];
 const BOX_WORD = { done: 'done', now: 'now', bad: 'did not work', '': 'not yet' };
 const newKicker = (n, last = 'now') => ({
@@ -519,20 +448,12 @@ const newKicker = (n, last = 'now') => ({
 });
 const plainKicker = kicker => ({ kicker, steps: null });
 const words = t => String(t ?? '').toLowerCase().replace(/[^a-z0-9 ]+/g, ' ').replace(/\b(the|a|an)\b/g, ' ').replace(/\s+/g, ' ').trim();
-/** text without its sentences that only say `same` again (a title): "The setup is done. You can…" -> "You can…". */
+/** text without its sentences that only say `same` again (a title): "Sound saved. You can…" -> "You can…". */
 export const dropSentence = (text, same) => String(text ?? '').split(/(?<=[.?!])\s+/).filter(x => x && words(x) !== words(same)).join(' ').trim();
 
 /** A step after a stop, on a line of its own: the engine's leading "Then" goes ("Then press X." -> "Press X."). */
 export const stepLine = t => String(t ?? '').replace(/^Then (\w)/, (_, ch) => ch.toUpperCase());
-// The result line of a setup screen (§4.1): a failed step's error, else the step after a stop, else the card's own.
-function setupResult(c, mainId, own, ownCls = 'info') {
-  if (c.cur?.state === 'failed') return { result: c.cur.error || c.cur.why || own, resultCls: 'bad', resultErr: true };
-  if (c.rec?.next?.id === mainId) {
-    const st = (c.rec.steps || []).find(x => x.state === 'now');
-    if (st?.text) return { result: stepLine(st.text), resultCls: 'info' };
-  }
-  return { result: own, resultCls: ownCls };
-}
+
 
 // =====================================================================================================
 // Screen cards (§4). Each returns a raw card; finish() adds the bar, the defaults and every refusal.
@@ -544,186 +465,14 @@ const nowOf = env => { const n = typeof env?.now === 'function' ? env.now() : en
 function ctxOf(s, V, env) {
   const A = s?.addSound || {}, d = A.draft || {};
   return {
-    s: s || {}, V: V || {}, env: env || {}, A, r: A.rungs || {}, j: A.job || {}, d, dev: s?.device || {}, ll: A.lastLoad || null, rec: A.recovery || null,
-    cur: rungUpNow(A.rungs || {}), row: draftRow(A, d.nameStem), now: nowOf(env),
+    s: s || {}, V: V || {}, env: env || {}, A, j: A.job || {}, d, dev: s?.device || {}, ll: A.lastLoad || null, rec: A.recovery || null,
+    row: draftRow(A, d.nameStem), now: nowOf(env),
     bass: s?.device?.state?.bassName || 'your Bass sound',
   };
 }
-const isIncBass = c => norm(c.dev.state?.bassName) === norm(INCEPTION_NAME);
 
 function NOSTART() {
   return { id: 'nostart', key: 'nostart', ...plainKicker('Add sound'), title: 'Add sound did not start', text: 'See Diagnostics.', nospots: true };
-}
-
-// ---- 4.1 one-time setup ---------------------------------------------------------------------------
-function S1(c) {
-  const start = !!(c.r.allPassed && !c.r.sessionChecked);
-  const main = act(`${RUNG_TITLES.r13a}…`, 'addsound.rungVerify');
-  return {
-    id: 's1', key: start ? 's1-start' : 's1', ...(start ? plainKicker('Start-up check') : setupKicker(c, 'r13a')),
-    title: 'Check INCEPTION',
-    text: start ? 'Do this once each time the app starts. The app reads INCEPTION back from the Orba and compares it with the copy on this PC. Nothing is written.'
-      : 'The app reads INCEPTION, your Bass sound, back from the Orba and compares every file with the copy on this PC. Nothing is written.',
-    ...setupResult(c, main.id, start ? 'Then you can add your own sounds.' : 'Five short steps, once. Each one asks you first.'),
-    main, facts: facts('putBack', c.s), R: true,
-  };
-}
-function S1LOOK(c) {
-  return { id: 's1look', key: 's1-look', ...setupKicker(c, c.cur?.id || 'r13a'), title: 'Check INCEPTION', text: 'Looking for INCEPTION on this PC…' };
-}
-function S1NOINC(c) {
-  return {
-    id: 's1noinc', key: 's1-noinc', ...setupKicker(c, c.cur?.id || 'r13a'), title: 'INCEPTION is not on this PC',
-    text: `${NO_INCEPTION_TEXT} When it is there again, press Look again.`,
-    main: wz('Look again', 'rescan'), help: 'backups', R: true,
-  };
-}
-function MISMATCH(c) {
-  return {
-    id: 'mismatch', key: 'mismatch', ...setupKicker(c, 'r13a'), title: 'This Orba does not match', text: MISMATCH_TEXT,
-    main: act(`${RUNG_TITLES.r13a}…`, 'addsound.rungVerify'), alt: act('Start the setup again…', 'addsound.rungReset'), R: true,
-  };
-}
-function S2(c) {
-  const main = act(`${RUNG_TITLES.r13b}…`, 'addsound.rungInstall');
-  const stopped = c.A.stoppedRun?.rung === 'r13b';
-  // After a stop the recovery step always names this press, so the stopped line (it says more) comes first.
-  const STOPPED = 'Sending the test tone stopped part way. This finishes it: files already on the Orba are checked, not sent again.';
-  return {
-    id: 's2', key: 's2', ...setupKicker(c, 'r13b'), title: 'Send a test tone',
-    text: 'The app puts a short test tone on your Orba and reads every file back to check it. Nothing is loaded. The test tone stays on the Orba; this app cannot remove it.',
-    ...(stopped && c.cur?.state !== 'failed' ? { result: STOPPED, resultCls: 'info' }
-      : setupResult(c, main.id, 'Setup 1 passed: INCEPTION on your Orba matches the copy on this PC.')),
-    main, facts: facts('rungSend', c.s), R: true,
-  };
-}
-/**
- * F14: a Bass sound that loads through the library (the stock Bass: no job, so no RUN screen covers it).
- * The result line says what loads, and Main waits for it: shown dimmed with that reason (a wait that ends
- * by itself), so the where line says it cannot run yet, never "Press Enter for" it.
- */
-function libBusy(X, c) {
-  const line = LIB_BUSY[c.V.libLoad]?.(c.ll || {}) || null;
-  return line && X.main ? { ...X, result: line, resultCls: 'info', resultErr: false, main: { ...X.main, why: line, timed: true } } : X;
-}
-function S3STOCK(c) {
-  const main = act(`${RUNG_STOCK_TITLE}…`, 'addsound.rungStock');
-  return libBusy({
-    id: 's3stock', key: 's3stock', ...setupKicker(c, 'r13c', { suffix: ' · part 1 of 2' }), title: 'Use the stock Bass for a moment',
-    text: 'INCEPTION is your Bass sound now. The app loads Orba 2 Bass, a sound that came with your Orba, so the next step can load INCEPTION with the app’s own steps.',
-    ...setupResult(c, main.id, 'Setup 2 passed: the test tone is on your Orba and every file was checked.'),
-    main, facts: facts('putBack', c.s), R: true,
-  }, c);
-}
-function S3(c) {
-  const main = act(`${RUNG_TITLES.r13c}…`, 'addsound.rungKnownLoad');
-  return {
-    id: 's3', key: 's3', ...setupKicker(c, 'r13c'), title: 'Load INCEPTION',
-    text: 'The app loads INCEPTION, a sound your Orba has played before, with its own load steps. Then INCEPTION is the way back for the next step.',
-    ...setupResult(c, main.id, 'Setup 2 passed: the test tone is on your Orba and every file was checked.'),
-    main, facts: facts('putBack', c.s), R: true,
-  };
-}
-function S4(c) {
-  const main = act(`${RUNG_TITLES.r13d}…`, 'addsound.rungLoad');
-  return {
-    id: 's4', key: 's4', ...setupKicker(c, 'r13d'), title: 'Use the test tone as your Bass',
-    text: 'This is the first time the app loads a sound it made on your Orba. Then you play a few notes and say if you heard the test tone.',
-    ...setupResult(c, main.id, 'The next window has a warning. Read it before you say yes.', 'warn'),
-    main, facts: facts('rungLoad', c.s), R: true,
-  };
-}
-function S5(c) {
-  const failed = !!c.r.failedForGood;
-  const inc = isIncBass(c);
-  const main = act(`${RUNG_TITLES.r13e}…`, 'addsound.rungPutBack');
-  const fb = firstButtons(c.r, { stockNow: !!c.env.isEnabled?.('addsound.stockNow'), decision: c.ll?.decision ?? null });
-  const alt = fb.left?.id === 'addsound.stockNow' ? act('Use the stock Bass now…', 'addsound.stockNow') : null;
-  const key = failed ? 's5-failed' : 's5';
-  // F5: why the test tone counts as not working (unplugged, the app closed, your answer…), said first.
-  const reason = failed ? toneFailedReason(c.r.toneFailedWhy) : '';
-  const text = failed
-    ? [reason, inc ? 'INCEPTION is your Bass sound already. The app checks it once, then the setup ends.' : 'This app will not load a sound it made on this Orba again. Put INCEPTION back now, so your Orba is as it was.'].filter(Boolean).join(' ')
-    : (inc ? 'INCEPTION is your Bass sound already. This only checks it. Nothing is written.' : 'The app loads INCEPTION again, so your Orba is as it was.');
-  return libBusy({
-    id: 's5', key, ...setupKicker(c, 'r13e'), title: failed ? 'The test tone did not work' : 'Put INCEPTION back', text,
-    ...setupResult(c, main.id, failed ? 'If the Orba keeps restarting, let each restart finish. Help says what to do.'
-      : 'Setup 4 passed: the test tone works. This is the last setup step.', failed ? 'bad' : 'info'),
-    main, alt, facts: facts('putBack', c.s), R: true, help: failed ? helpTopicFor({ key }, c.s) : 'now',
-  }, c);
-}
-function SETUPNOTE(c, cur) {
-  const restart = String(cur?.why || '').includes(RESTART_TEXT);
-  const base = cur && RUNG_TITLES[cur.id] ? RUNG_TITLES[cur.id].replace(/^Setup \d: /, '') : 'Setup';
-  return {
-    id: 'setupnote', key: 'setupnote', ...(cur ? { ...setupKicker(c, cur.id), kicker: 'Setup' } : plainKicker('Setup')),
-    title: restart ? 'Close the app and start it again' : base, text: restart ? withoutRestart(cur.why) : cur?.why || c.r.message || LOCKED_TEXT, R: true,
-  };
-}
-function TONEFAILED(c) {
-  return {
-    id: 'tonefailed', key: 'tonefailed', ...plainKicker('Setup ended'), title: 'Your own sounds stay off on this Orba',
-    text: 'The test tone did not work on this Orba, so this app does not send or load your own sounds here. Sounds from Artiphon Connect and the stock sounds still load on the Sounds screen.',
-    // F5: what happened, so an unplug or a close is never taken for the Orba refusing the sound.
-    result: toneFailedReason(c.r.toneFailedWhy), resultCls: 'info',
-    // "Read why" is the topic that says why: never a topic the engine left in helpSection (F7).
-    main: act('Go to the Sounds screen', 'view.sounds'), alt: wz('Read why', 'help', { topic: 'update' }), help: 'update', R: true,
-  };
-}
-function LAYOUT(c) {
-  return {
-    id: 'layout', key: 'layout', ...plainKicker('Setup'), title: 'Your Orba has changed',
-    text: 'It may have been updated. Do the five setup steps again before you send or load your own sounds. Starting again changes nothing on the Orba.',
-    main: act('Start the setup again…', 'addsound.rungReset'), help: 'update', R: true,
-  };
-}
-function SETUPDONE(c) {
-  return {
-    id: 'setupdone', key: 'setupdone', ...setupKicker(c, 'r13e', { all: true }), title: 'Setup is done',
-    text: 'Your Orba is ready for your own sounds. Each time the app starts, it checks INCEPTION once first.',
-    // The engine's message starts "The setup is done.": the title says that, so the line leaves it out (G4).
-    result: dropSentence(c.r.message, 'Setup is done'), main: wz('Add a sound', 'setupDone'),
-  };
-}
-function setupScreen(cur, c) {
-  if (cur.state === 'locked' && cur.why === 'Looking for INCEPTION on this PC…') return S1LOOK(c);
-  if (cur.state === 'locked' && cur.why === NO_INCEPTION_TEXT) return S1NOINC(c);
-  if (cur.state === 'locked') return SETUPNOTE(c, cur);
-  switch (cur.id) {
-    case 'r13a': return gated(S1(c), c.s, c.env);
-    case 'r13b': return gated(S2(c), c.s, c.env);
-    case 'r13c': return gated(cur.preAction ? S3STOCK(c) : S3(c), c.s, c.env);
-    case 'r13d': return gated(S4(c), c.s, c.env);
-    case 'r13e': return gated(S5(c), c.s, c.env);
-    default: return SETUPNOTE(c, cur);
-  }
-}
-
-// ANSWER: Setup 4's question. The answers are the two buttons above Main; Main only says what to do,
-// so a stray Enter or a click held on the Main spot never answers for the user.
-// The 3 s wait's own line: the text says "Play a few notes" already, so the wait says only that it ends.
-export const ANSWER_READY_SOON = 'The answers are ready in a moment.';
-function ANSWER(c) {
-  const at = Number(c.ll?.at) || 0;
-  const waiting = !!c.ll && c.now < at + KEEP_WAIT_MS;
-  const heardWhy = c.env.whyNot('addsound.rungHeard') || null;
-  const notWhy = c.env.whyNot('addsound.rungNotRight') || null;
-  // G1: an answer refused for a reason that is not the wait is hidden (finish), and the line says why.
-  const refusedLine = [heardWhy, notWhy && notWhy !== heardWhy ? notWhy : null].filter(Boolean).map(sentence).join(' ');
-  // Esc never names a hidden answer: with one hidden, it says why and names the one on screen (once).
-  const shownName = waiting || !!heardWhy === !!notWhy ? null : heardWhy ? NOT_RIGHT_TITLE : HEARD_TITLE;
-  const oneHidden = shownName && (refusedLine.includes(shownName) ? refusedLine : `${refusedLine} Or press ${shownName}.`);
-  return {
-    id: 'answer', key: waiting ? 'answer-wait' : 'answer', ...setupKicker(c, 'r13d'), title: 'Did you hear the test tone?',
-    text: `Play a few notes with the Bass part now. Then choose one of the two answers. ${ANSWER_AWAIT}`,
-    result: waiting ? ANSWER_READY_SOON : refusedLine || '“It did not sound right” cannot be undone.', resultCls: !waiting && refusedLine ? 'warn' : 'info',
-    ans0: act(HEARD_TITLE, 'addsound.rungHeard', null, waiting ? { why: ANSWER_READY_SOON, timed: true } : { why: heardWhy }),
-    ans1: act(`${NOT_RIGHT_TITLE}…`, 'addsound.rungNotRight', null, { confirm: 'notRight', ...(waiting ? { why: ANSWER_READY_SOON, timed: true } : { why: notWhy }) }),
-    main: act('Say what to do', 'addsound.say'),
-    // The answers by their own names (one name for one thing); none shown: what the line says.
-    esc: 'say', escSay: !waiting && heardWhy && notWhy ? refusedLine : oneHidden || `Choose one answer: ${HEARD_TITLE}, or ${NOT_RIGHT_TITLE}.`,
-    soundsWhy: AWAIT_HEARD_TEXT, R: true, repaintAt: waiting ? at + KEEP_WAIT_MS : null,
-  };
 }
 
 // ---- 4.2 adding a sound ---------------------------------------------------------------------------
@@ -904,11 +653,9 @@ function USE(c) {
 }
 // DECIDE: keep the new Bass, or put the old one back. Both answers sit in the answer row, the same size
 // and style; Main only says what to do (a held click or Enter never keeps or puts back).
-// While the way back loads through the library (no Add sound job, so no RUN screen), V.libLoad holds its
+// While the way back loads through the library (no job, so no RUN screen), V.libLoad holds its
 // press: the screen says so and refuses its own presses until the load is over (F5).
-// Setup 3 part 1 loads the stock Bass the same way (libBusy: S3STOCK, and S5's "Use the stock Bass now…").
-const LIB_BUSY = Object.freeze({ 'addsound.putBack': ll => `Putting ${ll.bassBefore || 'your old Bass'} back…`, 'addsound.stockNow': () => 'Loading the stock Bass…',
-  'addsound.rungStock': () => 'Loading the stock Bass…' });
+const LIB_BUSY = Object.freeze({ 'addsound.putBack': ll => `Putting ${ll.bassBefore || 'your old Bass'} back…`, 'addsound.stockNow': () => 'Loading the stock Bass…' });
 function DECIDE(c) {
   const ll = c.ll, at = Number(ll.at) || 0, j = c.j;
   const waiting = c.now < at + KEEP_WAIT_MS;
@@ -942,7 +689,7 @@ function DECIDE(c) {
   else if (ll.cut) { result = 'The app was closed while it loaded. Try it, then decide.'; cls = 'warn'; }
   else if (ll.unclear) { result = LOAD_NO_ANSWER.text; cls = 'warn'; }
   else if (waiting) result = KEEP_WAIT_TEXT;
-  // The way back is refused (unplugged, read-only after the load): say why, as ANSWER does.
+  // The way back is refused (unplugged, read-only after the load): say why.
   else if (backWhy) { result = backWhy; cls = 'warn'; }
   else if (ll.restored) result = 'The app was closed before you decided.';
   const mine = !!ll.id && !!c.row && ll.id === c.row.id;
@@ -1015,6 +762,8 @@ const ORBAWAIT_CARD = Object.freeze({
   busy: why => ({ title: 'Something else is using the Orba', text: why, usesWhy: true }),
   backup: () => ({ title: 'No Orba backup on this PC', text: 'There is no complete backup of your Orba on this PC, so nothing is sent. This screen cannot make one yet. Help, What is on this PC, says more.', usesWhy: false }),
   space: why => ({ title: 'No room for new sounds', text: `${why} Help, Space on your Orba, says more.`, usesWhy: true }),
+  // B1: this Orba was not listed yet, or it changed (an update, another Orba): the read-only listing first.
+  orba: why => ({ title: 'List what is on your Orba first', text: why, usesWhy: true, main: act(LIST_ORBA_LABEL, 'addsound.listOrba') }),
 });
 /** ORBAWAIT-connect when the Connect check could not run (the view's Check again says it again). */
 export const CONNECT_UNCHECKED_TITLE = 'Artiphon Connect was not checked';
@@ -1035,7 +784,7 @@ function CHECKLIST(X, s) {
 }
 function ORBAWAIT(X, item, why, s, env, base = why) {
   const alt = X.alt && (X.alt.wz || !env.whyNot(X.alt.id, X.alt.args)) ? X.alt : null;
-  // The battery card says "Or use the stock Bass now." (loadBatteryWhy) only where that button is (S5's Alt).
+  // The battery card says "Or use the stock Bass now." (loadBatteryWhy) only where that button is (an Alt).
   const card = ORBAWAIT_CARD[item](item === 'battery' && alt?.id !== 'addsound.stockNow' ? base : why);
   // The text says the check's own reason (base) in its words already: the result line adds only what the
   // engine said after it (a load's "Or use the stock Bass now."), so nothing is shown or said twice.
@@ -1044,13 +793,13 @@ function ORBAWAIT(X, item, why, s, env, base = why) {
     id: 'orbawait', key: `orbawait-${item}`, kicker: X.kicker, steps: X.steps || null, title: card.title, text: card.text,
     result: extra, resultCls: 'warn', main: card.main || null, alt, back: X.back || null, R: true,
     // With no Main the automatic focus is the frame (Enter there says where you are), never the guarded
-    // screen's Alt or Back: S5's "Use the stock Bass now…" changes the Orba, and this screen goes on by itself.
+    // screen's Alt or Back: an Alt may change the Orba, and this screen goes on by itself.
     focus: card.main ? 'main' : 'frame',
-    help: item === 'space' ? 'space' : 'checks', guards: X.key,
+    help: item === 'space' ? 'space' : item === 'orba' ? 'update' : 'checks', guards: X.key,
   };
 }
 /**
- * A screen whose Main is one forward step (S1 to S5, SEND, USE, FINISH, SOUND), when that step is
+ * A screen whose Main is one forward step (SEND, USE, FINISH, SOUND), when that step is
  * refused: the tick -> CHECKLIST; a failed automatic check -> ORBAWAIT-<item> ("Plug in your Orba"…);
  * any other reason -> the same screen with Main refused and the reason as its result line.
  */
@@ -1077,12 +826,11 @@ function RUN(c) {
   // This draft's job: its row's, or (while it is saved, before the row is listed) its name's.
   const draftJob = (!!j.current?.id && !!c.row && j.current.id === c.row.id)
     || (!c.row && j.kind === 'install' && !!c.d.nameStem && norm(j.current?.title) === norm(c.d.nameStem));
-  // "Put X back…" pressed on DECIDE, when X is a sound the app loads itself (INCEPTION on a real Orba):
+  // "Put X back…" pressed on DECIDE, when X is a sound the app loads itself (one of the user's own):
   // the load of the way back, under DECIDE's own kicker, never "My sounds" (the user never opened it).
   const backJob = j.phase === 'loading' && !!j.current?.putBack;
   const mineLl = !!c.ll?.id && !!c.row && c.ll.id === c.row.id;
-  if (j.rung) k = setupKicker(c, j.rung);
-  else if (backJob) k = mineLl ? newKicker(3) : plainKicker('Try your new Bass');
+  if (backJob) k = mineLl ? newKicker(3) : plainKicker('Try your new Bass');
   else if (draftJob && j.phase !== 'checking') k = newKicker(j.phase === 'loading' ? 3 : 2);
   else if (j.kind === 'check') k = plainKicker('Stopped early');
   else k = plainKicker('My sounds');
@@ -1090,18 +838,20 @@ function RUN(c) {
   if (j.phase === 'saving') { key = 'run-save'; title = `Saving ${X} on this PC`; text = 'Then it is sent to your Orba. Keep the Orba plugged in.'; }
   else if (j.phase === 'sending') {
     key = j.stopRequested ? 'run-stopping' : 'run-send';
-    title = j.rung === 'r13b' ? 'Sending the test tone' : `Sending ${X} to your Orba`;
+    title = `Sending ${X} to your Orba`;
     // The line under the bar says "Keep it plugged in" while the Orba rests after the stop: said once.
     text = j.stopRequested ? (pr?.phase === 'recover' ? 'Stopping after this file.' : 'Stopping after this file. Keep the Orba plugged in.') : SEND_TEXT;
   } else if (j.phase === 'loading') {
     key = 'run-load';
-    title = j.rung === 'r13c' ? 'Loading INCEPTION' : j.rung === 'r13e' ? 'Putting INCEPTION back' : j.rung === 'r13d' ? 'Loading the test tone'
-      : backJob ? `Putting ${X} back` : `Loading ${X} on your Orba`;
-    text = j.rung === 'r13d' ? `${LOAD_TEXT} Then play a few notes.` : LOAD_TEXT;
+    title = backJob ? `Putting ${X} back` : `Loading ${X} on your Orba`;
+    text = LOAD_TEXT;
+  } else if (j.phase === 'listing') {
+    // SPEC 4.3: the read-only listing (no Stop: it only reads).
+    key = 'run-list'; title = LISTING_TITLE; text = LISTING_TEXT;
   } else {
     key = 'run-check';
     if (j.kind === 'check') { title = 'Checking the Orba'; text = `${READ_TEXT} If it answers, sending and loading are on again.`; }
-    else { title = j.rung === 'r13a' || j.rung === 'r13e' ? 'Checking INCEPTION' : `Checking ${X} on your Orba`; text = READ_TEXT; }
+    else { title = `Checking ${X} on your Orba`; text = READ_TEXT; }
   }
   const withPct = (j.phase === 'sending' || j.phase === 'loading') && pr?.phase !== 'recover';
   const progress = {
@@ -1149,8 +899,6 @@ function STOP(c) {
     // Only the 10-second wait is held back by the view; every other step follows the engine, so an
     // unplug the app did not see can never lock Check the Orba for good.
     main,
-    // While Setup 4 waits, its "not right" answer stays reachable here (the engine refuses "I heard it" while latched).
-    ans1: c.r.required && c.r.awaitingHeard ? act(`${NOT_RIGHT_TITLE}…`, 'addsound.rungNotRight', null, { confirm: 'notRight' }) : null,
     esc: 'say', escSay: t || RECOVERY_TEXT.check, soundsWhy: 'Follow the steps on this screen first.', R: true,
     help: v === 'restart' ? helpTopicFor({ key }, c.s) : 'stop', repaintAt: v === 'wait' && endedAt ? endedAt + RECOVERY_WAIT_MS : null,
   };
@@ -1170,7 +918,7 @@ function SOUNDS(c) {
     if (!r) return null;
     // current: the row Main opens, marked as on FILES (a thick border, aria-current), so the mark and Main's
     // "Open X" always name the same row, also after the arrow keys moved the focus.
-    return { label: r.title, sub: soundSub(r), cls: ['stopped', 'partial', 'failed'].includes(r.stateKey) ? 'warn' : '',
+    return { label: r.title, sub: soundSub(r), cls: ['stopped', 'partial', 'failed', 'failedbass'].includes(r.stateKey) ? 'warn' : '',
       aria: `${r.title}. ${r.state}.${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
       focused: r === focusRow, current: r === focusRow };
   });
@@ -1189,14 +937,11 @@ function SOUNDS(c) {
       page, pages, focusIdx: Math.max(0, on.indexOf(focusRow)),
     },
     main: focusRow ? wz(`Open ${focusRow.title}`, 'openSound', { id: focusRow.id }) : null,
-    back: backTo('flow'), soundsSelf: true, help: toneOffOf(c) ? 'update' : undefined,
+    back: backTo('flow'), soundsSelf: true,
     sayLine: empty ? (emptyMsg ? `My sounds. No sounds yet. ${emptyMsg}` : `My sounds. ${sentence(count)} Nothing to open yet.`)
       : `My sounds, page ${page + 1} of ${pages}, ${plural(rows.length, 'sound')}. ${focusRow.title}: ${sentence(focusRow.state)} Press Enter to open it.`,
   };
 }
-const SETUP_LOCKS = new Set([LOCKED_TEXT, LAYOUT_LOCKED_TEXT]);
-/** The test tone failed on this Orba: sending and loading stay off for good (SOUND, SOUNDS: Help says why at 'update'). */
-const toneOffOf = c => !!c.r.required && !c.r.unlocked && !!(c.r.failedForGood || c.r.toneFailed);
 function rowInfo(row) {
   if (row.stateKey === 'partial') return PARTIAL_TEXT;
   const sz = [row.count ? plural(row.count, 'sound file') : '', row.totalBytes ? mbText(row.totalBytes) : ''].filter(Boolean).join(', ');
@@ -1214,18 +959,9 @@ function SOUND(c) {
   else if (k === 'connect') main = act(`${connectResumeName(t)}…`, 'addsound.resume', id);
   else if (k === 'onorba') { main = act(`Use ${t} as my Bass…`, 'addsound.load', id); if (app) alt = act(verifyLabel(t), 'addsound.verify', id); }
   else if (k === 'bass') { if (app) main = act(verifyLabel(t), 'addsound.verify', id); }
-  else if (k === 'failed') { if (app) alt = act(verifyLabel(t), 'addsound.verify', id); }
-  let result = '', cls = 'info';
-  // The test tone failed on this Orba (My sounds is open after that, §4.5): sending and loading stay off for
-  // good, so an unplugged Orba never leads to "Plug in your Orba" for a press that can never run.
-  const toneOff = toneOffOf(c);
-  const lock = !main ? null : toneOff && main.id !== 'addsound.verify' ? TONE_FAILED_STEPS_TEXT : c.env.whyNot(main.id, main.args);
-  if (lock && (SETUP_LOCKS.has(lock) || lock === TONE_FAILED_STEPS_TEXT)) {
-    // The setup is not done (or cannot be done): no refused Main, the line says when it can run.
-    result = lock === TONE_FAILED_STEPS_TEXT ? TONE_FAILED_STEPS_TEXT : 'Your own sounds can be sent and loaded after the setup.';
-    cls = 'warn';
-    main = null;
-  }
+  // B3: a sound that did not work (also while it is the Bass): only its check is offered.
+  else if (k === 'failed' || k === 'failedbass') { if (app) alt = act(verifyLabel(t), 'addsound.verify', id); }
+  const result = '', cls = 'info';
   const info = rowInfo(sel);
   return {
     // armKey: the key the arm guard follows. Another row under this screen (a page turn, a list read) is a
@@ -1236,20 +972,17 @@ function SOUND(c) {
     extras: app ? [act('Move to the Recycle Bin…', 'addsound.trash', null, { slot: 'trash', cls: 'danger' })] : [],
     // The checks the big press needs: Main's, or Alt's when Check is the only one (a sound that did not work).
     facts: facts(kindOf((main || alt)?.id), c.s), back: backTo('sounds'),
-    // "Help says why" (TONE_FAILED_STEPS_TEXT): Help opens at the topic that says it.
-    ...(toneOff ? { help: 'update' } : {}),
   };
 }
-const WAITING_IDS = new Set(['run', 'stop', 'answer', 'decide', 'checklist', 'orbawait']);
-// K1: what covers every place until it ends (pick: a job, a stop, the Setup 4 question, the Keep question).
+const WAITING_IDS = new Set(['run', 'stop', 'decide', 'checklist', 'orbawait']);
+// K1: what covers every place until it ends (pick: a job, a stop, the Keep question).
 // My sounds pressed on Help would only change the place under it, so the user would land on My sounds, not on
 // what comes after it (USE after a send). While one of these is behind Help, Help has no My sounds, and its
 // line says when My sounds opens (finish: the hidden rule, said on the result line and in the where line).
-const JOB_WORD = Object.freeze({ saving: 'send', sending: 'send', loading: 'load', checking: 'check' });
+export const JOB_WORD = Object.freeze({ saving: 'send', sending: 'send', loading: 'load', checking: 'check', listing: 'list' });
 const SOUNDS_LATER = Object.freeze({
   run: c => `My sounds opens when the ${JOB_WORD[c.j.phase] || 'job'} ends.`,
   stop: () => 'My sounds opens when the check has passed.',
-  answer: () => 'My sounds opens when you have answered.',
   decide: () => 'My sounds opens when you have decided.',
 });
 function HELP(c) {
@@ -1267,11 +1000,10 @@ function HELP(c) {
     wz('Previous topic', 'helpTopic', { key: at(-1) }, { slot: 'helpPrev', icon: 'left' }),
     wz('Next topic', 'helpTopic', { key: at(1) }, { slot: 'helpNext', icon: 'right' }),
   ];
-  if (c.r.required) extras.push(act('Start the setup again…', 'addsound.rungReset', null, { slot: 'helpReset' }));
   return {
     id: 'help', key: key === 'now' ? 'help' : `help-${key}`, ...plainKicker(`Help · ${i + 1} of ${HELP_TOPICS.length}`), title: tp.title,
     helpText: text, topic: key, extras,
-    // sentence(): a title that is a question ("Did you hear the test tone?") gets no second stop.
+    // sentence(): a title that is a question gets no second stop.
     result: WAITING_IDS.has(behind.id) ? `Waiting for you: ${sentence(behind.title)} Press Back to see it.` : '', resultCls: 'warn',
     // My sounds is named by its place (its title says what to do there: "Open one of your sounds").
     main: wz(`Back to ${backName}`, 'place', { place: from }), back: backTo(from), helpSelf: true, R: true,
@@ -1295,21 +1027,14 @@ function HELP(c) {
 // =====================================================================================================
 
 function pick(c) {
-  const { s, V, env, A, r, j, d, ll, rec, cur, row } = c;
+  const { s, V, env, A, j, d, ll, rec, row } = c;
   if (typeof env.whyNot !== 'function') return NOSTART();
   if (V.place === 'help') return HELP(c);                                   // never covered
   if (j.phase && j.phase !== 'idle') return RUN(c);
   if (A.latch || A.latchStopped) return STOP(c);
-  if (r.required && r.awaitingHeard) return ANSWER(c);
   if (undecidedNow(s)) return DECIDE(c);
   if (V.place === 'sounds') return SOUNDS(c);
   if (V.place === 'sound') return gated(SOUND(c), s, env);
-  const e = (r.steps || []).find(x => x.id === 'r13e');
-  if (r.required && (r.failedForGood || r.toneFailed) && e?.state === 'passed') return TONEFAILED(c);
-  if (r.required && r.message === MISMATCH_TEXT) return MISMATCH(c);
-  if (r.required && r.layoutChanged && !r.failedForGood) return LAYOUT(c);
-  if (r.required && !r.unlocked) return cur ? setupScreen(cur, c) : SETUPNOTE(c, null);
-  if (V.justUnlocked) return SETUPDONE(c);
   const fin = step4Side(rec);
   if (fin && V.skipFinish !== fin.args.id) return gated(FINISH(c, fin), s, env);
   if (V.place === 'files' || d.phase !== 'ready') return FILES(c);
@@ -1322,7 +1047,7 @@ function pick(c) {
   // still reports this sound, so a Keep that was never confirmed is never claimed (DONEKEPT) for it.
   if (ll && row && ll.id === row.id && ll.decision === 'putBack') return DONEBACK(c);
   if (row?.stateKey === 'bass') return DONEKEPT(c);
-  if (row?.stateKey === 'failed') return SOUNDFAILED(c);
+  if (row?.stateKey === 'failed' || row?.stateKey === 'failedbass') return SOUNDFAILED(c);
   if (row?.source === 'app' && row.stateKey === 'onorba') return gated(USE(c), s, env);
   // A name that belongs to a Connect sound (or an unfinished one) is never this app's to send: "Type another name."
   if (row && (row.source === 'connect' || row.stateKey === 'partial')) return EDIT(c);
@@ -1343,16 +1068,11 @@ export function buttonsOf(screen) {
 }
 const shown = b => !!b;
 function finish(X, c) {
-  const { s, A, r, j, env } = c;
-  const setupOn = !!r.required && !r.unlocked;
-  // The setup ended for good (the test tone failed and INCEPTION is back: TONEFAILED's state). My sounds is
-  // open again then, so the Recycle Bin, Open the folder and Check stay reachable on this Orba; sending and
-  // loading stay off (SOUND says so). During the setup itself My sounds stays gone.
-  const ended = setupOn && !!(r.failedForGood || r.toneFailed) && (r.steps || []).find(x => x.id === 'r13e')?.state === 'passed';
+  const { s, A, j, env } = c;
   const none = !!X.nospots;
   const topic = X.help || helpTopicFor(X, s);
   // Help opens at the card's own topic when it names one (F7); a topic the engine left in helpSection
-  // (the restart topic after Setup 4 failed) only when the card names none.
+  // (the restart topic after a sound did not work) only when the card names none.
   const helpAt = X.help ? validTopic(X.help) || topic : validTopic(A.helpSection) || topic;
   const spots = {
     stop: !none && j.phase === 'sending'
@@ -1365,7 +1085,7 @@ function finish(X, c) {
     // G3: a bar spot that opens the screen already shown (My sounds on My sounds, Help on Help), or does
     // exactly what Back does there (My sounds where Back goes to My sounds: one sound, Help opened from
     // My sounds), is gone: two spots for one thing, or one that only says "This is My sounds".
-    sounds: none || (setupOn && !ended) || X.soundsSelf || X.back?.args?.place === 'sounds' ? null
+    sounds: none || X.soundsSelf || X.back?.args?.place === 'sounds' ? null
       : wz(BAR.sounds, 'place', { place: 'sounds' }, X.soundsWhy ? { why: X.soundsWhy } : {}),
     help: X.helpSelf ? null : wz(BAR.help, 'help', { topic: helpAt }),
     report: !none && X.R ? act(BAR.report, 'addsound.report') : null,
@@ -1401,13 +1121,13 @@ function finish(X, c) {
     spots[n] = null;
     if (n === 'back' || n === 'sounds' || n === 'report' || n === 'stop') screen[n] = null;   // the copies on the screen (screen.help is the topic)
   }
-  // A refused Alt or extra is gone too (Help's "Start the setup again…" after the test tone failed, DONEBACK's
-  // "Use X as my Bass…" with the Orba unplugged, EDIT's note buttons at the end of the range): never a control
+  // A refused Alt or extra is gone too (DONEBACK's "Use X as my Bass…" with the Orba unplugged, EDIT's note
+  // buttons at the end of the range): never a control
   // that is refused until something else is done.
   if (spots.alt?.why) { spots.alt = null; screen.alt = null; }
   screen.extras = screen.extras.filter(x => !x || x.kind === 'input' || !x.why);
   // G1: an answer refused for a reason that is not a wait that ends by itself (timed: the 3 s wait, Keep in
-  // a click burst, a Bass sound loading) is gone too, e.g. with the Orba unplugged on ANSWER or DECIDE. The
+  // a click burst, a Bass sound loading) is gone too, e.g. with the Orba unplugged on DECIDE. The
   // line then says why and what to do: the card's result names the reason, else it is added here.
   for (const n of ANSWER_SPOTS) {
     const b = spots[n];
@@ -1429,7 +1149,7 @@ function finish(X, c) {
 /**
  * The screen to show (§3.2): a pure function of the store, the view's own few choices (V) and env
  * { whyNot, isEnabled, selectedRow, claimed, takenBy, rangeText, flags, now }.
- * V: { place: 'flow'|'files'|'edit'|'sounds'|'sound'|'help', skipFinish, justUnlocked, filter, page,
+ * V: { place: 'flow'|'files'|'edit'|'sounds'|'sound'|'help', skipFinish, filter, page,
  * focusIdx, tried, listing, reading, fromList, soundFocus, helpTopic }.
  */
 export function screenFor(s = {}, V = {}, env = {}) {
@@ -1449,7 +1169,7 @@ export function enterFor(screen) {
 /**
  * Does the focus stay where it is when the screen changes from prev to next (both screens)? Only when
  * the screen is the same one: Help's topic changed (Next topic, Previous topic), only the short wait
- * of an answer screen ended (answer-wait -> answer, decide-wait -> decide), or the file list changed
+ * of the answer screen ended (decide-wait -> decide), or the file list changed
  * state (a filter pressed, a file read, "Look again": files, files-looking, files-reading, files-empty),
  * so a pressed filter or a row that could not be read keeps the focus (§5.3). The view keeps the focus
  * then only if it is on a shown button in the frame; the arm guard still re-arms (F10, F11).
@@ -1477,7 +1197,7 @@ export function escapeFor({ phase = 'idle', stopRequested = false, sideBusy = fa
 /**
  * The spot "Go back to the app" focuses (§2.6): the one holding the engine's target (Put back also
  * matches Use the stock Bass now). An answer is never focused by itself: then it is the screen's own
- * automatic focus (Main, "Say what to do", on the two question screens).
+ * automatic focus (Main, "Say what to do", on the question screen).
  */
 export function goBackSpot(screen, target) {
   const ids = target === 'addsound.putBack' ? ['addsound.putBack', 'addsound.stockNow'] : [target];
@@ -1537,7 +1257,7 @@ export function where(screen, s = {}, env = {}) {
   const said = `${screen.text} ${screen.result}`.replace(/\s+/g, ' ');
   if (saysMain) parts.push(m.why ? (said.includes(sentence(m.why)) ? `${vn(m.label)} cannot run yet.` : `${vn(m.label)} cannot run now: ${sentence(m.why)}`) : enterSentence(screen));
   if (sp.alt) parts.push(`Or press ${vn(sp.alt.label)}.`);
-  // One answer alone (DECIDE with no way back, STOP while Setup 4 waits): named after what Enter does.
+  // One answer alone (DECIDE with no way back): named after what Enter does.
   const one = a0 && a1 ? null : a0 || a1;
   if (one) parts.push(`${saysMain || sp.alt ? 'Or press' : 'Press'} ${vn(one.label)}.`);
   if (!m && !sp.alt && !a0 && !a1) parts.push('Nothing to press now.');

@@ -463,3 +463,38 @@ test('Port map check and sound preview while a sound transfer holds the port: of
   assert.equal(defs['diag.portCheck.start'].enabled(st), true, 'on again after the release');
   assert.equal(defs['sound.audition'].enabled(st), true);
 });
+
+// P1 (5.1, B1): the simulated Orba holds its content version file (40 hex digits, no line end, like the real
+// one), and --mock-fault names one fault for the next Bass assign only (core/mock.js applyMockFault).
+test('P1 (5.1): the simulated Orba has its content version file; each --mock-fault spoils one Bass assign, no more', async () => {
+  const { MockFs, MOCK_CONTENT_VERSION, MOCK_VERSION_FILE, MOCK_FAULTS, applyMockFault } = await import('../src/core/mock.js');
+  assert.match(MOCK_CONTENT_VERSION, /^[0-9a-f]{40}$/);
+  assert.deepEqual({ ...MOCK_VERSION_FILE }, { dir: '/', name: 'temari_factory_content_version.txt' });
+  const node = new MockFs().get(MOCK_VERSION_FILE.dir, MOCK_VERSION_FILE.name);
+  assert.ok(node && !node.dir, 'seeded');
+  assert.equal(String.fromCharCode(...node.data), MOCK_CONTENT_VERSION, 'the 40 characters and nothing else');
+  assert.equal(new MockFs({ seed: false }).get('/', MOCK_VERSION_FILE.name), null, 'only in a seeded Orba');
+  assert.deepEqual([...MOCK_FAULTS], ['load-noanswer', 'load-error']);
+  const name = [...`Bassy_${'a'.repeat(32)}.artipreset`].map(c => c.charCodeAt(0));
+  const assign = [0x03, 0x03, 0x00, 0x27, ...name, 0];
+  const other = [0x03, 0x03, 0x00, 0x26, ...name, 0];
+  // Unknown names set nothing.
+  const u = new MockTransport({ files: { latencyMs: 0 } });
+  for (const bad of ['load-err', '', null, 'send-error']) assert.equal(applyMockFault(u, bad), false, String(bad));
+  assert.deepEqual(u.faults, []);
+  // load-error: the next assign is answered with an error and changes nothing; the one after is plain.
+  const t = new MockTransport({ files: { latencyMs: 0 } });
+  const plain = await new MockTransport({ files: { latencyMs: 0 } }).request(assign);
+  assert.equal(applyMockFault(t, 'load-error'), true);
+  assert.deepEqual(await t.request(other), await new MockTransport({ files: { latencyMs: 0 } }).request(other), 'another part is not touched');
+  assert.deepEqual(await t.request(assign), [0x01, 0x00, 0x16], 'UnableToCreate');
+  assert.notEqual(t.regs.bassName, 'Bassy', 'the errored assign did nothing');
+  assert.deepEqual(await t.request(assign), plain, 'one load only');
+  assert.equal(t.regs.bassName, 'Bassy');
+  // load-noanswer: the Orba acts on the next assign, but its answer is lost; the one after answers.
+  const n = new MockTransport({ files: { latencyMs: 0 } });
+  assert.equal(applyMockFault(n, 'load-noanswer'), true);
+  await assert.rejects(n.request(assign, { timeout: 5, retries: 0 }), /^Error: timeout for 03 03 00 27$/);
+  assert.equal(n.regs.bassName, 'Bassy', 'acted on');
+  assert.deepEqual(await n.request(assign, { timeout: 5, retries: 0 }), plain, 'one load only');
+});

@@ -548,13 +548,14 @@ test('dry run of rungs R2-R5 and R7 on the mock: results, transcripts, and no wr
 
   const backup = await tests['files-backup']();
   assert.equal(backup.complete, true);
-  assert.equal(backup.files, 9);   // 7 presets, 1 song, 1 root file
+  assert.equal(backup.files, 10);   // 7 presets, 1 song, 2 root files (P1: the content version file too)
   assert.deepEqual(backup.skipped.map(x => x.path).sort(), ['/Songs/DefaultSavedSong.artisong', '/Songs/Odd name with spaces.artisong']);
   assert.ok(backup.outOfScope.includes('/SamplePools'));
   assert.equal(backup.spotChecks.length, 2);
   const m = JSON.parse(store.backups.get(backup.id).manifest);
   assert.equal(m.files[`${BASS}/${B1981}`].crc16, 5631);
   assert.equal(m.files['/Orba2_factory_content_version.txt'].rel, 'files/Orba2_factory_content_version.txt');
+  assert.equal(m.files['/temari_factory_content_version.txt'].rel, 'files/temari_factory_content_version.txt');
   assert.ok(!Object.keys(m.files).some(p => p.startsWith('/SamplePools')));
 
   // proof: nothing that writes was ever sent, and the file log holds only opens-for-read and closes
@@ -828,11 +829,14 @@ test('F6: a resumed backup reads a changed file again; a failed spot check store
   t.fs.addFile('/Songs', SONG, v2, { attr: 0x10 });
   assert.notEqual(crc16arc(v2), crc16arc(mockText('1981 Song', 1100)));
   const second = await backupDevice(ro(t), store, {});
-  assert.deepEqual([second.id, second.complete, second.reused, second.read], [first.id, true, 7, 2]);   // the changed song and the root file
+  assert.deepEqual([second.id, second.complete, second.reused, second.read], [first.id, true, 7, 3]);   // the changed song and the two root files
   assert.deepEqual(store.backups.get(second.id).files.get(diskPath(`/Songs/${SONG}`)), v2);
   // (b) the content changed but the listing CRC did not (a stale sidecar): the spot check stores the
   //     new read and fails; the next run checks it and completes
+  //     (The spot checks re-read the first and the last path; the song is the last one only without the
+  //     content version file, which P1 added to the simulated Orba, so this case takes that file away.)
   t = mock();
+  assert.equal(t.fs.remove('/', 'temari_factory_content_version.txt'), true);
   store = new MemoryBackupStore();
   await backupDevice(ro(t), store, { maxFiles: 8 });
   t.fs.addFile('/Songs', SONG, v2, { attr: 0x10, listCrc: t.fs.get('/Songs', SONG).listCrc });
@@ -849,7 +853,7 @@ test('F6: a resumed backup reads a changed file again; a failed spot check store
   store = new MemoryBackupStore();
   await backupDevice(ro(t), store, { maxFiles: 9 });
   const again = await backupDevice(ro(t), store, {});
-  assert.deepEqual([again.complete, again.read], [true, 2]);   // the 0x4040 song and the root file
+  assert.deepEqual([again.complete, again.read], [true, 3]);   // the 0x4040 song and the two root files
   // (d) --backup-new: a fresh backup although an unfinished one exists
   const t4 = mock();
   const fh = fakeHost(t4);

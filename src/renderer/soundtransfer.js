@@ -23,8 +23,13 @@
 //    file that may still be open, every later install and load is refused until healthCheck
 //    passes. A marker on the PC (host.transferState) carries that across a reload or a crash.
 //  - Cancel only between steps, so only between files (K8): "Stop after this file".
-import { FileSession, joinPath, GET, SET } from '../core/files.js';
-import { USER_POOLS, RECOVERY_WAIT_MS, PRESET_RE, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState } from '../core/install.js';
+//  - B1: every held session but Check the Orba first reads the Orba's factory content version
+//    (/temari_factory_content_version.txt, public readFile). A send, load or check stops there, before
+//    any write, assign or select, when it differs from expectedVersion, cannot be read, or expectedVersion
+//    is null: a refusal (kind 'version'), no latch. The listing (listOnOrba) only records it.
+//  - listOnOrba only lists folders (names and the listing's CRCs, never file bytes), read-only.
+import { FileSession, joinPath, crc16arc, GET, SET } from '../core/files.js';
+import { USER_POOLS, BASS_PRESETS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState } from '../core/install.js';
 import { checkPresetAgainstTemplate } from '../core/soundbuild.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../core/device.js';
 
@@ -34,16 +39,21 @@ export const CONSENT_MAX_MS = 120000;     // a confirmation is good for 2 minute
 export const CHECK_WAIT_MS = 10000;       // §4 universal recovery: stop sending and wait 10 s before checking
 export const BYTES_PER_MS = 9.5;          // about 19 KB/s writing, half that with every file read back (§3.4)
 export const PROGRESS_MS = 1000;          // progress at most once a second (plus every phase or file change)
-export const HOLD_REASONS = Object.freeze({ install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba' });
+export const HOLD_REASONS = Object.freeze({ install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba', list: 'Listing what is on the Orba' });
 export const VERIFY_HOLD_REASON = 'Checking a sound on the Orba';   // verifyOnOrba (kept out of HOLD_REASONS on purpose)
 export const LEFTOVER_STOP = 'The app was closed or reloaded while a sound was being sent.';
 export const LEFTOVER_VERIFY = 'The app was closed while a sound was being checked on the Orba.';
 export const LEFTOVER_LOAD = 'The app was closed while a sound was being loaded on the Orba.';
 export const UNPLUG_FIRST = "Unplug the Orba's USB cable, plug it back in, then press Check the Orba.";
+/** B1: the Orba's factory content version, 40 hex digits (read first in every held session but Check the Orba). */
+export const VERSION_FILE = Object.freeze({ dir: '/', name: 'temari_factory_content_version.txt' });
+export const VERSION_STEP = 'read the Orba content version';
+/** The listing's CRC for a file the Orba has not checked (§2.9): no CRC to compare. */
+const UNVERIFIED_CRC = 0x4040;
 
-const CONSENT_KEYS = Object.freeze({ install: ['kind', 'presetName', 'totalBytes', 'at'], load: ['kind', 'presetName', 'at'], verify: ['kind', 'presetName', 'at'], check: ['kind', 'at'] });
-const CONSENT_FOR = Object.freeze({ install: 'put this sound on the Orba', load: 'load this sound', verify: 'check this sound on the Orba', check: 'check the Orba' });
-const RUN_KINDS = new Set(['install', 'load', 'verify']);   // the runs that leave a marker on the PC
+const CONSENT_KEYS = Object.freeze({ install: ['kind', 'presetName', 'totalBytes', 'at'], load: ['kind', 'presetName', 'at'], verify: ['kind', 'presetName', 'at'], check: ['kind', 'at'], list: ['kind', 'at'] });
+const CONSENT_FOR = Object.freeze({ install: 'put this sound on the Orba', load: 'load this sound', verify: 'check this sound on the Orba', check: 'check the Orba', list: 'list what is on the Orba' });
+const RUN_KINDS = new Set(['install', 'load', 'verify']);   // the runs that leave a marker on the PC (never check or list)
 
 const refuse = msg => { const e = new Error(`refused: ${msg}`); e.kind = 'refused'; return e; };
 const asked = (msg, kind) => { const e = new Error(msg); e.kind = kind; return e; };
@@ -57,6 +67,39 @@ const connectNotChecked = c => /could not check|check did not work/i.test(String
 /** The why of a run whose step error was the Connect check's stop (its own message, made by the stepper). */
 const connectStopWhy = msg => (/could not check whether/i.test(String(msg ?? '')) ? CONNECT_STOP.unchecked : CONNECT_STOP.open);
 const same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
+const latin1 = bytes => { let t = ''; for (let i = 0; i < bytes.length; i += 8192) t += String.fromCharCode(...bytes.subarray(i, i + 8192)); return t; };
+/**
+ * What a listing looks for of one My sounds row: its settings file and the pool folder and sound files
+ * its PC copy names (parseSampleRefs), or { why } when the PC copy cannot be read.
+ */
+export function listTargetOf(row) {
+  const id = row?.id ?? null, presetName = String(row?.presetName ?? '');
+  const bytes = row?.presetBytes instanceof Uint8Array ? row.presetBytes : row?.presetBytes ? Uint8Array.from(row.presetBytes) : null;
+  if (!PRESET_RE.test(presetName) || !bytes?.length) return { id, presetName, why: 'the PC copy could not be read' };
+  const refs = parseSampleRefs(latin1(bytes));
+  const folders = [...new Set(refs.map(r => r.subdirectory))];
+  if (!refs.length || folders.length !== 1 || !folders[0]) return { id, presetName, why: 'the PC copy names no single sound folder' };
+  return { id, presetName, poolFolder: folders[0], wavs: refs.map(r => r.fileName), presetCrc: crc16arc(bytes) };
+}
+/**
+ * One row's listing result (SPEC 4.3) from the three listings: 'all' (every file there), 'some' (k of
+ * n), 'none' (neither the settings file nor any sound file), 'odd' (there, but the settings file's
+ * listed CRC differs from the PC copy's, or its folder has files the PC copy does not name). The
+ * listing has no sizes, and gives no CRC for a sound file (0x4040), so names and the settings file's
+ * CRC are what is compared.
+ */
+export function listResultOf(t, bassList, poolList, folderList) {
+  if (t.why) return { id: t.id, presetName: t.presetName, result: null, why: t.why };
+  const preset = bassList.find(x => same(x.name, t.presetName));
+  const folderThere = poolList.some(x => same(x.name, t.poolFolder));
+  const names = folderThere ? (folderList ?? []).filter(x => !x.dir).map(x => x.name) : [];
+  const found = t.wavs.filter(w => names.some(n => same(n, w))).length + (preset ? 1 : 0);
+  const extra = names.filter(n => !t.wavs.some(w => same(n, w)));
+  const crcDiffers = !!preset && preset.crc !== UNVERIFIED_CRC && preset.crc !== t.presetCrc;
+  const n = t.wavs.length + 1;
+  const result = found === 0 && !extra.length ? 'none' : extra.length || crcDiffers ? 'odd' : found === n ? 'all' : 'some';
+  return { id: t.id, presetName: t.presetName, poolFolder: t.poolFolder, result, found, of: n, extra: extra.length, crcDiffers, folderThere };
+}
 const stemOf = plan => PRESET_RE.exec(plan.preset.name)?.[1] ?? '';
 const yieldToUi = () => new Promise(res => setTimeout(res, 0));
 const cmdIs = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
@@ -67,6 +110,20 @@ const modeOf = v => (v == null ? null : typeof v === 'string' ? v : typeof v.mod
 // came during the hold and answered later): a stop, kept until Check the Orba passes.
 const DEVICE_STOPS = new Set([NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED]);
 const NO_ANSWER_AFTER = 'the Orba did not answer after it';
+
+/** The version text as read (ASCII, trimmed), or null for anything that is not short plain text. */
+const versionText = bytes => {
+  const b = bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes ?? []);
+  if (!b.length || b.length > 256 || b.some(x => x < 0x09 || x > 0x7e)) return null;
+  return String.fromCharCode(...b).trim() || null;
+};
+/** A version refusal stopped the run before any write: only a lost reply or a file left open is a stop (latch). */
+function hardStopWhy(s) {
+  if (s.openFile) return 'a file may still be open on the Orba';
+  if (s.stopKind === 'timeout') return 'the Orba stopped answering';
+  if (s.stopKind === 'watchdog') return 'the Orba stayed busy';
+  return null;
+}
 
 /** Why a session's run counts as stopped early (§4 universal stop), in plain words; null if it did not stop. */
 function stopWhy(s) {
@@ -287,6 +344,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
   async function held(kind, plan, { onStep = () => {}, holdOptions = {} } = {}, work) {
     const name = `app-${kind}`;
     const latchFor = why => (kind === 'check' ? `Checking the Orba stopped early: ${why}.`
+      : kind === 'list' ? `Listing what is on your Orba stopped early: ${why}.`
       : kind === 'verify' ? `Checking ${plan.title} on the Orba stopped early: ${why}.`
       : `${kind === 'install' ? 'Sending' : 'Loading'} ${plan.title} stopped early: ${why}.`);
     const blocked = await connectBlocked();
@@ -299,7 +357,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     let res = null, unexpected = null, marked = false, released;
     try {
       if (typeof h?.transport?.request !== 'function' || typeof h?.release !== 'function') throw refuse('the Orba hold gave no transport; nothing was sent');
-      if (kind !== 'check') {
+      if (RUN_KINDS.has(kind)) {
         try { await host.transferState.set({ kind, presetName: plan.preset.name, startedAt: new Date(now()).toISOString() }); marked = true; }
         catch (e) { throw refuse(`the app could not note that a transfer is starting (${e.message}); nothing was sent`); }
       }
@@ -328,6 +386,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
       const before = stopInfo;
       stopInfo = kind === 'check'
         ? { kind, endedAt: now(), fileMayBeOpen: !!before?.fileMayBeOpen, reconnected: !!before?.reconnected }
+        : kind === 'list' ? { kind, endedAt: now(), fileMayBeOpen: !!res.fileMayBeOpen || !!before?.fileMayBeOpen, reconnected: false }
         : { kind, endedAt: now(), fileMayBeOpen: !!res.fileMayBeOpen, reconnected: false };
       log(`${name}: universal stop: ${latch}${stopInfo.fileMayBeOpen ? ' (a file may still be open: unplug and plug in before checking)' : ''}`);
     } else if (marked) {
@@ -338,6 +397,30 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     return { ...res, released, bulkBytes: tally.bytes };
   }
   const failWith = (message, kind, details) => { const e = new Error(message); if (kind) e.kind = kind; e.details = details; return e; };
+  /**
+   * B1: the first step of a held session: read the content version (public readFile, step label
+   * VERSION_STEP); r.contentVersion is what was read (null when it could not be). Unless only recording
+   * (the listing), it throws a refusal (kind 'version') when it differs from expectedVersion, cannot be
+   * read, or expectedVersion is null: the run then stops before any write, assign or select. A read that
+   * stopped the session (a lost reply, a file left open) throws its own error: a stop, as anywhere else.
+   */
+  async function readVersion(s, step, r, expectedVersion, { record = false } = {}) {
+    let version = null, readError = null;
+    try { version = versionText(await step(VERSION_STEP, () => s.readFile(VERSION_FILE.dir, VERSION_FILE.name))); }
+    catch (e) { readError = e; }
+    r.contentVersion = version;
+    // A lost reply or a file left open is a stop like any other (the latch), never "your Orba changed".
+    if (record || (readError && hardStopWhy(s))) { if (readError) throw readError; return version; }
+    const expected = typeof expectedVersion === 'string' && expectedVersion ? expectedVersion : null;
+    if (!readError && version && expected && version === expected) return version;
+    const why = readError || !version ? 'the content version of your Orba could not be read'
+      : !expected ? 'this app does not know the content version of your Orba yet'
+      : 'the content version of your Orba is not the one this app knows';
+    const e = new Error(`refused: ${why}; nothing was written or loaded`);
+    e.kind = 'version';
+    log(`version: read ${version ?? '(none)'}, expected ${expected ?? '(none)'}${readError ? `, error ${readError.message}` : ''}: refused`);
+    throw e;
+  }
 
   return {
     planSound,
@@ -347,7 +430,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
      * resume: false for a new sound (its names must not be on the Orba yet); true to finish or check a
      * sound sent before (files already there are read back, not sent again). Never loads anything.
      */
-    async installAndVerify(sound, { consent, resume = false, isCancelled = () => false, onStep = () => {} } = {}) {
+    async installAndVerify(sound, { consent, resume = false, expectedVersion = null, isCancelled = () => false, onStep = () => {} } = {}) {
       begin('install');
       try {
         const plan = planSound(sound);
@@ -358,11 +441,14 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
           const step = stepper(name, r, { describe, progress, isCancelled });
           let error = null, errorKind = null;
           try {
+            await readVersion(s, step, r, expectedVersion);
             await installUserPreset(s, plan, { step, r, requireNew: !resume });
           } catch (e) {
             error = e.message || String(e);
             errorKind = e.kind ?? null;
             r.pass = false;
+          }
+          if (error && errorKind !== 'version') {
             // Files this run wrote and could not verify are deleted; verified files stay, so a resume continues.
             const waits = !!(s.stopped && (s.openFile || s.stopKind === 'watchdog'));
             progress.at('recover', null, waits ? 'Waiting 10 seconds for the Orba, then tidying up' : 'Tidying up');
@@ -380,7 +466,8 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
           }
           r.onOrba = installState(plan, r);
           log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; on the Orba: ${r.onOrba.join('; ') || 'nothing of it'}`);
-          const why = stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null) || (r.cleanup?.lastLook?.summary?.stopped ? 'the Orba stopped answering' : null);
+          const why = errorKind === 'version' ? hardStopWhy(s)
+            : stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null) || (r.cleanup?.lastLook?.summary?.stopped ? 'the Orba stopped answering' : null);
           return { session: s, result: r, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
         });
         const r = await saveRun('app-install', out.session, out.result, out.error);
@@ -389,7 +476,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         if (out.error || out.why) {
           throw failWith(out.error || 'the Orba did not answer after the files were sent', out.errorKind || (out.error ? null : 'timeout'), { ...r, onOrba: out.result.onOrba, stopped: out.why, mode, rate });
         }
-        return { ok: true, r, onOrba: out.result.onOrba, mode, rate };
+        return { ok: true, r, onOrba: out.result.onOrba, mode, rate, contentVersion: out.result.contentVersion };
       } finally { busy = false; }
     },
 
@@ -398,7 +485,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
      * first and compared byte for byte; then the assign and the select go out once (FileSession), and
      * the Bass name is read back. Resolves only when the Orba then names this sound.
      */
-    async loadAfterVerify(sound, { consent, onStep = () => {} } = {}) {
+    async loadAfterVerify(sound, { consent, expectedVersion = null, onStep = () => {} } = {}) {
       begin('load');
       try {
         const plan = planSound(sound);
@@ -410,6 +497,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
           const step = stepper(name, r, { describe, progress });
           let error = null, errorKind = null;
           try {
+            await readVersion(s, step, r, expectedVersion);
             r.battery = await checkBattery(s, step);
             await verifyUserPresetOnOrba(s, plan, { step, r });
             log(`${name}: all ${plan.wavs.length} samples and the preset on the Orba are byte-identical to the PC copy`);
@@ -439,13 +527,14 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
             try { onAssignSent(plan.preset.name); } catch (e) { log(`${name}: onAssignSent: ${e?.message || e}`); }
           }
           log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; ${r.assignSent ? `load sent${r.loadSent ? '' : ' (not confirmed)'}; Bass was "${r.bassBefore}", now "${r.bassAfter ?? '(not read)'}"` : 'nothing was loaded'}`);
-          const why = stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null) || (r.assignSent && !r.nameMatches ? 'the load got no clear answer' : null);
+          const why = errorKind === 'version' ? hardStopWhy(s)
+            : stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null) || (r.assignSent && !r.nameMatches ? 'the load got no clear answer' : null);
           return { session: s, result: r, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
         });
         const res = out.result;
         const r = await saveRun('app-load', out.session, res, out.error);
         const mode = modeOf(out.released), rate = rateOf(out, r);
-        const facts = { presetName: plan.preset.name, title: plan.title, assignSent: res.assignSent, loadSent: res.loadSent, bassBefore: res.bassBefore ?? null, bassAfter: res.bassAfter ?? null, nameMatches: res.nameMatches ?? false };
+        const facts = { presetName: plan.preset.name, title: plan.title, assignSent: res.assignSent, loadSent: res.loadSent, bassBefore: res.bassBefore ?? null, bassAfter: res.bassAfter ?? null, nameMatches: res.nameMatches ?? false, contentVersion: res.contentVersion ?? null };
         // The Orba named the new sound, then did not answer the reads after the load: not a success.
         const noAnswer = out.answeredAfter === false;
         if (out.error || !res.nameMatches || out.why) {
@@ -465,7 +554,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
      * Resolves { ok, verified, mode, rate, transcript }; rejects with .details { verified,
      * firstProblem: { path, kind: 'missing'|'differs' } | null, mode, rate, stopped, transcript }.
      */
-    async verifyOnOrba(sound, { consent, onStep = () => {} } = {}) {
+    async verifyOnOrba(sound, { consent, expectedVersion = null, onStep = () => {} } = {}) {
       begin('verify');
       try {
         const plan = planSound(sound);
@@ -476,6 +565,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
           const step = stepper(name, r, { describe, progress });
           let error = null, errorKind = null;
           try {
+            await readVersion(s, step, r, expectedVersion);
             await verifyUserPresetOnOrba(s, plan, { step, r });
             r.pass = true;
           } catch (e) {
@@ -483,9 +573,9 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
             errorKind = e.kind ?? null;
             r.pass = false;
           }
-          r.firstProblem = r.pass ? null : firstProblemOf(plan, r, error, s);
+          r.firstProblem = r.pass || errorKind === 'version' ? null : firstProblemOf(plan, r, error, s);
           log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; ${r.verified.length} of ${plan.wavs.length + 1} files byte-identical to the PC copy${r.firstProblem ? `; ${r.firstProblem.path} ${r.firstProblem.kind === 'missing' ? 'is missing' : 'differs'}` : ''}`);
-          const why = stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null);
+          const why = errorKind === 'version' ? hardStopWhy(s) : stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null);
           return { session: s, result: r, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
         });
         const res = out.result;
@@ -493,9 +583,9 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         const mode = modeOf(out.released), rate = rateOf(out, r);
         if (out.error || out.why) {
           throw failWith(out.error || 'the Orba did not answer after the sound was checked', out.errorKind || (out.error ? null : 'timeout'),
-            { verified: [...res.verified], firstProblem: res.firstProblem, mode, rate, stopped: out.why, transcript: r.transcript });
+            { verified: [...res.verified], firstProblem: res.firstProblem, mode, rate, stopped: out.why, contentVersion: res.contentVersion ?? null, transcript: r.transcript });
         }
-        return { ok: true, verified: [...res.verified], mode, rate, transcript: r.transcript };
+        return { ok: true, verified: [...res.verified], mode, rate, contentVersion: res.contentVersion ?? null, transcript: r.transcript };
       } finally { busy = false; }
     },
 
@@ -547,6 +637,58 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         const r = await saveRun('app-check', out.session, res, error);
         if (error) throw failWith(error, out.errorKind, { ...r, stopped: out.why });
         return { ok: true, battery: res.battery, bassName: res.bassName, transcript: r.transcript };
+      } finally { busy = false; }
+    },
+
+    /**
+     * List what is on the Orba (SPEC 4.3), read-only, in the look session under its own hold reason and
+     * no marker: the content version (recorded, never refused), /Presets/Bass, /SamplePools/User, then
+     * the pool folder of each row that is there. Names and the listing's CRCs only, never file bytes.
+     * rows: [{ id, presetName, presetBytes }] (the PC copies). Resolves { ok, version, rows: [{ id,
+     * result: 'all'|'some'|'none'|'odd'|null, found, of, ... }], unnamedFolders, complete, mode,
+     * transcript }; a listing that stopped latches like a stopped check.
+     */
+    async listOnOrba(rows = [], { consent, onStep = () => {} } = {}) {
+      begin('list');
+      try {
+        takeConsent(consent, { kind: 'list' });
+        const targets = (Array.isArray(rows) ? rows : []).map(listTargetOf);
+        const out = await held('list', null, { onStep }, async (tx, { name, progress, describe }) => {
+          const s = lookSession(tx);
+          const r = { steps: [], rows: [], unnamedFolders: 0, complete: false, contentVersion: null };
+          const step = stepper(name, r, { describe, progress });
+          let error = null, errorKind = null;
+          try {
+            await readVersion(s, step, r, null, { record: true });
+            const bass = await step(`list ${BASS_PRESETS}`, () => s.listDirectory(BASS_PRESETS));
+            const pools = await step(`list ${USER_POOLS}`, () => s.listDirectory(USER_POOLS));
+            const folders = new Map();
+            for (const t of targets) {
+              if (t.why || folders.has(t.poolFolder.toLowerCase()) || !pools.some(x => same(x.name, t.poolFolder))) continue;
+              folders.set(t.poolFolder.toLowerCase(), await step(`list ${joinPath(USER_POOLS, t.poolFolder)}`, () => s.listDirectory(joinPath(USER_POOLS, t.poolFolder))));
+            }
+            r.rows = targets.map(t => listResultOf(t, bass, pools, t.poolFolder ? folders.get(t.poolFolder.toLowerCase()) : null));
+            const named = new Set(targets.filter(t => t.poolFolder).map(t => t.poolFolder.toLowerCase()));
+            r.unnamedFolders = pools.filter(x => x.dir && !named.has(String(x.name).toLowerCase())).length;
+            r.complete = true;
+            r.pass = true;
+          } catch (e) {
+            error = e.message || String(e);
+            errorKind = e.kind ?? null;
+            r.pass = false;
+          }
+          log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; version ${r.contentVersion ?? '(not read)'}; ${r.rows.map(x => `${x.presetName}: ${x.result ?? x.why}`).join(', ') || 'no rows'}${r.unnamedFolders ? `; ${r.unnamedFolders} folders no row names` : ''}`);
+          const why = stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null);
+          return { session: s, result: r, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
+        });
+        const res = out.result;
+        const r = await saveRun('app-list', out.session, res, out.error);
+        const mode = modeOf(out.released);
+        const facts = { version: res.contentVersion ?? null, rows: res.rows, unnamedFolders: res.unnamedFolders, complete: !!res.complete && !out.why, mode };
+        if (out.error || out.why) {
+          throw failWith(out.error || 'the Orba did not answer after the listing', out.errorKind || (out.error ? null : 'timeout'), { ...facts, complete: false, stopped: out.why, transcript: r.transcript });
+        }
+        return { ok: true, ...facts, transcript: r.transcript };
       } finally { busy = false; }
     },
 

@@ -1,8 +1,8 @@
-// Orba 2 Studio — "Save a problem report" on the Add sound screen (main process).
+// Orba 2 Studio — "Save a problem report" in My sounds (main process).
 // A report is a fresh folder <root>/<time>/ (root = userData/reports) holding:
 //  - the text files the page passes (its log lines, device mode history, the transfer marker as the
-//    page saw it, the My sounds manifests with the user's file names left out, the first-time and
-//    checklist state): at most 30, each a plain name and at most 2 MB of text;
+//    page saw it, the My sounds manifests with the user's file names left out, what the app knows of
+//    the Orba and the checklist state): at most 30, each a plain name and at most 2 MB of text;
 //  - versions.txt (app, Electron, Chrome, Node and Windows versions; simulated or real Orba);
 //  - a copy of transfer-state.json (the unfinished-transfer marker), when there is one;
 //  - the newest 3 app transcripts (file-transcripts/app-<kind>-<time>.json, newest by the time in
@@ -117,7 +117,7 @@ function whenText(at) {
   return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()} at ${p(at.getUTCHours())}:${p(at.getUTCMinutes())} (UTC)`;
 }
 
-/** versions.txt: what the app ran on. v = { app, electron, chrome, node, os, simulated, mockRungs }. */
+/** versions.txt: what the app ran on. v = { app, electron, chrome, node, os, simulated, mockGates }. */
 function versionsText(v = {}, at = new Date()) {
   return [
     `Orba 2 Studio ${oneLine(v.app) || '(unknown)'}`,
@@ -126,7 +126,7 @@ function versionsText(v = {}, at = new Date()) {
     `Node ${oneLine(v.node) || '(unknown)'}`,
     `System: ${oneLine(v.os) || '(unknown)'}`,
     `Orba: ${v.simulated ? 'simulated (this run had no real Orba)' : 'real'}`,
-    ...(v.simulated && v.mockRungs ? ['Setup checks on the simulated Orba: on'] : []),
+    ...(v.simulated && v.mockGates ? ['Checks on the simulated Orba: on'] : []),
     `Report saved: ${at.toISOString()}`,
     '',
   ].join('\r\n');
@@ -177,7 +177,7 @@ async function freshDir(fs, root, stamp) {
  * @param files              the page's [{ name, text, about? }]
  * @param transcriptsDir     userData/file-transcripts (read only)
  * @param transferStateFile  userData/transfer-state.json (read only)
- * @param versions           { app, electron, chrome, node, os, simulated, mockRungs }
+ * @param versions           { app, electron, chrome, node, os, simulated, mockGates }
  */
 async function saveReport({ root, files, transcriptsDir = null, transferStateFile = null, versions = {}, now = () => new Date(), fs = fsp, limits = {} } = {}) {
   const L = { ...LIMITS, ...limits };
@@ -199,7 +199,7 @@ async function saveReport({ root, files, transcriptsDir = null, transferStateFil
 
   for (const f of page) {
     if (!fits(f.size)) { skipped.push({ name: f.name, why: overLimit }); continue; }
-    await put(f.name, f.text, f.about ? oneLine(f.about, ABOUT_MAX) : 'From the Add sound screen.');
+    await put(f.name, f.text, f.about ? oneLine(f.about, ABOUT_MAX) : 'From My sounds.');
     used += f.size;
   }
 

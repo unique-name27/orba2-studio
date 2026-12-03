@@ -104,7 +104,8 @@ function noiseBursts({ seconds = 4, every = 0.5, tau = 0.05, amp = 0.9, seed = 2
  * The four starter sounds. id: the row's key; name: what the row shows; stem: the sound's name on the
  * Orba (1-9 letters and digits); midi: the note the sound builder finds in it (test/starters.test.mjs);
  * seconds: its length. The first row is the one Enter on the file list uses: Saw bass A1 is made of 9
- * sound files, the layout Setup 4's test tone (55 Hz) proved on the Orba. Deep sub E1 has 10.
+ * sound files, the layout a 55 Hz test sound proved on the Orba. Deep sub E1 has 10 (proved on the Orba
+ * on 2026-12-02: test/fixtures/hw-2026-12-02).
  */
 export const STARTERS = Object.freeze([
   Object.freeze({ id: 'saw', name: 'Saw bass A1', stem: 'SawBassA1', midi: 33, seconds: 2, make: () => sawWav(55, 2) }),
