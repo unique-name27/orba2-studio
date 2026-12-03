@@ -8,7 +8,7 @@ const BUTTONS = [
   { id: 'transport.pause', icon: '❚❚', label: 'Pause' },
   { id: 'looper.timedRecord', icon: '⏱', label: 'Timed record', sub: 'count-in, stops by itself' },
   { id: 'tempo.tap', icon: '♩', label: 'Tap tempo', sub: 'tap 3 or more times' },
-  { id: 'panic', icon: '■', label: 'Panic', sub: 'all notes off', cls: 'panic' },
+  { id: 'panic', icon: '■', label: 'Stop all sound', sub: 'notes off', cls: 'panic' },
 ];
 
 const $ = id => document.getElementById(id);

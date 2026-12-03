@@ -1,0 +1,102 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<PresetEntry name="{{NAME}}" description="User sound created on {{%a %d %b %Y %H-%M}}"
+             tagList="#custom" uuid="{{PRESET_UUID}}" readOnly="0"
+             mode="Bass" artist="Artiphon" factory="0">
+  <SoundPreset name="{{NAME}}">
+    <SynthPatch synthMode="4" octave="1" osc1Multiplier="1" osc1Detune="0" osc1Mix="200"
+                osc2Multiplier="1" osc2Detune="0" osc2Mix="0" ringMod="0" noiseMix="0"
+                osc1Vibrato="0" osc2Vibrato="0" osc1Ramp1Start="0" osc1Ramp1End="0"
+                osc1Ramp1Time="0" osc1Ramp2Start="0" osc1Ramp2End="0" osc1Ramp2Time="0"
+                osc1Ramp3Start="0" osc1Ramp3End="0" osc1Ramp3Time="0" osc2Ramp1Start="0"
+                osc2Ramp1End="0" osc2Ramp1Time="0" osc2Ramp2Start="0" osc2Ramp2End="0"
+                osc2Ramp2Time="0" osc2Ramp3Start="0" osc2Ramp3End="0" osc2Ramp3Time="0"
+                ampEnvAttack="0" ampEnvPeakVelocity="240" ampEnvDecay="20" ampEnvSustain="255"
+                ampEnvSustainVelocity="224" ampEnvRelease="30" ampEnvReleaseVelocity="0"
+                filterEnvAttack="0" filterEnvPeakVelocity="255" filterEnvDecay="40"
+                filterEnvSustain="255" filterEnvSustainVelocity="255" filterEnvRelease="200"
+                filterEnvReleaseVelocity="0" vca2EnvAttack="0" vca2EnvPeakVelocity="0"
+                vca2EnvDecay="0" vca2EnvSustain="0" vca2EnvSustainVelocity="0"
+                vca2EnvRelease="0" vca2EnvReleaseVelocity="0" envSelect="0" wgMode="0"
+                wgPitch="1" wgRegeneration="0" wgDampOnHold="0" wgDampOnRelease="200"
+                wgMixBack="0" wgMixForward="0" wgLFOMod="0" filterMode="0" filterCutoff="98"
+                filterCutoffKey="0" filterCutoffEnv="99" filterResonance="0"
+                filterResonanceEnv="0" filterResonanceKey="0" lfoRate="120" lfoMode="0"
+                panRandomize="0" panByNote="0" outputLevel="0" reverbLevel="30"
+                delayLevel="10" effectSelect="0" effectDepth="0" effectParam1="0"
+                effectParam2="0" glideMaxDistance="0" osc1GlideTime="0" osc2GlideTime="0"
+                waveGuideGlideTime="0" modSource1_1Destination="9" modSource1_1Weight="5"
+                modSource1_2Destination="10" modSource1_2Weight="7" modSource1_3Destination="0"
+                modSource1_3Weight="0" modSource2_1Destination="10" modSource2_1Weight="5"
+                modSource2_2Destination="0" modSource2_2Weight="45" modSource2_3Destination="0"
+                modSource2_3Weight="0" modSource3_1Destination="3" modSource3_1Weight="35"
+                modSource3_2Destination="0" modSource3_2Weight="0" modSource3_3Destination="0"
+                modSource3_3Weight="0" modSource4_1Destination="0" modSource4_1Weight="0"
+                modSource4_2Destination="0" modSource4_2Weight="0" modSource4_3Destination="0"
+                modSource4_3Weight="0">
+      <Compatibility audioEngineMajor="1" audioEngineMinor="4" samplePlayback="1"/>
+    </SynthPatch>
+    <SampleSet name="{{NAME}}" noteThresholds="{{T0}},{{T0+12}},...,{{T0+84}}"
+               velocityThresholds="[][][][][][][][][]" sampleMap="[0][1][2][3][4][5][6][7][8]">
+      <!-- repeat for k = 0..8 -->
+      <SampledSound sampleIndex="{{k}}" pitch="{{F0_HZ * 2^k}}" loopStart="0" loopEnd="0" name="{{NAME}}{{k}}"
+                    fileName="{{NAME}}{{k}}_{{SAMPLE_UUID_k}}.wav" pool="User"
+                    subdirectory="{{NAME}}_{{POOL_UUID}}"/>
+    </SampleSet>
+  </SoundPreset>
+  <ModifierChain chainIndex="0">
+    <Compatibility majorVersion="1" minorVersion="0"/>
+  </ModifierChain>
+  <SeekerList>
+    <SeekerEntry inputLength="Default" inMin="0" inMax="1" outMin="0" outMax="127"
+                 seekerType="Note" eventSource="Default Note Source" noteOffset="0"/>
+    <SeekerEntry inputLength="Default" inMin="-1" inMax="1" outMin="8147" outMax="8237"
+                 seekerType="Controller" controller="Pitch Bend" triggerSource="Default Note Source"
+                 triggerRule="Source" metricSensor="Default Note Source" metricSelection="MPE X"
+                 maxRate="20"/>
+    <SeekerEntry inputLength="Default" inMin="-1" inMax="1" outMin="0" outMax="127"
+                 seekerType="Controller" controller="74" triggerSource="Default Note Source"
+                 triggerRule="Source" metricSensor="Default Note Source" metricSelection="MPE Y"
+                 maxRate="20"/>
+    <SeekerEntry inputLength="Default" inMin="0" inMax="1" outMin="0" outMax="127"
+                 seekerType="Controller" controller="Aftertouch" triggerSource="Default Note Source"
+                 triggerRule="Source" metricSensor="Default Note Source" metricSelection="MPE Z"
+                 maxRate="20"/>
+    <SeekerEntry inputLength="1" inMin="0" inMax="1" outMin="0" outMax="127" seekerType="Controller"
+                 controller="2" triggerSource="None" triggerRule="Always" metricSensor="Default Motion Source"
+                 metricSelection="Shake" maxRate="30"/>
+    <SeekerEntry inputLength="1" inMin="0" inMax="1" outMin="0" outMax="127" seekerType="Controller"
+                 controller="1" triggerSource="None" triggerRule="Always" metricSensor="Default Motion Source"
+                 metricSelection="MPE Z" maxRate="20"/>
+    <SeekerEntry inputLength="1" inMin="-1" inMax="1" outMin="0" outMax="127"
+                 seekerType="Controller" controller="112" triggerSource="None"
+                 triggerRule="Always" metricSensor="Default Motion Source" metricSelection="MPE Y"
+                 maxRate="25"/>
+    <SeekerEntry inputLength="1" inMin="0" inMax="1" outMin="0" outMax="127" seekerType="Controller"
+                 controller="113" triggerSource="None" triggerRule="Always" metricSensor="Default Motion Source"
+                 metricSelection="MPE X" maxRate="40"/>
+    <Compatibility majorVersion="1" minorVersion="0"/>
+  </SeekerList>
+  <BezierCurvesEntry name="Default BezierCurves" bezierCurvesData="AAAAAAAAAAAbIdtFuHmURkLVY0atYNBGAP7/RgD+/0YAAAAAAAAAAHH0qEajwHVEUt/6Ru1F4UUA/v9GAP7/RgAAAAAAAAAAZ5gZRtDVo0N7UDhGUt/6RgD+/0YA/v9GAAAAAAAAAAC+J5xGwtWjQ6PA9UbC1SNEAP7/RgD+f0YAAAAAAAAAAHH0KEZx9ChGcfSoRnH0qEYA/v9GAP7/RgAAAAAAAAAAcfQoRnH0KEZx9KhGcfSoRgD+/0YA/v9GAAAAAAAAAABx9ChGcfQoRnH0qEZx9KhGAP7/RgD+/0YAAAAAAAAAAHH0KEZx9ChGcfSoRnH0qEYA/v9GAP7/Rg=="/>
+  <GestureCurveAssignmentsEntry name="Default GestureCurveAssignments" curveAssignmentsData="AQUFBQUFBQUFAQEBAQEBAQEBAQEBAQEBAQYGBgYGBgYGAQEFAQEBAQEEAQEBAQE="/>
+  <EventCurveAssignmentsEntry name="Default EventCurveAssignments" curveAssignmentsData="AQEBAQEBAQEBAQEBAQE="/>
+  <PatternList>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+  </PatternList>
+  <TuningEntry key="C" name="Major" intervals="P1, M2, M3, P4, P5, M6, M7, P8"
+               midiOctave="2" transpositionType="RetainNotes" type="tonal" tuning="48, 50, 52, 53, 55, 57, 59, 60"/>
+  <Visuals>
+    <CoverArt coverImageRef="User_16b5545b4f1b42379c14815d73209225.png" artist="Artiphon"/>
+  </Visuals>
+</PresetEntry>

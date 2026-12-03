@@ -1,0 +1,94 @@
+# Add sound: candidate features (2026-11-29)
+
+Gathered from four angles (what the Orba allows, making sounds easily, hands-free use, readiness for real hardware),
+then ranked. "Risk" is device risk per docs/SOUND-TRANSFER-SPEC.md. Effort: S small, M medium, L large.
+Nothing here is built yet unless marked. The Add sound screen (v0) and all eight v1 features below are built and
+tested on the simulated Orba only (2026-11-30). None of it has run on the real Orba yet.
+
+## v1 (before the first real use): built 2026-11-30, simulator only
+
+Status: all eight are built. A review found 22 real problems; all are fixed and rechecked. Before the first real run
+(2026-12-01), two more safety reviews of the last changes found 14 more problems. 2 had to be fixed first: the answers
+were hidden after a restart, and the panel switched by itself. All 14 are fixed. 404 tests pass (16 files), and the
+whole ladder ran end to end on the simulated Orba. The screen was checked in mock screenshots at 1360x860 and 1088x688.
+Still to do, with the user at the Orba: run the five first-time checks (spec R13) on the real Orba. The first try on
+2026-12-01 stopped before step 1, at the user's choice; nothing was sent. Known limits of this version:
+- If the test tone fails in First time 4 (it did not sound right, or the Orba did not answer after the load), the app
+  marks it for good and never loads a sound it made on this Orba again. Start again cannot clear the mark, and there is
+  no way out of it in the app yet. Sounds made in Artiphon Connect and the stock sounds still load from the Sounds screen.
+- When control of the Orba does not come back after a send or a check, the app asks for a restart of the app. That a
+  restart brings control back is read from the code and the simulator, not yet seen on the real Orba.
+- States the simulator cannot show (control not coming back, INCEPTION missing on the PC, a leftover marker after a
+  crash, a Connect sound left undecided at close) are covered by unit tests only.
+
+| # | Feature | What you get | Effort / risk |
+|---|---|---|---|
+| 1 | Guided first real send (rung R13) | The first time a new sound goes to the real Orba, the app walks you through five short checks one at a time (check INCEPTION read-only, send a test tone, load INCEPTION so the way back is ready, load the test tone, put INCEPTION back) and stops at the first sign of trouble. Send and Load stay locked on a real Orba until it passes. | M / low |
+| 2 | Offline check against the runs that already worked | Before the screen is allowed near the Orba, a PC-only test proves the app sends exactly what already worked on your Orba (same commands, order and sizes as the INCEPTION install and load) and that nothing else talks to the Orba during a send. | S / none |
+| 3 | Pre-flight checklist with a space limit and a backup check | One list above Send: what the app checked itself (battery, Artiphon Connect closed, cable, control) and the few things it cannot see (Bluetooth off, cable straight into the PC). Shows "your sounds use X MB of 200 MB" and requires a current Orba backup. | S / none |
+| 4 | Keep it, or put the old Bass back | After a load, two equal buttons: Keep, or Put the old Bass back. If you have not chosen, the app reminds you before closing, so the Orba is never switched off on an untried sound by accident. | M / low |
+| 5 | Help when a send stops | One panel with numbered recovery steps, and one press to save a problem report (transcripts, logs, state) in a local folder. | M / low |
+| 6 | Every button on screen at 125 % | At the 125 % size (1088x688) the nav and the Add sound screen fit without scrolling, so auto-click spots and voice numbers always hit the right thing. | M / none |
+| 7 | Focus, Esc and button-name fixes | Focus never jumps away, Esc does what the screen says, and every button has a short, unique name you can say. (Most review fixes for this are already in.) | M / none |
+| 8 | Where-am-I key and spoken confirms | One key speaks the current step and what comes next (and, during a send, files and time left). The two confirm questions are read aloud when speech is on. | S / none |
+
+## Community feedback (r/orba, TabYoYoTab, received 2026-11-30)
+
+What they said (their memory, not checked on this Orba), and what it means here:
+
+| Point | What it means for this app |
+|---|---|
+| Firmware 1.1.17 was "pretty OK"; 1.1.19 "might have been a tad better". | This Orba runs 1.1.17. The app never changes firmware (a safety rule). Note: docs/RESEARCH.md says the final release was 1.3.1; the numbering is not settled. |
+| Saving songs is "the biggy" most people need. | Moves up: **Save my songs to the PC** (read the /Songs files, which is the same read-only path as the backup, rungs R5 and R7, already proven). Saving the Orba's own autosave and writing songs back stay in "Not yet". |
+| Custom Chord presets: the chords are defined in the preset, and an app would make them easier than editing by hand. | New idea, but under "Not yet": it edits a preset (edited presets have bricked units), and loading into the Chord part (03@0028) has never been sent by this app. First it needs a Connect-made Chord template and its own test step, as the Bass sound had. |
+| Other scales, such as modal ones. | Already built: all 11 scales, Dorian to Locrian included, through the scale register 03@0013. No preset is touched. |
+| A preset can be followed by a "portion" preset that changes some of its settings. | "Not yet": unproven, and a load of an unusual preset shape carries the first-load risk (F1). Worth collecting the community's shared files first. |
+| Firmware after the Chorda and the Orba 3 ignores the chords and scales in presets and reads them from the firmware. | Any Chord-preset feature must be checked on this Orba's firmware first, so the user does not edit something the Orba ignores. |
+| They have a spare Orba 2 with the last firmware, can test the app on it, and might try a Chorda (which may need a handshake). | A second unit for risky first loads and other firmware. To use it, the app has to be shared with them (the repo is local, not pushed); that is the user's call. |
+
+## Later (good, not needed for v1)
+
+| Feature | What you get | Effort / risk |
+|---|---|---|
+| What is on my Orba | One press lists which of your sounds are really on the Orba; also stops the Sounds screen offering presets this Orba does not have. | M / low |
+| Back up my Orba from the app | One button copies presets and songs to the PC (about 25 s); the factory sample library later. | M / low |
+| Bring high or low notes into range | A sound whose note is too high or low is offered an octave shift instead of being refused. | S / none |
+| Set the note by ear | Pick another detected note, fine-tune, or play the matching note on the Orba. | M / none |
+| Trim and fade | Choose where the sound starts and ends with fixed buttons, plus a short fade. | M / none |
+| Tone shaping baked into the audio | Darker, Brighter, More punch, Short tail, applied to the audio (safe: the preset is unchanged). | M / none |
+| Keep the recipe | Each sound remembers how it was made; "edit a copy" makes it again under new names. | M / none |
+| Record from the PC microphone | Hum, sing or play into the mic and make a sound straight away. | M / none |
+| Try it with your pads before sending | Hear roughly how it will play from your Orba pads, on the PC. | M / low |
+| Mix settings that go with the sound | Each sound keeps its own volume, reverb and delay. | S / low |
+| Sounds-to-add folder | Drop files into one folder and pick them from a big list (no Windows file dialog). | M / none |
+| One fixed Next step button | One big button in the same place always does the next safe step (never a load without its own yes). | M / low |
+| Screen keys for the PC-only steps | Single keys for Hear, Note lower/higher; Send and Load stay click/Enter only. | S / none |
+| Transfer panel on the Looper Remote, plus a Stop hotkey | Watch and stop a send from the small always-on-top window. | M / low |
+| Sound cues for long sends | A tick per checked file, a done sound, an alarm if it needs you. | S / none |
+| Make several sounds at once | Drop several files; each is checked and named; sending stays one at a time. | M / low |
+| Share a sound as one file | Export and import a made sound; the preset is always rebuilt and checked on import. | M / low |
+| Save my songs to the PC (community: "the biggy") | Copy the Orba's /Songs files to the PC with the read-only backup path, each read back byte for byte. | S / low |
+| Save the Orba's loops as MIDI | Factory and backed-up songs now; the Orba's own autosave needs its own test step. | M / low |
+| Keep a record when a sound is removed from this PC | The app still knows which files it left on the Orba. | S / none |
+| Compact transcripts | Full records even for long sounds (today a 20 s sound overflows the record). | S / none |
+| Tune the note detector on real recordings | Clean bass notes stop being refused as "no clear note". | S / none |
+| PC housekeeping | Clean up the app's old simulator folders (about 1.1 GB now) and old transcripts. | S / none |
+
+## Not yet (unsafe or unproven; what would have to be proven first)
+
+| Feature | Why not yet |
+|---|---|
+| Remove one of my sounds from the Orba | Deleting files from an earlier session is outside the current safety rule; preset delete has never run on firmware 1.1.17. Needs its own test step on a throwaway sound. |
+| Load sounds into Drum, Chord or Lead | The per-part select registers (03@0021/0023/0024) have never been sent by this app. Needs a test step with stock presets first. |
+| Install missing factory sounds | The first factory install (R10) has never run, and every first load carries the boot-loop risk (F1). |
+| Install missing factory songs | Song writes and song select are unproven; one song can mean four first loads at once. |
+| Lead, Chord and drum-kit user sounds | No Connect-made template exists for them, so no safety gate can be built (spec §3.5). |
+| Loop points for held notes | Creates a preset shape no user sound on this unit has had; needs its own test step. |
+| Sound characters (envelope, filter, reverb) | Any change to the synth settings is boot-loop territory; free sliders should never be built. |
+| High notes with 6-7 samples | No unit has loaded a user preset with fewer than 8 samples; use the octave shift instead. |
+
+## Also found (pre-existing, offline fix)
+
+The built-in stock list claims 6 presets this Orba does not have (Drum FakearDrum and Pieces, Bass Micronoise,
+Lead BackandFourth, BackRoads and ChordaLead; checked against the 2026-11-29 backup), so the Sounds screen can ask
+the Orba to load a file it does not have. The backup's file list is enough to remove them, with no device traffic.

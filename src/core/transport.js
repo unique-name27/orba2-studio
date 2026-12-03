@@ -1,6 +1,6 @@
 // Web MIDI transport for the Orba 2: port discovery, SysEx request/response, performance stream.
 import { buildCommand, decodeMessage } from './vendor/orba-protocol.js';
-import { PART_KEYS } from './registers.js';
+import { PART_KEYS, PART_CHANNELS } from './registers.js';
 
 const ORBA_RE = /orba/i;
 
@@ -12,9 +12,12 @@ export class Emitter {
 }
 
 /**
- * Group Orba ports. On Windows the PC sees one input (everything the Orba plays) and four
- * outputs: "Artiphon Orba 2 USB" (Lead + SysEx control) and "MIDIOUT2/3/4 (Artiphon Orba 2 USB)".
- * Default part order Lead, Chord, Bass, Drum — remappable in settings (unverified on Windows).
+ * Group Orba ports. The PC always sees one input (everything the Orba plays).
+ * - Firmware 1.0.x ("multi"): four outputs, "Artiphon Orba 2 USB" (Lead + SysEx control) and
+ *   "MIDIOUT2/3/4 (Artiphon Orba 2 USB)", one per part. Default part order Lead, Chord, Bass, Drum,
+ *   remappable by the Port Map Check.
+ * - Firmware 1.1.17 and later ("single", seen 2026-11-29): one output. Every part shares it, and a
+ *   part is picked by its own MIDI channel (PART_CHANNELS), so the part order does not apply.
  */
 export function findOrbaPorts(access, partOrder = PART_KEYS) {
   const inputs = [...access.inputs.values()].filter(p => ORBA_RE.test(p.name) && p.state !== 'disconnected');
@@ -23,9 +26,22 @@ export function findOrbaPorts(access, partOrder = PART_KEYS) {
   const rank = n => { const m = /MIDIOUT(\d+)/i.exec(n); return m ? Number(m[1]) : 1; };
   outputs.sort((a, b) => rank(a.name) - rank(b.name));
   const control = outputs[0];
+  const layout = outputs.length === 1 ? 'single' : 'multi';
   const parts = {};
-  partOrder.forEach((key, i) => { if (outputs[i]) parts[key] = outputs[i]; });
-  return { input: inputs[0], control, parts, outputs };
+  if (layout === 'single') for (const key of PART_KEYS) parts[key] = control;
+  else partOrder.forEach((key, i) => { if (outputs[i]) parts[key] = outputs[i]; });
+  return { input: inputs[0], control, parts, outputs, layout };
+}
+
+/**
+ * Callers always address a part with channel-1 messages. On a shared port the message is moved to
+ * that part's channel (Lead 1, Chord 16, Bass 9, Drum 10); system messages are never changed.
+ */
+export function onPartChannel(part, bytes) {
+  const b = Array.from(bytes);
+  const ch = PART_CHANNELS[part];
+  if (ch && b.length && b[0] >= 0x80 && b[0] < 0xf0) b[0] = (b[0] & 0xf0) | (ch - 1);
+  return b;
 }
 
 export class OrbaTransport extends Emitter {
@@ -35,7 +51,9 @@ export class OrbaTransport extends Emitter {
     this.ports = null;
     this._pending = new Map();   // msgId -> {resolve, reject, timer}
     this._queue = Promise.resolve();
-    this._nextId = 0x40;
+    // A random start (00..FE, all ids Connect uses): two clients on one Orba must never happen (K10),
+    // but if they did, they would be unlikely to take each other's replies.
+    this._nextId = Math.floor(Math.random() * 0xff);
     this.stats = { sent: 0, replies: 0, timeouts: 0, crcErrors: 0 };
     this._onMessage = this._onMessage.bind(this);
   }
@@ -43,7 +61,9 @@ export class OrbaTransport extends Emitter {
   async init() {
     if (!navigator.requestMIDIAccess) throw new Error('Web MIDI is not available');
     this.access = await navigator.requestMIDIAccess({ sysex: true });
-    this.access.onstatechange = () => this._rescan();
+    // A plugged-in Orba adds its ports one statechange at a time: rescan once they have settled,
+    // so the app does not connect several times while the outputs arrive.
+    this.access.onstatechange = () => { clearTimeout(this._rescanTimer); this._rescanTimer = setTimeout(() => this._rescan(), 250); };
     this._rescan();
   }
 
@@ -51,7 +71,10 @@ export class OrbaTransport extends Emitter {
 
   _rescan(force = false) {
     const found = this.access ? findOrbaPorts(this.access, this._partOrder) : null;
-    const same = found && this.ports && found.input.id === this.ports.input.id && found.control.id === this.ports.control.id;
+    // Compare the whole port set, not just input + control: on a 1.0.x Orba MIDIOUT2-4 can arrive
+    // after the first output, and the layout must then change from 'single' to 'multi'.
+    const sig = f => (f ? [f.layout, f.input.id, ...f.outputs.map(o => o.id)].join('|') : '');
+    const same = found && this.ports && sig(found) === sig(this.ports);
     if (same && !force) return;
     if (this.ports?.input) this.ports.input.onmidimessage = null;
     this.ports = found;
@@ -90,6 +113,9 @@ export class OrbaTransport extends Emitter {
   _allocId() {
     for (let i = 0; i < 256; i++) {
       const id = this._nextId; this._nextId = (this._nextId + 1) & 0xff;
+      // Connect counts 00..FE and never uses FF (docs/SOUND-TRANSFER-SPEC.md §2.1). A file transfer
+      // sends thousands of requests, so it would hit FF often; stay inside what the firmware has seen.
+      if (id === 0xff) continue;
       if (!this._pending.has(id)) return id;
     }
     throw new Error('no free message ids');
@@ -123,9 +149,13 @@ export class OrbaTransport extends Emitter {
     return p;
   }
 
-  /** Send raw MIDI (notes etc.) to a part's input port so the Orba's own synth plays it. */
+  /**
+   * Send raw MIDI (notes etc.) to a part so the Orba's own synth plays it: on its own port, or on
+   * the shared port with the part's channel (see findOrbaPorts).
+   */
   sendToPart(part, bytes, timestamp) {
     const port = this.ports?.parts?.[part];
-    if (port) port.send(bytes, timestamp);
+    if (!port) return;
+    port.send(this.ports.layout === 'single' ? onPartChannel(part, bytes) : bytes, timestamp);
   }
 }

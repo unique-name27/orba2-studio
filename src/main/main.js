@@ -1,15 +1,21 @@
 // Orba 2 Studio — Electron main process.
 // Owns: window, Web MIDI permissions (MIDI + SysEx for the app's own pages only; serial, HID and USB
 // device access are always refused), read-only access to the local Artiphon library, settings
-// persistence, file export, and test hooks (--selftest, --screenshot, --mock).
-const { app, BrowserWindow, ipcMain, protocol, net, session, dialog, shell } = require('electron');
+// persistence, file export, the Add sound screen's PC store, transfer guards, close question and
+// problem reports, and test hooks (--selftest, --screenshot, --mock, --mock-rungs).
+const { app, BrowserWindow, ipcMain, protocol, net, session, dialog, shell, powerSaveBlocker } = require('electron');
 const path = require('node:path');
+const os = require('node:os');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
+const crypto = require('node:crypto');
 const { pathToFileURL } = require('node:url');
 const library = require('./library');
 const automation = require('./automation');   // Looper Remote, --do relay, named pipe, shortcuts, hotkeys
 const vault = require('./vault');             // Library Vault (verified copy of the Artiphon library)
+const soundstore = require('./soundstore');   // Add sound: the PC copy of made sounds, the transfer marker
+const reports = require('./reports');         // Add sound: "Save a problem report" (a folder in userData/reports)
+const audiofind = require('./audiofind');     // Add sound: the file list (sound files in a folder the user pressed)
 
 const argv = process.argv.slice(1);
 const flag = (name) => {
@@ -23,17 +29,53 @@ const FLAGS = {
   view: flag('view'),                  // initial view for screenshots
   wait: Number(flag('wait') || 2500),
   mock: !!flag('mock'),                // simulated Orba, for UI work without hardware
+  mockLayout: flag('mock') === 'single' ? 'single' : 'multi',   // --mock=single: firmware 1.1.17+ (one shared port)
+  theme: /^[a-z0-9-]{1,32}$/.test(String(flag('theme') || '')) ? flag('theme') : null,   // --theme=<name>: src/renderer/themes/<name>.css over styles.css
   real: !!flag('real'),                // with --screenshot: use the real Orba instead of the simulated one
   width: Number(flag('width') || 1360),
   height: Number(flag('height') || 860),
+  // files-backup self-test (spec rung R7): include /SamplePools, and stop cleanly after N new files (resumable)
+  backupSamples: !!flag('backup-samples'),
+  backupMaxFiles: Math.max(0, Math.floor(Number(flag('backup-max-files')) || 0)),
+  backupNew: !!flag('backup-new'),     // start a fresh backup instead of resuming the newest unfinished one
+  // Bytes after the cmd byte per RxBulkTransfer message of a WRITE chunk (504; 128 is the §4 R9
+  // fallback). Listing and read requests always go as one message, so the read-only rungs ignore it.
+  maxMessage: [128, 504].includes(Number(flag('max-message'))) ? Number(flag('max-message')) : null,
+  // The second switch for the one write rung (files-write-tiny, spec §4 R8): without it the rung is
+  // refused before the port opens. Only literally --allow-device-write counts (no =value forms).
+  allowDeviceWrite: argv.includes('--allow-device-write'),
+  // The switch for the load rungs (files-load-inception, files-restore-bass, spec §4 R11, flag F1):
+  // loading a sound is a different risk from writing a file, so it has its own switch. Literal only.
+  allowSoundLoad: argv.includes('--allow-sound-load'),
+  // --mock-latency=<ms> (0..20, default 2): how long the simulated Orba takes to answer each file
+  // request (the Add sound screenshots use 0 and 2).
+  mockLatency: /^\d{1,2}$/.test(String(flag('mock-latency') ?? '')) && Number(flag('mock-latency')) <= 20 ? Number(flag('mock-latency')) : 2,
+  pickAudio: null,                     // set below, simulated runs only
+  mockRungs: false,                    // set below, simulated runs only
+  mockRungsPassed: false,              // set below, simulated runs only (E7)
+  mockConnectOpen: false,              // set below, simulated runs only (the ORBAWAIT-connect screenshot)
 };
 // A screenshot run must never sit next to the user's open app on the real Orba (shared control port,
 // interleaved requests, start-up writes). It is simulated unless --real is given on purpose.
 if (FLAGS.screenshot && !FLAGS.mock && !FLAGS.real) FLAGS.mock = true;
+// --pick-audio=<file> (simulated runs only): "Choose a sound file" answers with that file, no dialog.
+if (FLAGS.mock && typeof flag('pick-audio') === 'string' && flag('pick-audio')) FLAGS.pickAudio = flag('pick-audio');
+// --mock-rungs (simulated runs only, literal): the first-time checks run on the simulated Orba (their
+// state stays in memory) and the device backup is a simulated one. Never on a real Orba.
+if (FLAGS.mock && argv.includes('--mock-rungs')) FLAGS.mockRungs = true;
+// --mock-rungs=passed (simulated runs only, literal; E7): the same, and the five setup steps count as passed
+// before this start (in memory only), so the start-up check can be seen. Never on a real Orba.
+if (FLAGS.mock && argv.includes('--mock-rungs=passed')) { FLAGS.mockRungs = true; FLAGS.mockRungsPassed = true; }
+// --mock-connect-open (simulated runs only, literal): the Artiphon Connect check answers that Connect is
+// open, so the screen that asks to close it can be seen. Never on a real Orba (the real check runs there).
+if (FLAGS.mock && argv.includes('--mock-connect-open')) FLAGS.mockConnectOpen = true;
+const APP_STARTED_AT = new Date().toISOString();
 
 // Simulated-Orba runs (UI work, screenshots, parallel test runs) get a throwaway userData folder,
 // so they never touch the real baseline, journal or settings and never collide with each other.
-if (FLAGS.mock) app.setPath('userData', path.join(app.getPath('temp'), `orba2-studio-mock-${process.pid}`));
+// The start time is part of the name: Windows reuses process ids, and a reused folder would bring an
+// earlier run's transfer marker and sounds back (a run would then start with a stopped transfer).
+if (FLAGS.mock) app.setPath('userData', path.join(app.getPath('temp'), `orba2-studio-mock-${process.pid}-${Date.now().toString(36)}`));
 
 // Where "Documents\Orba 2 Studio" lives. Simulated runs keep their files inside the throwaway
 // userData folder, so they never write captures into the user's real (OneDrive) Documents.
@@ -70,9 +112,12 @@ function fromAppPage(wc, ...urls) {
   const known = [...urls, current].filter(u => typeof u === 'string' && u && u !== 'null');
   return known.length > 0 && known.every(isAppUrl);
 }
+// A --mock run never needs Web MIDI (the simulated Orba replaces it), so it gets none: a mock run,
+// including a mock self-test, cannot reach the real Orba even through a bug.
+const midiAllowed = perm => !FLAGS.mock && ALLOWED_PERMISSIONS.has(perm);
 function setupPermissions(ses) {
-  ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(ALLOWED_PERMISSIONS.has(perm) && fromAppPage(wc, details?.requestingUrl)));
-  ses.setPermissionCheckHandler((wc, perm, origin, details) => ALLOWED_PERMISSIONS.has(perm) && fromAppPage(wc, details?.requestingUrl, origin));
+  ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(midiAllowed(perm) && fromAppPage(wc, details?.requestingUrl)));
+  ses.setPermissionCheckHandler((wc, perm, origin, details) => midiAllowed(perm) && fromAppPage(wc, details?.requestingUrl, origin));
   ses.setDevicePermissionHandler(() => false);
   ses.on('select-serial-port', (event, _portList, _wc, callback) => { event.preventDefault(); callback(''); });
   ses.on('select-hid-device', (event, _details, callback) => { event.preventDefault(); callback(''); });
@@ -86,6 +131,88 @@ const mainOnly = (fn) => (e, ...args) => {
   if (!fromMain(e)) throw new Error('not allowed from this window');
   return fn(e, ...args);
 };
+
+// ---- Add sound: busy guard and keep-awake -------------------------------------------------------
+// While the page says a sound is being sent (host.setBusy), closing or reloading the window would
+// cut a file off halfway on the Orba: closing asks first, the page's own "stay" request (beforeunload
+// during a send or load) asks the same, and the reload keys do nothing. "No" keeps the page as it was
+// (its note-history journal closes only on pagehide, a real unload). The PC is kept from sleeping
+// during the transfer (host.keepAwake). A crashed or reloaded page clears both.
+let busyText = null;
+let closeConfirmed = false;   // asked once for this close or reload; the page's beforeunload does not ask again
+let awakeId = null;
+// The question says the risk that is real for what runs (busyText): only a send writes files, so only a
+// send can leave a half-written one; a load or a check that is cut off stops part way.
+const BUSY_QUESTION = 'A sound is still being sent to the Orba. Closing now can leave a half-written file on it. Close anyway?';
+const BUSY_OTHER_QUESTION = 'The app is still working with your Orba. Closing now stops it part way. Close anyway?';
+const busyQuestion = text => (/^Sending\b/.test(String(text ?? '')) ? BUSY_QUESTION : BUSY_OTHER_QUESTION);
+function askCloseAnyway() {
+  if (!win || win.isDestroyed()) return true;
+  const choice = dialog.showMessageBoxSync(win, {
+    type: 'warning', title: 'Orba 2 Studio', message: busyQuestion(busyText), detail: busyText || '',
+    buttons: ['Yes, close anyway', 'No'], defaultId: 1, cancelId: 1, noLink: true,
+  });
+  return choice === 0;
+}
+function keepAwake(on) {
+  if (on) {
+    if (awakeId === null || !powerSaveBlocker.isStarted(awakeId)) awakeId = powerSaveBlocker.start('prevent-app-suspension');
+  } else if (awakeId !== null) {
+    if (powerSaveBlocker.isStarted(awakeId)) powerSaveBlocker.stop(awakeId);
+    awakeId = null;
+  }
+  return awakeId !== null;
+}
+function clearBusy() { busyText = null; closeConfirmed = false; keepAwake(false); }
+// The menu's Reload and Force Reload keys: Ctrl+R and Ctrl+Shift+R. On a Latin layout the letter
+// counts (on Dvorak, Ctrl+R is the key marked O; the key marked R types p and is Ctrl+P, left alone).
+// Where the key types no Latin letter, the physical R key counts: on a Cyrillic layout Ctrl+R types
+// 'к' and still reloads. F5 never reloads this window (Electron's menu has no F5), and the page uses
+// it (Note history), so it is left alone. A reload from the menu with the mouse, or from DevTools,
+// still runs the page's beforeunload, so it gets the same question as closing (will-prevent-unload).
+const isReloadKey = input => (input.control || input.meta) && !input.alt
+  && (/^[a-z]$/i.test(String(input.key || '')) ? String(input.key).toLowerCase() === 'r' : input.code === 'KeyR');
+
+// ---- Add sound: the close question while a loaded sound is not kept yet ------------------------
+// After a load the user has not decided on (keep it, or put the old Bass back), the page sends
+// host.setPendingBass({ id, title, before, way }); null once decided. Closing then asks first, after the
+// busy question (which wins). Both answers leave every file as it is: "Go back to the app" (also
+// Enter and Esc) shows the page's Put back button; "Close, and decide next time" closes, and the next
+// start asks again (the sound is still the Bass and was never kept). A reloaded or crashed page sends
+// it again on start, so both clear it. `way` is the way back the page shows now, so the detail names
+// the button that is really on screen (soundstore.PENDING_WAYS; left out: Put <before> back).
+let pendingBass = null;
+let askingBass = false;
+const BACK_WAY_DETAIL = Object.freeze({
+  putBack: p => `To put ${p.before} back, go back to the app and press Put ${p.before} back.`,
+  stock: () => 'To change it, go back to the app and press Use the stock Bass now.',
+  firstTime: p => `To put ${p.before} back, go back to the app and press Setup 5: Put INCEPTION back.`,
+  answerFirst: p => `To put ${p.before} back, go back to the app and first say whether you heard the test tone (Setup 4).`,
+});
+const bassQuestion = p => ({
+  type: 'warning', title: 'Orba 2 Studio',
+  message: `${p.title} is your Bass sound now. Your Orba may start with it next time.`,
+  detail: (Object.hasOwn(BACK_WAY_DETAIL, p.way) ? BACK_WAY_DETAIL[p.way] : BACK_WAY_DETAIL.putBack)(p),
+  buttons: ['Go back to the app', 'Close, and decide next time'], defaultId: 0, cancelId: 0, noLink: true,
+});
+async function askPendingBass() {
+  if (askingBass || !pendingBass || !win || win.isDestroyed()) return;
+  askingBass = true;
+  let choice = 0;
+  try { choice = (await dialog.showMessageBox(win, bassQuestion(pendingBass))).response; }
+  catch (err) { process.stdout.write(`[close] the question could not be shown: ${err.message}\n`); choice = 0; }
+  finally { askingBass = false; }
+  if (!win || win.isDestroyed()) return;
+  if (choice === 1) {
+    if (busyText) return;   // a transfer started meanwhile: stay; closing again asks the busy question
+    closeConfirmed = true;
+    win.close();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  win.webContents.send('app:showPutBack');
+}
 
 function createWindow() {
   const hidden = !!(FLAGS.selftest || FLAGS.screenshot);
@@ -104,6 +231,31 @@ function createWindow() {
   // Never leave the app's own page: a dropped file or link would otherwise load with the full bridge.
   win.webContents.on('will-navigate', e => e.preventDefault());
   win.webContents.on('will-redirect', e => e.preventDefault());
+  // Add sound busy guard, then the close question while a loaded sound is not kept yet (see above).
+  win.on('close', e => {
+    if (closeConfirmed) return;
+    if (busyText) {
+      if (askCloseAnyway()) closeConfirmed = true;
+      else e.preventDefault();
+      return;
+    }
+    if (!pendingBass) return;
+    e.preventDefault();   // asked without blocking; "Close, and decide next time" closes again with closeConfirmed
+    askPendingBass();
+  });
+  win.webContents.on('will-prevent-unload', e => {
+    // The page asks to stay only while a sound is being sent or loaded; preventDefault lets it go.
+    if (closeConfirmed || askCloseAnyway()) { closeConfirmed = true; e.preventDefault(); }
+  });
+  win.webContents.on('before-input-event', (e, input) => {
+    if (busyText && input.type === 'keyDown' && isReloadKey(input)) e.preventDefault();   // also stops the menu's accelerator
+  });
+  win.webContents.on('render-process-gone', () => clearBusy());
+  win.webContents.on('did-navigate', () => clearBusy());   // a reload the user allowed: the new page has no transfer
+  win.on('closed', () => clearBusy());
+  // the new page sends its not-kept sound again once it has read the Orba
+  for (const ev of ['render-process-gone', 'did-navigate']) win.webContents.on(ev, () => { pendingBass = null; });
+  win.on('closed', () => { pendingBass = null; });
   const page = FLAGS.selftest ? 'selftest.html' : 'index.html';
   win.loadFile(path.join(__dirname, '..', 'renderer', page));
 
@@ -132,6 +284,95 @@ ipcMain.handle('settings:set', mainOnly((_e, obj) => { writeSettings(obj); retur
 ipcMain.handle('library:scan', () => library.scan());
 ipcMain.handle('library:readPreset', (_e, part, fileName) => library.readPreset(part, fileName));
 ipcMain.handle('library:readSong', (_e, fileName) => library.readSong(fileName));
+// Raw bytes of a library preset (read-only, only under the Artiphon library roots): the files-read
+// self-test compares the device copy with the PC copy byte for byte (spec §4 R5).
+ipcMain.handle('library:readPresetBytes', mainOnly((_e, part, fileName) => library.readPresetBytes(part, fileName)));
+// Raw bytes of one user sample WAV (read-only, user roots, Connect's name forms): installing a
+// user-sample preset on the Orba (spec §3.4).
+ipcMain.handle('library:readUserSampleBytes', mainOnly((_e, pool, fileName) => library.readUserSampleBytes(pool, fileName)));
+
+// ---- device backup (files-backup self-test, spec §4 R7) -------------------------------------
+// userData/device-backup/<id>/manifest.json + files/<device path>. A complete backup is never
+// changed; only the newest unfinished one is resumed.
+const backupRoot = () => path.join(app.getPath('userData'), 'device-backup');
+const BACKUP_ID_RE = /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z$/;
+const BACKUP_SEG_RE = /^[0-9A-Za-z!@#$%^&()_.~-]{1,160}$/;
+const completeBackups = new Set();
+const sha256 = buf => crypto.createHash('sha256').update(buf).digest('hex');
+function backupDir(id) {
+  if (!BACKUP_ID_RE.test(String(id))) throw new Error('bad backup id');
+  return path.join(backupRoot(), String(id));
+}
+function backupFile(id, rel) {
+  const base = backupDir(id);
+  const segs = String(rel ?? '').split('/');
+  // Only files/<segments>: device names use 0-9 A-Z a-z ! @ # $ % ^ & ( ) - _ . (and the '~' escape).
+  if (segs[0] !== 'files' || segs.length < 2 || segs.length > 12 || segs.some(s => !BACKUP_SEG_RE.test(s) || /^\.+$/.test(s) || /\.$/.test(s))) throw new Error('bad backup path');
+  const full = path.join(base, ...segs);
+  if (!inside(full, base) || full === base) throw new Error('bad backup path');
+  return full;
+}
+async function backupIsComplete(id) {
+  if (completeBackups.has(id)) return true;
+  try {
+    const m = JSON.parse(await fsp.readFile(path.join(backupDir(id), 'manifest.json'), 'utf8'));
+    if (m && m.complete === true) { completeBackups.add(id); return true; }
+  } catch { /* no manifest yet */ }
+  return false;
+}
+ipcMain.handle('backup:begin', mainOnly(async (_e, { resume = true } = {}) => {
+  await fsp.mkdir(backupRoot(), { recursive: true });
+  if (resume) {
+    const newest = (await fsp.readdir(backupRoot())).filter(n => BACKUP_ID_RE.test(n)).sort().at(-1);
+    if (newest && !(await backupIsComplete(newest))) {
+      let manifest = null;
+      try { manifest = JSON.parse(await fsp.readFile(path.join(backupDir(newest), 'manifest.json'), 'utf8')); } catch { manifest = null; }
+      if (manifest && manifest.complete === false) return { id: newest, manifest };
+    }
+  }
+  const id = new Date().toISOString().replace(/[:.]/g, '-');
+  await fsp.mkdir(backupDir(id));   // fails if it exists: never reuse a folder
+  return { id, manifest: null };
+}));
+// Read one file back out of a COMPLETE backup (the load rungs restore a sound from it, spec §4 R11 step 5).
+ipcMain.handle('backup:read', mainOnly(async (_e, id, rel) => {
+  if (!(await backupIsComplete(id))) throw new Error('only a complete backup is read');
+  const file = backupFile(id, rel);
+  const st = await fsp.stat(file).catch(() => null);
+  if (!st || !st.isFile() || st.size > 64 * 1024 * 1024) return null;
+  return { bytes: new Uint8Array(await fsp.readFile(file)) };
+}));
+// The newest COMPLETE backup, for the Add sound checklist: { id, completedAt, files, bytes } or null.
+// Only a --mock --mock-rungs run answers with a simulated one (its userData is a throwaway folder).
+ipcMain.handle('backup:latest', mainOnly(async () => {
+  if (FLAGS.mock && FLAGS.mockRungs) return { id: 'simulated', completedAt: APP_STARTED_AT, files: 0, bytes: 0, simulated: true };
+  return soundstore.latestBackup(backupRoot());
+}));
+ipcMain.handle('backup:stat', mainOnly(async (_e, id, rel) => {
+  try { const buf = await fsp.readFile(backupFile(id, rel)); return { exists: true, size: buf.length, sha256: sha256(buf) }; }
+  catch (err) { if (err.code === 'ENOENT') return { exists: false }; throw err; }
+}));
+ipcMain.handle('backup:put', mainOnly(async (_e, id, rel, bytes) => {
+  if (await backupIsComplete(id)) throw new Error('a complete backup is never changed');
+  const file = backupFile(id, rel);
+  if (!(bytes instanceof Uint8Array)) throw new Error('backup data must be bytes');
+  const buf = Buffer.from(bytes);
+  await fsp.mkdir(path.dirname(file), { recursive: true });
+  await fsp.writeFile(file + '.tmp', buf);
+  await fsp.rename(file + '.tmp', file);
+  const back = await fsp.readFile(file);   // hash what is on disk, not what was meant to be
+  return { size: back.length, sha256: sha256(back) };
+}));
+ipcMain.handle('backup:putManifest', mainOnly(async (_e, id, text) => {
+  if (await backupIsComplete(id)) throw new Error('a complete backup is never changed');
+  const m = JSON.parse(String(text));
+  if (!m || m.format !== 'orba2-studio-device-backup/1' || m.id !== id) throw new Error('not a backup manifest');
+  const file = path.join(backupDir(id), 'manifest.json');
+  await fsp.writeFile(file + '.tmp', String(text));
+  await fsp.rename(file + '.tmp', file);
+  if (m.complete === true) completeBackups.add(id);
+  return true;
+}));
 
 // Safety baseline: written once, never overwritten (docs/ARCHITECTURE.md rule 2).
 // baseline:get answers null (no file yet), the saved baseline, or { corrupt: true, movedTo, error }
@@ -219,6 +460,145 @@ ipcMain.handle('file:openFolder', mainOnly(async (_e, subdir) => {
   return shell.openPath(dir);
 }));
 
+// ---- Add sound (src/main/soundstore.js; the screen is src/renderer/views/addsound.js) -------------
+// The audio file: only the path the open dialog returned is read (the page never names a path).
+// A simulated run with --pick-audio=<file> answers with that file instead, so tests never open the dialog.
+ipcMain.handle('audio:open', mainOnly(async () => {
+  let file = FLAGS.mock ? FLAGS.pickAudio : null;
+  if (!file) {
+    const r = await dialog.showOpenDialog(win, {
+      title: 'Choose a sound file', properties: ['openFile'],
+      filters: [{ name: 'Audio', extensions: [...soundstore.AUDIO_EXTS] }],
+    });
+    if (r.canceled || !r.filePaths?.length) return null;
+    file = r.filePaths[0];
+  }
+  return soundstore.readPickedAudio(file);
+}));
+// The file list inside the app (src/main/audiofind.js): a folder is read only when the user presses it.
+// The page gets an opaque token per file (and its name, folder label, size, date and length), never a
+// path; the paths stay here, for the newest listing only, and are never logged or sent. A token from an
+// older listing is refused. A simulated run never lists a real folder (the page uses MOCK_LISTING).
+const AUDIO_ROOTS = Object.freeze({
+  toadd: ['Sounds to add', () => path.join(appDocs(), 'Sounds to add')],
+  downloads: ['Downloads', () => app.getPath('downloads')],
+  documents: ['Documents', () => app.getPath('documents')],
+  music: ['Music', () => app.getPath('music')],
+  desktop: ['Desktop', () => app.getPath('desktop')],
+});
+const NOT_LISTED = 'This file is no longer in the list. Press its folder again.';
+let listed = new Map();   // token -> full path; newest listing only; never logged
+let listSeq = 0;
+ipcMain.handle('audio:list', mainOnly(async (_e, key) => {
+  if (typeof key !== 'string' || !Object.hasOwn(AUDIO_ROOTS, key)) throw new Error('That folder is not offered here.');
+  const my = ++listSeq;
+  listed = new Map();
+  const none = { key, files: [], skippedBig: 0, truncated: false };
+  if (FLAGS.mock) return none;
+  let dir;
+  try { dir = AUDIO_ROOTS[key][1](); } catch { return none; }
+  let res;
+  // A file-system error names the path in its message: the page only ever gets this plain one.
+  try { res = await audiofind.listAudio({ dir, label: AUDIO_ROOTS[key][0] }, [...soundstore.AUDIO_EXTS]); }
+  catch { throw new Error('This folder could not be read.'); }
+  const tokens = new Map();
+  const files = res.files.map(f => {
+    const token = crypto.randomBytes(8).toString('hex');
+    tokens.set(token, f.full);
+    return { token, name: f.name, where: f.where, size: f.size, mtimeMs: f.mtimeMs, ext: f.ext, seconds: f.seconds ?? null };
+  });
+  if (my === listSeq) listed = tokens;   // a listing that a newer press overtook gives tokens that never open
+  return { key, skippedBig: res.skippedBig, truncated: res.truncated, files };
+}));
+// J2: a row the file list cannot read comes back as { refused: { code, text } }, never as a thrown error:
+// a thrown error reaches the page only as words, and the page decides by the code what Main offers
+// ('notListed' and 'gone': Look again; 'type' and 'size': lasting, the next row; 'read': busy, locked,
+// only in the cloud or timed out, Try X again). text is plain and names no path.
+const LISTED_CODES = new Set(['type', 'size', 'gone', 'read']);
+ipcMain.handle('audio:openListed', mainOnly(async (_e, token) => {
+  const full = typeof token === 'string' ? listed.get(token) : null;
+  if (!full) return { refused: { code: 'notListed', text: NOT_LISTED } };
+  try {
+    return await soundstore.readPickedAudio(full);   // the same checks and plain messages as the Windows file window
+  } catch (e) {
+    const code = LISTED_CODES.has(e?.kind) ? e.kind : 'read';
+    const text = String(e?.message || '');
+    return { refused: { code, text: !text || /\\|[A-Za-z]:\/|['"`]\//.test(text) ? 'This file could not be opened.' : text.slice(0, 200) } };
+  }
+}));
+// Made sounds live in userData (not the OneDrive Documents folder: online-only files and sync locks
+// would break a re-check before a send); a simulated run's userData is already a throwaway folder.
+const soundsRoot = () => path.join(app.getPath('userData'), 'sounds');
+let soundStoreInstance = null;
+const sounds = () => (soundStoreInstance ??= soundstore.createSoundStore(soundsRoot(), { trash: p => shell.trashItem(p) }));
+ipcMain.handle('sounds:save', mainOnly((_e, obj) => sounds().save(obj)));
+ipcMain.handle('sounds:list', mainOnly(() => sounds().list()));
+ipcMain.handle('sounds:read', mainOnly((_e, id) => sounds().read(id)));
+ipcMain.handle('sounds:update', mainOnly((_e, id, patch) => sounds().update(id, patch)));
+ipcMain.handle('sounds:trash', mainOnly((_e, id) => sounds().trash(id)));
+ipcMain.handle('sounds:openFolder', mainOnly(async () => {
+  await fsp.mkdir(soundsRoot(), { recursive: true });
+  return shell.openPath(soundsRoot());
+}));
+// Spec K10: Artiphon Connect talks to the Orba over its own serial port, which nothing else here can
+// see. The page asks before a transfer and again before every file; the check never blocks the main
+// process (async tasklist). A check that cannot run is a refusal too.
+ipcMain.handle('orba:connectCheck', mainOnly(async () => {
+  if (FLAGS.mock) return FLAGS.mockConnectOpen ? 'Artiphon Connect is open. Close it, then try again.' : null;
+  try {
+    return (await automation.isConnectRunning()) ? 'Artiphon Connect is open. Close it, then try again.' : null;
+  } catch (err) {
+    process.stdout.write(`[connect] the Artiphon Connect check failed: ${err.message}\n`);
+    return 'This app could not check whether Artiphon Connect is open. Close Connect if it is open, then try again.';
+  }
+}));
+// The unfinished-transfer marker: set when a transfer takes the Orba, cleared only after a run that
+// did not stop, so a reload, crash or close during a send is still known to the next page.
+let transferStateInstance = null;
+const transferState = () => (transferStateInstance ??= soundstore.createTransferState(path.join(app.getPath('userData'), 'transfer-state.json')));
+ipcMain.handle('transfer:get', mainOnly(() => transferState().get()));
+ipcMain.handle('transfer:set', mainOnly((_e, obj) => transferState().set(obj)));
+ipcMain.handle('transfer:clear', mainOnly(() => transferState().clear()));
+ipcMain.handle('power:keepAwake', mainOnly((_e, on) => keepAwake(on === true)));
+ipcMain.handle('app:busy', mainOnly((_e, text) => {
+  if (text !== null && text !== undefined && typeof text !== 'string') throw new Error('busy text must be text or null');
+  const clean = String(text ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+  busyText = clean || null;
+  if (!busyText) closeConfirmed = false;
+  return busyText !== null;
+}));
+// The loaded sound that is not kept yet (the close question above): { id, title, before, way? } or null.
+ipcMain.handle('app:pendingBass', mainOnly((_e, obj) => {
+  pendingBass = soundstore.cleanPendingBass(obj);
+  return pendingBass !== null;
+}));
+// "Save a problem report": a fresh folder userData/reports/<time>/ with the page's text files, README.txt,
+// versions.txt, transfer-state.json and the newest 3 app transcripts (src/main/reports.js), then the
+// folder is opened. Nothing is uploaded. Refused while a transfer runs. The page's files leave out every
+// PC path first (the home folder, userData, any quoted absolute path: an audio file's name with it).
+ipcMain.handle('report:save', mainOnly(async (_e, opts) => {
+  // J5: a check of the Orba (Check the Orba, Check X on the Orba) is named as a check, never as a transfer.
+  if (busyText) throw new Error(/^Checking\b/.test(busyText) ? 'refused: a check of the Orba is running; save the report after it ends' : 'refused: a transfer is running; save the report after it ends');
+  if (!opts || typeof opts !== 'object' || Array.isArray(opts)) throw new Error('refused: nothing to save');
+  const userData = app.getPath('userData');
+  const res = await reports.saveReport({
+    root: path.join(userData, 'reports'),
+    files: reports.redactFiles(opts.files, { home: os.homedir(), userData }),
+    transcriptsDir: path.join(userData, 'file-transcripts'),
+    transferStateFile: path.join(userData, 'transfer-state.json'),
+    versions: {
+      app: app.getVersion(), electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node,
+      os: `${os.type()} ${os.release()} (${process.arch})`, simulated: FLAGS.mock, mockRungs: FLAGS.mockRungs,
+    },
+  });
+  // A hidden test run (--selftest, --screenshot) never opens a folder window.
+  if (!FLAGS.selftest && !FLAGS.screenshot) {
+    const err = await shell.openPath(res.dir);
+    if (err) process.stdout.write(`[report] the report folder could not be opened: ${err}\n`);
+  }
+  return res;
+}));
+
 ipcMain.on('selftest:done', (e, result) => {
   if (!FLAGS.selftest || !fromMain(e)) return;
   process.stdout.write('SELFTEST_RESULT ' + JSON.stringify(result) + '\n');
@@ -228,10 +608,16 @@ ipcMain.on('selftest:done', (e, result) => {
 // ---- automation + Library Vault (src/main/automation.js, src/main/vault.js) -------------------
 // Single instance (not for --mock / --selftest / --screenshot runs, which must run in parallel):
 // a second copy started with "--do <actionId>" hands the command to the running app and quits.
+// A --selftest run on the real Orba does take the lock, and is refused while it is held (spec K10).
 const auto = automation.setup({ app, FLAGS, argv });
 vault.register({ ipcMain, app, shell, mock: FLAGS.mock, isMainSender: fromMain });
 
 app.whenReady().then(() => {
+  if (auto.refused) {          // a real self-test while the app (or another real self-test) runs: nothing starts (K10)
+    process.stdout.write(`${auto.refused}\nSELFTEST_RESULT ${JSON.stringify({ ok: false, results: { refused: auto.refused } })}\n`);
+    app.exit(1);
+    return;
+  }
   if (!auto.primary) return;   // this copy only forwarded its --do command; no window
   protocol.handle('orbalib', (req) => {
     const u = new URL(req.url);

@@ -1,4 +1,5 @@
-// Capture screen: recording is always on. Three giant "save what I just played" buttons, the paged
+// Note history screen (id 'capture'): the app keeps the MIDI notes the Orba sends over USB for the
+// last 15 minutes (never sound, never a microphone). Three giant "save what I just played" buttons, the paged
 // take list (fixed rows) with Save / Save as / Replay / Stop, and crash recovery.
 // Everything here runs through actions (capture.*), so keys, the Remote, the pipe and the CLI work too.
 import { PAGE_SIZE, GAP_CHOICES, RETAIN_MS } from '../engines/capture.js';
@@ -14,14 +15,15 @@ const CSS = `
 .cv-banner p { margin: 0; color: var(--text-2); height: 44px; overflow: hidden; }
 .cv-banner .row { flex-wrap: nowrap; }
 .cv-banner .gone { visibility: hidden; }
-.cv-band { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 20px; align-items: center; padding: 12px 22px; border: 2px solid var(--danger); }
-.cv-rec { justify-self: center; width: 68px; height: 68px; border-radius: 50%; background: var(--danger); opacity: .6;
-  box-shadow: 0 0 0 9px color-mix(in srgb, var(--danger) 16%, transparent); transition: opacity .35s, box-shadow .35s; }
-.cv-rec.hot { opacity: 1; box-shadow: 0 0 0 15px color-mix(in srgb, var(--danger) 32%, transparent); transition: none; }
-.cv-title { font: 700 28px/1.15 var(--font-display); }
+.cv-band { display: grid; grid-template-columns: 48px minmax(0, 1fr); gap: 18px; align-items: center; padding: 14px 22px; }
+/* A MIDI activity light: dim when quiet, lit for a moment when a note arrives. Never red. */
+.cv-rec { justify-self: center; width: 14px; height: 14px; border-radius: 50%; background: var(--text-3); opacity: .5; transition: opacity .35s, background .35s; }
+.cv-rec.hot { opacity: 1; background: var(--ok); transition: none; }
+.cv-title { font: 600 22px/1.2 var(--font-display); }
+.cv-only { color: var(--text-2); font-size: 15px; margin-top: 2px; }
 .cv-facts { font-size: 18px; font-weight: 600; margin-top: 4px; height: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-meter { height: 12px; border-radius: 6px; margin: 8px 0 6px; }
-.cv-meter > i { background: var(--danger); }
+.cv-meter > i { background: var(--text-3); }
 .cv-safety { font-size: 14px; color: var(--text-2); height: 20px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-safety.warn { color: var(--warn); }
 .cv-saves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); margin: 14px 0 12px; }
@@ -39,7 +41,7 @@ const CSS = `
 .cv-list { display: grid; gap: 8px; }
 .cv-take { position: relative; display: grid; grid-template-columns: 104px minmax(110px, 1.2fr) 74px 74px minmax(130px, 1.4fr) auto; gap: 12px;
   align-items: center; height: 84px; padding: 0 10px 0 14px; border-radius: var(--radius-sm); background: var(--panel-2); border: 2px solid transparent; }
-.cv-take.open { border-color: color-mix(in srgb, var(--danger) 65%, transparent); }
+.cv-take.open { border-color: var(--line); }
 .cv-take.playing { border-color: var(--accent); }
 .cv-take.empty { background: transparent; border: 2px dashed var(--line); }
 .cv-take.empty > :not(.cv-msg) { visibility: hidden; }
@@ -48,7 +50,7 @@ const CSS = `
 .cv-cell { min-width: 0; }
 .cv-cell b { display: block; font: 600 18px var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cv-cell small { display: block; color: var(--text-3); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cv-cell small.live { color: var(--danger); font-weight: 700; }
+.cv-cell small.live { color: var(--text-2); font-weight: 600; }
 .cv-parts { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 14px; color: var(--text-2); max-height: 44px; overflow: hidden; min-width: 0; }
 .cv-parts span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .cv-parts i { width: 14px; height: 14px; border-radius: 50%; display: inline-block; flex: none; }
@@ -83,7 +85,7 @@ const dirOf = p => String(p || '').replace(/[\\/][^\\/]*$/, '');
 
 let offs = [];
 export default {
-  id: 'capture', title: 'Capture', icon: '⦿',
+  id: 'capture', title: 'Note history', icon: '♪',
   mount(el, ctx) {
     const { ui, store, device, actions } = ctx;
     const { h } = ui;
@@ -99,11 +101,11 @@ export default {
     // Only touch text that changed: live regions would otherwise re-announce every second.
     const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
-    el.append(h('h1', { class: 'h1' }, 'Capture'),
-      h('p', { class: 'sub' }, `Everything you play on the Orba is kept for the last ${RETAIN_MS / 60000} minutes, even if you never pressed record. Save it whenever an idea was good.`));
+    el.append(h('h1', { class: 'h1' }, 'Note history'),
+      h('p', { class: 'sub' }, `The notes you play on the Orba are kept for ${RETAIN_MS / 60000} minutes, so you can save a good idea after you played it. Only the notes the Orba sends over USB (MIDI): no microphone, no sound is recorded.`));
 
     if (!store.get().capture) {
-      el.append(h('div', { class: 'empty' }, 'Capture did not start, so nothing is being kept right now. Restart the app; if this stays, look at Diagnostics.'));
+      el.append(h('div', { class: 'empty' }, 'Note history did not start, so no notes are being kept right now. Restart the app; if this stays, look at Diagnostics.'));
       return;
     }
 
@@ -122,15 +124,16 @@ export default {
       h('div', {}, bTitle, bText), h('div', { class: 'row' }, bRecover, bLater, bSkip));
     el.append(banner);
 
-    // ---- always-on indicator ----
+    // ---- note history indicator (a MIDI activity light, not a record light) ----
     const recDot = h('div', { class: 'cv-rec', 'aria-hidden': 'true' });
     const facts = h('div', { class: 'cv-facts' }, '');
     const meterFill = h('i', {});
     const safety = h('div', { class: 'cv-safety' }, '');
-    el.append(h('div', { class: 'card cv-band', role: 'region', 'aria-label': 'Recording is always on' },
+    el.append(h('div', { class: 'card cv-band', role: 'region', 'aria-label': 'Note history: MIDI notes only, no microphone' },
       recDot,
       h('div', { style: { minWidth: 0 } },
-        h('div', { class: 'cv-title' }, 'Recording is always on'),
+        h('div', { class: 'cv-title' }, 'Keeping notes, not sound'),
+        h('div', { class: 'cv-only' }, 'MIDI notes from the Orba only. No microphone, no audio.'),
         facts,
         h('div', { class: 'meter cv-meter', role: 'img', 'aria-label': 'How much of the 15 minutes is filled' }, meterFill),
         safety)));
@@ -170,7 +173,7 @@ export default {
       r.saveAs = btn('Save as…', { onClick: () => { if (r.id != null) run('capture.saveAs', { id: r.id }); } });
       r.replay = btn('▶ Replay', { onClick: () => { if (r.id != null) run('capture.replay', { id: r.id }); } });
       r.stop = btn('■ Stop', { onClick: () => run('capture.replayStop') });
-      r.msg = h('div', { class: 'cv-msg' }, 'No takes yet. Just play the Orba: every take is kept automatically.');
+      r.msg = h('div', { class: 'cv-msg' }, 'No takes yet. Play the Orba and each phrase shows up here as a take.');
       r.el = h('div', { class: 'cv-take empty', role: 'listitem' },
         h('div', { class: 'cv-cell' }, r.num, r.tag),
         h('div', { class: 'cv-cell' }, r.time, r.ago),
@@ -191,7 +194,7 @@ export default {
           ui.actionButton('capture.newTake', { label: 'Start a new take now' })),
         list,
         h('div', { class: 'cv-pager' }, newer, pageInfo, older),
-        h('p', { class: 'cv-note' }, 'Replay plays a take through the Orba’s own sounds, each part on its own USB port. This has not been tried on your Orba yet. Stop, Esc or Panic (X) ends it.'))));
+        h('p', { class: 'cv-note' }, 'Replay plays a take through the Orba’s own sounds, each part on its own USB port, or on its own MIDI channel when the Orba shows one shared port (firmware 1.1.17 and later). This has not been tried on your Orba yet. Stop, Esc or Stop all sound (X) ends it.'))));
 
     // ---- paint ----
     const fillRow = (r, tk, c, ready, noTakes) => {
@@ -203,7 +206,7 @@ export default {
       r.el.classList.toggle('open', !!tk.open);
       r.el.classList.toggle('playing', playing);
       put(r.num, `Take ${tk.id}`);
-      put(r.tag, tk.open ? '● Recording now' : 'Finished');
+      put(r.tag, tk.open ? 'Still playing' : 'Finished');
       r.tag.className = tk.open ? 'live' : '';
       put(r.time, clock(tk.wall));
       put(r.ago, ago(tk.wall));
@@ -215,7 +218,7 @@ export default {
         ui.clear(r.parts).append(...(tk.parts.length ? tk.parts : [{ key: '', name: '—' }]).map(p =>
           h('span', {}, h('i', { style: { background: PART_COLOR[p.key] || 'var(--text-3)' }, 'aria-hidden': 'true' }), p.name)));
       }
-      r.el.setAttribute('aria-label', `Take ${tk.id}${tk.open ? ', recording now' : ''}, started ${clock(tk.wall)}, ${dur(tk.durationMs)} long, ${plural(tk.notes, 'note')}, ${partsText}`);
+      r.el.setAttribute('aria-label', `Take ${tk.id}${tk.open ? ', still playing' : ''}, started ${clock(tk.wall)}, ${dur(tk.durationMs)} long, ${plural(tk.notes, 'note')}, ${partsText}`);
       r.save.setAttribute('aria-label', `Save take ${tk.id}`);
       r.saveAs.setAttribute('aria-label', `Save take ${tk.id} as, choose the file name`);
       r.replay.setAttribute('aria-label', `Replay take ${tk.id} on the Orba`);
@@ -256,10 +259,10 @@ export default {
       }
 
       // indicator
-      put(facts, `${span(c.spanMs)} kept · ${plural(c.notes, 'note')} · ${plural(c.takes.length, 'take')} · always the last ${RETAIN_MS / 60000} min`);
+      put(facts, `${span(c.spanMs)} kept · ${plural(c.notes, 'note')} · ${plural(c.takes.length, 'take')} · kept on this PC for ${RETAIN_MS / 60000} min`);
       meterFill.style.width = `${Math.round(100 * Math.min(1, c.spanMs / (c.retainMs || RETAIN_MS)))}%`;
       put(safety, c.journalOk
-        ? 'A safety copy is written every second, so a crash does not lose what you played.'
+        ? 'A safety copy of the notes is saved every second, so a crash does not lose what you played.'
         : 'The safety copy could not be written. Saving MIDI files still works.');
       safety.classList.toggle('warn', !c.journalOk);
 

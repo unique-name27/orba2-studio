@@ -72,7 +72,7 @@ export const oneShotFor = midiMode => ((midiMode ?? 0) === 0 ? new Set([9]) : nu
  * Gather what a file or a replay needs from a time-ordered list of {t, b} events.
  * @param prior        events before `list` (only used to "chase" controller state)
  * @param opts.until   notes still held at the end are released here (e.g. the moment of saving)
- * @param opts.oneShot Set of channels whose notes are one-shots (released at the last note event)
+ * @param opts.oneShot Set of channels whose notes are one-shots (a hit with no note-off gets ONE_SHOT_MS)
  */
 export function collect(list, prior = [], { until = null, oneShot = null } = {}) {
   const isOneShot = ch => !!oneShot && oneShot.has(ch);
@@ -125,12 +125,19 @@ export function collect(list, prior = [], { until = null, oneShot = null } = {})
   }
   const t0 = list[first].t;
   const endAt = until != null && sustainingOn(null) ? Math.max(tEnd, until) : tEnd;
-  // Still sounding at the end: sustained notes end at `endAt`; one-shot hits get a short length.
-  for (const [k, ts] of held) events.push({ t: isOneShot(k >> 7) ? Math.min(tEnd, ts + ONE_SHOT_MS) : endAt, b: [0x80 | (k >> 7), k & 0x7f, 0] });
+  // Still sounding at the end: sustained notes end at `endAt`; one-shot hits always get
+  // ONE_SHOT_MS, even past the last event, so a take that ends on a drum hit keeps a real note
+  // (zero-length notes are dropped by some programs). The take's end moves out to cover it.
+  let endOut = endAt;
+  for (const [k, ts] of held) {
+    const t = isOneShot(k >> 7) ? ts + ONE_SHOT_MS : endAt;
+    events.push({ t, b: [0x80 | (k >> 7), k & 0x7f, 0] });
+    if (t > endOut) endOut = t;
+  }
   events.sort((a, b) => a.t - b.t);                            // stable: same-time order is kept
   const chaseList = [];
   for (const m of chase.values()) for (const b of m.values()) chaseList.push(b);
-  return { events, chase: chaseList, t0, tEnd: endAt, notes, channels: [...noteCh].sort((a, b) => a - b) };
+  return { events, chase: chaseList, t0, tEnd: endOut, notes, channels: [...noteCh].sort((a, b) => a - b) };
 }
 
 /** Turn collected events into SMF bytes. ctx = { tempo (BPM), key (register), scale, midiMode }. */
@@ -539,16 +546,18 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
     if (closed) return;
     closed = true;
     if (!session) return;
-    // Sent synchronously from the beforeunload handler: pending events + the closed marker in one
+    // Sent synchronously from the pagehide handler: pending events + the closed marker in one
     // append, then a small ".closed" side file so the next start does not have to read the journal.
+    // pagehide, not beforeunload: an unload can still be called off after beforeunload (the "a sound
+    // is still being sent" question), and the journal must then keep running.
     const text = pendingText() + `${JSON.stringify({ closed: true, at: new Date(wallNow()).toISOString() })}\n`;
     try { host.data.append(AREA, session.file, text)?.catch?.(() => {}); } catch { /* window is closing */ }
     try { host.data.write(AREA, closedName(session.file), '1')?.catch?.(() => {}); } catch { /* window is closing */ }
   }
-  if (typeof window !== 'undefined') window.addEventListener('beforeunload', close);
+  if (typeof window !== 'undefined') window.addEventListener('pagehide', close);
 
   // ---- actions --------------------------------------------------------------------------------
-  const def = d => actions.define({ group: 'Capture', ...d });
+  const def = d => actions.define({ group: 'Note history', ...d });
   def({ id: 'capture.saveLast30', label: 'Save the last 30 seconds', run: () => saveLast(30) });
   def({ id: 'capture.saveLast2', label: 'Save the last 2 minutes', run: () => saveLast(120) });
   def({ id: 'capture.saveLast5', label: 'Save the last 5 minutes', keys: ['Shift+KeyN'], run: () => saveLast(300) });
@@ -599,7 +608,7 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
     dispose() {
       clearInterval(tickTimer); clearInterval(pumpTimer); offMidi?.(); offChange?.(); offSynced?.();
       holdEscape(false);
-      if (typeof window !== 'undefined') window.removeEventListener('beforeunload', close);
+      if (typeof window !== 'undefined') window.removeEventListener('pagehide', close);
     },
     _tick: tick, _pump: pump, _flush: flush,
   };

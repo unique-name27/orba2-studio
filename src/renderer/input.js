@@ -1,6 +1,6 @@
 // Keyboard layer: single keys, remappable, auto-repeat ignored.
 // Defaults avoid F6–F12, Home, End and PageDown, which the user's automation tools use.
-import { runEscape } from './escape.js';
+import { runEscape, hasModal } from './escape.js';
 
 export const RESERVED = new Set(['F6', 'F7', 'F8', 'F9', 'F10', 'F11', 'F12', 'Home', 'End', 'PageDown']);
 
@@ -12,6 +12,7 @@ export const DEFAULT_KEYS = {
   'key.up': 'KeyK', 'key.down': 'Shift+KeyK', 'scale.next': 'KeyL', 'scale.prev': 'Shift+KeyL',
   'sound.prev': 'Comma', 'sound.next': 'Period', 'quantize.cycle': 'KeyQ', 'metronome.cycle': 'KeyM',
   'capture.saveLast2': 'KeyN', 'undo': 'KeyU', 'panic': 'KeyX',
+  'view.addsound': 'KeyA',
 };
 
 export function chordOf(e) {
@@ -45,6 +46,12 @@ export function createInput({ actions, getKeymap, isTyping = () => false, onCapt
     // nothing is on the stack does the legacy 'orba:escape' event go out.
     if (e.code === 'Escape') {
       if (!runEscape()) document.dispatchEvent(new CustomEvent('orba:escape'));
+      return;
+    }
+    // A confirm dialog is open: keys belong to its buttons (Tab, Enter, Space work natively), so no
+    // shortcut can change the Orba or the active part under it. Panic still works (safety rule 8).
+    if (hasModal()) {
+      if ([].concat(getKeymap().panic ?? []).includes(chord)) { e.preventDefault(); actions.run('panic', {}, { source: 'key' }); }
       return;
     }
     if (isTyping(e)) return;

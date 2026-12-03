@@ -11,11 +11,14 @@ import { createInput, DEFAULT_KEYS, prettyKey } from './input.js';
 import { createUI, h, clear, PARTS_UI, setActionDisabled } from './ui.js';
 import { VIEWS } from './views/index.js';
 import { ENGINES } from './engines/index.js';
+import { heardWaitWhy } from './engines/addsound.js';
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
 const flags = await host.flags();
 const savedSettings = await host.getSettings();
+// --theme=<name>: an extra stylesheet from ./themes/ on top of styles.css (design trials).
+if (flags.theme) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `./themes/${flags.theme}.css` }));
 
 // ---- stock list: the only presets we will select on the device -----------------------------
 // stockFiles: every stock filename. stockByPart: the same, per part (+ 'song'), so a drum kit can
@@ -67,7 +70,7 @@ store.subscribe(s => {
   syncAllowed(s);
 }, ['settings', 'library']);
 
-const transport = flags.mock ? new MockTransport({ autoplay: true }) : new OrbaTransport();
+const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, files: { latencyMs: flags.mockLatency ?? 2 } }) : new OrbaTransport();
 const device = new OrbaDevice(transport, {
   host: flags.mock ? null : { getBaseline: host.getBaseline, saveBaseline: host.saveBaseline, appendJournal: host.appendJournal },
   allowedFiles,
@@ -79,7 +82,7 @@ let saveTimer = null;
 function saveSettings(patch) {
   store.set({ settings: { ...store.get().settings, ...patch } });
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => host.setSettings(store.get().settings), 300);
+  saveTimer = setTimeout(() => { saveTimer = null; host.setSettings(store.get().settings); }, 300);
 }
 // Keys: action-declared defaults (def.keys) < app defaults < the user's remaps.
 let actionKeys = {};
@@ -113,7 +116,8 @@ device.on('status', (s, err) => {
   else if (s === 'searching') ui.status('Looking for your Orba 2. Plug it in with USB and turn it on.', 'warn');
   else if (s === 'error') ui.status(`Could not talk to the Orba: ${err}. If Artiphon Connect is open, close it.`, 'error');
 });
-device.on('mode', (m, why) => { pushDevice(); if (m === 'observe' && why) ui.status(why, 'warn'); });
+// A sound transfer's hold reason is not a warning: the Add sound screen says what it is doing itself.
+device.on('mode', (m, why) => { pushDevice(); if (m === 'observe' && why && why !== device.held) ui.status(why, 'warn'); });
 let pushTimer = null;
 const pushSoon = () => { if (!pushTimer) pushTimer = setTimeout(() => { pushTimer = null; pushDevice(); }, 30); };
 device.on('change', pushSoon);
@@ -181,20 +185,52 @@ def({ id: 'metronome.cycle', label: 'Metronome', group: 'Timing', enabled: contr
 } });
 // Undo never rewrites a persistent Orba device setting (safety rule 6): those go back only through
 // the Advanced confirm on the Settings screen, whatever the source (U, pipe, CLI, hotkey).
+// It is also off while an Add sound job runs (send, load or check), even between its steps when
+// the Orba is in control for a moment: an undo could select a sound in the middle of the job.
 const ADVANCED_IDS = new Set(['midiMode', 'pitchBendRange', 'haptics', 'usbPortLayout', 'speaker']);
-def({ id: 'undo', label: 'Undo last change', group: 'General', enabled: s => control(s) && s.device.journal > 0, run: async () => {
+const addSoundIdle = s => { const p = s.addSound?.job?.phase; return !p || p === 'idle'; };
+def({ id: 'undo', label: 'Undo last change', group: 'General', enabled: s => control(s) && s.device.journal > 0 && addSoundIdle(s), run: async () => {
   const top = device.journal.at(-1);
+  // While First time 4 waits for its answer the test tone must stay the Bass: no sound is put back then.
+  const wait = top && String(top.id).startsWith('preset.') ? heardWaitWhy(store.get()) : null;
+  if (wait) throw new Error(wait);
   if (top && ADVANCED_IDS.has(top.id)) {
     throw new Error(`The last change was an Orba device setting (${top.label || top.id}). Change it back on the Settings screen, under the Orba settings.`);
   }
-  const e = await device.undo(); ui.status(e ? `Undid: ${e.label}.` : 'Nothing to undo.');
+  const e = await device.undo();
+  // skipped: the sound before that change is not known, so nothing was put back (device.undo).
+  if (e?.skipped) ui.status(`Could not undo ${e.label}: the sound before it is not known, so it was left as it is. Pick it on the Sounds screen.`, 'warn');
+  else ui.status(e ? `Undid: ${e.label}.` : 'Nothing to undo.');
 } });
 // Panic is always available: the part ports can still be open while the status is 'connecting'
-// or 'error', and that is exactly when notes get stuck. One path only (no double send).
-const panicNow = () => { if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic(); };
-def({ id: 'panic', label: 'Panic: all notes off', group: 'General', enabled: () => true, burstMs: 0, run: () => { panicNow(); ui.status('All notes off.'); } });
-// Closing or reloading the window must not leave notes sounding (audition, replay, port check).
-window.addEventListener('beforeunload', () => { try { device.panic(); } catch { /* no ports */ } });
+// or 'error', and that is exactly when notes get stuck. It also ends a running replay or sound
+// preview first, or their next notes would follow within a few milliseconds. Then one all-off path.
+const panicNow = () => {
+  try { const cap = ctx.engines.capture; if (cap?.isReplaying?.()) cap.stopReplay(); } catch (e) { console.error('panic replay', e); }
+  try { ctx.engines.library?.stopAudition?.(); } catch (e) { console.error('panic audition', e); }
+  try { ctx.engines.addsound?.stopPreview?.(); } catch (e) { console.error('panic add-sound preview', e); }
+  if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic();
+};
+// While a sound transfer holds the Orba, the device keeps the all-notes-off and sends it when the hold ends.
+def({ id: 'panic', label: 'Stop all sound', group: 'General', enabled: () => true, burstMs: 0, run: () => {
+  const held = device.held;
+  panicNow();
+  ui.status(held ? 'The Orba is busy with a sound transfer. All notes off will be sent to it when the transfer ends.' : 'Stopped all sound.');
+} });
+// Closing or reloading the window must not leave notes sounding (audition, replay, port check),
+// and a settings save still waiting on its debounce (a mute's saved level, a key remap) goes out now.
+// While a sound is being sent, loaded or checked on the Orba (a check reads files, so one can be
+// open), closing or reloading asks first (the main process shows the question).
+const UNLOAD_GUARDED = new Set(['sending', 'loading', 'checking']);
+window.addEventListener('beforeunload', e => {
+  const jp = store.get().addSound?.job?.phase;
+  if (UNLOAD_GUARDED.has(jp)) { e.preventDefault(); e.returnValue = ''; }
+  try { device.panic(); } catch { /* no ports */ }
+  if (saveTimer) {
+    clearTimeout(saveTimer); saveTimer = null;
+    try { host.setSettings(store.get().settings)?.catch?.(() => {}); } catch { /* best effort */ }
+  }
+});
 
 // ---- shell ----------------------------------------------------------------------------------
 const nav = $('#nav');
@@ -221,12 +257,14 @@ ctx.showView = showView;
 const navList = h('div', { class: 'nav-list' });
 nav.querySelector('.spacer').before(navList);
 const viewKeys = id => [].concat(keymap()[`view.${id}`] ?? []).filter(Boolean);
-const navTitle = (v, i) => { const k = viewKeys(v.id); return `${v.title}${k.length ? ` (${prettyKey(k)})` : ''} — Alt+${i + 1}`; };
+// Alt+1..9 reach the first nine screens only (input.js), so later ones show no Alt hint.
+const altHint = i => (i < 9 ? `Alt+${i + 1}` : '');
+const navTitle = (v, i) => { const k = viewKeys(v.id); return `${v.title}${k.length ? ` (${prettyKey(k)})` : ''}${i < 9 ? ` — ${altHint(i)}` : ''}`; };
 VIEWS.forEach((v, i) => {
   def({ id: `view.${v.id}`, label: `Show ${v.title}`, group: 'Screens', burstMs: 150, run: () => showView(v.id) });
   const k = viewKeys(v.id);
   const b = h('button', { type: 'button', 'data-view': v.id, title: navTitle(v, i) },
-    h('span', { class: 'ic', 'aria-hidden': 'true' }, v.icon), h('span', { class: 'nm' }, v.title), h('span', { class: 'kb' }, k.length ? prettyKey(k) : `Alt+${i + 1}`));
+    h('span', { class: 'ic', 'aria-hidden': 'true' }, v.icon), h('span', { class: 'nm' }, v.title), h('span', { class: 'kb' }, k.length ? prettyKey(k) : altHint(i)));
   b.addEventListener('click', () => showView(v.id));
   navList.append(b);
 });
@@ -253,7 +291,7 @@ const paintPlay = paused => {
   playBtn.setAttribute('aria-label', paused ? 'Play loop' : 'Pause loop');
 };
 paintPlay(true);
-const panicBtn = ui.actionButton('panic', { label: 'Panic' });
+const panicBtn = ui.actionButton('panic', { label: 'Stop all sound', cls: 'stop-all' });
 dock.append(...partBtns.map(([, b]) => b), h('div', { id: 'dockInfo', class: 'slot', 'aria-live': 'polite' }), recBtn, playBtn);
 $('#dockExtra')?.append(panicBtn);
 
@@ -272,10 +310,13 @@ function paintChrome(s) {
   clear($('#slotTempo')).append(h('span', { class: 'k' }, 'Tempo'), h('span', { class: 'v' }, ds.tempo ? `${(ds.tempo / 100).toFixed(0)} BPM` : '—'));
   clear($('#slotKey')).append(h('span', { class: 'k' }, 'Key'), h('span', { class: 'v' }, ds.key != null ? `${keyName(ds.key)} ${SCALES[ds.scale] ?? ''}` : '—'));
   const mode = $('#modeBox');
-  const why = d.mode === 'control' ? 'Changes are checked and can be undone (U).' : (d.modeReason || 'Waiting for the Orba.');
-  mode.title = why;
+  // While a sound transfer holds the Orba the box says Busy (with the hold's reason), not Read-only.
+  const held = d.mode !== 'control' ? device.held : null;
+  const why = d.mode === 'control' ? 'Changes are checked and can be undone (U).' : (d.modeReason || held || 'Waiting for the Orba.');
+  // The full text: short windows show the box on one line and cut it (look.css).
+  mode.title = d.mode === 'control' ? `Control on. ${why}` : held ? `Busy: ${why}` : `Read-only: ${why}`;
   mode.classList.toggle('ctl', d.mode === 'control');
-  clear(mode).append(h('b', {}, d.mode === 'control' ? 'Control on' : 'Read-only'), h('span', { class: 'why' }, why));
+  clear(mode).append(h('b', {}, d.mode === 'control' ? 'Control on' : held ? 'Busy:' : 'Read-only'), h('span', { class: 'why' }, why));
   for (const [p, b] of partBtns) b.classList.toggle('on', ok && PART_KEYS[ds.activePart] === p.key);
   const ts = ds.transportState ?? 0;
   recBtn.classList.toggle('on', ok && isRecordingState(ts));
@@ -285,6 +326,15 @@ function paintChrome(s) {
   for (const b of document.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
 }
 store.subscribe(paintChrome, ['device', 'settings']);
+// Undo and Load on the Sounds screen are off while an Add sound job runs: when a job starts or ends,
+// every action button shows its availability again (the device may not change at that moment).
+let lastJobPhase = store.get().addSound?.job?.phase;
+store.subscribe(s => {
+  const p = s.addSound?.job?.phase;
+  if (p === lastJobPhase) return;
+  lastJobPhase = p;
+  for (const b of document.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
+}, ['addSound']);
 
 // Key hints follow remaps at once (nav buttons, and every action button made by ui.actionButton).
 let lastKeymap = store.get().settings.keymap;
@@ -298,7 +348,7 @@ store.subscribe(s => {
     if (!b) return;
     const k = viewKeys(v.id);
     const kb = b.querySelector('.kb');
-    if (kb) kb.textContent = k.length ? prettyKey(k) : `Alt+${i + 1}`;
+    if (kb) kb.textContent = k.length ? prettyKey(k) : altHint(i);
     b.title = navTitle(v, i);
   });
   for (const kb of document.querySelectorAll('button[data-action] .kb[data-keyhint]')) {

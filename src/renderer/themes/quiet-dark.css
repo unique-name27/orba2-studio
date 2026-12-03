@@ -1,0 +1,231 @@
+/* Quiet dark: neutral graphite, off-white text, one blue accent for "selected" and the primary action.
+   Flat surfaces, hairline dividers, 8 px radii, sentence case. Loaded after styles.css (--theme=quiet-dark).
+   View styles are injected after this file, so their overrides are prefixed with #main / #app.
+   Colors are tokens on :root, so :root[data-contrast="high"] still wins. Targets stay >= 64 px. */
+:root {
+  --bg: #121315;
+  --bg-2: #121315;
+  --panel: #1c1d20;
+  --panel-2: #26272b;
+  --line: #2d2e32;
+  --text: #ededeb;
+  --text-2: #a9aaae;
+  --text-3: #8c8e93;
+  --accent: #82a6ee;
+  --accent-ink: #0b1324;
+  --accent-soft: color-mix(in srgb, var(--accent) 22%, var(--panel));
+  --ok: #5ec48f;
+  --warn: #e3b052;
+  --danger: #ef6d6d;
+  --danger-ink: #1d0b0b;
+  --focus: #ffffff;
+  --drum: #f07e5c;
+  --bass: #e5b84c;
+  --chord: #42c3b7;
+  --lead: #a98ef2;
+  --radius: 8px;
+  --radius-sm: 8px;
+  --gap: 14px;
+  --target: 64px;
+}
+
+html, body { background: var(--bg); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* ---- shell ------------------------------------------------------------------------------ */
+#brand { background: var(--bg-2); border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); gap: 0; }
+#brand .logo { display: none; }   /* decorative */
+#brand .title { font: 600 17px var(--font-display); letter-spacing: 0; }
+#brand .title small { font: 13px var(--font); color: var(--text-3); margin-top: 1px; }
+
+/* Header: one line of text values, separated by hairlines. */
+#header { background: var(--bg-2); border-bottom: 1px solid var(--line); gap: 0; }
+.slot { height: 28px; background: transparent; border-radius: 0; }
+#header .slot + .slot { box-shadow: inset 1px 0 0 var(--line); }
+.slot .k { color: var(--text-3); font-size: 14px; text-transform: none; letter-spacing: 0; }
+.slot .v { font-weight: 600; color: var(--text); }
+.dot { width: 10px; height: 10px; }
+#statusLine { font-size: 15px; color: var(--text-2); }
+
+#nav { background: var(--bg-2); border-right: 1px solid var(--line); }
+#nav button .ic { display: none; }   /* decorative glyphs */
+#nav button { color: var(--text-2); border-radius: var(--radius-sm); }
+#nav button .kb { font: 13px var(--mono); color: var(--text-3); }
+#nav button:hover { background: var(--panel); color: var(--text); }
+#nav button { position: relative; }
+#nav button[aria-current="page"] { background: var(--panel-2); color: var(--text); font-weight: 600; box-shadow: none; }
+#nav button[aria-current="page"]::before { content: ""; position: absolute; left: 0; top: 18px; bottom: 18px; width: 3px; border-radius: 0 2px 2px 0; background: var(--accent); }
+#nav .mode { background: transparent; color: var(--text-2); border-radius: 0; border-top: 1px solid var(--line); font-size: 14px; }
+#nav .mode b { color: var(--text); font-size: 14px; }
+#nav .mode.ctl { border-block: 6px solid transparent; box-shadow: inset 0 1px 0 var(--line); }
+
+/* Panic: an outlined button with red text. */
+#nav #dockExtra .btn { background: transparent; border: 1px solid color-mix(in srgb, var(--danger) 65%, var(--bg)); color: var(--danger); font-weight: 600; }
+#nav #dockExtra .btn:hover { background: color-mix(in srgb, var(--danger) 10%, var(--bg)); border-color: var(--danger); }
+
+#dock { background: var(--bg-2); border-top: 1px solid var(--line); }
+#dock .slot { height: 44px; }
+#dock .slot .k { font-size: 14px; }
+
+@media (min-width: 1201px) {
+  .slot { padding: 0 16px; }
+  #header { padding: 0 8px; }
+}
+@media (min-width: 901px) {
+  #brand { padding: 0 22px; }
+  #nav { padding: 10px 8px; }
+  #nav button { grid-template-columns: minmax(0, 1fr) auto; padding: 0 14px; }
+  #main { padding: 26px 30px; }
+}
+
+/* ---- components ------------------------------------------------------------------------- */
+.btn { border: 1px solid var(--line); background: var(--panel); color: var(--text); border-radius: var(--radius-sm); font-weight: 600; }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--text-3); background: var(--panel-2); }
+.btn .kb { font: 13px var(--mono); opacity: 1; color: var(--text-3); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.primary .kb { color: var(--accent-ink); opacity: .75; }
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 88%, #fff); border-color: var(--accent); }
+.btn.danger { background: transparent; border-color: color-mix(in srgb, var(--danger) 55%, var(--line)); color: var(--danger); }
+.btn.on { border-color: var(--accent); background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent); }
+/* Record: neutral surface, the red is only the dot and the recording state. */
+.btn.rec { background: var(--panel); border-color: var(--line); color: var(--text); }
+.btn.rec .sym { color: var(--danger); }
+.btn.rec.on { background: var(--danger); border-color: var(--danger); color: var(--danger-ink); }
+.btn.rec.on .sym, .btn.rec.on .kb { color: var(--danger-ink); }
+
+/* Part color as a small dot, not as outlines. The dock part buttons carry an inline border color. */
+#dock .btn[class*="part-"] { border-color: var(--line) !important; }
+#dock .btn[class*="part-"]::before, .chip[class*="part-"]::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--part); }
+.chip[class*="part-"]::before { display: inline-block; margin-right: 9px; vertical-align: 1px; }
+#dock .btn.on[class*="part-"] { border-color: var(--part) !important; background: color-mix(in srgb, var(--part) 16%, var(--panel)); box-shadow: inset 0 0 0 1px var(--part); }
+
+.h1 { font: 600 26px var(--font-display); letter-spacing: 0; color: var(--text); }
+.sub { color: var(--text-2); }
+.section { margin: 0 0 30px; }
+.section > h2 { font: 600 17px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; margin: 0 0 12px; }
+/* Cards lose their box: content sits on the page. Views that need a region give it back below. */
+.card { background: transparent; border: 0; border-radius: 0; padding: 0; }
+
+.stepper { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.stepper button { background: var(--panel); color: var(--text); }
+.stepper button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--panel-2); }
+.stepper .val { background: var(--bg); box-shadow: inset 1px 0 0 var(--line), inset -1px 0 0 var(--line); }
+.stepper .val small { font: 13px var(--font); color: var(--text-3); }
+
+.chip { border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-weight: 500; }
+.chip:hover { background: var(--panel-2); }
+.chip[aria-pressed="true"] { background: var(--accent-soft); color: var(--text); border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+
+/* Part tiles on Play: a dot before the part name; the selected tile takes the part color. */
+.tile { border: 1px solid var(--line); background: var(--panel); border-radius: var(--radius); }
+.tile:hover { background: var(--panel-2); }
+.tile::before { display: none; }
+.tile[aria-pressed="true"] { border-color: var(--part, var(--accent)); background: color-mix(in srgb, var(--part, var(--accent)) 12%, var(--panel)); box-shadow: inset 0 0 0 1px var(--part, var(--accent)); }
+.tile .kb { font: 13px var(--mono); color: var(--text-3); }
+.tile .tsound { font: 600 20px var(--font-display); }
+.tile .tmeta { font-size: 15px; }
+#main .tname { color: var(--text-2) !important; font: 600 15px var(--font); text-transform: none; letter-spacing: 0; }
+#main .tname::before { content: ""; display: inline-block; width: 10px; height: 10px; margin-right: 9px; border-radius: 50%; background: var(--part); vertical-align: 1px; }
+.activity { width: 12px; height: 12px; }
+
+.meter { height: 8px; border-radius: 4px; background: var(--panel-2); }
+
+.modal-back { background: rgba(0, 0, 0, .62); }
+.modal { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.empty { border: 1px dashed var(--line); border-radius: var(--radius); }
+.kbd { background: var(--panel-2); border-radius: 4px; }
+table.data th { color: var(--text-3); }
+
+/* ---- Play ------------------------------------------------------------------------------- */
+#main .section .card.row { gap: var(--gap); }
+
+/* ---- Sounds ----------------------------------------------------------------------------- */
+#main .snd-tabs .chip { border-color: var(--line); }
+#main .snd-tabs .chip[aria-checked="true"] { background: color-mix(in srgb, var(--part) 16%, var(--panel)); border-color: var(--part); color: var(--text); box-shadow: inset 0 0 0 1px var(--part); }
+#main .snd-search input { border: 1px solid var(--line); background: var(--panel); }
+#main .snd-search input:focus { border-color: var(--line); outline: 3px solid var(--focus); outline-offset: 2px; }
+#main .snd-tags { border-left: 1px solid var(--line); }
+#main .snd-tags .snd-more { border-style: solid; background: transparent; color: var(--text-2); }
+#main .snd-card { border: 1px solid var(--line); background: var(--panel); }
+#main .snd-card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#main .snd-badge { border: 0; border-radius: 4px; padding: 2px 6px; background: rgba(18, 19, 21, .86); color: var(--text); font-size: 12px; font-weight: 600; }
+#main .snd-badge.onorba, #main .snd-dbadge.onorba { color: var(--text); }
+#main .snd-badge.libonly, #main .snd-dbadge.libonly { color: var(--warn); }
+#main .snd-badge.loaded, #main .snd-dbadge.loaded { background: var(--accent); color: var(--accent-ink); }
+#main .snd-dbadge { border-radius: 4px; border: 1px solid var(--line); }
+#main .snd-star span { background: rgba(18, 19, 21, .72); }
+#main .snd-name { font-weight: 600; }
+#main .snd-tagline { font-size: 13px; }
+#main .snd-detail { background: transparent; border: 0; border-left: 1px solid var(--line); border-radius: 0; padding: 0 0 0 18px; }
+#main .snd-detail h3 { font: 600 15px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .snd-pageinfo { font-weight: 500; }
+
+/* ---- Mix -------------------------------------------------------------------------------- */
+#main .mx-strip { background: transparent; border: 0; border-top: 3px solid var(--part); border-radius: 0; padding: 14px 0 0; }
+#main .mx-part { font: 600 15px var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+#main .mx-badge { border-radius: 4px; text-transform: none; letter-spacing: 0; font: 600 12px/14px var(--font); }
+#main .mx-master { padding: 2px 0 2px 18px; border-left: 1px solid var(--line); }
+#main .mx-master .k { font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text-3); }
+#main .mx-master .note { font-size: 14px; }
+#main .mx-pair .btn.on { background: color-mix(in srgb, var(--part) 16%, var(--panel)); border-color: var(--part); box-shadow: inset 0 0 0 1px var(--part); }
+#main .mx-quick .chip { border-radius: var(--radius-sm); }
+#main .mx-quick .chip.on { background: color-mix(in srgb, var(--part) 16%, var(--panel)); border-color: var(--part); color: var(--text); box-shadow: inset 0 0 0 1px var(--part); }
+#main .mx-info { font-size: 14px; }
+
+/* ---- Looper ----------------------------------------------------------------------------- */
+#main .lv-band { border: 1px solid var(--line); border-radius: var(--radius); background: transparent; }
+#main .lv-band[data-phase="countin"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+#main .lv-band[data-phase="recording"], #main .lv-band[data-phase="overdub"] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+#main .lv-band[data-phase="closing"] { border-color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+#main .lv-tag { border: 0; padding: 0; border-radius: 0; font-size: 14px; font-weight: 600; }
+#main .lv-num { background: var(--panel); }
+#main .lv-num small { font-size: 14px; text-transform: none; letter-spacing: 0; }
+#main .lv-opt h3 { font: 600 15px var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+#main .lv-meter { height: 12px; border-radius: 6px; }
+#main .lv .chip.part-drum[aria-pressed="true"], #main .lv .chip.part-bass[aria-pressed="true"],
+#main .lv .chip.part-chord[aria-pressed="true"], #main .lv .chip.part-lead[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--part) 16%, var(--panel)); border-color: var(--part); color: var(--text); box-shadow: inset 0 0 0 1px var(--part); }
+
+/* ---- Note history: a calm status line, nothing that looks like a record light ----------- */
+#main .cv-band { background: transparent; border: 1px solid var(--line); border-radius: var(--radius); }
+#main .cv-banner { border: 1px solid var(--warn); border-radius: var(--radius); padding: 16px; }
+#main .cv-title { font: 600 19px/1.2 var(--font-display); }
+#main .cv-facts { font-size: 16px; font-weight: 500; color: var(--text); }
+#main .cv-last { padding: 12px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+#main .cv-saves .btn { font-size: 21px; font-weight: 600; }
+/* Three equal save buttons: a tinted surface, so the screen is not three solid blue slabs. */
+#main .cv-saves .btn.primary { background: color-mix(in srgb, var(--accent) 13%, var(--panel)); border-color: color-mix(in srgb, var(--accent) 45%, var(--line)); color: var(--text); }
+#main .cv-saves .btn.primary:hover:not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 22%, var(--panel)); border-color: var(--accent); }
+#main .cv-saves .btn.primary .kb { color: var(--text-2); opacity: 1; }
+/* A button without a key keeps an empty line, so the three labels stay level. */
+#main .cv-saves .btn .kb:empty { display: inline; }
+#main .cv-saves .btn .kb:empty::before { content: "\00a0"; }
+#main .cv-list { gap: 0; }
+#main .cv-take { background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+#main .cv-take.open { background: var(--panel); }
+#main .cv-take.playing { background: var(--accent-soft); box-shadow: inset 3px 0 0 var(--accent); }
+#main .cv-take.empty { background: transparent; border: 0; border-bottom: 1px solid var(--line); }
+#main .cv-btns .btn.on { background: var(--accent-soft); }
+
+/* ---- Settings, Scenes, Live view, Diagnostics -------------------------------------------- */
+#main .set-card { padding: 0; }
+#main .set-warn { border: 1px solid var(--warn); border-radius: var(--radius); }
+#main .oc-cmd { background: var(--panel); }
+#main .scn-sechead h2 { font: 600 17px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .scn-input { border: 1px solid var(--line); }
+#main .scn-input:focus { border-color: var(--line); outline: 3px solid var(--focus); outline-offset: 2px; }
+#main .scn-tags { border-left: 1px solid var(--line); }
+#main .scn-card { border: 1px solid var(--line); border-radius: var(--radius); }
+#main .scn-card[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+#main .scn-badge { border-radius: 4px; }
+#main .scn-badge.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+#main .scn-detail { border-left: 1px solid var(--line); padding: 0 0 0 18px; }
+#main .scn-detail h3 { font: 600 15px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .lvw-lamp { border: 1px solid var(--line); border-radius: var(--radius-sm); }
+#main .lvw-stat .k, #main .lvw-mhead b { font: 600 15px var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+#main .lvw-stat .k { font-weight: 400; font-size: 14px; }
+#main .lvw-bar { border-radius: 4px; }
+#main .dg-stat { background: transparent; border-left: 1px solid var(--line); border-radius: 0; padding: 4px 0 4px 16px; }
+#main .dg-stat span { font-size: 14px; text-transform: none; letter-spacing: 0; }
+#main .dg-result { border-width: 1px; }
+#main .dg-answers .btn { border-width: 2px; }

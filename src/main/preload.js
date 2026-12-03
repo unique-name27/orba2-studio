@@ -9,6 +9,18 @@ contextBridge.exposeInMainWorld('host', {
   scanLibrary: () => ipcRenderer.invoke('library:scan'),
   readPreset: (part, fileName) => ipcRenderer.invoke('library:readPreset', part, fileName),
   readSong: (fileName) => ipcRenderer.invoke('library:readSong', fileName),
+  readLibraryBytes: (part, fileName) => ipcRenderer.invoke('library:readPresetBytes', part, fileName),
+  readUserSampleBytes: (pool, fileName) => ipcRenderer.invoke('library:readUserSampleBytes', pool, fileName),
+  // Device backup folder (files-backup self-test, spec rung R7): userData/device-backup/<id>/.
+  backup: {
+    begin: (opts) => ipcRenderer.invoke('backup:begin', opts),
+    stat: (id, rel) => ipcRenderer.invoke('backup:stat', id, rel),
+    read: (id, rel) => ipcRenderer.invoke('backup:read', id, rel),
+    put: (id, rel, bytes) => ipcRenderer.invoke('backup:put', id, rel, bytes),
+    putManifest: (id, text) => ipcRenderer.invoke('backup:putManifest', id, text),
+    // The newest complete backup (id, completedAt, files, bytes; simulated: true only with --mock-rungs), or null.
+    latest: () => ipcRenderer.invoke('backup:latest'),
+  },
   saveFile: (opts) => ipcRenderer.invoke('file:save', opts),
   saveAuto: (opts) => ipcRenderer.invoke('file:saveAuto', opts),
   reveal: (p) => ipcRenderer.invoke('file:reveal', p),
@@ -26,6 +38,42 @@ contextBridge.exposeInMainWorld('host', {
     list: (area) => ipcRenderer.invoke('data:list', area),
     remove: (area, name) => ipcRenderer.invoke('data:remove', area, name),
   },
+
+  // ---- Add sound (src/main/soundstore.js) ----
+  // The open dialog (wav, mp3, flac, ogg, m4a; at most 64 MB): { name, size, bytes } or null.
+  openAudio: () => ipcRenderer.invoke('audio:open'),
+  // The file list inside the app: one folder (toadd, downloads, documents, music, desktop), read when
+  // pressed -> { key, files: [{ token, name, where, size, mtimeMs, ext, seconds }], skippedBig, truncated }.
+  // A token stands for one file of the newest listing; the page never gets a path.
+  listAudio: (key) => ipcRenderer.invoke('audio:list', key),
+  // One listed file by its token: { name, size, bytes }, with the same checks and messages as openAudio.
+  openListedAudio: (token) => ipcRenderer.invoke('audio:openListed', token),
+  // Sounds made here, kept on the PC (userData/sounds/<id>/).
+  sounds: {
+    save: (obj) => ipcRenderer.invoke('sounds:save', obj),
+    list: () => ipcRenderer.invoke('sounds:list'),
+    read: (id) => ipcRenderer.invoke('sounds:read', id),
+    update: (id, patch) => ipcRenderer.invoke('sounds:update', id, patch),
+    trash: (id) => ipcRenderer.invoke('sounds:trash', id),
+    openFolder: () => ipcRenderer.invoke('sounds:openFolder'),
+  },
+  // null, or a plain reason not to talk to the Orba (Artiphon Connect is open, or the check failed).
+  connectCheck: () => ipcRenderer.invoke('orba:connectCheck'),
+  // The unfinished-transfer marker (userData/transfer-state.json).
+  transferState: {
+    get: () => ipcRenderer.invoke('transfer:get'),
+    set: (obj) => ipcRenderer.invoke('transfer:set', obj),
+    clear: () => ipcRenderer.invoke('transfer:clear'),
+  },
+  keepAwake: (on) => ipcRenderer.invoke('power:keepAwake', !!on),
+  setBusy: (text) => ipcRenderer.invoke('app:busy', text ?? null),
+  // The loaded sound that is not kept yet ({ id, title, before, way } or null; way: the way back on
+  // screen, putBack | stock | firstTime | answerFirst): closing asks first and names that button.
+  setPendingBass: (obj) => ipcRenderer.invoke('app:pendingBass', obj ?? null),
+  // The close question's "Go back to the app": show the Put back button. Returns an unsubscribe.
+  onShowPutBack: (cb) => { const fn = () => cb(); ipcRenderer.on('app:showPutBack', fn); return () => ipcRenderer.removeListener('app:showPutBack', fn); },
+  // "Save a problem report": { files: [{ name, text, about? }] } -> { dir, written, skipped }; opens the folder.
+  saveReport: (opts) => ipcRenderer.invoke('report:save', opts),
 
   // ---- automation bridge (src/main/automation.js <-> src/renderer/engines/bridge.js) ----
   // Commands from the Looper Remote, the CLI (--do), the named pipe and global hotkeys arrive as

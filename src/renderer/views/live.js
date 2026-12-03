@@ -173,7 +173,7 @@ export default {
       meterList);
 
     // ---- panic + MIDI mode ----
-    const panicBtn = ui.actionButton('panic', { label: 'Panic: all notes off', cls: 'danger' });
+    const panicBtn = ui.actionButton('panic', { label: 'Stop all sound', cls: 'danger' });
     const modeText = h('p', { class: 'lvw-mode' }, '');
     const foot = h('div', { class: 'lvw-foot' }, panicBtn, modeText);
 

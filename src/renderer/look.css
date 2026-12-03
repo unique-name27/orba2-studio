@@ -1,0 +1,342 @@
+/* Orba 2 Studio: the app's look, loaded after styles.css (index.html, remote.html).
+   Square and flat: no rounded corners anywhere, hairline dividers instead of boxes, one clear
+   sans-serif face (numbers line up with tabular figures), part colors as small square lights,
+   one amber signal for active/armed states. Targets stay 64px (--target) and the focus ring 3px.
+   Colors are tokens on :root, so :root[data-contrast="high"] (styles.css) still wins.
+   View styles are injected after this file, so view overrides are prefixed with #main.
+   (Started from the "instrument" design trial in themes/.) */
+
+:root {
+  --bg: #1b1c1e;          /* main face */
+  --bg-2: #151618;        /* header, nav, dock */
+  --panel: #232427;       /* controls */
+  --panel-2: #2b2c30;     /* hover, pressed, readouts */
+  --line: #313236;        /* hairline dividers */
+  --edge: #6e7076;        /* control edges: 3:1 against --bg and --panel */
+  --text: #f3f3f1;
+  --text-2: #cacbce;
+  --text-3: #a9abb0;   /* AA on every surface here */
+  --lit: #e4e4e0;         /* selected value / primary action: a lit key */
+  --lit-ink: #151618;
+  --accent: #f2a03d;      /* the one signal color: active / armed */
+  --accent-ink: #1c1306;
+  --ok: #6cc592;
+  --warn: #e6b450;
+  --danger: #e8675e;
+  --focus: #6fc6ff;
+  --drum: #ee6f57;
+  --bass: #e8c64e;
+  --chord: #45c7b9;
+  --lead: #a58ff3;
+  --radius: 0;
+  --radius-sm: 0;
+  --font-display: var(--font);   /* one face everywhere: clearer than mixing display + mono */
+  --gap: 12px;
+  --led: 10px;
+}
+/* High contrast: styles.css sets the base tokens; these are the extra ones this theme adds. */
+:root[data-contrast="high"] { --edge: #ffffff; --lit: #ffffff; --lit-ink: #000000; }
+
+html, body { font-variant-numeric: tabular-nums; text-rendering: optimizeLegibility; }
+
+/* No rounded corners anywhere: buttons, chips, cards, covers, lights and dialogs are all square. */
+*, *::before, *::after { border-radius: 0 !important; }
+body { background: var(--bg); }
+#main { scrollbar-color: var(--edge) var(--bg); }
+#nav .nav-list { scrollbar-color: var(--edge) var(--bg-2); }
+
+/* ---- shell ------------------------------------------------------------------------------ */
+#brand { background: var(--bg-2); border-bottom: 1px solid var(--line); gap: 0; }
+#brand .logo { display: none; }   /* decorative only */
+#brand .title { font: 600 17px var(--font-display); letter-spacing: 0; }
+#brand .title small { font: 14px var(--font); color: var(--text-3); margin-top: 1px; }
+
+#header { gap: 0; padding: 0; background: var(--bg-2); border-bottom: 1px solid var(--line); }
+#header .slot { height: 40px; border-radius: 0; background: transparent; border-left: 1px solid var(--line); }
+#header .slot:first-child { border-left: 0; }
+.slot { background: transparent; border-radius: 0; gap: 10px; }
+.slot .k { font-size: 15px; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+.slot .v { font-weight: 600; }
+/* Readouts: battery, tempo and key in the text face with tabular figures. */
+#slotBattery .v, #slotTempo .v { font: 600 17px var(--font); }
+#slotKey .v { font-size: 17px; }
+.dot { width: var(--led); height: var(--led); }
+#statusLine { font-size: 15px; color: var(--text-2); }
+@media (min-width: 1201px) {
+  .slot { padding: 0 16px; }
+  /* Fixed tracks (no reflow on status changes); tempo and key get room for their readouts. */
+  /* Status text takes the slack; tempo and key sit together at the right. Fixed widths: no reflow. */
+  #header { grid-template-columns: 270px 150px minmax(0, 1fr) 190px 210px; }
+}
+
+#nav { background: var(--bg-2); border-right: 1px solid var(--line); gap: 0; }
+#nav .nav-list { gap: 0; }
+#nav button { border-radius: 0; color: var(--text-2); font-size: 16px; }
+#nav button .ic { display: none; }   /* decorative glyphs */
+#nav button .kb { font: 13px var(--font); color: var(--text-3); }
+#nav button:hover { background: var(--panel); color: var(--text); }
+#nav button[aria-current="page"] { background: var(--panel); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+@media (min-width: 901px) {
+  #nav { padding: 8px 0; }
+  #nav .nav-list { padding: 0; }
+  #nav button { grid-template-columns: minmax(0, 1fr) auto; padding: 0 18px 0 22px; }
+  #nav #dockExtra { padding: 0 12px; }
+}
+/* Mode box: compact and a fixed size, so ten screen buttons fit at 1360x860 and nothing moves when the
+   mode changes. The reason is cut at two lines; the full text is in the tooltip, the status line and
+   the screen reader announcement. Control on: "Control on" and its reminder share two lines (styles.css). */
+#nav .mode { margin: 0; padding: 6px 18px; border-radius: 0; background: transparent; box-shadow: 0 -1px 0 var(--line); font-size: 14px; line-height: 1.3; color: var(--text-2); }
+#nav .mode b { font-size: 15px; color: var(--text); }
+#nav .mode.ctl { padding-block: 0; border-block: 6px solid var(--bg-2); }
+/* Wider than 900 px: every mode (Control on, Read-only, Busy) is the same box, its name inline and the
+   reason after it, cut at two 18 px lines. A long read-only reason (a stopped transfer) used to take a
+   third line, which pushed the screen list into a scroll at 1360x860. */
+@media (min-width: 901px) {
+  #nav .mode, #nav .mode.ctl { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+    height: 48px; padding-block: 0; border-block: 6px solid var(--bg-2); line-height: 18px; }
+  #nav .mode b, #nav .mode.ctl b { display: inline; margin-right: 6px; line-height: 18px; }
+  #nav .mode .why { display: inline; }
+}
+/* Short windows (125 % on a 1360x860 screen is about 1088x688): the ten screen buttons sit in two
+   columns of 64 px cells (name over its key), and the mode box is one fixed line (its full text is
+   in the tooltip, the status line and the screen reader announcement), so the nav needs no scroll.
+   Windows 900 px wide or less keep their own 92 px column (styles.css). */
+@media (max-height: 760px) and (min-width: 901px) {
+  #nav .nav-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: var(--target); align-content: start; gap: 0; }
+  #nav .nav-list button { height: var(--target); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; justify-items: start;
+    gap: 2px; padding: 0 8px 0 14px; font-size: 15px; line-height: 1.2; }
+  #nav .nav-list button .nm { max-width: 100%; }
+  #nav .nav-list button .kb { max-width: 100%; overflow: hidden; white-space: nowrap; font-size: 12px; line-height: 1.2; }
+  #nav .mode, #nav .mode.ctl { display: block; height: 32px; padding: 0 18px; border-block: 0; line-height: 32px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #nav .mode b, #nav .mode.ctl b { display: inline; margin-right: 6px; }
+  #nav .mode .why, #nav .mode:not(.ctl) .why { display: inline; -webkit-line-clamp: none; overflow: visible; }
+}
+
+/* Stop all sound (the panic action): a small, quiet button with a thin red edge. */
+#nav #dockExtra .btn.stop-all { min-height: 44px; height: 44px; width: 100%; padding: 0 12px; font-size: 14px; font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--danger) 70%, var(--edge)); background: var(--panel); color: var(--text-2); }
+#nav #dockExtra .btn.stop-all .kb { font-size: 12px; }
+#nav #dockExtra .btn.stop-all:hover { background: var(--panel-2); color: var(--text); border-color: var(--danger); }
+
+#dock { background: var(--bg-2); border-top: 1px solid var(--line); }
+#dock .slot { height: 64px; padding: 0 14px; }
+#dock .slot .k { font-size: 15px; }
+#dock .btn .sym { font-size: 15px; }
+#dock .btn.rec .sym { color: var(--danger); }
+#dock .btn.rec.on .sym { color: var(--accent-ink); }
+
+/* ---- type --------------------------------------------------------------------------------- */
+.h1 { font: 600 26px var(--font-display); letter-spacing: -.2px; margin: 0 0 6px; }
+.sub { color: var(--text-2); max-width: 75ch; }
+.section { margin: 0 0 30px; }
+.section > h2 { font: 600 17px var(--font); color: var(--text); text-transform: none; letter-spacing: 0;
+  margin: 0 0 14px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.kbd { border-radius: 3px; background: var(--panel-2); font-size: 13px; }
+
+/* ---- surfaces: groups are hairlines, not boxes --------------------------------------------- */
+.card { background: transparent; border: 0; border-radius: 0; padding: 0; }
+.empty { border: 1px dashed var(--edge); border-radius: var(--radius); color: var(--text-2); }
+.modal-back { background: rgba(0, 0, 0, .66); }
+.modal { background: var(--bg); border: 1px solid var(--edge); border-radius: var(--radius); }
+table.data { font-size: 15px; }
+table.data th { color: var(--text-3); font-weight: 600; }
+
+/* ---- controls ----------------------------------------------------------------------------- */
+.btn { border-radius: var(--radius-sm); border: 1px solid var(--edge); background: var(--panel); color: var(--text); font-weight: 600; }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--text-3); background: var(--panel-2); }
+.btn .kb { font: 13px var(--font); opacity: .75; }
+/* Main action: a strong white edge. Selected chips are the solid light ones, so the two never look alike. */
+.btn.primary { background: var(--panel-2); color: var(--text); border: 2px solid var(--lit); }
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) { background: #3a3b40; border-color: #ffffff; }
+.btn.danger { border-color: var(--edge); color: var(--danger); }
+.btn.danger:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--danger); }
+.btn.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.btn.rec { background: var(--panel); border-color: var(--edge); color: var(--text); }
+.btn.rec.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: none; }
+
+.chips { gap: 6px; }
+.chip { border-radius: var(--radius-sm); border: 1px solid var(--edge); background: var(--panel); color: var(--text); font-weight: 600; }
+.chip:hover { background: var(--panel-2); }
+.chip[aria-pressed="true"] { background: var(--lit); color: var(--lit-ink); border-color: var(--lit); }
+
+.stepper { border: 1px solid var(--edge); border-radius: var(--radius-sm); }
+.stepper button { background: var(--panel); font-size: 24px; }
+.stepper button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--panel-2); }
+.stepper .val { background: var(--bg-2); border-inline: 1px solid var(--line); font: 600 22px var(--font); }
+.stepper .val small { font: 14px var(--font); color: var(--text-3); }
+
+.meter { height: 6px; border-radius: 2px; background: var(--panel-2); }
+.meter > i { background: var(--accent); }
+
+/* Part color as a small square light. */
+.tile::before,
+#dock .btn[class*="part-"]::before,
+#main .grid > .tname[class*="part-"]::before,
+#main .snd-tabs .chip[class*="part-"]::before,
+#main .lv .chip[class*="part-"]::before,
+#main .mx-part::before,
+#main .dg-answers .btn[class*="part-"]::before {
+  content: ""; flex: none; width: var(--led); height: var(--led); border-radius: 50%; background: var(--part, var(--text-3));
+}
+
+/* ---- parts -------------------------------------------------------------------------------- */
+.tile { min-height: 150px; padding: 18px 18px 16px; border-radius: var(--radius); border: 1px solid var(--edge); background: var(--panel); gap: 4px; }
+.tile:hover { background: var(--panel-2); }
+.tile::before { position: absolute; inset: auto; top: 24px; left: 18px; }
+.tile[aria-pressed="true"] { border-color: var(--part, var(--accent)); box-shadow: inset 0 0 0 2px var(--part, var(--accent)); background: var(--panel-2); }
+.tile .tname { padding-left: 20px; font: 600 15px var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+.tile .tsound { font: 600 20px var(--font-display); margin-top: 6px; }
+.tile .tmeta { font-size: 15px; color: var(--text-2); }
+.tile .kb { top: 18px; right: 18px; font: 13px var(--font); }
+.activity { right: 18px; bottom: 18px; width: var(--led); height: var(--led); opacity: .4; }
+
+/* dock part keys: neutral edge + LED; the active part lights its edge in the part color */
+#dock .btn[class*="part-"] { border-color: var(--edge) !important; }
+#dock .btn[class*="part-"].on { border-color: var(--part) !important; box-shadow: inset 0 0 0 1px var(--part); background: color-mix(in srgb, var(--part) 14%, var(--panel)); }
+
+/* Play: quantize row labels (inline color) become text + LED */
+#main .grid > .tname[class*="part-"] { display: flex; align-items: center; gap: 10px; color: var(--text) !important; font-size: 16px; }
+
+/* ---- Sounds ------------------------------------------------------------------------------- */
+#main .snd-tabs .chip { min-width: 108px; border-color: var(--edge); display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+#main .snd-tabs .chip[aria-checked="true"] { background: color-mix(in srgb, var(--part, var(--lit)) 14%, var(--panel)); border-color: var(--part, var(--lit)); box-shadow: inset 0 0 0 1px var(--part, var(--lit)); color: var(--text); }
+#main .snd-search input { border: 1px solid var(--edge); border-radius: var(--radius-sm); background: var(--bg-2); }
+#main .snd-search input:focus, #main .scn-input:focus { border-color: var(--edge); outline: 3px solid var(--focus); outline-offset: 2px; }
+#main .snd-tags { border-left: 1px solid var(--line); }
+#main .snd-tags .snd-more { border-style: solid; color: var(--text-2); }
+#main .snd-pageinfo { color: var(--text-2); }
+#main .snd-card { border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); }
+#main .snd-card.sel { border-color: var(--lit); box-shadow: inset 0 0 0 1px var(--lit); }
+#main .snd-main, #main .snd-cover { border-radius: 3px 3px 0 0; }
+#main .snd-badge { left: 6px; bottom: 6px; padding: 2px 7px; border: 0; border-radius: 2px; font-size: 12px; font-weight: 600; background: rgba(18, 19, 21, .86); color: var(--text); }
+#main .snd-badge.onorba { color: var(--text-2); }
+#main .snd-dbadge.onorba::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); margin: 0 6px 1px 0; }
+#main .snd-badge.libonly { color: var(--warn); }
+#main .snd-badge.loaded, #main .snd-dbadge.loaded { background: var(--lit); color: var(--lit-ink); }   /* amber is kept for active/armed only */
+#main .snd-name { font-size: 15px; font-weight: 600; }
+#main .snd-tagline { font-size: 13px; color: var(--text-3); }
+#main .snd-star span { border-radius: 3px; background: rgba(18, 19, 21, .8); width: 34px; height: 34px; font-size: 18px; }
+#main .snd-star:hover span { background: rgba(18, 19, 21, .96); }
+#main .snd-detail { padding: 0 0 0 18px; border-left: 1px solid var(--line); gap: 12px; }
+#main .snd-dcover { border-radius: var(--radius); }
+#main .snd-dbadge { padding: 3px 9px; border: 1px solid var(--edge); border-radius: 2px; font-size: 14px; font-weight: 600; color: var(--text-2); }
+#main .snd-dbadge.loaded { border-color: var(--lit); }
+#main .snd-dmeta, #main .snd-why, #main .snd-small, #main .snd-hint, #main .snd-gest { font-size: 15px; }
+#main .snd-small, #main .snd-hint { color: var(--text-3); }
+#main .snd-detail h3 { margin: 8px 0 0; padding-top: 12px; border-top: 1px solid var(--line); font: 600 15px var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+
+/* ---- Mix ---------------------------------------------------------------------------------- */
+#main .mx-master { padding: 2px 0 2px 18px; border-left: 1px solid var(--line); }
+#main .mx-master .k { font-size: 15px; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+#main .mx-master .v { font: 600 24px/1.2 var(--font); }
+#main .mx-master .note { font-size: 14px; }
+#main .mx-strips { gap: 0; }
+#main .mx-strip { padding: 2px 18px 6px; border: 0; border-left: 1px solid var(--line); border-radius: 0; gap: 10px; }
+#main .mx-strip:first-child { border-left: 0; }   /* same padding as the others, so all four strips are the same width */
+@media (max-width: 1309px) { #main .mx-strip:nth-child(odd) { border-left: 0; } #main .mx-strip { padding-bottom: 26px; } }
+@media (max-width: 781px) { #main .mx-strip { border-left: 0; padding-left: 0; padding-right: 0; } }
+#main .mx-part { display: flex; align-items: center; gap: 10px; font: 600 16px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .mx-badge { padding: 3px 7px; border-radius: 2px; font: 600 13px/16px var(--font); text-transform: none; letter-spacing: 0; border-color: var(--edge); }
+#main .mx-info { font-size: 15px; line-height: 20px; height: 60px; }
+#main .mx-param { padding-top: 12px; }
+#main .mx-param .stepper .val { font-size: 22px; }
+#main .mx-quick .chip { border-radius: var(--radius-sm); }
+#main .mx-quick .chip.on { background: var(--lit); border-color: var(--lit); color: var(--lit-ink); }
+#main .mx-pair .btn.on { background: color-mix(in srgb, var(--part) 14%, var(--panel)); border-color: var(--part); box-shadow: inset 0 0 0 1px var(--part); }
+#main .mx-foot { font-size: 15px; padding-top: 14px; border-top: 1px solid var(--line); }
+
+/* ---- Note history (capture) --------------------------------------------------------------- */
+#main .cv-band { grid-template-columns: 20px minmax(0, 1fr); gap: 14px; padding: 2px 0 18px; border-bottom: 1px solid var(--line); }
+#main .cv-rec { width: var(--led); height: var(--led); align-self: start; margin-top: 9px; }
+#main .cv-title { font: 600 21px/1.3 var(--font-display); }
+/* The activity light blinks soft white with each MIDI note: an "a note arrived" light, not a record light. */
+#main .cv-rec { background: var(--edge); opacity: 1; }
+#main .cv-rec.hot { background: var(--text); }
+#main .cv-facts { font-size: 17px; font-weight: 600; }
+#main .cv-meter { height: 4px; border-radius: 2px; margin: 10px 0 8px; }
+#main .cv-safety { font-size: 15px; }
+/* Three equal save keys: big, but plain keys rather than three lit blocks. */
+#main .cv-saves .btn { min-height: 96px; height: 96px; font-size: 22px; }
+#main .cv-saves .btn.primary { background: var(--panel); color: var(--text); border-color: var(--edge); }
+#main .cv-saves .btn.primary:hover:not([aria-disabled="true"]) { background: var(--panel-2); border-color: var(--text-3); }
+/* A save with no key keeps an empty key line, so all three labels sit at the same height. */
+#main .cv-saves .btn .kb:empty { display: inline; visibility: hidden; }
+#main .cv-saves .btn .kb:empty::before { content: "\00a0"; }
+#main .cv-last { padding: 0 0 18px; border-bottom: 1px solid var(--line); }
+#main .cv-last .what small { font-size: 15px; }
+#main .cv-banner { border: 0; border-left: 3px solid var(--warn); border-radius: 0; padding: 4px 0 4px 18px; }
+#main .cv-take { border: 0; border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; padding: 0 0 0 14px; }
+#main .cv-take.open { box-shadow: inset 3px 0 0 var(--text-3); }
+#main .cv-take.playing { box-shadow: inset 3px 0 0 var(--accent); }
+#main .cv-take.empty { border: 0; border-bottom: 1px solid var(--line); background: transparent; }
+#main .cv-list { gap: 0; border-top: 1px solid var(--line); }
+#main .cv-cell b { font: 600 18px var(--font-display); }
+#main .cv-take > .cv-cell:nth-child(n+2) b { font: 600 17px var(--font); }
+#main .cv-cell small { font-size: 14px; }
+#main .cv-parts { font-size: 15px; }
+#main .cv-parts i { width: var(--led); height: var(--led); }
+#main .cv-note { font-size: 15px; }
+#main .cv-pager .info { font-family: var(--font); }
+
+/* ---- Looper ------------------------------------------------------------------------------- */
+#main .lv-band { background: var(--bg-2); border: 1px solid var(--line); border-radius: var(--radius); }
+#main .lv-band[data-phase="countin"], #main .lv-band[data-phase="recording"], #main .lv-band[data-phase="overdub"] { border-color: var(--accent); }
+#main .lv-band[data-phase="closing"] { border-color: var(--warn); }
+#main .lv-band[data-phase="recording"] .lv-phase, #main .lv-band[data-phase="overdub"] .lv-phase { color: var(--accent); }
+#main .lv-band[data-phase="recording"] .lv-meter > i, #main .lv-band[data-phase="overdub"] .lv-meter > i { background: var(--accent); }
+#main .lv-band[data-phase="recording"] .lv-num b, #main .lv-band[data-phase="overdub"] .lv-num b { color: var(--accent); }
+#main .lv-phase { font: 600 32px/1.1 var(--font-display); }
+#main .lv-tag { padding: 0; border: 0; border-radius: 0; font-size: 14px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; }
+#main .lv-tag::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--warn); flex: none; }
+#main .lv-meter { height: 8px; border-radius: 2px; margin: 12px 0 14px; }
+#main .lv-num { background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+#main .lv-num b { font-family: var(--font); font-weight: 600; }
+#main .lv-num small { font-size: 15px; text-transform: none; letter-spacing: 0; }
+#main .lv-num small::first-letter { text-transform: uppercase; }   /* "press to start" -> sentence case */
+#main .lv-num.accent { background: color-mix(in srgb, var(--accent) 16%, var(--bg)); }
+#main .lv .chip[class*="part-"] { display: inline-flex; align-items: center; gap: 10px; }
+#main .lv .chip[class*="part-"][aria-pressed="true"] { background: color-mix(in srgb, var(--part) 14%, var(--panel)); border-color: var(--part); box-shadow: inset 0 0 0 1px var(--part); color: var(--text); }
+#main .lv-opt h3 { font: 600 15px var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; margin: 0 0 10px; }
+#main .lv-opt p, #main .lv-note { font-size: 15px; }
+
+/* ---- Settings ----------------------------------------------------------------------------- */
+#main .set-card { padding: 0; }
+#main .set-row { border-bottom-color: var(--line); }
+#main .set-note { font-size: 15px; }
+#main .set-warn { border: 0; border-left: 3px solid var(--warn); border-radius: 0; background: transparent; padding: 6px 0 6px 16px; }
+#main .oc-cmd { background: var(--bg-2); border-color: var(--line); border-radius: var(--radius-sm); }
+#main .km-table td.km-name code { font-size: 13px; }
+
+/* ---- Scenes ------------------------------------------------------------------------------- */
+#main .scn-sechead h2, #main .scn-detail h3 { font: 600 15px var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+#main .scn-input { border: 1px solid var(--edge); border-radius: var(--radius-sm); background: var(--bg-2); }
+#main .scn-tags { border-left: 1px solid var(--line); }
+#main .scn-card { border: 1px solid var(--edge); border-radius: var(--radius); background: var(--panel); }
+#main .scn-card[aria-pressed="true"] { border-color: var(--lit); box-shadow: inset 0 0 0 1px var(--lit); }
+#main .scn-cover { border-radius: 3px; }
+#main .scn-badge { border-radius: 2px; font-weight: 600; border-color: var(--edge); }
+#main .scn-badge.on { background: var(--lit); border-color: var(--lit); color: var(--lit-ink); }
+#main .scn-note, #main .scn-desc, #main .scn-meta, #main .scn-dmeta { font-size: 15px; }
+#main .scn-tools { border-top-color: var(--line); }
+
+/* ---- Live view ---------------------------------------------------------------------------- */
+#main .lvw-lamp { border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--panel); }
+#main .lvw-lamp i { width: var(--led); height: var(--led); }
+#main .lvw-stat .k, #main .lvw-mhead b { font-size: 15px; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+#main .lvw-stat .v { font-family: var(--font); font-weight: 600; }
+#main .lvw-bar { border-radius: 2px; border-color: var(--line); }
+#main .lvw-cpart { letter-spacing: 0; }
+
+/* ---- Diagnostics -------------------------------------------------------------------------- */
+#main .dg-stat { background: transparent; border-left: 1px solid var(--line); border-radius: 0; padding: 4px 0 4px 16px; }
+#main .dg-stat b { font-family: var(--font); font-weight: 600; }
+#main .dg-stat span { font-size: 15px; text-transform: none; letter-spacing: 0; }
+#main .dg-mon { background: var(--bg-2); border-color: var(--line); border-radius: var(--radius-sm); }
+#main .dg-answers .btn { border-width: 1px; border-color: var(--edge); }
+#main .dg-result { border-width: 1px; border-radius: var(--radius-sm); }
+
+/* Record buttons: only the dot is red (the label is one text node, so color its first letter). */
+.btn.rec > span:first-child { display: inline-block; }
+.btn.rec > span:first-child::first-letter { color: var(--danger); }
+.btn.rec.on > span:first-child::first-letter { color: inherit; }

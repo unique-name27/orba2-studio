@@ -7,6 +7,7 @@
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
 import { padTable, rootOf } from '../../core/scales.js';
+import { heardWaitWhy } from './addsound.js';
 
 export const PAGE_SIZE = 12;
 export const TAB_PARTS = ['drum', 'bass', 'chord', 'lead'];          // Orba pad order ([A] + pad 1-4)
@@ -124,6 +125,14 @@ export default {
     const S = () => store.get().settings || {};
     const st = () => store.get().device?.state || {};
     const control = s => s.device.status === 'ready' && s.device.mode === 'control';
+    // No preset select while an Add sound job runs (send, load or check), not even between its steps
+    // when the Orba is in control for a moment. The Add sound screen's own stock-Bass and put-back
+    // presses wait for its job to be idle first.
+    const addSoundIdle = s => { const p = s.addSound?.job?.phase; return !p || p === 'idle'; };
+    const canSelect = s => control(s) && addSoundIdle(s);
+    // While First time 4 waits for its answer the test tone must stay the Bass: no sound is loaded from
+    // here then, in any part (a load can restart the Orba). The press says why (keys and the Remote too).
+    const heardWait = () => { const why = heardWaitWhy(store.get()); if (why) throw new Error(why); };
     const activeKey = () => PART_KEYS[st().activePart ?? 0] || 'lead';
 
     // ---- model ------------------------------------------------------------------------------
@@ -249,7 +258,8 @@ export default {
       const run = chain.then(async () => {
         if (my !== ticket[part]) return { skipped: true };
         try {
-          const got = await device.selectPreset(part, fileName);
+          // before: the sound the Orba reports now, so U can undo even the first load of a session.
+          const got = await device.selectPreset(part, fileName, { before: loadedFile(part) });
           lastDone[part] = fileName;
           lastLoadedPart = part;
           markRecent(fileName);
@@ -319,6 +329,8 @@ export default {
       if (!TAB_PARTS.includes(part)) part = activeKey();
       stopAudition();
       if (device.status !== 'ready') { ui.status('Connect your Orba to hear a preview.', 'warn'); return false; }
+      // A sound transfer holds the port: no note would go out (device.sendToPart).
+      if (device.held) { ui.status(`The Orba is busy: ${device.held}. No preview was played.`, 'warn'); return false; }
       const a = { part, timers: [], sounding: new Set(), sentAt: new Map() };
       aud = a;
       lastAud = performance.now();
@@ -489,9 +501,10 @@ export default {
       return e;
     };
 
-    def({ id: 'sound.next', label: 'Next sound (active part)', enabled: control, run: () => step(activeKey(), +1) });
-    def({ id: 'sound.prev', label: 'Previous sound (active part)', enabled: control, run: () => step(activeKey(), -1) });
-    def({ id: 'sound.load', label: 'Load the chosen sound', enabled: control, run: async (args = {}) => {
+    def({ id: 'sound.next', label: 'Next sound (active part)', enabled: canSelect, run: () => { heardWait(); return step(activeKey(), +1); } });
+    def({ id: 'sound.prev', label: 'Previous sound (active part)', enabled: canSelect, run: () => { heardWait(); return step(activeKey(), -1); } });
+    def({ id: 'sound.load', label: 'Load the chosen sound', enabled: canSelect, run: async (args = {}) => {
+      heardWait();
       const e = target(args);
       await load(args.part || e.part, e.fileName);
     } });
@@ -499,7 +512,7 @@ export default {
     def({ id: 'sound.favoriteOn', label: 'Add the chosen sound to favorites', run: (args = {}) => { setFavorite(target(args).fileName, true); } });
     def({ id: 'sound.favoriteOff', label: 'Remove the chosen sound from favorites', run: (args = {}) => { setFavorite(target(args).fileName, false); } });
     def({ id: 'sound.audition', label: 'Play a 2-second preview', burstMs: 1000,
-      enabled: s => s.device.status === 'ready' && !!s.settings?.audition,
+      enabled: s => s.device.status === 'ready' && !!s.settings?.audition && !device.held,
       run: (args = {}) => {
         const part = TAB_PARTS.includes(args.part) ? args.part : (lastLoadedPart || activeKey());
         if (audition(part)) ui.status(`Playing a preview on ${PART_NAMES[part] || part}.`);

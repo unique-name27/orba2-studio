@@ -156,5 +156,40 @@ function readSong(fileName) {
   const p = findFile('Songs', fileName);
   return p ? fs.readFileSync(p, 'utf8') : null;
 }
+/**
+ * The exact bytes of a library preset (no text decoding), for byte comparisons with the device copy.
+ * Read-only; only files directly in <root>\Presets\<Part>\ of the Artiphon roots (factory first).
+ */
+function readPresetBytes(part, fileName) {
+  if (!Object.hasOwn(PART_FOLDERS, part)) return null;
+  const p = findFile(path.join('Presets', PART_FOLDERS[part]), String(fileName ?? ''));
+  if (!p) return null;
+  const root = ROOTS.find(r => path.dirname(p).toLowerCase() === path.join(r.dir, 'Presets', PART_FOLDERS[part]).toLowerCase());
+  if (!root) return null;
+  return { path: p, root: root.kind, bytes: fs.readFileSync(p) };
+}
 
-module.exports = { scan, resolveImage, readPreset, readSong, ROOTS };
+/**
+ * The exact bytes of one user sample WAV, <user root>\SamplePools\User\<pool>\<file>, for installing a
+ * user-sample preset on the Orba (spec §3.4). Read-only; only the user roots (Connect keeps user pools
+ * there, never in the factory root); only names of the form Connect writes: pool "<Stem>_<32hex>",
+ * file "<Stem><k>_<32hex>.wav" (§3.2). Returns null when not found.
+ */
+const POOL_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}$/;
+const SAMPLE_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.wav$/;
+function readUserSampleBytes(pool, fileName) {
+  pool = String(pool ?? ''); fileName = String(fileName ?? '');
+  if (!POOL_RE.test(pool) || !SAMPLE_RE.test(fileName)) return null;
+  for (const r of ROOTS) {
+    if (r.kind !== 'user') continue;
+    const dir = path.join(r.dir, 'SamplePools', 'User', pool);
+    const p = path.join(dir, fileName);
+    if (path.dirname(p) !== dir || !fs.existsSync(p)) continue;
+    const st = fs.statSync(p);
+    if (!st.isFile() || st.size > 64 * 1024 * 1024) continue;
+    return { path: p, root: r.kind, bytes: fs.readFileSync(p) };
+  }
+  return null;
+}
+
+module.exports = { scan, resolveImage, readPreset, readSong, readPresetBytes, readUserSampleBytes, ROOTS };

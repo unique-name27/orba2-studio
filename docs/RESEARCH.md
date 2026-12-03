@@ -104,3 +104,32 @@ accessibility (large targets, full keyboard control, hands-free looper via key/p
 - The official app moved content with native ArtiComm file operations (group 9: open/close/delete/rename/copy/CRC/list/mkdir) plus bulk-transfer registers — never the 'M' mass-storage toggle. Future sample/preset install should use those (write temp name, verify CRC, rename), not mass storage. Not implemented in v1.
 - Windows port map (from Windows MIDI Services' cached jack names): out 1 'Artiphon Orba 2 USB' = 'Orba 2 Lead' (+ control), MIDIOUT2 = 'Orba 2 Chord', MIDIOUT3 = 'Orba 2 Bass', MIDIOUT4 = 'Orba 2 Drum'.
 
+## Firmware 1.1.17 installed (2026-11-29 08:16)
+- **Cause of the hangs below:** a kernel trace (`tools/trace_loader.ps1`, NT Kernel Logger, disk + file I/O) showed that **Samsung Magician's service (`SamsungMagicianSVC.exe`)** opens every new disk raw (`\Device\Harddisk4\DR6`). It reads LBA 0x123420, which returns at once, and then LBA 0x654340. On the 8 MB loader that second read took 181 s and failed, and the loader stopped answering after it. AutoPlay (ShellHWDetection content probes), the search indexer (`System Volume Information\IndexerVolumeGuid`) and the storage service (`WPSettings.dat`) only read or wrote small files inside the volume, which the loader handled fine. Turning AutoPlay off made no difference.
+- **What worked:**
+  1. Pause the service with `tools/pause_magician.ps1`, run elevated with one admin prompt; it starts the service again when a `resume` file appears.
+  2. Unplug, force off, plug in, then Vol+ then hold Power.
+  3. The drive mounted cleanly: FAT, label `ORBA2UPDATE`, 5,554,176 bytes, 4,538,368 free. It held `temari_XiP_BEE.bin` (963,248 B, dated 2022-09-12, the installed image) plus Windows' `System Volume Information`.
+  4. `tools/copy_firmware.ps1` copied `temari_XiP_BEE_1_1_17_f7231fd.bin` beside the old file (label, SHA-256 and free space checked; write-through; flushed). It took 14.5 s, and nothing was deleted.
+  5. About 6 s later the Orba restarted by itself.
+- **After the update:** the Orba enumerates as **VID 34B0 PID 0206 REV 0101** (was PID 0202 REV 0100), same serial LA22393300.
+  - Windows sees **one MIDI in and one MIDI out**, both "Artiphon Orba 2 USB" (MIDIOUT2–4 are gone), and CDC on COM4.
+  - usbPortLayout still reads 0.
+  - All 46 probe registers read with good CRC and match the 2026-11-28 baseline.
+  - `--selftest=ports,read,library` passes (117/117 replies) and `--selftest=write-restore` passes (SET ACK accepted, no diffs).
+- **App impact (fixed the same day):** with one output, `findOrbaPorts` used to map only `parts.lead`. Now:
+  - It returns `layout: 'single'` and maps every part to the shared port.
+  - `sendToPart` moves each message to the part's channel (`onPartChannel`: Lead 1, Chord 16, Bass 9, Drum 10).
+  - The Port Map Check tests channels and saves `{ layout: 'single', routing }`.
+  - `--mock=single` simulates it.
+  - The self-tests ports, read, write-restore and preset-swap all pass on 1.1.17.
+  - `tools/play_parts.py` plays one phrase per part channel as a listening test. Whether 1.1.17 really routes the single port by channel has not yet been confirmed by ear.
+
+## Update loader on this PC (tried 2026-11-28/29, before the cause was found)
+- The 1.1.17 recovery image (carved from Connect.exe, two methods agree) is staged at `firmware-local/temari_XiP_BEE_1_1_17_f7231fd.bin`, 904,960 bytes, SHA-256 `8AECFFAE…F4E8`.
+- Update mode (USB plugged in, Vol+ then hold Power) enumerates as **VID 34B0 PID 0201**, disk "Artiphon ORBA2 MSD Loader" rev 1.00, serial 0001, WPD name `ORBA2UPDATE`, mounted as G:. It must be entered with the cable already connected; entering it unplugged and then plugging in boots normal mode instead.
+- Windows' partition log (Microsoft-Windows-Partition/Diagnostic) shows an 8 MiB disk (16384 × 512-byte sectors), MBR with one type-0x0B partition at LBA 1 for 16383 sectors, boot code zeroed, 55AA signature.
+- **Problem:** about 20 s after every arrival, Windows logs `disk` event 153 "IO operation at logical block address 0x654340 was retried". That address is about 3.2 GB into an 8 MB disk. From then on the loader answers no reads (DriveInfo / dir hang), and on the first try it also logged `disk` event 11 (controller error) and an LBA 0 retry. It happened on ports HS05 and HS06 (the PC has a single Intel xHCI root hub), and also on the second try, when nothing of ours touched the disk. So the out-of-range read comes from Windows' own mount/arrival handling (Windows 11 build 26200), not from our tools. Polling Get-Volume/Get-Disk every 0.7 s made things worse, so `tools/watch_update_drive.ps1` now uses Plug and Play only.
+- On one try the loader came back with `CM_PROB_FAILED_START` (code 10). Unplugging, forcing off (Vol− + Power 15 s) and then holding Power for 5 s booted 1.0.8 normally every time.
+- Not tried yet: another computer (a Mac, or an older Windows), AutoPlay off, an elevated disk trace (wpr) to find which component issues the read, or Linux via usbipd.
+

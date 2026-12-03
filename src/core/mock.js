@@ -1,7 +1,26 @@
 // Simulated Orba 2 for UI work and automated tests (run the app with --mock).
-// Implements the same surface as OrbaTransport: init/request/sendToPart/events.
-import { Emitter } from './transport.js';
-import { REGISTERS } from './registers.js';
+// Implements the same surface as OrbaTransport: init/request/sendToPart/events, plus a simulated
+// device filesystem with the group-9 file ops and the group-1 bulk registers
+// (docs/SOUND-TRANSFER-SPEC.md §2), so src/core/files.js runs end to end in unit tests.
+import { Emitter, onPartChannel } from './transport.js';
+import { REGISTERS, PART_KEYS, SCALE_COMMIT } from './registers.js';
+import { crc16arc, le32, readLe32, ATTR } from './files.js';
+
+/**
+ * The device's listing entries, written out here on purpose instead of using files.js's
+ * encodeListing, so the client's parser is checked against an encoder it does not share (spec §2.8,
+ * parser 1404E23A0): name (UTF-8), 0x00, attr u16 big-endian, crc u16 big-endian.
+ */
+function deviceListingBytes(entries) {
+  const enc = new TextEncoder();
+  const out = [];
+  for (const e of entries) {
+    out.push(...enc.encode(e.name), 0x00);
+    out.push((e.attr >> 8) & 0xff, e.attr & 0xff);   // attr high byte first
+    out.push((e.crc >> 8) & 0xff, e.crc & 0xff);     // crc high byte first: 64520 = FC 08
+  }
+  return Uint8Array.from(out);
+}
 
 const BASELINE = {
   activePart: 0, usbPortLayout: 0, masterVolume: 100, speaker: 1, midiMode: 0, pitchBendRange: 48,
@@ -15,16 +34,143 @@ for (const p of ['lead', 'chord', 'bass', 'drum']) {
 }
 const NAME_FOR_SELECT = { 0x0026: 'drumName', 0x0027: 'bassName', 0x0028: 'chordName', 0x0029: 'leadName', 0x002a: 'songName' };
 
+// ---- simulated device filesystem ------------------------------------------------------------------
+const E = { InvalidParameterId: 0x02, LengthMismatch: 0x09, BulkTransferOverflow: 0x0c, FileNotFound: 0x0f, NoOpenFile: 0x10, FileExists: 0x12, FileIsOpen: 0x13, UnableToDelete: 0x14, UnableToCreate: 0x16, DirectoryNotFound: 0x17 };
+const ACK = (code = 0) => [0x01, (code >> 8) & 0xff, code & 0xff];
+// Group-1 SETs the simulated Orba accepts: the bulk registers plus the app's own verified writes
+// (writable group-1 registers and the scale commit). Anything else, e.g. EnterBootload 01/02 or
+// RestoreDefaults 01/0F, is answered InvalidParameterId and logged in `rejected`, so a bug that
+// builds one cannot pass a test silently (spec §2.13).
+const BULK_SET = new Set([0x0004, 0x0005, 0x0011]);
+const BULK_GET = new Set([0x000a, 0x0010, 0x0012]);
+const GROUP1_SET_OK = new Set([...REGISTERS.filter(r => r.domain === 0x01 && r.writable).map(r => r.addr), SCALE_COMMIT.addr, ...BULK_SET]);
+const COUNTER_AREA = { 0x002c: '/Presets', 0x002d: '/Songs', 0x002e: '/SamplePools', 0x0032: '/Stems' };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+/** Deterministic text of an exact size (CRLF lines, like the real presets). */
+export function mockText(title, size) {
+  let s = `<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<PresetEntry name="${title}" mock="1"/>\r\n`;
+  for (let i = 0; s.length < size; i++) s += `<!-- ${title} line ${String(i).padStart(4, '0')} -->\r\n`;
+  return Uint8Array.from(s.slice(0, size), c => c.charCodeAt(0));
+}
+/**
+ * Set the last two bytes so the CRC-16/ARC of the whole buffer is `target`. The CRC is linear, so two
+ * free bytes reach any value: the mock's stock presets then list the CRCs the real unit listed
+ * (spec J2), and a dry run of rungs R2/R3 checks the same numbers it will check on hardware.
+ */
+export function withCrc(bytes, target) {
+  const out = Uint8Array.from(bytes), n = out.length;
+  const step = (c, b) => { c ^= b; for (let k = 0; k < 8; k++) c = (c & 1) ? (c >>> 1) ^ 0xa001 : c >>> 1; return c; };
+  let c0 = 0;
+  for (let i = 0; i < n - 2; i++) c0 = step(c0, out[i]);
+  for (let a = 0; a < 256; a++) {
+    const c1 = step(c0, a);
+    for (let b = 0; b < 256; b++) if (step(c1, b) === target) { out[n - 2] = a; out[n - 1] = b; return out; }
+  }
+  throw new Error('no CRC solution');
+}
+/** A canonical 44-byte-header mono 16-bit 48 kHz WAV with n silent samples (spec §3.4 step 5). */
+export function mockWav(samples = 10) {
+  const data = samples * 2, b = new Uint8Array(44 + data), v = new DataView(b.buffer);
+  const tag = (o, s) => { for (let i = 0; i < 4; i++) b[o + i] = s.charCodeAt(i); };
+  tag(0, 'RIFF'); v.setUint32(4, 36 + data, true); tag(8, 'WAVE'); tag(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, 48000, true); v.setUint32(28, 96000, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true); tag(36, 'data'); v.setUint32(40, data, true);
+  return b;
+}
+
+/** Folder tree: { dir: true, name, children: Map(lower-case name -> node) } / { dir: false, name, data, attr, listCrc }. */
+export class MockFs {
+  constructor({ seed = true } = {}) {
+    this.root = { dir: true, name: '', children: new Map() };
+    if (seed) this._seed();
+  }
+  _segs(path) {
+    if (typeof path !== 'string' || !path.startsWith('/')) return null;
+    return path === '/' ? [] : path.slice(1).split('/');
+  }
+  getDir(path) {
+    const segs = this._segs(path);
+    if (!segs) return null;
+    let n = this.root;
+    for (const s of segs) { n = n.children.get(s.toLowerCase()); if (!n || !n.dir) return null; }
+    return n;
+  }
+  get(dir, name) { return this.getDir(dir)?.children.get(String(name).toLowerCase()) || null; }
+  mkdirp(path) {
+    let n = this.root;
+    for (const s of this._segs(path)) {
+      let c = n.children.get(s.toLowerCase());
+      if (!c) { c = { dir: true, name: s, children: new Map() }; n.children.set(s.toLowerCase(), c); }
+      n = c;
+    }
+    return n;
+  }
+  /** listCrc: the CRC the listing shows (default: the real CRC-16/ARC). */
+  addFile(dir, name, bytes, { listCrc, attr = 0 } = {}) {
+    const data = Uint8Array.from(bytes);
+    this.mkdirp(dir).children.set(name.toLowerCase(), { dir: false, name, data, attr, listCrc: listCrc ?? crc16arc(data) });
+    return data;
+  }
+  remove(dir, name) { return this.getDir(dir)?.children.delete(String(name).toLowerCase()) || false; }
+  list(path) {
+    const d = this.getDir(path);
+    if (!d) return null;
+    return [...d.children.values()].map(n => ({ name: n.name, dir: n.dir, attr: n.dir ? ATTR.DIR : n.attr, crc: n.dir ? 0 : n.listCrc }));
+  }
+  encodeListing(path) { const l = this.list(path); return l ? deviceListingBytes(l) : null; }
+  _seed() {
+    for (const p of ['/Presets/Drum', '/Presets/Bass', '/Presets/Chord', '/Presets/Lead', '/SamplePools/User', '/Songs', '/Stems']) this.mkdirp(p);
+    // CRCs as the real unit listed them (spec J2, §4 R2/R3/R5): Orba2Drums 0xF6EB, Orba2Bass 64520,
+    // StringSection 0xDBAE (April device copy), LeadPiano 0xBD2C, 1981 Bass 5631, 1981 Drum 436.
+    this.addFile('/Presets/Drum', 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset', withCrc(mockText('Orba 2 Drum', 900), 0xf6eb));
+    this.addFile('/Presets/Drum', '1981_2cb39746ce774deaa35e855b007cc884.artipreset', withCrc(mockText('1981 Drum', 640), 436));
+    this.addFile('/Presets/Bass', 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset', withCrc(mockText('Orba 2 Bass', 700), 64520));
+    // 1,500 bytes: three read windows (502 + 502 + 496), a multi-chunk file in every direction.
+    this.addFile('/Presets/Bass', '1981_2e7c0249d3f44ff5b098ddb16506e3ec.artipreset', withCrc(mockText('1981 Bass', 1500), 5631));
+    this.addFile('/Presets/Chord', 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset', withCrc(mockText('String Section', 820), 0xdbae));
+    this.addFile('/Presets/Lead', 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset', withCrc(mockText('Orba 2 Lead', 760), 0xbd2c));
+    this.addFile('/Presets/Lead', '1981_7f571b780e7a4ff582d92f457d15ff0c.artipreset', mockText('1981 Lead', 610));
+    this.addFile('/Songs', '1981_c97ef3cee4104a5795dd2f54f939da82.artisong', mockText('1981 Song', 1100), { attr: ATTR.ARCHIVE });
+    this.addFile('/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav', mockWav(120));
+    this.addFile('/', 'Orba2_factory_content_version.txt', Uint8Array.from('1.0.5\r\n', c => c.charCodeAt(0)));
+  }
+}
+
 export class MockTransport extends Emitter {
-  constructor({ autoplay = false } = {}) {
+  /**
+   * layout 'multi' = firmware 1.0.x (one output per part); 'single' = 1.1.17+ (one shared output).
+   * files: options of the simulated filesystem and bulk engine:
+   *   { seed, bulkBufSize 512, maxMessage 504 (bytes after the cmd byte), txSlice 200 (bytes per
+   *     01/10 reply), rxBusyPolls 1 / txBusyPolls 1 (status polls answered "busy" first),
+   *     firstReplyPad 8 (bytes after [size] in the first reply: 8 zeros = [len 0][off 0], what this
+   *     unit sent on 1.1.17; 2 = the simulator's [size][0][0]; 0 = Connect's reading; an array = those
+   *     exact bytes, D11), writtenListCrc 0x4040 (what 1.0.8
+   *     listed for files Connect wrote; null = the real CRC), engineVersion null (InvalidParameterId,
+   *     as 1.0.8 answered), latencyMs 2 }
+   */
+  constructor({ autoplay = false, layout = 'multi', files = {} } = {}) {
     super();
     this.regs = { ...BASELINE };
     this.byAddr = new Map(REGISTERS.map(r => [`${r.domain}:${r.addr}`, r]));
-    this.ports = { input: { name: 'Simulated Orba 2' }, control: { name: 'Simulated Orba 2' }, parts: { lead: {}, chord: {}, bass: {}, drum: {} } };
+    const control = { name: 'Simulated Orba 2' };
+    const parts = layout === 'single'
+      ? Object.fromEntries(PART_KEYS.map(k => [k, control]))
+      : { lead: control, chord: {}, bass: {}, drum: {} };
+    this.ports = { input: { name: 'Simulated Orba 2' }, control, parts, layout };
     this.stats = { sent: 0, replies: 0, timeouts: 0, crcErrors: 0 };
     this.autoplay = autoplay;
     this.sentToParts = [];
     this.writes = [];   // every SET payload received: { domain, addr, bytes } (tests check nothing was sent)
+    this.requests = []; // every payload received (each attempt), for golden-frame and no-resend tests
+    this.rejected = []; // commands the simulated Orba refused as not allowed: { op, domain, addr }
+    this.fileLog = [];  // group-9 operations: { op, addr, args, code }
+    this.faults = [];   // injected faults, see fault()
+    this.fopts = { bulkBufSize: 512, maxMessage: 504, txSlice: 200, rxBusyPolls: 1, txBusyPolls: 1, firstReplyPad: 8, writtenListCrc: 0x4040, engineVersion: null, latencyMs: 2, ...files };
+    this.fs = new MockFs({ seed: files.seed !== false });
+    this.bulk = { rx: new Uint8Array(this.fopts.bulkBufSize), rxType: null, rxLen: 0, rxResult: 0, rxBusy: 0, tx: new Uint8Array(0), txPos: 0, txResult: 0, txBusy: 0, lsSource: null, processRx: 0, processTx: 0 };
+    this.openFile = null;   // { mode: 'read'|'write', dir, name, node | chunks, size, existed }
+    this.counters = { 0x002c: 8, 0x002d: 3, 0x002e: 40, 0x0032: 0 };
   }
   get connected() { return !!this.ports; }
   async init() {
@@ -33,14 +179,57 @@ export class MockTransport extends Emitter {
   }
   setPartOrder() {}
 
-  async request(payload) {
-    this.stats.sent++;
-    await new Promise(r => setTimeout(r, 2));
+  /** Match a command: MockTransport.match(0x03, 0x01, 0x0005). */
+  static match(cmd, group, param) { return p => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param; }
+  /**
+   * Inject a fault for the next `times` matching requests. mode:
+   *   'drop-request' the Orba never sees it (no reply, the sender times out)
+   *   'drop-reply'   the Orba acts on it but the reply is lost (the sender times out)
+   *   'reply'        the Orba answers `reply` instead (without acting)
+   */
+  fault(match, { mode = 'drop-reply', times = 1, reply = null } = {}) { this.faults.push({ match, mode, times, reply }); }
+  _takeFault(p) {
+    const f = this.faults.find(x => x.times > 0 && x.match(p));
+    if (!f) return null;
+    f.times--;
+    return f;
+  }
+
+  /** Same contract as OrbaTransport.request: resolves with the reply payload, rejects on timeout after `retries` resends. */
+  async request(payload, { timeout = 600, retries = 1 } = {}) {
+    const p = Array.from(payload);
+    let lastErr = null;
+    for (let attempt = 0; attempt <= Math.max(0, retries | 0); attempt++) {
+      this.stats.sent++;
+      this.requests.push(p);
+      if (this.requests.length > 200000) this.requests.splice(0, 100000);
+      if (this.fopts.latencyMs > 0) await sleep(this.fopts.latencyMs); else await Promise.resolve();
+      const f = this._takeFault(p);
+      const lost = () => { this.stats.timeouts++; lastErr = new Error(`timeout for ${p.slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join(' ')}`); return sleep(timeout); };
+      if (f?.mode === 'drop-request') { await lost(); continue; }
+      const reply = f?.mode === 'reply' ? Array.from(f.reply) : this._handle(p);
+      if (f?.mode === 'drop-reply') { await lost(); continue; }
+      this.stats.replies++;
+      return reply;
+    }
+    throw lastErr;
+  }
+
+  _handle(payload) {
     const [op, domain, aH, aL, ...val] = payload;
     const addr = (aH << 8) | aL;
-    this.stats.replies++;
+    if (op === 0x03) {
+      this.writes.push({ domain, addr, bytes: [...val] });
+      if (this.writes.length > 2000) this.writes.splice(0, this.writes.length - 2000);
+    }
+    if (domain === 0x09) return this._fileOp(op, addr, val);
+    if (domain === 0x01 && (op === 0x03 ? BULK_SET : BULK_GET).has(addr)) return this._bulkOp(op, addr, val);
     if (op === 0x02) {
+      if (domain === 0x01 && addr === 0x001e) return this.fopts.engineVersion ? [0x02, 0x01, 0x00, 0x1e, ...this.fopts.engineVersion] : ACK(E.InvalidParameterId);
+      if (domain === 0x03 && addr === 0x0017) return [0x02, 0x03, 0x00, 0x17, ...this._presetCrcs()];
+      if (domain === 0x03 && Object.hasOwn(COUNTER_AREA, addr)) { const v = this.counters[addr]; return [0x02, 0x03, aH, aL, (v >> 8) & 0xff, v & 0xff]; }
       const r = this.byAddr.get(`${domain}:${addr}`);
+      if (!r && domain === 0x01) { this.rejected.push({ op, domain, addr }); return ACK(E.InvalidParameterId); }
       if (!r) return [0x02, domain, aH, aL];
       const v = this.regs[r.id];
       if (r.kind === 'ascii') return [0x02, domain, aH, aL, ...[...String(v)].map(c => c.charCodeAt(0)), 0];
@@ -48,8 +237,7 @@ export class MockTransport extends Emitter {
       return [0x02, domain, aH, aL, v & 0xff];
     }
     if (op === 0x03) {
-      this.writes.push({ domain, addr, bytes: [...val] });
-      if (this.writes.length > 2000) this.writes.splice(0, this.writes.length - 2000);
+      if (domain === 0x01 && !GROUP1_SET_OK.has(addr)) { this.rejected.push({ op, domain, addr }); return ACK(E.InvalidParameterId); }
       if (domain === 0x07 && addr === 0x0002) this._transport(val[0]);
       else if (domain === 0x03 && (addr === 0x0008 || addr === 0x0009 || addr === 0x000a)) this.padTables = { ...(this.padTables || {}), [addr]: val };
       else if (domain === 0x01 && addr === 0x000b) this.scaleCommits = (this.scaleCommits || 0) + 1;
@@ -64,6 +252,148 @@ export class MockTransport extends Emitter {
       return [0x01, 0x00, 0x00];   // real unit ACK
     }
     return [0x01, 0x00, 0x00];   // real unit ACK
+  }
+
+  // ---- simulated file engine (spec §2.2-§2.8) -----------------------------------------------------
+  _presetCrcs() {
+    const files = [['/Presets/Drum', 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset'], ['/Presets/Bass', 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset'],
+      ['/Presets/Chord', 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset'], ['/Presets/Lead', 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset']];
+    return files.flatMap(([d, n]) => { const f = this.fs.get(d, n); const c = f ? crc16arc(f.data) : 0; return [(c >> 8) & 0xff, c & 0xff]; });
+  }
+  _bump(path) {
+    for (const [reg, area] of Object.entries(COUNTER_AREA)) if (path === area || path.startsWith(area + '/')) this.counters[reg] = (this.counters[reg] + 1) & 0xffff;
+  }
+  _slot(bytes) { const k = bytes.indexOf(0); return String.fromCharCode(...bytes.slice(0, k < 0 ? bytes.length : k)); }
+
+  _bulkOp(op, addr, val) {
+    const B = this.bulk, o = this.fopts;
+    if (op === 0x03 && addr === 0x0004) {                          // RxBulkTransfer: write into the RX buffer at an offset
+      if (val.length + 3 > o.maxMessage) return ACK(E.BulkTransferOverflow);
+      if (val.length < 3) return ACK(E.LengthMismatch);
+      const off = (val[0] << 8) | val[1];
+      let data;
+      if (off === 0) { B.rxType = (val[2] << 8) | val[3]; data = val.slice(4); B.rxLen = 0; B.rx.fill(0); }
+      else { if (B.rxType == null) return ACK(E.LengthMismatch); data = val.slice(2); }
+      if (off + data.length > o.bulkBufSize) return ACK(E.BulkTransferOverflow);
+      B.rx.set(data, off);
+      B.rxLen = Math.max(B.rxLen, off + data.length);              // a resent block lands on the same bytes
+      return ACK();
+    }
+    if (op === 0x03 && addr === 0x0005) { B.processRx++; B.rxResult = this._consumeRx() ? 2 : 1; B.rxBusy = o.rxBusyPolls; return ACK(); }
+    if (op === 0x03 && addr === 0x0011) { B.processTx++; B.txResult = this._produceTx() ? 2 : 1; B.txBusy = o.txBusyPolls; return ACK(); }
+    if (op === 0x02 && addr === 0x000a) { if (B.rxBusy > 0) { B.rxBusy--; return [0x02, 0x01, 0x00, 0x0a, 0]; } return [0x02, 0x01, 0x00, 0x0a, B.rxResult]; }
+    if (op === 0x02 && addr === 0x0012) { if (B.txBusy > 0) { B.txBusy--; return [0x02, 0x01, 0x00, 0x12, 0]; } return [0x02, 0x01, 0x00, 0x12, B.txResult]; }
+    if (op === 0x02 && addr === 0x0010) {                          // TxBulkTransfer: the next slice; empty at the end
+      const n = Math.min(o.txSlice, B.tx.length - B.txPos);
+      const out = Array.from(B.tx.subarray(B.txPos, B.txPos + n));
+      B.txPos += n;
+      return [0x02, 0x01, 0x00, 0x10, ...out];
+    }
+    return ACK(E.InvalidParameterId);
+  }
+  /** ProcessRx: a FILE_TRANSFER chunk [len][off][data] appended to the open write file, strictly in order. */
+  _consumeRx() {
+    const B = this.bulk, f = this.openFile;
+    if (B.rxType !== 0x000c || !f || f.mode !== 'write' || B.rxLen < 8) return false;
+    const len = readLe32(B.rx, 0), off = readLe32(B.rx, 4);
+    if (len !== B.rxLen - 8 || len > this.fopts.bulkBufSize - 8 || off !== f.size) return false;
+    f.chunks.push(B.rx.slice(8, 8 + len));
+    f.size += len;
+    return true;
+  }
+  /** ProcessTx: build the TX response for a listing (0x0D) or a file read (0x0C) request in the RX buffer. */
+  _produceTx() {
+    const B = this.bulk, o = this.fopts;
+    B.tx = new Uint8Array(0); B.txPos = 0;
+    if (B.rxLen < 8) return false;
+    const len = readLe32(B.rx, 0), off = readLe32(B.rx, 4);
+    let src;
+    if (B.rxType === 0x000d) {
+      if (B.rxLen === 136) { src = this.fs.encodeListing(this._slot(B.rx.subarray(8, 136))); if (!src) return false; B.lsSource = src; }
+      else if (B.rxLen === 8) src = B.lsSource;
+      else return false;
+      if (!src) return false;
+    } else if (B.rxType === 0x000c) {
+      const f = this.openFile;
+      if (!f || f.mode !== 'read' || B.rxLen !== 8) return false;
+      src = f.node.data;
+    } else return false;
+    if (len === 0 && off === 0) { const pad = Array.isArray(o.firstReplyPad) ? o.firstReplyPad : new Array(o.firstReplyPad).fill(0); B.tx = Uint8Array.from([...le32(src.length), ...pad]); return true; }
+    if (len > o.bulkBufSize - 10 || off + len > src.length) return false;
+    B.tx = Uint8Array.from([...le32(len), ...le32(off), ...src.subarray(off, off + len)]);
+    return true;
+  }
+
+  _fileOp(op, addr, val) {
+    const fsys = this.fs;
+    const two = () => (val.length === 256 ? [this._slot(val.slice(0, 128)), this._slot(val.slice(128))] : null);
+    const done = (code, args) => { this.fileLog.push({ op, addr, args, code }); return ACK(code); };
+    if (op === 0x03 && addr === 0x0000) {                          // OpenForRead
+      const a = two(); if (!a) return done(E.LengthMismatch);
+      if (this.openFile) return done(E.FileIsOpen, a);
+      if (!fsys.getDir(a[0])) return done(E.DirectoryNotFound, a);
+      const node = fsys.get(a[0], a[1]);
+      if (!node || node.dir) return done(E.FileNotFound, a);
+      this.openFile = { mode: 'read', dir: a[0], name: a[1], node };
+      return done(0, a);
+    }
+    if (op === 0x03 && addr === 0x0001) {                          // OpenForWrite: into tmp_<name> until Close (simulator model, §2.3)
+      const a = two(); if (!a) return done(E.LengthMismatch);
+      const dir = fsys.getDir(a[0]);
+      if (!dir) return done(E.DirectoryNotFound, a);
+      if (this.openFile?.mode === 'write') fsys.remove(this.openFile.dir, `tmp_${this.openFile.name}`);   // "discards that file"
+      const existing = fsys.get(a[0], a[1]);
+      if (existing?.dir) return done(E.UnableToCreate, a);
+      fsys.addFile(a[0], `tmp_${a[1]}`, [], { listCrc: 0 });
+      this.openFile = { mode: 'write', dir: a[0], name: a[1], chunks: [], size: 0, existed: !!existing };
+      return done(0, a);                                           // no error even when the name exists (§2.3)
+    }
+    if (op === 0x03 && addr === 0x0002) {                          // Close
+      const f = this.openFile;
+      if (!f) return done(E.NoOpenFile);
+      this.openFile = null;
+      if (f.mode === 'read') return done(0, [f.dir, f.name]);
+      fsys.remove(f.dir, `tmp_${f.name}`);
+      if (f.existed) { this._bump(f.dir); return done(E.FileExists, [f.dir, f.name]); }   // old file kept (D1, likely)
+      const data = new Uint8Array(f.size);
+      let p = 0; for (const c of f.chunks) { data.set(c, p); p += c.length; }
+      fsys.addFile(f.dir, f.name, data, { listCrc: this.fopts.writtenListCrc ?? crc16arc(data) });
+      this._bump(f.dir);
+      return done(0, [f.dir, f.name]);
+    }
+    if (op === 0x03 && addr === 0x0003) {                          // DeleteFile
+      const a = two(); if (!a) return done(E.LengthMismatch);
+      if (!fsys.getDir(a[0])) return done(E.DirectoryNotFound, a);
+      const node = fsys.get(a[0], a[1]);
+      if (!node) return done(E.FileNotFound, a);
+      if (node.dir) return done(E.UnableToDelete, a);
+      if (this.openFile && this.openFile.dir.toLowerCase() === a[0].toLowerCase() && this.openFile.name.toLowerCase() === a[1].toLowerCase()) return done(E.FileIsOpen, a);
+      fsys.remove(a[0], a[1]);
+      this._bump(a[0]);
+      return done(0, a);
+    }
+    if (op === 0x03 && addr === 0x0008) {                          // CreateDirectory (not recursive); existing -> 0x12 (D8)
+      if (val.length !== 128) return done(E.LengthMismatch);
+      const path = this._slot(val);
+      const cut = path.lastIndexOf('/');
+      const parent = cut <= 0 ? '/' : path.slice(0, cut), name = path.slice(cut + 1);
+      if (!fsys.getDir(parent)) return done(E.DirectoryNotFound, [path]);
+      if (fsys.get(parent, name)) return done(E.FileExists, [path]);
+      fsys.mkdirp(path);
+      this._bump(path);
+      return done(0, [path]);
+    }
+    if (op === 0x02 && addr === 0x0006) {                          // GetFileCRC
+      const a = two(); if (!a) return done(E.LengthMismatch);
+      const node = fsys.get(a[0], a[1]);
+      if (!node || node.dir) return done(E.FileNotFound, a);
+      const c = crc16arc(node.data);
+      this.fileLog.push({ op, addr, args: a, code: 0 });
+      return [0x02, 0x09, 0x00, 0x06, (c >> 8) & 0xff, c & 0xff];
+    }
+    // RenameFile, CopyFile, DeleteDirectory, RenameDirectory and anything else: never allowed (§2.13).
+    this.rejected.push({ op, domain: 0x09, addr });
+    return done(E.InvalidParameterId);
   }
 
   // Looper states follow RESEARCH.md (0 = stopped, 2 = recording). The record toggle goes 0 <-> 2.
@@ -82,8 +412,10 @@ export class MockTransport extends Emitter {
     if (v === 0x02 || v === 0x03) { r.loopPresent = 0; r.transportState = 0; }
   }
 
+  /** Records what the app asked for (part + channel-1 bytes) and what would go on the wire. */
   sendToPart(part, bytes) {
-    this.sentToParts.push({ part, bytes: [...bytes] });
+    if (!this.ports?.parts?.[part]) return;
+    this.sentToParts.push({ part, bytes: [...bytes], wire: this.ports.layout === 'single' ? onPartChannel(part, bytes) : [...bytes] });
     if (this.sentToParts.length > 5000) this.sentToParts.splice(0, this.sentToParts.length - 5000);
   }
 

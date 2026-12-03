@@ -101,8 +101,8 @@ import { planTake, validSequence } from '../src/renderer/engines/looper.js';
 const stock = JSON.parse(readFileSync(new URL('../src/core/vendor/stock-library.json', import.meta.url), 'utf8'));
 
 const settle = () => new Promise(r => setTimeout(r, 0));
-async function controlDevice(opts = {}) {
-  const t = new MockTransport();
+async function controlDevice(opts = {}, transportOpts = {}) {
+  const t = new MockTransport(transportOpts);
   const dev = new OrbaDevice(t, opts);
   const on = new Promise(r => { const off = dev.on('mode', m => { if (m === 'control') { off(); r(); } }); });
   await dev.init();
@@ -269,4 +269,197 @@ test('looper timing plan and close-sequence allowlist', () => {
   assert.deepEqual(validSequence(['recordOverdub', 'eraseSong']), ['recordOverdub', 'recordOverdub']);
   assert.deepEqual(validSequence(['recordOverdub', 'play']), ['recordOverdub', 'play']);
   assert.equal(validSequence([], null), null);
+});
+
+import { findOrbaPorts, onPartChannel } from '../src/core/transport.js';
+import { PART_CHANNELS } from '../src/core/registers.js';
+
+// Minimal stand-in for a Web MIDI access object.
+const fakeAccess = (inNames, outNames) => {
+  const port = (name, i, kind) => ({ id: `${kind}-${i}`, name, state: 'connected', sent: [], send(b, ts) { this.sent.push({ b: [...b], ts }); } });
+  return {
+    inputs: new Map(inNames.map((n, i) => [`in${i}`, port(n, i, 'input')])),
+    outputs: new Map(outNames.map((n, i) => [`out${i}`, port(n, i, 'output')])),
+  };
+};
+
+test('firmware 1.0.x: four outputs map to parts in order, Lead output carries control', () => {
+  const a = fakeAccess(['Artiphon Orba 2 USB'], ['MIDIOUT3 (Artiphon Orba 2 USB)', 'Artiphon Orba 2 USB', 'MIDIOUT4 (Artiphon Orba 2 USB)', 'MIDIOUT2 (Artiphon Orba 2 USB)']);
+  const p = findOrbaPorts(a);
+  assert.equal(p.layout, 'multi');
+  assert.equal(p.control.name, 'Artiphon Orba 2 USB');
+  assert.deepEqual(PART_KEYS.map(k => p.parts[k].name), ['Artiphon Orba 2 USB', 'MIDIOUT2 (Artiphon Orba 2 USB)', 'MIDIOUT3 (Artiphon Orba 2 USB)', 'MIDIOUT4 (Artiphon Orba 2 USB)']);
+});
+
+test('firmware 1.1.17: one output is shared by every part and the part order is ignored', () => {
+  const a = fakeAccess(['Artiphon Orba 2 USB'], ['Artiphon Orba 2 USB', 'Microsoft GS Wavetable Synth']);
+  const p = findOrbaPorts(a, ['drum', 'bass', 'chord', 'lead']);
+  assert.equal(p.layout, 'single');
+  for (const k of PART_KEYS) assert.equal(p.parts[k], p.control, k);
+});
+
+test('a shared port moves channel messages to the part channel and leaves system messages alone', () => {
+  assert.deepEqual(onPartChannel('lead', [0x90, 60, 80]), [0x90, 60, 80]);
+  assert.deepEqual(onPartChannel('chord', [0x90, 60, 80]), [0x9f, 60, 80]);
+  assert.deepEqual(onPartChannel('bass', [0x80, 40, 0]), [0x88, 40, 0]);
+  assert.deepEqual(onPartChannel('drum', [0xb5, 123, 0]), [0xb9, 123, 0]);   // any source channel
+  assert.deepEqual(onPartChannel('drum', [0xe0, 0, 0x40]), [0xe9, 0, 0x40]);
+  assert.deepEqual(onPartChannel('chord', [0xf8]), [0xf8]);
+  assert.deepEqual(onPartChannel('nope', [0x90, 60, 80]), [0x90, 60, 80]);
+  const src = [0x90, 60, 80];
+  onPartChannel('chord', src);
+  assert.deepEqual(src, [0x90, 60, 80]);                                         // caller's bytes untouched
+});
+
+test('OrbaTransport on a shared port sends every part on its own channel, multi ports unchanged', async () => {
+  const { OrbaTransport } = await import('../src/core/transport.js');
+  for (const [outs, layout] of [[['Artiphon Orba 2 USB'], 'single'], [['Artiphon Orba 2 USB', 'MIDIOUT2 (Artiphon Orba 2 USB)', 'MIDIOUT3 (Artiphon Orba 2 USB)', 'MIDIOUT4 (Artiphon Orba 2 USB)'], 'multi']]) {
+    const t = new OrbaTransport();
+    t.ports = findOrbaPorts(fakeAccess(['Artiphon Orba 2 USB'], outs));
+    assert.equal(t.ports.layout, layout);
+    for (const k of PART_KEYS) t.sendToPart(k, [0x90, 60, 80], 5);
+    for (const k of PART_KEYS) {
+      const sent = t.ports.parts[k].sent.filter(s => s.ts === 5).map(s => s.b[0]);
+      if (layout === 'single') assert.ok(sent.includes(0x90 | (PART_CHANNELS[k] - 1)), k);
+      else assert.deepEqual(sent, [0x90], k);
+    }
+  }
+});
+
+test('panic on a shared port reaches all four part channels', async () => {
+  const { dev, t } = await controlDevice({}, { layout: 'single' });
+  t.sentToParts.length = 0;
+  dev.panic();
+  assert.equal(t.sentToParts.length, 4 * 130);
+  for (const part of PART_KEYS) {
+    const st = 0xb0 | (PART_CHANNELS[part] - 1);
+    const wire = t.sentToParts.filter(m => m.part === part).map(m => m.wire.join(','));
+    assert.ok(wire.includes(`${st},123,0`) && wire.includes(`${st},120,0`), part);
+    assert.ok(wire.includes(`${0x80 | (PART_CHANNELS[part] - 1)},127,0`), part);
+  }
+});
+
+// ---- firmware 1.1.17 follow-up fixes ----
+const fakeOut = (id, name) => ({ id, name, state: 'connected', sent: [], send(b, ts) { this.sent.push({ b: [...b], ts }); } });
+
+test('a hot-plugged 1.0.x Orba moves from the single to the multi layout as its outputs arrive', async () => {
+  const { OrbaTransport } = await import('../src/core/transport.js');
+  const t = new OrbaTransport();
+  const a = fakeAccess(['Artiphon Orba 2 USB'], ['Artiphon Orba 2 USB']);
+  t.access = a;
+  const seen = [];
+  t.on('connected', p => seen.push(p.layout));
+  t._rescan();
+  assert.equal(t.ports.layout, 'single');
+  t._rescan();                                    // same ports (e.g. an 'open' statechange): no reconnect
+  assert.deepEqual(seen, ['single']);
+  for (const n of [2, 3, 4]) a.outputs.set(`out${n}`, fakeOut(`output-${n}`, `MIDIOUT${n} (Artiphon Orba 2 USB)`));
+  t._rescan();
+  assert.equal(t.ports.layout, 'multi');
+  assert.deepEqual(PART_KEYS.map(k => t.ports.parts[k].name), ['Artiphon Orba 2 USB', 'MIDIOUT2 (Artiphon Orba 2 USB)', 'MIDIOUT3 (Artiphon Orba 2 USB)', 'MIDIOUT4 (Artiphon Orba 2 USB)']);
+  assert.deepEqual(seen, ['single', 'multi']);
+  t.sendToPart('drum', [0x90, 36, 100]);
+  assert.deepEqual(t.ports.parts.drum.sent.map(s => s.b), [[0x90, 36, 100]], 'drum goes to MIDIOUT4 on channel 1');
+});
+
+test('port statechanges are gathered: one rescan after they settle', async () => {
+  const { OrbaTransport } = await import('../src/core/transport.js');
+  const a = fakeAccess(['Artiphon Orba 2 USB'], []);
+  const desc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', { value: { requestMIDIAccess: async () => a }, configurable: true, writable: true });
+  try {
+    const t = new OrbaTransport();
+    const seen = [];
+    t.on('connected', p => seen.push(p.layout));
+    await t.init();
+    assert.equal(t.ports, null);
+    ['Artiphon Orba 2 USB', 'MIDIOUT2 (Artiphon Orba 2 USB)', 'MIDIOUT3 (Artiphon Orba 2 USB)', 'MIDIOUT4 (Artiphon Orba 2 USB)'].forEach((n, i) => {
+      a.outputs.set(`out${i}`, fakeOut(`output-${i}`, n));
+      a.onstatechange();
+    });
+    assert.deepEqual(seen, [], 'not while the ports are still arriving');
+    await new Promise(r => setTimeout(r, 320));
+    assert.deepEqual(seen, ['multi']);
+  } finally {
+    Object.defineProperty(globalThis, 'navigator', desc);
+  }
+});
+
+test('undo of a sound whose earlier sound is unknown is skipped; a known earlier sound is put back', async () => {
+  const allowedByPart = { song: new Set(stock.songs.map(s => s.filename)) };
+  for (const p of PART_KEYS) allowedByPart[p] = new Set(stock.presets[p].map(x => x.filename));
+  const allowedFiles = new Set(Object.values(allowedByPart).flatMap(s => [...s]));
+  const stem = f => f.replace(/_[0-9a-f]{32}\.\w+$/i, '');
+  const [a, b] = stock.presets.lead.map(x => x.filename);
+
+  const { dev, t } = await controlDevice({ allowedFiles, allowedByPart });
+  await dev.set('tempo', 9500);                   // an older, unrelated change
+  await dev.selectPreset('lead', a);              // first load of the session: earlier sound unknown
+  assert.equal(dev.journal.at(-1).before, null);
+  t.writes.length = 0;
+  const e = await dev.undo();
+  assert.equal(e.skipped, true);
+  assert.equal(e.id, 'preset.lead');
+  assert.equal(t.writes.length, 0, 'nothing written');
+  assert.equal(dev.state.leadName, stem(a), 'the new sound stays');
+  assert.equal(dev.journal.at(-1).id, 'tempo', 'the entry is gone, older ones stay reachable');
+  await dev.undo();
+  assert.equal(dev.state.tempo, 12000);
+
+  // The caller's guess of the loaded sound makes the first load undoable; one that could not be
+  // loaded into that part is not journaled.
+  const r = await controlDevice({ allowedFiles, allowedByPart });
+  await r.dev.selectPreset('chord', stock.presets.chord[0].filename, { before: stock.presets.drum[0].filename });
+  assert.equal(r.dev.journal.at(-1).before, null);
+  await r.dev.selectPreset('lead', b, { before: a });
+  assert.equal(r.dev.journal.at(-1).before, a);
+  await r.dev.selectPreset('lead', a, { before: 'Other_00000000000000000000000000000000.artipreset' });
+  assert.equal(r.dev.journal.at(-1).before, b, 'what this app loaded wins over the guess');
+  const u1 = await r.dev.undo();
+  assert.ok(!u1.skipped);
+  assert.equal(r.dev.state.leadName, stem(b));
+  const u2 = await r.dev.undo();
+  assert.ok(!u2.skipped);
+  assert.equal(r.dev.state.leadName, stem(a));
+});
+
+// regressions-5: during a sound transfer hold no note goes out, so nothing may claim one did.
+test('Port map check and sound preview while a sound transfer holds the port: off, and refused as busy, nothing sent', async () => {
+  const { installDiagnostics } = await import('../src/renderer/views/diagnostics.js');
+  const library = (await import('../src/renderer/engines/library.js')).default;
+  const t = new MockTransport({ files: { latencyMs: 0 } });
+  const dev = new OrbaDevice(t);
+  const on = new Promise(r => { const off = dev.on('mode', m => { if (m === 'control') { off(); r(); } }); });
+  await dev.init();
+  await on;
+  dev._stopPolling();
+  const defs = {}, said = [];
+  let st = { device: { status: 'ready', mode: 'control', state: { ...dev.state } }, settings: { audition: true }, library: { presets: [], songs: [] } };
+  const ctx = {
+    device: dev, store: { get: () => st, set: p => { st = { ...st, ...p }; }, subscribe: () => () => {} },
+    actions: { define: d => { defs[d.id] = d; } },
+    ui: { status: m => said.push(m), pushEscape: () => () => {} },
+    settings: { get: () => ({}), save() {} }, engines: {}, stockFiles: new Set(), allowedFiles: null,
+  };
+  installDiagnostics(ctx);
+  const lib = await library.install(ctx);
+  assert.equal(defs['diag.portCheck.start'].enabled(st), true, 'on before the hold');
+  assert.equal(defs['sound.audition'].enabled(st), true);
+  const REASON = 'Sending a sound to the Orba';
+  const h = await dev.holdForFiles(REASON);
+  try {
+    t.sentToParts.length = 0;
+    assert.equal(defs['diag.portCheck.start'].enabled(st), false, 'the check is off while held');
+    assert.equal(defs['diag.portCheck.replay'].enabled(st), false);
+    assert.equal(defs['sound.audition'].enabled(st), false, 'the preview is off while held');
+    assert.throws(() => defs['diag.portCheck.start'].run(), { message: `The Orba is busy: ${REASON}. Run the check when it finishes.` },
+      'never "The Orba is not connected" (which invites unplugging it mid-file)');
+    assert.equal(defs['diag.portCheck.cancel'].enabled(st), false, 'the check did not start');
+    assert.equal(lib.audition('bass'), false);
+    assert.equal(said.at(-1), `The Orba is busy: ${REASON}. No preview was played.`);
+    assert.equal(lib.auditioning(), false);
+    assert.equal(t.sentToParts.length, 0);
+  } finally { await h.release(); dev._stopPolling(); }
+  assert.equal(defs['diag.portCheck.start'].enabled(st), true, 'on again after the release');
+  assert.equal(defs['sound.audition'].enabled(st), true);
 });

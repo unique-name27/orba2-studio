@@ -11,6 +11,7 @@
 import { PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
+import { heardWaitWhy } from './addsound.js';
 
 export const SCENE_PARTS = ['drum', 'bass', 'chord', 'lead'];   // display + apply order
 export const QNAMES = ['As played', 'Grid', 'Swing'];
@@ -209,7 +210,8 @@ export default {
       const missing = SCENE_PARTS.filter(p => !parts[p].file || !ctx.allowedFiles.has(parts[p].file));
       return {
         id: rec.id || kind, kind, name: rec.name || 'Scene', savedAt: rec.savedAt, sceneName: rec.sceneName,
-        description: '', tags: [], parts, tempoRaw: rec.tempo != null ? clampRaw(rec.tempo) : null,
+        // The saved tempo as it was (the register's own range); the 50-200 clamp is only for song tempos.
+        description: '', tags: [], parts, tempoRaw: int(rec.tempo, 4000, 24000),
         root: rec.root, scale: rec.scale, keyText: null, scaleText: null,
         mix, missing, ready: true, partial: missing.length > 0, coverFile: parts.drum.file,
       };
@@ -278,7 +280,7 @@ export default {
         const isSame = curFile ? curFile === t.file : (!!t.name && nameKey(cur) === nameKey(t.name));
         if (isSame) { same.push(label); continue; }
         lines.push({ part: p, label, from: cur || '—', to: t.name });
-        steps.push({ kind: 'sound', label, to: t.name, run: () => device.selectPreset(p, t.file) });
+        steps.push({ kind: 'sound', label, to: t.name, run: () => device.selectPreset(p, t.file, { before: curFile }) });   // so U can undo it
       }
       const soundChanges = steps.length > 0;
       const settings = {};   // snapshot kinds: written together through device.applySnapshot
@@ -539,15 +541,18 @@ export default {
     const control = s => isReady(s) && s.device.mode === 'control';
     const idle = s => !s.scenes?.busy;
     const def = d => actions.define({ group: 'Scenes', ...d });
+    // While First time 4 waits for its answer the test tone must stay the Bass: no scene changes the
+    // sounds then. The press says why.
+    const heardWait = () => { const why = heardWaitWhy(store.get()); if (why) throw new Error(why); };
 
     def({ id: 'scene.recall', label: 'Apply scene', enabled: s => control(s) && idle(s),
-      run: ({ id } = {}) => recall(id) });
+      run: ({ id } = {}) => { heardWait(); return recall(id); } });
     def({ id: 'scene.undoRecall', label: 'Undo recall (put back what you had)', enabled: s => control(s) && idle(s) && (s.scenes?.undoCount || 0) > 0,
-      run: () => undoRecall() });
+      run: () => { heardWait(); return undoRecall(); } });
     def({ id: 'scene.saveCurrent', label: 'Save current as a scene', enabled: s => isReady(s) && idle(s),
       run: ({ name } = {}) => saveCurrent(name) });
-    def({ id: 'scene.next', label: 'Next scene (applies it)', enabled: s => control(s) && idle(s), run: () => step(1) });
-    def({ id: 'scene.prev', label: 'Previous scene (applies it)', enabled: s => control(s) && idle(s), run: () => step(-1) });
+    def({ id: 'scene.next', label: 'Next scene (applies it)', enabled: s => control(s) && idle(s), run: () => { heardWait(); return step(1); } });
+    def({ id: 'scene.prev', label: 'Previous scene (applies it)', enabled: s => control(s) && idle(s), run: () => { heardWait(); return step(-1); } });
     def({ id: 'scene.delete', label: 'Delete saved scene', danger: 'confirm', external: false,
       confirmTitle: 'Delete this saved scene?', confirmLabel: 'Delete scene',
       confirmBody: 'This removes the scene from My scenes on this computer. Your Orba and its sounds are not changed. This cannot be undone.',

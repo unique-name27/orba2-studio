@@ -43,7 +43,10 @@ export default {
 
     // ---- tempo + timing ----
     const tempo = ui.stepper({ label: 'Tempo', value: Math.round((st().tempo ?? 12000) / 100), min: 50, max: 200,
-      format: v => ({ main: v, sub: 'BPM' }), onChange: v => actions.run('tempo.set', { bpm: v }, { source: 'click' }) });
+      format: v => ({ main: v, sub: 'BPM' }),
+      // The stepper shows its new value before the write. If the write was refused (repeat-press
+      // guard, read-only) or failed, show the Orba's tempo again, so the next click steps from it.
+      onChange: v => actions.run('tempo.set', { bpm: v }, { source: 'click' }).then(ok => { if (!ok) tempo.set(Math.round((st().tempo ?? 12000) / 100)); }) });
     const tap = ui.actionButton('tempo.tap', { label: 'Tap tempo', cls: 'big' });
     const metro = ui.chips({ label: 'Metronome', options: [{ label: 'Off', value: 0 }, { label: 'While recording', value: 1 }, { label: 'Always', value: 2 }], value: st().metronome,
       onChange: v => device.set('metronome', v).then(() => ui.status('Metronome changed.')).catch(e => ui.status(e.message, 'error')) });

@@ -25,5 +25,8 @@ export function runEscape() {
   return true;
 }
 
+/** True while a modal entry (the confirm dialog) is open: input.js then runs no shortcut but Panic. */
+export const hasModal = () => stack.some(e => e.modal);
+
 /** Number of handlers waiting (for tests and diagnostics). */
 export const escapeDepth = () => stack.length;

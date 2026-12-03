@@ -3,7 +3,17 @@
 // Every device is built like the app's: with the real host (saved baseline + journal) and the stock
 // allowlist. Tests that write (write-*, preset-swap, looper-learn) refuse to run until a saved
 // baseline exists in userData/baseline.json. No test builds SysEx itself or erases anything.
+//
+// With --mock every test runs against the simulated Orba (MockTransport), never the real one; the
+// main process also refuses Web MIDI to --mock runs. The files-* tests (src/renderer/filetests.js)
+// are read-only file-transfer rungs R2-R5 and R7 of docs/SOUND-TRANSFER-SPEC.md §4. The write
+// rungs (files-write-tiny R8, files-write-ramp R9, files-install-inception; src/renderer/filewrite.js)
+// also need --allow-device-write.
 import { OrbaDevice } from '../core/device.js';
+import { OrbaTransport } from '../core/transport.js';
+import { MockTransport } from '../core/mock.js';
+import { createFileTests, fileTestPlanError, R5_FILE } from './filetests.js';
+import { createFileWriteTests } from './filewrite.js';
 import stock from '../core/vendor/stock-library.json' with { type: 'json' };
 
 const STOCK_BY_PART = { drum: new Set(), bass: new Set(), chord: new Set(), lead: new Set(), song: new Set() };
@@ -11,13 +21,59 @@ for (const [part, list] of Object.entries(stock.presets)) for (const p of list) 
 for (const s of stock.songs) STOCK_BY_PART.song.add(s.filename);
 const STOCK_FILES = new Set(Object.values(STOCK_BY_PART).flatMap(set => [...set]));
 
+let FLAGS = {};
+const liveDevices = [];   // devices earlier tests in this run started (they keep the port busy)
 function makeDevice() {
   const h = window.host;
-  return new OrbaDevice(undefined, {
+  const dev = new OrbaDevice(FLAGS.mock ? new MockTransport({ layout: FLAGS.mockLayout || 'single' }) : undefined, {
     host: { getBaseline: h.getBaseline, saveBaseline: h.saveBaseline, appendJournal: h.appendJournal },
     allowedFiles: STOCK_FILES, allowedByPart: STOCK_BY_PART,
   });
+  liveDevices.push(dev);
+  return dev;
 }
+
+// The files-* tests talk to the Orba through a bare transport that nothing else uses: no device
+// polling, no resync reads between Open and Close (spec K10: the app holds the port exclusively).
+// A files-* test runs alone in its run (fileTestPlanError), and the main process refuses a real
+// self-test while Orba 2 Studio or another real self-test is running (automation.js claimSelftestLock).
+let fileTransport = null;
+async function getFileTransport() {
+  // Checked on every call, before the cached transport is handed out (the run plan check below
+  // already refuses mixing files-* with device tests; this is the second guard).
+  if (liveDevices.length) throw new Error('refused: run the files-* tests in their own run (an earlier test in this run is still talking to the Orba; file transfers need the port to themselves, spec K10)');
+  if (fileTransport) return fileTransport;
+  if (FLAGS.mock) {
+    const t = new MockTransport({ layout: 'single' });
+    // Dry run of R5: give the simulated Orba the PC copy of the preset, so the comparison is real.
+    const pc = await window.host.readLibraryBytes(R5_FILE.part, R5_FILE.name).catch(() => null);
+    if (pc?.bytes) t.fs.addFile(R5_FILE.dir, R5_FILE.name, Uint8Array.from(pc.bytes));
+    fileTransport = t;
+    return t;
+  }
+  const t = new OrbaTransport();
+  await t.init();
+  const t0 = performance.now();
+  while (!t.connected) {
+    if (performance.now() - t0 > 8000) throw new Error('timeout waiting for the Orba');
+    await sleep(50);
+  }
+  await sleep(600);   // the transport rescans 250 ms after each port change; let the port set settle first
+  fileTransport = t;
+  return t;
+}
+const fileHost = {
+  readLibraryBytes: (part, name) => window.host.readLibraryBytes(part, name),
+  readUserSampleBytes: (pool, name) => window.host.readUserSampleBytes(pool, name),
+  readBackupBytes: (id, rel) => window.host.backup.read(id, rel),
+  saveTranscript: (file, text) => window.host.data.write('file-transcripts', file, text),
+  backupStore: {
+    begin: (o) => window.host.backup.begin(o),
+    stat: (id, rel) => window.host.backup.stat(id, rel),
+    put: (id, rel, bytes) => window.host.backup.put(id, rel, bytes),
+    putManifest: (id, text) => window.host.backup.putManifest(id, text),
+  },
+};
 
 const out = document.getElementById('out');
 const log = (...a) => { const s = a.map(x => typeof x === 'string' ? x : JSON.stringify(x)).join(' '); out.textContent += '\n' + s; console.log(s); };
@@ -62,6 +118,7 @@ const TESTS = {
     await dev.init();
     await waitReady(dev);
     const ms = Math.round(performance.now() - t0);
+    dev._stopPolling();   // nothing keeps talking to the Orba after this test
     return { connectAndReadMs: ms, ports: { input: dev.t.ports.input.name, control: dev.t.ports.control.name, parts: Object.fromEntries(Object.entries(dev.t.ports.parts).map(([k, p]) => [k, p.name])) }, state: dev.state, stats: dev.t.stats };
   },
 
@@ -155,14 +212,21 @@ const TESTS = {
 
 (async () => {
   const flags = await window.host.flags();
+  FLAGS = flags || {};
+  Object.assign(TESTS, createFileTests({ getTransport: getFileTransport, host: fileHost, log, flags: FLAGS }));
+  Object.assign(TESTS, createFileWriteTests({ getTransport: getFileTransport, host: fileHost, log, flags: FLAGS }));
+  if (FLAGS.mock) log('SIMULATED ORBA (--mock): no test touches the real device');
   const names = String(flags.selftest === true ? 'read' : flags.selftest).split(',');
+  // A files-* test runs alone (spec §4, K10): refused before any test starts, so nothing is sent.
+  const planError = fileTestPlanError(names);
+  if (planError) { log(planError); window.host.selftestDone({ ok: false, results: { refused: planError } }); return; }
   const results = {};
   let ok = true;
   for (const n of names) {
     const fn = TESTS[n];
     if (!fn) { results[n] = { error: 'unknown test' }; ok = false; continue; }
     try { results[n] = await fn(); log(n, 'ok'); }
-    catch (e) { results[n] = { error: e.message }; ok = false; log(n, 'FAILED', e.message); }
+    catch (e) { results[n] = { error: e.message, ...(e.details ? { details: e.details } : {}) }; ok = false; log(n, 'FAILED', e.message); }
   }
   window.host.selftestDone({ ok, results });
 })();

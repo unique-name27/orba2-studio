@@ -137,10 +137,14 @@ export function writeSmf({ ppq = DEFAULT_PPQ, tempoBpm = 120, keySig = null, tim
     conductor.push({ tick: 0, meta: META.keySignature, data: [sf & 0xff, mi] });
   }
 
-  const out = [...chunk('MThd', [...u16(1), ...u16(tracks.length + 1), ...u16(ppq)])];
-  out.push(...trackChunk(conductor, { name: name || 'Orba 2 Studio', endTick }));
-  for (const t of tracks) out.push(...trackChunk(t.events || [], { name: t.name, channel: t.channel, endTick }));
-  return Uint8Array.from(out);
+  // Chunks are copied in with set(): spreading a whole track into push() passes every byte as an
+  // argument and overflows the call stack for long takes (about 120 KB of track data).
+  const parts = [chunk('MThd', [...u16(1), ...u16(tracks.length + 1), ...u16(ppq)]), trackChunk(conductor, { name: name || 'Orba 2 Studio', endTick })];
+  for (const t of tracks) parts.push(trackChunk(t.events || [], { name: t.name, channel: t.channel, endTick }));
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
 }
 
 /**

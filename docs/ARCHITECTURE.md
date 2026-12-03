@@ -42,6 +42,21 @@ It never touches firmware, storage, the serial port or undocumented registers.
    read-only "observe" mode and explains why.
 8. Stuck notes can always be cleared: the `panic` action is always enabled (key X, Remote,
    hotkey), and `app.js` calls `device.panic()` on `beforeunload`. See the device contract below.
+9. File transfer (`src/core/files.js`, spec `SOUND-TRANSFER-SPEC.md`) is the only other path that
+   builds device payloads, and only for group-9 file ops and group-1 bulk registers. One encoder
+   (`encodeCommand`) refuses anything outside the spec §2.13 whitelist and re-checks every field
+   slot (≤ 127 bytes, full path ≤ 108, allowed characters, no reserved names). Never overwrite a
+   name a fresh listing shows; verify every write by read-back; resend only RxBulkTransfer blocks;
+   delete only files the same `FileSession` wrote and whose Close answered 00 (never while a file
+   may be open, never after a Close that got no answer or 0x12; only inside Connect's delete
+   whitelist). Listing and read requests always go as one RxBulkTransfer message.
+   `writeFile` / `mkdir` / `deleteFile` need `{ allowWrite: true }`; a `readOnly` session cannot
+   encode OpenForWrite, DeleteFile, CreateDirectory or ProcessRx at all. Its users: the read-only
+   `files-*` self-tests (rungs R2-R5, R7), the step-by-step tests in `filewrite.js`, and the Add sound
+   screen through `src/renderer/soundtransfer.js`. That module makes exactly three sessions (write,
+   load-only, look), never deletes, and never sends GetFileCRC. On a real Orba, Add sound sends and
+   loads the user's own sounds only after the five first-time checks (spec R13) passed, with the
+   checklist ticked in this app session.
 
 ## Process model
 - **Main process** `src/main/`: window + permissions, read-only library & vault, settings,
@@ -129,9 +144,12 @@ click-only). Auto-repeat ignored. Actions may declare their own default with `ke
   `{ file, part }`; a bare filename gets its part from the library folder (`.artisong` → song).
 - `device.sendToPart` lets note-off (`0x8n`), CC120 and CC123 through whenever the transport
   ports exist, even when the status is not `ready`. `device.panic()` sends CC123 + CC120 +
-  explicit note-offs (all 128 notes) on channel 1 to every part port (not yet tested on
-  hardware). The `panic` action runs `engines.notes.allOff()` if present, else
-  `device.panic()` (one path, no double send).
+  explicit note-offs (all 128 notes) to every part: on its own port (firmware 1.0.x), or on its
+  own channel of the one shared port (1.1.17+, `transport.onPartChannel`). Not yet tested on
+  hardware. The `panic` action first stops a running capture replay
+  (`engines.capture.stopReplay()`, which sends its own all-off) and a sound preview
+  (`engines.library.stopAudition()`), then runs `engines.notes.allOff()` if present, else
+  `device.panic()` (one all-off path). With a confirm dialog open, Panic is the only key that runs.
 - `device.snapshot()` / `applySnapshot()` only cover the safe set (rule 6).
 
 ### View contract
@@ -185,4 +203,13 @@ earcons/speech.
 --view=<id>` for every view (always with `--mock`; add `--width=1088 --height=688` to see the
 125 % layout) · `npx electron . --selftest=<names>` against the real unit (read-only unless
 named `write-*`, which restore the baseline; only when the user asks). Never touch COM3.
-Never scan.
+Never scan. With `--mock` every self-test runs on the simulated Orba, and the main process refuses
+Web MIDI to `--mock` runs. File-transfer self-tests (`src/renderer/filetests.js`, read-only, each in
+its own run, Artiphon Connect closed): `files-gets` (R2), `files-list` (R3/R4), `files-read` (R5),
+`files-backup` (R7: `userData/device-backup/<id>/` + SHA-256 `manifest.json`, resumable;
+`--backup-samples` adds /SamplePools, `--backup-max-files=N` stops cleanly after N new files,
+`--backup-new` starts a fresh backup instead of resuming; `--max-message=128` is the §4 R9 fallback
+size for write chunks only, so it changes nothing in these read-only rungs: listing and read
+requests always go as one message, as Connect sends them). Each saves its full frame transcript
+to `userData/file-transcripts/`. A files-* name must be the only test in its run, and a self-test
+on the real Orba is refused while Orba 2 Studio (or another real self-test) is running.

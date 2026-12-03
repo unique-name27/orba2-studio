@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { writeSmf, readSmf, notesOf, vlq, readVlq, keySignature, msToTicks, ticksToMs } from '../src/core/smf.js';
-import { createCapture, collect, parseJournal } from '../src/renderer/engines/capture.js';
+import { createCapture, collect, parseJournal, render } from '../src/renderer/engines/capture.js';
 
 const hex = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join(' ');
 const ascii = s => Array.from(s, c => c.charCodeAt(0));
@@ -379,4 +379,31 @@ test('capture: replay sends channel-1 messages to each part ahead of time; Stop 
   r.device.status = 'searching';
   assert.equal(r.api.replay(1), false, 'needs a connected Orba');
   r.api.dispose();
+});
+
+// ---- long takes and one-shot lengths ----
+
+test('a long take (200,000 events, about 800 KB) is written without overflowing the stack', () => {
+  const events = [];
+  for (let i = 0; i < 200000; i++) events.push({ tick: i, bytes: [0xb0, 1, i & 0x7f] });
+  const f = writeSmf({ tracks: [{ name: 'Lead', events }] });
+  assert.ok(f instanceof Uint8Array);
+  assert.ok(f.length > 800000);
+  const r = readSmf(f);
+  assert.equal(r.tracks.length, 2);
+  assert.equal(r.tracks[1].events.filter(e => e.kind === 'midi').length, 200000);
+  assert.equal(r.tracks[1].endTick, 199999);
+});
+
+test('collect: a take that ends on a drum hit gives that hit its full one-shot length', () => {
+  const c = collect([
+    { t: 0, b: [0x90, 60, 100] }, { t: 200, b: [0x80, 60, 0] },
+    { t: 500, b: [0x99, 38, 100] }, { t: 1000, b: [0x99, 36, 100] },   // drum hits with no note-off
+  ], [], { oneShot: new Set([9]) });
+  const offs = c.events.filter(e => (e.b[0] & 0xf0) === 0x80 && (e.b[0] & 0x0f) === 9).map(e => [e.b[1], e.t]);
+  assert.deepEqual(offs, [[38, 750], [36, 1250]]);
+  assert.equal(c.tEnd, 1250, 'the take end covers the last hit');
+  const f = readSmf(render(c, { tempo: 120, key: 24, scale: 0, midiMode: 0 }, 't').bytes);
+  const drum = notesOf(f.tracks.find(t => t.name === 'Drum'));
+  assert.deepEqual(drum.map(n => [n.note, n.start, n.end]), [[38, 480, 720], [36, 960, 1200]]);
 });

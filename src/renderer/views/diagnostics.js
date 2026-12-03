@@ -5,7 +5,7 @@
 // installDiagnostics(ctx) is called once at startup by the earcons engine: the MIDI monitor keeps
 // history from the moment the app starts, a saved port map is applied before the Orba connects,
 // and every control here is an action (keys, the Looper Remote, the pipe and the CLI).
-import { PART_KEYS, PART_NAMES, REGISTERS } from '../../core/registers.js';
+import { PART_KEYS, PART_NAMES, PART_CHANNELS, REGISTERS } from '../../core/registers.js';
 import { fmtValue, baselineDiffs, labelOf } from './settings.js';
 
 const STYLE_ID = 'diagnostics-view-css';
@@ -50,9 +50,15 @@ const partOfMsg = (d, midiMode) => (d[0] < 0xf0 && (midiMode == null || midiMode
 const monList = () => (mon.filter === 'notes' ? mon.notes : mon.all);
 const monPages = () => Math.max(1, Math.ceil(monList().length / LINES));
 
-/** Which part key the app currently sends to on physical output i (0-3), or null. */
+/** One shared output (firmware 1.1.17+): parts are picked by channel, so there is no order to fix. */
+const isSingle = device => device.t?.ports?.layout === 'single';
+const slotName = (device, i, part) => (isSingle(device) ? `Channel ${PART_CHANNELS[part]} (${PART_NAMES[part]})` : `Output ${i + 1}`);
+
+/** Which part key the app currently sends to on physical output i (0-3), or null. On a shared
+ *  port, step i tests part i's channel instead. */
 function outputPart(device, i) {
   const ports = device.t?.ports;
+  if (ports?.layout === 'single') return PART_KEYS[i] ?? null;
   if (ports?.outputs && ports.parts) {
     const out = ports.outputs[i];
     return out ? (PART_KEYS.find(k => ports.parts[k] === out) || null) : null;
@@ -63,6 +69,9 @@ const currentOrder = device => [0, 1, 2, 3].map(i => outputPart(device, i));
 const sameOrder = (a, b) => a.length === b.length && a.every((k, i) => k === b[i]);
 const validOrder = o => Array.isArray(o) && o.length === 4 && new Set(o).size === 4 && o.every(k => PART_KEYS.includes(k));
 const partList = order => order.map((k, i) => `output ${i + 1} plays ${PART_NAMES[k]}`).join(', ');
+/** A saved port map record made on the other port layout than the connected Orba's (null when
+ *  nothing is connected). Records without a layout field were made on four outputs. */
+const otherLayout = (pm, device) => (pm && device.t?.ports ? (pm.layout === 'single') !== isSingle(device) : null);
 
 /** Plain-text report. No personal data: no file paths, no user names, no sound or song names. */
 export async function buildReport(ctx) {
@@ -81,12 +90,13 @@ export async function buildReport(ctx) {
   L.push(`Status: ${device.status}${device.lastError ? ` (last error: ${device.lastError})` : ''}`);
   L.push(`Mode: ${device.mode}${device.modeReason ? ` (${device.modeReason})` : ''}`);
   L.push(`Input port: ${ports?.input?.name || '—'}`, `Control port: ${ports?.control?.name || '—'}`);
-  L.push(`Part outputs: ${PART_KEYS.map(k => `${PART_NAMES[k]} = ${ports?.parts?.[k]?.name || (ports?.parts?.[k] ? 'simulated' : 'missing')}`).join(', ')}`);
+  L.push(`Port layout: ${ports?.layout === 'single' ? 'one shared output (parts by channel)' : ports ? 'one output per part' : '—'}`);
+  L.push(`Part outputs: ${PART_KEYS.map(k => `${PART_NAMES[k]} = ${ports?.parts?.[k]?.name || (ports?.parts?.[k] ? 'simulated' : 'missing')}${ports?.layout === 'single' ? ` ch${PART_CHANNELS[k]}` : ''}`).join(', ')}`);
   if (ports?.outputs) L.push(`All Orba outputs in order: ${ports.outputs.map(o => o.name).join(' | ')}`);
   L.push(`Current part order: ${currentOrder(device).map(k => k || '—').join(', ')}`);
   L.push(`Counters: sent ${stats.sent ?? 0}, replies ${stats.replies ?? 0}, timeouts ${stats.timeouts ?? 0}, CRC errors ${stats.crcErrors ?? 0}`);
   L.push('', '[Orba settings now] (sound and song names left out)');
-  for (const r of REGISTERS) if (r.kind !== 'ascii') L.push(`${r.id}: ${ds[r.id] ?? '—'}${ds[r.id] != null ? ` (${fmtValue(r.id, ds[r.id])})` : ''}`);
+  for (const r of REGISTERS) if (r.kind !== 'ascii') L.push(`${r.id}: ${ds[r.id] ?? '—'}${ds[r.id] != null ? ` (${fmtValue(r.id, ds[r.id])})` : ''}${r.id === 'usbPortLayout' ? ` · live port layout: ${ports?.layout || '—'}` : ''}`);
   L.push('', '[Original Baseline]');
   if (device.baseline?.state) {
     L.push(`Saved: ${device.baseline.savedAt || '?'}`);
@@ -95,7 +105,10 @@ export async function buildReport(ctx) {
   } else L.push('Not saved yet.');
   L.push('', '[Port Map Check]');
   const pm = st.portMap;
-  L.push(pm ? `${pm.checkedAt}: heard ${pm.heard?.join(', ')} -> ${pm.ok ? `order ${pm.order.join(', ')}${pm.inferred != null ? ` (output ${pm.inferred + 1} inferred)` : ''}` : 'not applied'}` : 'Never run.');
+  L.push(!pm ? 'Never run.'
+    : pm.layout === 'single' ? `${pm.checkedAt}: shared port, heard ${pm.heard?.join(', ')} -> ${pm.routing === 'channel' ? 'each channel plays its part' : pm.routing === 'active' ? 'every channel plays the same part' : 'unclear'}`
+    : `${pm.checkedAt}: heard ${pm.heard?.join(', ')} -> ${pm.ok && Array.isArray(pm.order) ? `order ${pm.order.join(', ')}${pm.inferred != null ? ` (output ${pm.inferred + 1} inferred)` : ''}` : 'not applied'}`);
+  if (otherLayout(pm, device)) L[L.length - 1] += ' [made on the other port layout, not used now]';
   L.push('', '[App settings]');
   L.push(`UI size ${Math.round((st.uiScale || 1) * 100)}%, contrast ${st.contrast}, motion ${st.motion}, app sounds ${st.earcons !== false ? 'on' : 'off'}, speak ${st.speak ? 'on' : 'off'}, speak all ${st.speakAll ? 'on' : 'off'}, repeat-press guard ${st.burstMs ?? 350} ms, changed keys ${Object.keys(st.keymap || {}).length}`);
   L.push('', '[Library] (paths left out)');
@@ -121,6 +134,8 @@ export function installDiagnostics(ctx) {
   const { device, actions, ui, store } = ctx;
   const def = d => actions.define({ group: 'Diagnostics', ...d });
   const ready = s => s.device.status === 'ready';
+  // While a sound transfer holds the port no note goes out (device.sendToPart), so no check runs.
+  const free = s => ready(s) && !device.held;
 
   // MIDI monitor: always listening (cheap: raw bytes + time), so history is there when opened.
   device.on('midi', d => {
@@ -179,6 +194,7 @@ export function installDiagnostics(ctx) {
   };
   const playStep = () => {
     release();
+    if (device.held) { pc.step = -1; holdEscape(false); notify(); throw new Error(`The Orba is busy: ${device.held}. Run the check when it finishes.`); }
     const i = pc.step;
     const part = outputPart(device, i);
     pc.parts[i] = part;
@@ -191,14 +207,34 @@ export function installDiagnostics(ctx) {
     if (!device.sendToPart(part, [0x90, NOTE, VEL])) { pc.step = -1; holdEscape(false); notify(); throw new Error('The Orba is not connected, so no note was sent.'); }
     pc.sounding = part;
     pc.noteTimer = setTimeout(() => { if (pc.sounding === part) release(); }, NOTE_MS);
-    ui.status(`Output ${i + 1} of 4 played one quiet middle C. Which part did you hear?`);
+    ui.status(`${slotName(device, i, part)}, step ${i + 1} of 4, played one quiet middle C. Which part did you hear?`);
     notify();
   };
   const next = () => { release(); pc.step++; if (pc.step < 4) playStep(); else finish(); };
+  // Shared port: nothing to remap. Report whether each part's channel reached that part, so the
+  // user knows replay and sound previews will play on the right parts.
+  const finishSingle = heard => {
+    const named = heard.filter(k => PART_KEYS.includes(k));
+    const nothing = heard.filter(k => k === 'nothing').length;
+    const matches = heard.filter((k, i) => k === PART_KEYS[i]).length;
+    const routing = matches + nothing === 4 && nothing <= 1 ? 'channel'
+      : named.length >= 3 && new Set(named).size === 1 ? 'active' : 'unclear';
+    ctx.settings.save({ portMap: { checkedAt: new Date().toISOString(), heard, layout: 'single', ok: routing === 'channel', routing } });
+    pc.step = 4;
+    const msg = routing === 'channel'
+      ? `Each part played on its own channel (Lead 1, Chord 16, Bass 9, Drum 10). The app’s previews and replays reach the right parts. Nothing on the Orba was changed.${nothing ? ' One channel played nothing, which is normal for a drum on middle C.' : ''}`
+      : routing === 'active'
+        ? `Every channel played the ${PART_NAMES[named[0]]} part. This firmware seems to play all incoming notes on the active part, so replays and previews use that part’s sound.`
+        : 'The answers did not match the parts. Turn the Orba’s volume up, check that MIDI mode is “Channel per part”, then run the check again.';
+    pc.result = { ok: routing === 'channel', text: msg };
+    ui.status(msg, routing === 'channel' ? 'info' : 'warn');
+    notify();
+  };
   const finish = () => {
     release();
     holdEscape(false);
     const heard = pc.heard.slice(0, 4);
+    if (isSingle(device)) { finishSingle(heard); return; }
     const parts = heard.filter(k => PART_KEYS.includes(k));
     const distinct = new Set(parts);
     let order = null, inferred = null;
@@ -237,13 +273,13 @@ export function installDiagnostics(ctx) {
     notify();
   };
   const asking = () => pc.step >= 0 && pc.step < 4;
-  def({ id: 'diag.portCheck.start', label: 'Port map check: start', enabled: ready, run: () => {
+  def({ id: 'diag.portCheck.start', label: 'Port map check: start', enabled: free, run: () => {
     release();
     pc.step = 0; pc.heard = []; pc.parts = []; pc.result = null;
     holdEscape(true);
     playStep();
   } });
-  def({ id: 'diag.portCheck.replay', label: 'Port map check: play the note again', burstMs: 500, enabled: s => ready(s) && asking(), run: () => playStep() });
+  def({ id: 'diag.portCheck.replay', label: 'Port map check: play the note again', burstMs: 500, enabled: s => free(s) && asking(), run: () => playStep() });
   def({ id: 'diag.portCheck.cancel', label: 'Port map check: stop', enabled: () => asking(), run: () => stopCheck() });
   for (const [k, word] of ANSWERS) {
     def({ id: `diag.portCheck.answer.${k}`, label: `Port map check: I heard ${word === 'Nothing' ? 'nothing' : `the ${word} part`}`, burstMs: 400,
@@ -313,7 +349,7 @@ export default {
     const pcResult = h('div', { class: 'dg-result' });
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Port map check'), h('div', { class: 'card' },
       h('p', { style: { margin: '0 0 12px', color: 'var(--text-2)' } },
-        'The app plays the Orba’s sounds through four outputs, one per part. Windows does not say for sure which output is which, so this check plays one quiet middle C on each output in turn and asks what you heard. It is safe: it only sends a note, and nothing on the Orba is changed. Turn the Orba’s volume up a little first. Drum sounds may be silent on this note; if one output plays nothing, the app works it out from the other three.'),
+        'The app plays the Orba’s sounds one part at a time: through four outputs on firmware 1.0, or on four channels of one shared output on firmware 1.1.17 and later. This check plays one quiet middle C for each part in turn and asks what you heard. It is safe: it only sends a note, and nothing on the Orba is changed. Turn the Orba’s volume up a little first. Drum sounds may be silent on this note; if one part plays nothing, the app works it out from the other three.'),
       pcBox, answers,
       h('div', { class: 'row', style: { marginTop: '14px' } }, startBtn, replayBtn, stopBtn),
       pcResult)));
@@ -358,7 +394,7 @@ export default {
         ['Control', device.mode === 'control' ? 'On: changes are checked and journaled' : `Read-only${device.modeReason ? `: ${device.modeReason}` : ''}`],
         ['Input port (from the Orba)', ports?.input?.name || '—'],
         ['Control port (SysEx)', ports?.control?.name || '—'],
-        ...PART_KEYS.map(k => [`${PART_NAMES[k]} output`, ports?.parts?.[k] ? (ports.parts[k].name || 'Simulated output') : 'Missing']),
+        ...PART_KEYS.map(k => [`${PART_NAMES[k]} output`, ports?.parts?.[k] ? `${ports.parts[k].name || 'Simulated output'}${ports.layout === 'single' ? `, channel ${PART_CHANNELS[k]}` : ''}` : 'Missing']),
         ['Original Baseline', device.baseline?.savedAt ? `Saved ${new Date(device.baseline.savedAt).toLocaleString()}` : 'Not saved yet'],
         ['Last error', device.lastError || 'None'],
       ];
@@ -372,13 +408,21 @@ export default {
       const asking = pc.step >= 0 && pc.step < 4;
       ui.clear(pcBox);
       if (asking) {
-        pcBox.append(h('p', { class: 'dg-step' }, `Output ${pc.step + 1} of 4: which part did you hear?`),
-          h('p', { style: { margin: 0, color: 'var(--text-2)' } }, `So far: ${pc.heard.length ? pc.heard.map((k, i) => `output ${i + 1} ${k === 'nothing' ? 'nothing' : k === 'missing' ? 'missing' : PART_NAMES[k]}`).join(', ') : 'nothing answered yet'}.`));
+        const step = pc.step;
+        pcBox.append(h('p', { class: 'dg-step' }, `${slotName(device, step, PART_KEYS[step])}, step ${step + 1} of 4: which part did you hear?`),
+          h('p', { style: { margin: 0, color: 'var(--text-2)' } }, `So far: ${pc.heard.length ? pc.heard.map((k, i) => `${slotName(device, i, PART_KEYS[i]).toLowerCase()} ${k === 'nothing' ? 'nothing' : k === 'missing' ? 'missing' : PART_NAMES[k]}`).join(', ') : 'nothing answered yet'}.`));
       } else {
         const pm = store.get().settings.portMap;
-        pcBox.append(h('p', { style: { margin: 0, color: 'var(--text-2)' } }, pm
-          ? `Last check ${new Date(pm.checkedAt).toLocaleString()}: ${pm.ok ? partList(pm.order) : 'not applied'}.`
-          : `Not run yet. The app uses the usual order: ${partList(PART_KEYS)} (seen in Windows’ own data, not checked by ear).`));
+        const single = isSingle(device);
+        // A check made on the other port layout (e.g. on firmware 1.0.x before an update) is not
+        // what the app uses now. While nothing is connected the layout is not known: show it as is.
+        const fits = pm && (!device.t?.ports || otherLayout(pm, device) === false);
+        const last = fits && `Last check ${new Date(pm.checkedAt).toLocaleString()}: ${pm.layout === 'single'
+          ? (pm.routing === 'channel' ? 'each channel played its own part' : pm.routing === 'active' ? 'every channel played the same part' : 'unclear')
+          : (pm.ok && Array.isArray(pm.order) ? partList(pm.order) : 'not applied')}.`;
+        pcBox.append(h('p', { style: { margin: 0, color: 'var(--text-2)' } }, last
+          || `${single ? 'Not run yet. The Orba has one shared output, so the app picks each part by its channel (Lead 1, Chord 16, Bass 9, Drum 10). Not checked by ear yet.'
+            : `Not run yet. The app uses the usual order: ${partList(PART_KEYS)} (seen in Windows’ own data, not checked by ear).`}${pm ? ' An earlier check was made on the other port layout and is not used now.' : ''}`));
       }
       answers.style.display = asking ? '' : 'none';
       replayBtn.style.display = stopBtn.style.display = asking ? '' : 'none';

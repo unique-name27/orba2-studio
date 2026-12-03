@@ -46,7 +46,9 @@ export function fmtValue(id, v) {
   if (id === 'midiMode') return MIDI_MODES.find(m => m.value === v)?.label ?? `Mode ${v}`;
   if (id === 'pitchBendRange') { const p = PITCH_BEND.find(x => x.value === v); return p ? `${p.label} (raw ${v})` : `Raw ${v}`; }
   if (id === 'haptics' || id === 'speaker') return v ? 'On' : 'Off';
-  if (id === 'usbPortLayout') return v ? 'One merged port' : 'Four ports';
+  // The raw value is not a port count: firmware 1.1.17 still reads 0 while Windows shows one shared
+  // port, so the live "Port layout" (Diagnostics) is what the app actually uses.
+  if (id === 'usbPortLayout') return v === 1 ? 'Raw 1 (merged, per spec)' : `Raw ${v} (see Port layout for what Windows shows)`;
   if (id === 'activePart') return PART_NAMES[PART_KEYS[v]] ?? String(v);
   if (id.startsWith('preset.')) return String(v).replace(/_[0-9a-f]{32}\.\w+$/i, '');
   return String(v);
@@ -283,7 +285,7 @@ export function installSettings(ctx, { play } = {}) {
     run: () => restoreBaseline(ctx) });
 
   // ---- files (the capture engine defines the same id later and takes over, which is fine) ---
-  def({ id: 'capture.openFolder', group: 'Capture', label: 'Open the captures folder', run: async () => {
+  def({ id: 'capture.openFolder', group: 'Note history', label: 'Open the captures folder', run: async () => {
     await ctx.host.openFolder('Captures');
     ui.status('Opened Documents › Orba 2 Studio › Captures.');
   } });

@@ -15,6 +15,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const fsp = require('node:fs/promises');
 const nodeNet = require('node:net');   // Node's net (Electron's `net` is the HTTP client)
+const { execFileSync, execFile } = require('node:child_process');
 
 const ACTION_ID_RE = /^[A-Za-z][\w.-]{0,63}$/;
 const REPLY_TIMEOUT_MS = 120000;   // "do" replies (the renderer may queue up to 15 s at start-up)
@@ -37,7 +38,7 @@ const SHORTCUTS = [
   { id: 'looper.timedRecord', name: 'Timed record' },
   { id: 'tempo.tap', name: 'Tap tempo' },
   { id: 'capture.saveLast2', name: 'Save last 2 minutes' },
-  { id: 'panic', name: 'Panic' },
+  { id: 'panic', name: 'Stop all sound' },
   { id: 'remote.open', name: 'Open Looper Remote' },
 ];
 const CORNERS = new Set(['topLeft', 'topRight', 'bottomLeft', 'bottomRight']);
@@ -93,14 +94,68 @@ function writeJson(file, obj) {
   } catch { return false; }
 }
 
+const SELFTEST_PROBE = Object.freeze({ selftest: true });
+/**
+ * A self-test on the real Orba needs the Orba to itself (spec K10): the user's open Orba 2 Studio,
+ * or another real self-test, would poll, resync and write on the same Orba, and with a multi-client
+ * MIDI stack its replies could resolve this run's requests. So a real self-test takes the
+ * single-instance lock: it is refused while the app (or another real self-test) holds it, and a copy
+ * of the app started during the run cannot get in until the run ends. --mock runs stay parallel.
+ * Returns { primary, refused } (refused: the reason, when the lock is held elsewhere).
+ */
+function claimSelftestLock(app, FLAGS) {
+  if (!FLAGS.selftest || FLAGS.mock) return { primary: true, refused: null };
+  if (app.requestSingleInstanceLock(SELFTEST_PROBE)) return { primary: true, refused: null };
+  return { primary: false, refused: 'refused: Orba 2 Studio (or another self-test on the real Orba) is running; close it first, a self-test needs the Orba to itself (spec K10)' };
+}
+
+/**
+ * Spec §4 / K10: a files-* self-test on the real Orba needs the Orba to itself, and Artiphon Connect
+ * talks to it over its own serial port (COM4), which the single-instance lock cannot see. Refuse
+ * while Connect runs; a check that cannot run is a refusal too. `list` is injectable for tests:
+ * () => tasklist CSV text.
+ */
+const CONNECT_IMAGE = 'Artiphon Connect.exe';
+const CONNECT_TASKLIST = ['/FI', `IMAGENAME eq ${CONNECT_IMAGE}`, '/NH', '/FO', 'CSV'];
+const TASKLIST_OPTS = { encoding: 'utf8', windowsHide: true, timeout: 5000 };
+const listsConnect = out => String(out).toLowerCase().includes(CONNECT_IMAGE.toLowerCase());
+function connectCheck(FLAGS, list = () => execFileSync('tasklist', CONNECT_TASKLIST, TASKLIST_OPTS)) {
+  if (!FLAGS.selftest || FLAGS.mock) return null;
+  const names = String(FLAGS.selftest).split(',');
+  if (!names.some(n => n.startsWith('files-'))) return null;
+  let out;
+  try { out = String(list()); } catch (e) { return `refused: could not check whether Artiphon Connect is running (${e.message}); a file test needs the Orba to itself (spec §4, K10)`; }
+  if (listsConnect(out)) return 'refused: Artiphon Connect is running; close it first, a file test needs the Orba to itself (spec §4, K10)';
+  return null;
+}
+/**
+ * The same tasklist check for the running app (the Add sound screen asks before and during a sound
+ * transfer, which takes minutes), without blocking the main process. Resolves true or false; rejects
+ * when the check cannot run (the caller treats that as a refusal). `list` is injectable for tests:
+ * async () => tasklist CSV text.
+ */
+async function isConnectRunning(list = () => new Promise((resolve, reject) => {
+  execFile('tasklist', CONNECT_TASKLIST, TASKLIST_OPTS, (err, stdout) => (err ? reject(err) : resolve(stdout)));
+})) {
+  return listsConnect(await list());
+}
+
 /**
  * Wire everything up. Call once from main.js, before app.whenReady().
- * Returns { primary } — when primary is false this copy only forwarded its --do command to the
- * running app and is quitting; main.js must not create a window.
+ * Returns { primary, refused } — when primary is false this copy only forwarded its --do command to
+ * the running app and is quitting, or (refused set) it is a real self-test that must not run;
+ * main.js must not create a window.
  */
 function setup({ app, FLAGS, argv }) {
-  const state = { primary: true, pipe: null };
+  const state = { primary: true, pipe: null, refused: null };
   const isolated = !!(FLAGS.mock || FLAGS.selftest || FLAGS.screenshot);   // test runs stay parallel
+  if (FLAGS.selftest && !FLAGS.mock) {
+    Object.assign(state, claimSelftestLock(app, FLAGS));
+    if (!state.primary) return state;
+    const connect = connectCheck(FLAGS);
+    if (connect) { state.primary = false; state.refused = connect; return state; }
+    app.on('second-instance', () => process.stdout.write('[automation] a copy of Orba 2 Studio was started during the self-test and was not let in\n'));
+  }
   if (!isolated) {
     state.primary = app.requestSingleInstanceLock({ argv: process.argv.slice(1), cwd: process.cwd() });
     if (!state.primary) { app.quit(); return state; }
@@ -163,6 +218,7 @@ function setup({ app, FLAGS, argv }) {
   for (const id of parseDo(argv)) relay(id, 'cli');
   if (state.primary && !isolated) {
     app.on('second-instance', (_e, argv2, _cwd, data) => {
+      if (data?.selftest === true) return;   // a real self-test checking for this app: it refuses itself, nothing to do here
       const ids = parseDo(Array.isArray(data?.argv) ? data.argv : argv2);
       if (ids.length) { for (const id of ids) relay(id, 'cli'); return; }   // never steal focus for a command
       if (alive(mainWin)) { if (mainWin.isMinimized()) mainWin.restore(); mainWin.show(); mainWin.focus(); }
@@ -442,4 +498,4 @@ function setup({ app, FLAGS, argv }) {
   return state;
 }
 
-module.exports = { setup, parseDo, normalizeAccel, cleanHotkeys, SHORTCUTS, DEFAULT_HOTKEYS };
+module.exports = { setup, claimSelftestLock, connectCheck, isConnectRunning, parseDo, normalizeAccel, cleanHotkeys, SHORTCUTS, DEFAULT_HOTKEYS };
