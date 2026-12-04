@@ -372,12 +372,15 @@ export default {
     const listeners = new Set();
     const emit = () => { for (const fn of [...listeners]) { try { fn(); } catch (e) { console.error('library listener', e); } } };
     const initialPart = () => (TAB_PARTS.includes(activeKey()) ? activeKey() : 'drum');
-    const browse = { part: initialPart(), query: '', tag: null, onlyOnOrba: true, onlyFavorites: false, page: 0, selected: {}, items: [], tagStart: 0 };
+    const browse = { part: initialPart(), query: '', tag: null, onlyOnOrba: true, onlyFavorites: false, page: 0, selected: {}, items: [], unfiltered: 0, tagStart: 0 };
     const picked = {};                // part -> true once the user chose a card (until then the loaded sound is chosen)
     let tagNext = null;               // first tag the screen could not fit (reported by the view), for "More tags"
 
     const recompute = () => {
       browse.items = list({ part: browse.part, query: browse.query, tag: browse.tag, onlyOnOrba: browse.onlyOnOrba, onlyFavorites: browse.onlyFavorites }).map(e => e.fileName);
+      // P3 fixes 2 (L3): how many the grid would show without the search and the tag ("13 of 51 sounds match.").
+      browse.unfiltered = browse.query || browse.tag
+        ? list({ part: browse.part, onlyOnOrba: browse.onlyOnOrba, onlyFavorites: browse.onlyFavorites }).length : browse.items.length;
       const pages = Math.max(1, Math.ceil(browse.items.length / PAGE_SIZE));
       browse.page = Math.max(0, Math.min(browse.page, pages - 1));
     };

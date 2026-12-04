@@ -7,13 +7,14 @@
 // that is missing after fails too. --audits: every after log must also say load-vs-spots: none, greyed: none,
 // cut: none and pager: h=64 with line 1 on one line (from the "grid fixes" step on); from the P3 fixes on (W), line 2
 // may take two lines and the log must say pageinfo fit: none (every text the page info can show fits its cell at that
-// size). Exit code 0 when everything passes.
+// size); from the P3 fixes 2 on (L3), head fit: none too (the header's match count is never cut). Exit code 0 when
+// everything passes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const LINE = '[grid-hook]';
-/** One log's text -> { shot, viewport, rects: { name: 'x,y,w,h' | '-' }, audits: { loadVsSpots, greyed, cut, pager, fit } }. */
+/** One log's text -> { shot, viewport, rects: { name: 'x,y,w,h' | '-' }, audits: { loadVsSpots, greyed, cut, pager, fit, head } }. */
 export function parseGridLog(text) {
   const out = { shot: null, viewport: null, rects: null, audits: {} };
   for (const raw of String(text).split(/\r?\n/)) {
@@ -29,6 +30,7 @@ export function parseGridLog(text) {
     else if ((m = /^cut: (.*)$/.exec(l))) out.audits.cut = m[1].trim();
     else if ((m = /^pager: (.*)$/.exec(l))) out.audits.pager = m[1].trim();
     else if ((m = /^pageinfo fit: ([^|]*)/.exec(l))) out.audits.fit = m[1].trim();
+    else if ((m = /^head fit: ([^|]*)/.exec(l))) out.audits.head = m[1].trim();
   }
   return out;
 }
@@ -44,8 +46,8 @@ export function readGridDir(dir) {
 }
 /**
  * The audit lines a log must have from the "grid fixes" step on (SPEC 8.4), with the P3 fixes' page info (W): the
- * pager 64 px tall, line 1 on one line, line 2 on one or two, and every text the cell can show fitting it. -> the
- * problems, [] when none.
+ * pager 64 px tall, line 1 on one line, line 2 on one or two, and every text the cell can show fitting it; with the
+ * P3 fixes 2 (L3) the header's match count read in full (head fit). -> the problems, [] when none.
  */
 export function auditProblems(g) {
   const a = g.audits || {};
@@ -56,6 +58,7 @@ export function auditProblems(g) {
   const pm = /^h=(\d+), lines=(\d+),(\d+)$/.exec(a.pager || '');
   if (!pm || pm[1] !== '64' || pm[2] !== '1' || !['1', '2'].includes(pm[3])) bad.push(`pager: ${a.pager ?? 'missing'}`);
   if (a.fit !== 'none') bad.push(`pageinfo fit: ${a.fit ?? 'missing'}`);
+  if (a.head !== 'none') bad.push(`head fit: ${a.head ?? 'missing'}`);
   return bad;
 }
 /** Compare two sets: -> { lines, failures, moved: [...] }. */

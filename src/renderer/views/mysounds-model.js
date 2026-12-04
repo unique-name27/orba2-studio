@@ -10,7 +10,7 @@ import {
   RESUME_LABEL, connectResumeName, verifyLabel, TICK_TEXT, TICK_LABEL, TICK_STATEMENTS, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
   LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, SPACE_LIMIT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
-  sendLabel, tryAgainLabel, FOUND_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
+  sendLabel, tryAgainLabel, FOUND_TEXT, FOUND_LATER_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
 import { STARTERS } from '../../core/starters.js';
@@ -116,6 +116,8 @@ export function rowAction(row) {
   const k = row.stateKey;
   if (k === 'onorba' || k === 'bass' || k === 'failed' || k === 'failedbass') return { id: 'addsound.verify', label: verifyLabel(row.title) };
   if (row.source === 'connect') return { id: 'addsound.resume', label: `${connectResumeName(row.title)}…` };
+  // P3 fixes 2 (F1; round 2, N3): a found row's press is Check, as SOUND's Main; Send is not offered while found.
+  if (k === 'pc' && row.found) return { id: 'addsound.verify', label: verifyLabel(row.title) };
   if (k === 'pc') return { id: 'addsound.resume', label: sendLabel(row.title) };
   return { id: 'addsound.resume', label: RESUME_LABEL.stopped };
 }
@@ -1016,7 +1018,16 @@ export function soundPlan(sel, c) {
   const checkedOn = isoDay(app ? sel.installedAt : sel.checkedAt);
   let text = '', main = null, alt = null, result = '';
   switch (place) {
-    case 'pc': text = sel.found ? FOUND_TEXT(t) : 'Saved on this PC. Not on your Orba.'; main = act(sendLabel(t), 'addsound.resume', id); alt = sel.found ? check : hear; break;
+    // P3 fixes 2 (F1): while a listing found its files on the Orba, Main is Check (read-only, and the next step: a pass
+    // makes it On your Orba, a missing file Stopped part way with Finish sending); Send is not offered then. Round 3
+    // (N-e): while Check cannot run (gated() hides Main and says why on the result line), the sentence names no press.
+    case 'pc':
+      if (sel.found) {
+        const later = typeof c.env.whyNot === 'function' && !!c.env.whyNot(check.id, check.args);
+        text = later ? FOUND_LATER_TEXT(t) : FOUND_TEXT(t); main = check; alt = hear;
+      }
+      else { text = 'Saved on this PC. Not on your Orba.'; main = act(sendLabel(t), 'addsound.resume', id); alt = hear; }
+      break;
     case 'stopped': text = 'Part of it is on your Orba.'; main = act(`Finish sending ${t}…`, 'addsound.resume', id); break;
     // P2 check D: PARTIAL_TEXT says "Make it again under a new name" already, so the result line does not repeat it.
     case 'partial': text = PARTIAL_TEXT; break;

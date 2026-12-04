@@ -2,6 +2,8 @@
 // is hidden, and the check that Load stays clear of the My sounds frame's ten spots. No DOM and no store, so
 // test/sounds-grid.test.mjs runs them in node; views/sounds.js and engines/library.js use them.
 import { PART_NAMES } from '../core/registers.js';
+import { TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER } from '../core/device.js';
+import { HOLD_REASONS, VERIFY_HOLD_REASON } from './soundtransfer.js';
 import { isBassRow } from './engines/addsound.js';
 import { SPOTS, SPOT_NAMES } from './views/mysounds-model.js';
 
@@ -12,9 +14,9 @@ export const NOT_ON_ORBA = 'This sound is not on your Orba, so it cannot be load
 /** The library's busy reason: a My sounds job (a send, a load, a check or a listing) is using the Orba. */
 export const LIB_BUSY = 'Wait until the current job on the Orba finishes.';
 const sentenceOf = s => { const t = String(s ?? '').trim().replace(/[.\s]+$/, ''); return t ? `${t}.` : ''; };
-/** The first sentence of the no-control reason (the page info shows only this one, P3 fix W). */
+/** The first sentence of the no-control reason (line 2 shows it alone only when no short reason fits, P3 fixes 2 L2). */
 export const CONTROL_ON = 'Sounds can be loaded when Control is on.';
-/** No control: the reason the nav's mode box shows (for example after a stop), as one sentence. */
+/** No control: the Orba's own reason for read-only (the device's mode reason, for example after a stop), as one sentence. */
 export const controlWhy = why => `${CONTROL_ON} ${sentenceOf(why) || 'Waiting for the Orba.'}`;
 /** The chosen sound is the one its part plays now: loading it again is not offered. */
 export const playsNow = part => `This is the sound your ${PART_NAMES[part] || 'part'} plays now.`;
@@ -66,13 +68,27 @@ export const badgeFor = (e, inMine = false) => (e?.loaded ? ['Loaded', 'loaded']
 
 // ---- the header line, the detail panel's words, the page info ------------------------------------------
 /**
+ * P3 fixes 2 (L3): while a search or a tag is set, how many sounds match: n of `of`, the sounds the grid shows without
+ * the search and the tag (the On my Orba and Favorites filters still apply). Round 3: the words name those two filters
+ * when they are on, so the second number says what it counts: "13 of 72 sounds match.", "13 of 51 sounds on your Orba
+ * match.", "2 of 5 favorites match.", "1 of 3 favorites on your Orba matches."
+ */
+export const matchLine = ({ n = 0, of = 0, onOrba = false, favorites = false } = {}) =>
+  `${n} of ${of} ${favorites ? 'favorite' : 'sound'}${of === 1 ? '' : 's'}${onOrba ? ' on your Orba' : ''} match${n === 1 ? 'es' : ''}.`;
+/** The longest match sentence (the grid hook's head fit measures it, and the shortest, at each size). */
+export const MATCH_LONGEST = Object.freeze({ n: 1188, of: 1188, onOrba: true, favorites: true });
+/**
  * The header line (libLine): "Bass now: {name}, one of your sounds. {n} sounds, {m} on your Orba." when the
  * Orba's Bass is a My sounds row, else "{n} sounds, {m} on your Orba." (the tab's counts). Never "presets".
+ * match ({ n, of }, while a search or a tag is set, L3): the match count instead of the tab's counts, and first,
+ * so the one line (it ends in "…" when too long) always shows it in full: "13 of 51 sounds match. Bass now: …".
  */
-export function bassNowLine({ bassName = '', rows = [], all = 0, onOrba = 0 } = {}) {
-  const counts = `${all} sound${all === 1 ? '' : 's'}, ${onOrba} on your Orba.`;
+export function bassNowLine({ bassName = '', rows = [], all = 0, onOrba = 0, match = null } = {}) {
   const mine = bassName ? (rows || []).find(r => isBassRow(r, bassName)) : null;
-  return mine ? `Bass now: ${mine.title}, one of your sounds. ${counts}` : counts;
+  const now = mine ? `Bass now: ${mine.title}, one of your sounds.` : '';
+  if (match) return [matchLine(match), now].filter(Boolean).join(' ');
+  const counts = `${all} sound${all === 1 ? '' : 's'}, ${onOrba} on your Orba.`;
+  return now ? `${now} ${counts}` : counts;
 }
 export const LIBRARY_READING = 'Reading the sound library on this PC…';
 export const NO_LIBRARY = 'No Artiphon sound library was found on this PC, so the stock Orba 2 sounds show by name only.';
@@ -100,35 +116,124 @@ export function pageLine({ page = 0, pages = 1, total = 0 } = {}) {
 // measures each one in the cell itself (its "pageinfo fit" line) and test/sounds-grid.test.mjs checks them against
 // the narrowest cell. The full sentence of each is the cell's title; I says it, and a refused press puts it on the
 // status line.
-/** The narrowest page info cell (px, 1000x660) and how many lines line 2 may take there. */
+/** The narrowest page info cell (px, 1000x660), how many lines line 2 may take there, and its font size. */
 export const PAGEINFO_MIN_W = 216;
 export const LOADWHY_LINES = 2;
+export const LOADWHY_PX = 14;
 /** Line 2 for a Connect sound My sounds lists (Load's spot is Open in My sounds). */
 export const OPEN_LINE = 'Its own screen is in My sounds.';
 /** "This sound is not on your Orba, so it cannot be loaded here." in the page info's words. */
 export const NOT_ON_ORBA_SHORT = 'This sound is not on your Orba.';
+
+// ---- a wide model of line 2's text (P3 fixes 2, L1 and L2) -------------------------------------------------
+// This module has no DOM, so line 2's words are measured with a model of the cell's 14 px font that is wider than the
+// real one on purpose: each character's advance in em, rounded up, and a full em for any character not listed (other
+// scripts, signs). The grid hook measures the same texts in the real cell at each size ("pageinfo fit").
+const emOf = ch => (/[ijlI.,:;'!|]/.test(ch) ? 0.3 : /[ftr]/.test(ch) ? 0.4 : ch === ' ' ? 0.3 : /[mw]/.test(ch) ? 0.9
+  : /[MW]/.test(ch) ? 1.0 : /[A-Z]/.test(ch) ? 0.8 : /[a-z\-_]/.test(ch) ? 0.62 : /[0-9]/.test(ch) ? 0.6
+    : /[“”‘’"()]/.test(ch) ? 0.45 : /[–—·…]/.test(ch) ? 0.9 : 1.0);
+/** A text's width in the model, in px at `px`. */
+export const modelWidth = (t, px = LOADWHY_PX) => [...String(t ?? '')].reduce((w, ch) => w + emOf(ch) * px, 0);
 /**
- * A reason Load is hidden, in the page info's words: the Control reason without the nav's own reason (the nav's
- * mode box beside it shows that), and "not on your Orba" without its second half (Load being hidden says it).
- * Every other reason is short enough already.
+ * The lines a text takes in a box `width` px wide, by the model: words wrap at spaces, as the browser does. A word
+ * wider than the box gives Infinity: the browser would break it between letters (overflow-wrap), which is never
+ * wanted, so a text with such a word never fits.
+ */
+export function modelLines(text, width = PAGEINFO_MIN_W, px = LOADWHY_PX) {
+  const sp = emOf(' ') * px;
+  let lines = 1, x = 0;
+  for (const word of String(text ?? '').split(' ')) {
+    const w = modelWidth(word, px);
+    if (w > width) return Infinity;
+    if (x > 0 && x + sp + w <= width) { x += sp + w; continue; }
+    if (x > 0) lines++;
+    x = w;
+  }
+  return lines;
+}
+/** Line 2 fits: at most LOADWHY_LINES lines in the narrowest cell, by the model. */
+export const fitsLine2 = t => modelLines(t) <= LOADWHY_LINES;
+/**
+ * L1: make(name), with the end of the name replaced by "…" as far as needed for fits(text) to hold; the whole name
+ * when it fits. A name can be up to NAME_MAX characters, with or without spaces.
+ */
+export function fitName(name, make, fits = fitsLine2) {
+  const full = String(name ?? '');
+  const whole = make(full);
+  if (fits(whole)) return whole;
+  const ch = [...full];
+  for (let n = ch.length - 1; n > 0; n--) {
+    const t = make(`${ch.slice(0, n).join('').trimEnd()}…`);
+    if (fits(t)) return t;
+  }
+  return make('…');
+}
+/** The longest name a sound of this app can have (the name box's maxlength). */
+export const NAME_MAX = 40;
+/** L1: names of NAME_MAX characters, with and without spaces, of wide and of plain letters (the fit checks use them). */
+export const FIT_NAMES = Object.freeze(['W'.repeat(NAME_MAX), `${'W'.repeat(13)} ${'W'.repeat(13)} ${'W'.repeat(12)}`,
+  'Thunderous deep sub bass from the garage', 'abcdefghijklmnopqrstuvwxyzabcdefghijklmn']);
+
+/**
+ * L2: the reasons the Orba gives for Control being off (core/device.js's mode reasons, its observe() calls, plain
+ * and template ones, the holds of soundtransfer.js, app.js's simulated read-only; a reason is matched by its start, so
+ * a template's start is enough), each in short plain words for line 2, after
+ * "Control is off.". The full reason stays in the cell's title, in what I says and on the status line.
+ */
+export const CONTROL_OFF = 'Control is off.';
+export const CONTROL_OFF_WORDS = Object.freeze([
+  ['Waiting for the safety baseline', 'Waiting for the safety baseline.'],
+  ['The saved safety baseline could not be read', 'The safety baseline could not be read.'],
+  ['The saved safety baseline file was damaged', 'The safety baseline file was damaged.'],
+  ['Settings kept changing while the safety baseline was read', 'The Orba’s settings kept changing.'],
+  ['Settings changed while the safety baseline was read', 'Settings changed. Trying again.'],
+  ['The safety baseline could not be saved', 'The safety baseline could not be saved.'],
+  [TRANSFER_STOPPED, 'A sound transfer stopped early.'],
+  [NO_ANSWER_AFTER_TRANSFER, 'The Orba did not answer after a transfer.'],
+  ['Several replies from the Orba failed', 'Replies from the Orba failed.'],
+  // core/device.js's _read: `The Orba answered ${label} with an unexpected reply. …` (any register's label).
+  ['The Orba answered', 'The Orba gave an unexpected reply.'],
+  ['A key/scale change stopped halfway', 'A key change stopped halfway.'],
+  ['A sound change stopped halfway', 'A sound change stopped halfway.'],
+  ['A group of changes stopped halfway', 'A group of changes stopped halfway.'],
+  ...[...Object.values(HOLD_REASONS), VERIFY_HOLD_REASON].map(r => [r, `${r}.`]),
+  ['Simulated: read-only', 'The simulated Orba is read-only.'],
+  ['Waiting for the Orba', 'Waiting for the Orba.'],
+].map(([start, words]) => Object.freeze([start, words])));
+/**
+ * Line 2 while Control is off, from the reason's own part (`why`, as controlWhy got it): "Control is off." and its
+ * short words; a reason not listed gives its first sentence. When that does not fit, CONTROL_ON alone.
+ */
+export function controlLine(why) {
+  const w = String(why ?? '').trim();
+  const hit = CONTROL_OFF_WORDS.find(([start]) => w.startsWith(start));
+  const words = hit ? hit[1] : sentenceOf(w.split(/(?<=\.)\s/)[0]);
+  const line = words ? `${CONTROL_OFF} ${words}` : '';
+  return line && fitsLine2(line) ? line : CONTROL_ON;
+}
+/**
+ * A reason Load is hidden, in the page info's words: Control off says so with the Orba's reason in short words
+ * (controlLine; L2: the nav's mode box is cut at 1000 and 1088 px wide, so it is not read there), and "not on your
+ * Orba" without its second half (Load being hidden says it). Every other reason is short enough already.
  */
 export function pageReason(reason) {
   const r = String(reason ?? '');
-  if (r.startsWith(CONTROL_ON)) return CONTROL_ON;
+  if (r.startsWith(CONTROL_ON)) return controlLine(r.slice(CONTROL_ON.length));
   if (r === NOT_ON_ORBA) return NOT_ON_ORBA_SHORT;
   return r;
 }
 /**
  * The last load's result in the page info's words, from the library's lastResult ({ text, level, name, part }):
  * a load that worked names the sound; one the Orba answered with another name, or one that failed, says so in
- * a short sentence (the status line said the full one, and it is the cell's title).
+ * a short sentence (the status line said the full one, and it is the cell's title). L1: a long name is shortened
+ * ("…") so the line never takes more than two lines.
  */
 export function lastLine(last) {
   if (!last) return '';
   const part = PART_NAMES[last.part] || 'its part';
-  if (last.level === 'info') return last.name ? `Loaded ${last.name} into ${part}.` : String(last.text || '');
+  if (last.level === 'info') return last.name ? fitName(last.name, n => `Loaded ${n} into ${part}.`) : String(last.text || '');
   if (last.level === 'warn') return `The Orba reports another sound in ${part}.`;
-  return last.name ? `${last.name} was not loaded.` : 'The last sound was not loaded.';
+  return last.name ? fitName(last.name, n => `${n} was not loaded.`) : 'The last sound was not loaded.';
 }
 const pressLine = spot => `Press ${spot?.label || 'Load'}, or Enter on its cover.`;
 /** Line 2: why Load is hidden, else (Open in My sounds) where its screen is, else the last load, else what Load does. */
@@ -145,20 +250,21 @@ export function pageWhyFull({ spot = null, reason = null, last = null } = {}) {
 }
 /**
  * Every text the page info can show (P3 fix W), for the fit checks: line 1 at its longest, and line 2 for every
- * reason, every part's Load label, and the last-load lines of these sound names (the longest the library has).
+ * reason (L2: each reason the Orba gives for Control off), every part's Load label, and the last-load lines of these
+ * sound names (the longest the library has) and of FIT_NAMES (L1: NAME_MAX characters, with and without spaces).
  */
 export function pageTexts({ names = [] } = {}) {
   const parts = Object.keys(PART_NAMES);
   const line1 = [pageLine({ page: 98, pages: 99, total: 1188 }), pageLine({ total: 0 })];
   const line2 = new Set([PICK_FIRST, PLUG_IN, controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.'),
-    controlWhy(''), NOT_ON_ORBA, LIB_BUSY].map(pageReason));
+    controlWhy(''), NOT_ON_ORBA, LIB_BUSY, ...CONTROL_OFF_WORDS.map(([start]) => controlWhy(start))].map(pageReason));
   line2.add(OPEN_LINE);
   for (const p of parts) {
     line2.add(pageReason(playsNow(p)));
     line2.add(pageWhy({ spot: loadSpotFor(null, [], p) }));
     line2.add(lastLine({ level: 'warn', part: p }));
     line2.add(lastLine({ level: 'error', part: p }));
-    for (const name of names) for (const level of ['info', 'error']) line2.add(lastLine({ level, name, part: p }));
+    for (const name of [...names, ...FIT_NAMES]) for (const level of ['info', 'error']) line2.add(lastLine({ level, name, part: p }));
   }
   return { line1, line2: [...line2].filter(Boolean) };
 }
@@ -166,11 +272,32 @@ export function pageTexts({ names = [] } = {}) {
 // ---- where the focus goes when its press hides (P3 check A) ------------------------------------------------
 /**
  * The press under the focus went hidden (C1: the last page's Next, the first page's Previous, Clear with the box
- * empty, Load, Preview): 'search' for Clear (Enter in the box only searches), else 'grid' (the grid itself, .snd
- * with tabindex -1, where Enter and Space do nothing). Never a cover: Enter on a cover loads its sound with no
- * confirm, and the cover a page turn chooses is not what the user pressed.
+ * empty, Load, Preview): 'search' for Clear (Enter in the box only searches); for Next or Previous the other arrow
+ * when it is shown (shown: { prev, next }; P3 fixes 2 A3: it is in sight and only turns the page), else 'grid' (the
+ * grid itself, .snd with tabindex -1, where Enter and Space do nothing). Never a cover: Enter on a cover loads its
+ * sound with no confirm, and the cover a page turn chooses is not what the user pressed.
  */
-export const focusAfterHide = name => (name === 'clear' ? 'search' : 'grid');
+export const focusAfterHide = (name, shown = {}) => (name === 'clear' ? 'search'
+  : name === 'next' && shown?.prev ? 'prev' : name === 'prev' && shown?.next ? 'next' : 'grid');
+/**
+ * P3 fixes 2 (A2): what Load and Preview act on, as the user last saw it: the chosen sound, its part (the tab's
+ * when none is chosen) and what Load's spot does ('load' or 'open'). When it changes without a press on them (a
+ * key for the next page, the Looper Remote, a part change, a filter, a rescan), a focus on Load or Preview goes to
+ * the grid itself: the next Enter must never load a sound the user did not pick.
+ */
+export const loadTargetKey = ({ file = null, part = null, kind = null } = {}) => `${file || '-'}|${part || '-'}|${kind || '-'}`;
+/** A2 for Load and Preview: what they act on changed between two notes (`a` before, `b` now; a missing note: no). */
+export const loadTargetChanged = (a, b) => !!a && !!b && loadTargetKey(a) !== loadTargetKey(b);
+/**
+ * P3 fixes 2, round 2 (N2): what Enter on a cover does, as a paint showed it: `was` and `now` are { file, kind, chosen }
+ * (its sound; 'load', or 'open' for a Connect sound My sounds lists; whether it was the chosen sound, the one line 2
+ * and Load speak of). It changed when its sound changed, when what Enter does changed (a My sounds rescan dropped or
+ * added the Connect row: Enter loads where it opened My sounds), or when it was the chosen sound and the choice moved
+ * on (the , and . keys, the Looper Remote, the pipe; line 2 then names another sound). A cover that became the chosen
+ * one (a click or an arrow key on it) has not changed. No note before: not changed (the first paint).
+ */
+export const coverChanged = (was, now) => !!was && (!now || (was.file ?? null) !== (now.file ?? null)
+  || (was.kind ?? null) !== (now.kind ?? null) || (!!was.chosen && !now.chosen));
 /** Preview's reason when it is hidden (it stays in its row; the reason is the line under it), or null. */
 export function previewReason({ dev = {}, held = null, audition = false } = {}) {
   if (!audition) return 'Preview plays only when Preview after loading is on (below).';
@@ -182,10 +309,35 @@ export function previewReason({ dev = {}, held = null, audition = false } = {}) 
 export const hiddenControls = ({ page = 0, pages = 1, query = '' } = {}) => ({
   prev: page <= 0, next: page >= pages - 1, clear: !String(query || ''),
 });
-/** What I says on the grid (after "Sounds screen." and any job). */
-export function gridWhere({ part, page = 0, pages = 1, entry = null, badge = null, spot = null, reason = null } = {}) {
+/**
+ * P3 fixes 2, round 3 (L4, N-d): a key as the keymap holds it ('Comma', 'Shift+KeyJ', or a list: its first one, as the
+ * buttons show it) in words a user can read and say: "comma", "period", "Shift+J". '' for no key.
+ */
+const KEY_WORDS = Object.freeze({ Comma: 'comma', Period: 'period', Slash: 'slash', Semicolon: 'semicolon', Quote: 'quote',
+  Backquote: 'backquote', Backslash: 'backslash', BracketLeft: 'left bracket', BracketRight: 'right bracket', Equal: 'equals',
+  Minus: 'minus', Space: 'Space', ArrowLeft: 'Left arrow', ArrowRight: 'Right arrow', ArrowUp: 'Up arrow', ArrowDown: 'Down arrow' });
+export function keyWords(chord) {
+  const c = [].concat(chord ?? []).filter(Boolean)[0];
+  if (!c) return '';
+  return String(c).split('+').map(p => KEY_WORDS[p] || p.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Numpad/, 'Num ')).join('+');
+}
+const firstUp = t => (t ? t[0].toUpperCase() + t.slice(1) : t);
+/**
+ * The grid's hint under the covers (L4; round 3, N-d): the keys in words, and the keys the user set for "previous sound"
+ * and "next sound" (the keymap's sound.prev and sound.next), so a remap never leaves the hint naming a key that does
+ * nothing. "Arrow keys move between covers. Enter loads. Comma and period change sounds from any screen."
+ */
+export function gridHint({ prev = 'Comma', next = 'Period' } = {}) {
+  const a = keyWords(prev), b = keyWords(next);
+  const keys = a && b ? `${firstUp(a)} and ${b} change sounds from any screen.`
+    : a ? `${firstUp(a)} goes to the previous sound from any screen.` : b ? `${firstUp(b)} goes to the next sound from any screen.` : '';
+  return ['Arrow keys move between covers. Enter loads.', keys].filter(Boolean).join(' ');
+}
+/** What I says on the grid (after "Sounds screen." and any job); match: the header's count while a search or tag is set (L3). */
+export function gridWhere({ part, page = 0, pages = 1, entry = null, badge = null, spot = null, reason = null, match = null } = {}) {
   const p = PART_NAMES[part] || 'All';
   const parts = [`${p} sounds, page ${page + 1} of ${pages}.`];
+  if (match) parts.push(matchLine(match));
   if (entry) parts.push(`Chosen: ${entry.name}${badge ? `, ${badge}` : ''}.`);
   if (spot?.kind === 'open') parts.push(`${OPEN_MINE} opens its own screen.`);
   else if (reason) parts.push(`${spot?.label || 'Load'} is hidden: ${reason}`);

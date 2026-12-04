@@ -93,11 +93,13 @@ test('page info, Preview\'s reason, the hidden pager and Clear, and what I says 
   // Line 2 in the cell's words; the full sentence is the title (pageWhyFull), what I says and the status line.
   const spot = G.loadSpotFor(BASS, []);
   const ro = G.controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.');
-  assert.equal(G.pageReason(ro), G.CONTROL_ON, 'the nav\'s mode box beside it says the rest');
+  // P3 fixes 2 (L2): the Orba's reason in short words, here in line 2 (the nav's mode box is cut at 1000 and 1088 px
+  // wide, so it does not show the reason there); the full reason is the cell's title, what I says and the status line.
+  assert.equal(G.pageReason(ro), 'Control is off. Replies from the Orba failed.', 'line 2 says why Control is off');
   assert.equal(G.pageReason(G.NOT_ON_ORBA), 'This sound is not on your Orba.');
   for (const r of [G.PICK_FIRST, G.PLUG_IN, G.playsNow('chord'), G.LIB_BUSY]) assert.equal(G.pageReason(r), r);
   assert.equal(G.pageReason(null), '');
-  assert.equal(G.pageWhy({ spot, reason: ro }), G.CONTROL_ON);
+  assert.equal(G.pageWhy({ spot, reason: ro }), 'Control is off. Replies from the Orba failed.');
   assert.equal(G.pageWhyFull({ spot, reason: ro }), ro);
   assert.equal(G.pageWhy({ spot: { kind: 'open', label: G.OPEN_MINE, id: 'x' } }), G.OPEN_LINE);
   assert.equal(G.pageWhy({ spot }), 'Press Load into Bass, or Enter on its cover.');
@@ -162,6 +164,9 @@ function gridTexts() {
   out.push(G.pageLine({ page: 0, pages: 2, total: 13, shown: 12 }), G.pageLine({ total: 0 }));
   const pt = G.pageTexts({ names: LONG_NAMES });
   out.push(...pt.line1, ...pt.line2);
+  // Round 3: the hint (default and remapped keys) and the header's match count with the filters named.
+  out.push(G.gridHint(), G.gridHint({ prev: 'Shift+KeyJ', next: null }));
+  for (const onOrba of [false, true]) for (const favorites of [false, true]) out.push(G.matchLine({ n: 13, of: 51, onOrba, favorites }));
   return out.filter(Boolean);
 }
 /** The longest names of the stock Orba 2 sounds (core/vendor/stock-library.json): the last-load lines use them. */
@@ -308,6 +313,7 @@ const LOG = (o = {}) => [
   `[renderer] [grid-hook] cut: ${o.cut ?? 'none'}`,
   `[renderer] [grid-hook] pager: ${o.pager ?? 'h=64, lines=1,1'}`,
   ...(o.fit === null ? [] : [`[renderer] [grid-hook] pageinfo fit: ${o.fit ?? 'none'} | 60 texts | cell 412,283,304,64 | longest names: A`]),
+  ...(o.head === null ? [] : [`[renderer] [grid-hook] head fit: ${o.head ?? 'none'} | header 353,86,606,35 | whole: "60 sounds, 41 on your Orba."`]),
   `[renderer] [grid-hook] viewport ${o.vp ?? '1088x690'}`,
 ].join('\r\n');
 const dirOf = logs => new Map(logs.map((t, i) => { const g = parseGridLog(t); return [`${g.shot}@${g.viewport}`, { ...g, file: `f${i}.txt` }]; }));
@@ -317,8 +323,11 @@ test('tools/check-grid.mjs: rectangles by shot and size; a change fails unless l
   assert.equal(g.shot, 'bass');
   assert.equal(g.viewport, '1088x690');
   assert.deepEqual(g.rects, { head: '1,2,3,4', load: '847,207,200,64', mysounds: '1306,324,264,96' });
-  assert.deepEqual(g.audits, { loadVsSpots: 'none', greyed: 'none', cut: 'none', pager: 'h=64, lines=1,1', fit: 'none' });
+  assert.deepEqual(g.audits, { loadVsSpots: 'none', greyed: 'none', cut: 'none', pager: 'h=64, lines=1,1', fit: 'none', head: 'none' });
   assert.deepEqual(auditProblems(g), []);
+  // P3 fixes 2 (L3): the header's match count must be read in full (head fit), from these fixes on.
+  assert.deepEqual(auditProblems(parseGridLog(LOG({ head: '"1188 of 1188 sounds match." 610>606' }))), ['head fit: "1188 of 1188 sounds match." 610>606']);
+  assert.deepEqual(auditProblems(parseGridLog(LOG({ head: null }))), ['head fit: missing'], 'a log from before the P3 fixes 2 has no head fit line');
   // P3 fix W: line 2 may take two lines (the row stays 64 px); line 1 one; every text must fit its cell (pageinfo fit).
   assert.deepEqual(auditProblems(parseGridLog(LOG({ pager: 'h=64, lines=1,2' }))), []);
   for (const bad of ['h=64, lines=1,3', 'h=64, lines=2,1', 'h=64, lines=1,0', 'h=63, lines=1,1', 'h=-, lines=-,-']) {
@@ -326,9 +335,10 @@ test('tools/check-grid.mjs: rectangles by shot and size; a change fails unless l
   }
   assert.deepEqual(auditProblems(parseGridLog(LOG({ fit: 'line 2 "x" (3 lines)' }))), ['pageinfo fit: line 2 "x" (3 lines)']);
   assert.deepEqual(auditProblems(parseGridLog(LOG({ fit: null }))), ['pageinfo fit: missing'], 'a log from before the P3 fixes has no fit line');
+  assert.deepEqual(auditProblems(parseGridLog(LOG({ fit: null, head: null }))), ['pageinfo fit: missing', 'head fit: missing']);
   assert.deepEqual(auditProblems(parseGridLog(LOG({ lvs: 'ans1, main', greyed: 'Load', pager: 'h=96, lines=2,1' }))),
     ['load-vs-spots: ans1, main', 'greyed: Load', 'pager: h=96, lines=2,1']);
-  assert.deepEqual(auditProblems({ audits: {} }), ['load-vs-spots: missing', 'greyed: missing', 'cut: missing', 'pager: missing', 'pageinfo fit: missing']);
+  assert.deepEqual(auditProblems({ audits: {} }), ['load-vs-spots: missing', 'greyed: missing', 'cut: missing', 'pager: missing', 'pageinfo fit: missing', 'head fit: missing']);
   const before = dirOf([LOG(), LOG({ shot: 'lead' })]);
   // The same: passes.
   assert.equal(compareGrid(before, dirOf([LOG(), LOG({ shot: 'lead' })])).failures, 0);
@@ -467,39 +477,59 @@ function fakeGrid() {
   doc.body = el();
   const root = el('', null, ['snd']);
   const search = el('search', root), clear = el('clear', root), load = el('load', root), prev = el('prev', root), next = el('next', root), preview = el('preview', root);
-  const slots = Array.from({ length: 12 }, (_, i) => { const card = el('', root, ['snd-card']); return { i, card, main: el(i ? '' : 'cover0', card, ['snd-main']), star: el('', card, ['snd-star']), file: `S${i}.artipreset` }; });
+  // P3 fixes 2, round 2 (N4): the pager's My sounds button too.
+  const mysounds = el('mysounds', root);
+  // Each card as the last paint showed it (N2): its sound, what Enter on it does ('load', or 'open' for a Connect
+  // sound My sounds lists) and whether it is the chosen sound (the first one here).
+  const slots = Array.from({ length: 12 }, (_, i) => { const card = el('', root, ['snd-card']); return { i, card, main: el(i ? '' : 'cover0', card, ['snd-main']), star: el('', card, ['snd-star']), file: `S${i}.artipreset`, kind: 'load', chosen: i === 0 }; });
+  // Outside the grid (N1): a confirm (ui.js's .modal-back) with its two buttons, and the nav.
+  const modal = el('', null, ['modal-back']);
+  const yes = el('', modal), no = el('', modal);
+  const nav = el('', null, ['nav']);
   const hide = n => n.classes.add('snd-gone');
   const covers = () => slots.flatMap(s => [s.main, s.star]);
   doc.activeElement = doc.body;
-  return { doc, root, search, clear, load, prev, next, preview, slots, hide, covers };
+  return { doc, root, search, clear, load, prev, next, preview, mysounds, slots, modal, yes, no, nav, hide, covers };
 }
-/** One paint as views/sounds.js does it: note the focus and its card's sound, change the page, then the focus step. */
-function paintOnce(f, gridRefocus, change) {
+/**
+ * One paint as views/sounds.js does it: note the focus, its card's sound and (N2) the focused cover's { file, kind,
+ * chosen }, change the page, then the focus step (with both arrows, and what Load and Preview act on before and after
+ * the paint: loadBefore, loadNow).
+ */
+function paintOnce(f, gridRefocus, change, { loadBefore = null, loadNow = null } = {}) {
   const ae = f.doc.activeElement;
   const before = ae && ae !== f.root && f.root.contains(ae) ? ae : null;
   const fileBefore = before ? f.slots.find(s => s.main === before || s.star === before)?.file ?? null : null;
+  const s0 = f.slots.find(s => s.main === before);
+  const coverBefore = s0 ? { file: s0.file, kind: s0.kind, chosen: s0.chosen } : null;
   change();
-  return gridRefocus({ root: f.root, search: f.search, slots: f.slots, before, fileBefore, doc: f.doc });
+  return gridRefocus({ root: f.root, search: f.search, prev: f.prev, next: f.next, slots: f.slots, before, fileBefore, loadBefore, loadNow, coverBefore, doc: f.doc });
 }
 
-test('P3 check A: a press that hides under the focus hands it to the grid itself (Clear: the search box), never to a cover; a cover whose sound changed under the focus gives it up too', async () => {
+test('P3 check A: a press that hides under the focus hands it to the grid itself (Clear: the search box; an arrow: the other arrow when shown), never to a cover; a cover whose sound changed under the focus gives it up too', async () => {
   const { gridRefocus } = await import('../src/renderer/views/sounds.js');
   assert.equal(G.focusAfterHide('clear'), 'search');
   for (const n of ['next', 'prev', 'load', 'preview', 'mysounds', undefined]) assert.equal(G.focusAfterHide(n), 'grid', String(n));
   // The check's case: Enter on Next until the last page. The page turn chose that page's first sound (its cover has
-  // tabindex 0, as setRoving gives it), Next hides: the focus goes to the grid, where the next Enter does nothing.
+  // tabindex 0, as setRoving gives it), Next hides: the focus goes to Previous (P3 fixes 2 A3: in sight, it only
+  // turns the page), never to the cover; with Previous hidden too (one page), to the grid, where Enter does nothing.
   let f = fakeGrid();
   f.next.focus();
   let to = paintOnce(f, gridRefocus, () => {
     f.slots.forEach((s, i) => { s.file = `P4_${i}.artipreset`; s.main.tabIndex = i === 0 ? 0 : -1; });
     f.hide(f.next);
   });
-  assert.equal(to, f.root);
-  assert.equal(f.doc.activeElement, f.root, 'the grid itself (.snd, tabindex -1)');
+  assert.equal(to, f.prev);
+  assert.equal(f.doc.activeElement, f.prev, 'the other arrow, shown');
   assert.ok(!f.covers().includes(f.doc.activeElement), 'never a cover');
   assert.equal(f.slots[0].main.focused, 0, 'the chosen cover is never focused');
-  // The same with Previous on page 1, with Load (the sound loaded: "plays now") and with Preview.
-  for (const name of ['prev', 'load', 'preview']) {
+  f = fakeGrid();
+  f.next.focus();
+  to = paintOnce(f, gridRefocus, () => { f.slots[0].main.tabIndex = 0; f.hide(f.prev); f.hide(f.next); });
+  assert.equal(to, f.root);
+  assert.equal(f.doc.activeElement, f.root, 'the grid itself (.snd, tabindex -1)');
+  // The same with Load (the sound loaded: "plays now") and with Preview: the grid itself.
+  for (const name of ['load', 'preview']) {
     f = fakeGrid();
     f[name].focus();
     paintOnce(f, gridRefocus, () => { f.slots[0].main.tabIndex = 0; f.hide(f[name]); });
@@ -543,14 +573,19 @@ test('P3 check A: a press that hides under the focus hands it to the grid itself
 
 test('P3 check A (the whole renderer): no repaint, hide, mode switch or confirm puts the focus on a cover; Enter does nothing on the grid itself', () => {
   const s = stripComments(src('renderer/views/sounds.js'));
-  // paint(): the focus and its card noted before, the one focus step after; the old step (the chosen cover) is gone.
-  assert.match(s, /const paint = \(\) => \{\s*const ae = document\.activeElement;\s*const before = ae && ae !== root && root\.contains\(ae\) \? ae : null;\s*const fileBefore = [^\n]+\n\s*paintBars\(\);\s*paintSlots\(\);\s*paintDetail\(\);\s*gridRefocus\(\{ root, search, slots, before, fileBefore \}\);\s*\};/);
+  // paint(): the focus, its card and what Load and Preview act on noted before, the one focus step after (with both
+  // arrows, P3 fixes 2 A3, and what Load and Preview act on now, A2); the old step (the chosen cover) is gone.
+  // P3 fixes 2, round 2 (N2): and the focused cover's { file, kind, chosen } as the last paint showed it (coverBefore).
+  // Round 3 (N-c): and whether the repaint is the grid's own arrow key (ownMove).
+  assert.match(s, /const paint = \(\) => \{\s*const ae = document\.activeElement;\s*const before = ae && ae !== root && root\.contains\(ae\) \? ae : null;\s*const fileBefore = [^\n]+\n\s*const loadBefore = shownLoad;\s*const coverBefore = coverNote\(slots\.find\(s => s\.main === before\)\);\s*paintBars\(\);\s*paintSlots\(\);\s*paintDetail\(\);\s*shownLoad = loadTarget\(\);\s*gridRefocus\(\{ root, search, prev: prevBtn, next: nextBtn, slots, before, fileBefore, loadBefore, loadNow: shownLoad, coverBefore, ownMove \}\);\s*\};/);
+  assert.match(s, /const loadTarget = \(\) => \(\{ file: cur\?\.fileName \?\? null, part: cur\?\.part \|\| lib\.browse\(\)\.part, kind: lastWhy\.spot\?\.kind \?\? null \}\);/);
   assert.doesNotMatch(s, /x\.main\.tabIndex === 0/, 'P3\'s focus step (to the cover with tabindex 0) is gone');
   assert.doesNotMatch(s, /\(s \? s\.main : root\)\.focus/);
-  // Every .focus( in the view: the step's own target, the search box's Esc (none), the arrow keys' cover (the user moved
-  // there with an arrow key), and the grid itself at mount. No other place moves the focus to a cover.
+  // Every .focus( in the view: the two steps' own target (gridRefocus after a paint, focusBack after a confirm; N1),
+  // the search box's Esc (none), the arrow keys' cover (the user moved there with an arrow key), and the grid itself
+  // at mount. No other place moves the focus to a cover.
   const calls = [...s.matchAll(/([\w.\]\[]+)\.focus\(/g)].map(m => m[1]);
-  assert.deepEqual(calls.sort(), ['root', 'slots[idx].main', 'to'].sort(), calls.join(', '));
+  assert.deepEqual(calls.sort(), ['root', 'slots[idx].main', 'to', 'to'].sort(), calls.join(', '));
   assert.match(s, /if \(idx >= 0\) \{ setRoving\(idx\); slots\[idx\]\.main\.focus\(\); \}/, 'only after an arrow key the user pressed');
   // At mount (a switch from My sounds takes the frame and the focus with it): the grid itself, only from <body>.
   assert.match(s, /paint\(\);\s*if \(!document\.activeElement \|\| document\.activeElement === document\.body\) root\.focus\(\{ preventScroll: true \}\);\s*\}/);
@@ -558,8 +593,11 @@ test('P3 check A (the whole renderer): no repaint, hide, mode switch or confirm 
   assert.doesNotMatch(s, /root\.addEventListener\('key/);
   assert.match(s, /grid\.addEventListener\('keydown', e => \{\s*if \(e\.defaultPrevented[^\n]+\n\s*const slot = slots\.find\(s => s\.main === e\.target\);\s*if \(!slot \|\| !slot\.file\) return;/);
   assert.match(s, /const root = h\('div', \{ class: 'snd', tabindex: '-1'/);
-  // The grid sets no confirm fallback (a confirm closing never picks a grid element for it) and opens no confirm.
-  assert.doesNotMatch(s, /setFocusFallback|ui\.confirm\(/);
+  // The grid opens no confirm. Round 3 (N-a): its one confirm fallback (for an opener a hide took while the confirm was
+  // open) is gridFallback, the rule of a hide under the focus, never a cover (test "P3 fixes 2, round 3, N-a").
+  assert.doesNotMatch(s, /ui\.confirm\(/);
+  assert.equal([...s.matchAll(/setFocusFallback/g)].length, 1);
+  assert.match(s, /offs\.push\(ui\.setFocusFallback\?\.\(opener => gridFallback\(opener, \{ root, search, prev: prevBtn, next: nextBtn \}\)\) \|\| \(\(\) => \{\}\)\);/);
   // ui.js: a confirm gives the focus back only to the element that had it (still shown), the one shown button of the
   // same action, or the screen's own fallback; never a guess among the covers (they have no data-action).
   const u = stripComments(src('renderer/ui.js'));
@@ -568,4 +606,598 @@ test('P3 check A (the whole renderer): no repaint, hide, mode switch or confirm 
   // The frame (views/mysounds.js): a hiding press hands the focus to its pair or the frame, never an answer spot.
   const m = stripComments(src('renderer/views/mysounds.js'));
   assert.match(m, /const fallbackFor = \(except = null\) => \[PAIR\.get\(except\) \|\| null\]\s*\.find\(n => n && n !== except && !isGone\(n\) && !toHide\.includes\(n\)\) \|\| frame;/);
+});
+
+// ---- P3 fixes 2 ------------------------------------------------------------------------------------------------
+test('P3 fixes 2 A2: the focus on Load or Preview goes to the grid itself when the chosen sound, its part or what Load\'s spot does changed without a press on them; it stays otherwise', async () => {
+  const { gridRefocus } = await import('../src/renderer/views/sounds.js');
+  const T = (file, part = 'bass', kind = 'load') => ({ file, part, kind });
+  assert.equal(G.loadTargetKey(T('A.artipreset')), 'A.artipreset|bass|load');
+  assert.equal(G.loadTargetKey(T(null, 'lead', 'load')), '-|lead|load');
+  assert.equal(G.loadTargetKey(), '-|-|-');
+  // Each change the check named: Load keeps its spot (and its label, or a new one), so the next Enter would load a
+  // sound the user did not pick, with no confirm.
+  const CHANGES = {
+    'a key the user set to "Sounds: next page" (the new page\'s first sound is chosen)': [T('A.artipreset'), T('M.artipreset')],
+    'the Looper Remote or the pipe chose another sound': [T('A.artipreset'), T('B.artipreset')],
+    'a part change from the dock, keys 1-4 or the Orba': [T('A.artipreset'), T('L.artipreset', 'lead')],
+    'a filter took the chosen sound away': [T('A.artipreset'), T('C.artipreset')],
+    'the tab\'s part changed with nothing chosen': [T(null, 'bass'), T(null, 'chord')],
+    'a My sounds rescan dropped the Connect row (Open in My sounds becomes Load into Bass)': [T('K.artipreset', 'bass', 'open'), T('K.artipreset', 'bass', 'load')],
+    'My sounds now lists it as a Connect sound (Load into Bass becomes Open in My sounds)': [T('K.artipreset', 'bass', 'load'), T('K.artipreset', 'bass', 'open')],
+    'nothing is chosen any more': [T('A.artipreset'), T(null)],
+  };
+  for (const name of ['load', 'preview']) {
+    for (const [why, [loadBefore, loadNow]] of Object.entries(CHANGES)) {
+      const f = fakeGrid();
+      f[name].focus();
+      const to = paintOnce(f, gridRefocus, () => { f.slots[0].main.tabIndex = 0; }, { loadBefore, loadNow });
+      assert.equal(to, f.root, `${name}: ${why}`);
+      assert.equal(f.doc.activeElement, f.root, `${name}: ${why}: the grid itself, where Enter does nothing`);
+      assert.ok(!f.covers().includes(f.doc.activeElement), 'never a cover');
+    }
+    // The same sound, part and spot (a device poll, a badge, the header, the last load's line): the focus stays.
+    let f = fakeGrid();
+    f[name].focus();
+    assert.equal(paintOnce(f, gridRefocus, () => {}, { loadBefore: T('A.artipreset'), loadNow: T('A.artipreset') }), null, `${name}: nothing changed`);
+    assert.equal(f.doc.activeElement, f[name]);
+    // The first paint (nothing noted yet) never moves it.
+    f = fakeGrid();
+    f[name].focus();
+    assert.equal(paintOnce(f, gridRefocus, () => {}, { loadBefore: null, loadNow: T('A.artipreset') }), null, `${name}: the first paint`);
+  }
+  // Presses that do not act on the chosen sound keep the focus when it changes (Next, Previous, the search box, Clear,
+  // My sounds; round 2, N4: My sounds is in the fake grid and in the loop now).
+  for (const name of ['next', 'prev', 'search', 'clear', 'mysounds']) {
+    const f = fakeGrid();
+    f[name].focus();
+    assert.equal(paintOnce(f, gridRefocus, () => {}, { loadBefore: T('A.artipreset'), loadNow: T('B.artipreset') }), null, name);
+    assert.equal(f.doc.activeElement, f[name], name);
+  }
+  // A hidden Load still goes to the grid (C1), whatever changed.
+  const f = fakeGrid();
+  f.load.focus();
+  paintOnce(f, gridRefocus, () => f.hide(f.load), { loadBefore: T('A.artipreset'), loadNow: T('A.artipreset') });
+  assert.equal(f.doc.activeElement, f.root);
+});
+
+test('P3 fixes 2 A3: when Next or Previous hides under the focus, the focus goes to the other arrow while it is shown, else to the grid itself; Load and Preview to the grid, Clear to the search box', async () => {
+  const { gridRefocus } = await import('../src/renderer/views/sounds.js');
+  assert.equal(G.focusAfterHide('next', { prev: true, next: false }), 'prev');
+  assert.equal(G.focusAfterHide('prev', { prev: false, next: true }), 'next');
+  assert.equal(G.focusAfterHide('next', { prev: false }), 'grid');
+  assert.equal(G.focusAfterHide('prev', { next: false }), 'grid');
+  for (const n of ['load', 'preview']) assert.equal(G.focusAfterHide(n, { prev: true, next: true }), 'grid', n);
+  assert.equal(G.focusAfterHide('clear', { prev: true, next: true }), 'search');
+  // The last page: Next hides, Previous is shown.
+  let f = fakeGrid();
+  f.next.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => f.hide(f.next)), f.prev);
+  assert.equal(f.doc.activeElement, f.prev);
+  // The first page (a wrap, a filter, Previous pressed down to page 1): Previous hides, Next is shown.
+  f = fakeGrid();
+  f.prev.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => f.hide(f.prev)), f.next);
+  assert.equal(f.doc.activeElement, f.next);
+  // One page only (a search): both hidden, the grid itself.
+  for (const name of ['next', 'prev']) {
+    f = fakeGrid();
+    f[name].focus();
+    assert.equal(paintOnce(f, gridRefocus, () => { f.hide(f.prev); f.hide(f.next); }), f.root, name);
+  }
+  // Load and Preview hiding with both arrows shown: still the grid itself; Clear: the search box.
+  for (const name of ['load', 'preview']) {
+    f = fakeGrid();
+    f[name].focus();
+    assert.equal(paintOnce(f, gridRefocus, () => f.hide(f[name])), f.root, name);
+  }
+  f = fakeGrid();
+  f.clear.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => f.hide(f.clear)), f.search);
+  // views/sounds.js hands both arrows to the step.
+  assert.match(stripComments(src('renderer/views/sounds.js')), /gridRefocus\(\{ root, search, prev: prevBtn, next: nextBtn, /);
+});
+
+// ---- P3 fixes 2, round 2 (the verifiers' nits N1, N2) -----------------------------------------------------------
+test('P3 fixes 2 N2: a cover keeps the focus only while Enter on it does what the last paint showed: its sound, Load or Open in My sounds, and (when it was the chosen sound) still the chosen one', async () => {
+  const { gridRefocus } = await import('../src/renderer/views/sounds.js');
+  const C = (file, kind = 'load', chosen = false) => ({ file, kind, chosen });
+  assert.equal(G.coverChanged(null, C('A')), false, 'no note yet (the first paint)');
+  assert.equal(G.coverChanged(C('A'), C('A')), false);
+  assert.equal(G.coverChanged(C('A', 'load', true), C('A', 'load', true)), false);
+  assert.equal(G.coverChanged(C('A', 'load', false), C('A', 'load', true)), false, 'it became the chosen one (a click, Space or an arrow key on it)');
+  assert.equal(G.coverChanged(C('A', 'open'), C('A', 'load')), true, 'a rescan dropped the Connect row: Enter now loads');
+  assert.equal(G.coverChanged(C('A', 'load'), C('A', 'open')), true, 'Enter now opens My sounds');
+  assert.equal(G.coverChanged(C('A', 'load', true), C('A', 'load', false)), true, 'the choice moved to another card');
+  assert.equal(G.coverChanged(C('A'), C('B')), true);
+  assert.equal(G.coverChanged(C('A'), null), true);
+  assert.equal(G.loadTargetChanged(null, { file: 'A' }), false, 'Load: no note yet');
+  assert.equal(G.loadTargetChanged({ file: 'A' }, { file: 'B' }), true);
+  // (a) The verifiers' case: the focus is on a Connect sound's cover (Enter opens My sounds); a rescan drops the
+  // Connect row, so the same cover's Enter would load the sound into the Orba with no confirm: the grid itself.
+  let f = fakeGrid();
+  f.slots[2].kind = 'open';
+  f.slots[2].main.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => { f.slots[2].kind = 'load'; }), f.root);
+  assert.equal(f.doc.activeElement, f.root, 'the grid itself, where Enter does nothing');
+  f = fakeGrid();
+  f.slots[2].main.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => { f.slots[2].kind = 'open'; }), f.root, 'and the other way');
+  // (b) The focus is on cover A, the chosen sound; , or ., the Looper Remote or the pipe choose B on the same page
+  // (line 2 then says "Press Load into Bass, or Enter on its cover" about B): the grid itself, never B's cover.
+  f = fakeGrid();
+  f.slots[0].main.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => { f.slots[0].chosen = false; f.slots[5].chosen = true; }), f.root);
+  assert.ok(!f.covers().includes(f.doc.activeElement), 'never a cover');
+  assert.equal(f.slots[5].main.focused, 0, 'never the newly chosen cover');
+  // It stays: nothing changed; a click on a cover chose it; a cover that was not the chosen one when the choice moves
+  // between two others (Enter on it loads its own sound, which it shows).
+  f = fakeGrid();
+  f.slots[0].main.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => {}), null);
+  f = fakeGrid();
+  f.slots[4].main.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => { f.slots[0].chosen = false; f.slots[4].chosen = true; }), null, 'a click on it chose it');
+  assert.equal(f.doc.activeElement, f.slots[4].main);
+  f = fakeGrid();
+  f.slots[4].main.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => { f.slots[0].chosen = false; f.slots[5].chosen = true; }), null);
+  // The star only favorites its own card's sound: it moves only when that sound changed (P3 check A).
+  f = fakeGrid();
+  f.slots[0].star.focus();
+  assert.equal(paintOnce(f, gridRefocus, () => { f.slots[0].chosen = false; f.slots[5].chosen = true; f.slots[0].kind = 'open'; }), null);
+  // views/sounds.js: each card carries what the paint showed (Enter's kind from the same loadSpotFor as pressLoad's
+  // spotFor, with the same rows and part), and paint hands the focused cover's note to the step.
+  const s = stripComments(src('renderer/views/sounds.js'));
+  assert.match(s, /const rows = mineRows\(\);[\s\S]{0,400}s\.file = e \? e\.fileName : null;\s*s\.kind = e \? loadSpotFor\(e, rows, b\.part\)\.kind : null;\s*s\.chosen = !!e && e\.fileName === b\.selected;/);
+  assert.match(s, /const spotFor = e => loadSpotFor\(e, mineRows\(\), lib\.browse\(\)\.part\);/);
+  // Round 3 (N-c): `was` is coverBefore, with the choice moving on left out only for the grid's own arrow key.
+  assert.match(s, /const was = ownMove && coverBefore \? \{ \.\.\.coverBefore, chosen: false \} : coverBefore;\s*if \(card && card\.file !== fileBefore\) to = root;\s*else if \(card && card\.main === active && coverChanged\(was, card\)\) to = root;/);
+});
+
+test('P3 fixes 2 N1: a focus a confirm gives back to Load, Preview or a cover goes to the grid itself when what it acts on changed while the confirm was open; it stays otherwise, and a move of the user\'s own is never taken', async () => {
+  const { gridRefocus, focusBack, awayWatch, coverNote } = await import('../src/renderer/views/sounds.js');
+  const T = (file, part = 'bass', kind = 'load') => ({ file, part, kind });
+  /** The grid with its two listeners (as mountGrid wires them) and paint's last loadTarget. */
+  const setup = () => {
+    const f = fakeGrid();
+    f.shown = T('A.artipreset');
+    // open: a confirm is open (ui.confirmOpen; round 3, N-b).
+    f.open = false;
+    f.watch = awayWatch({ root: f.root, slots: f.slots, loadNow: () => f.shown, open: () => f.open });
+    /** Move the focus to `to` with the events the browser sends: focusout on the old element, focusin on the new. */
+    f.move = to => {
+      const from = f.doc.activeElement;
+      if (from && f.root.contains(from)) f.watch.onOut({ target: from, relatedTarget: to });
+      to.focus();
+      return f.watch.onBack({ target: to, relatedTarget: from });
+    };
+    /** A confirm opens (its Cancel takes the focus), `change` runs while it is open (a paint), then it closes and gives the focus back to `back`. */
+    f.confirm = (back, change = () => {}) => {
+      f.move(f.no);
+      f.open = true;
+      // A paint while the confirm is open: the focus is not in the grid, so gridRefocus leaves it.
+      assert.equal(paintOnce(f, gridRefocus, change, { loadBefore: T('A.artipreset'), loadNow: f.shown }), null, 'a paint under the confirm moves nothing');
+      assert.equal(f.doc.activeElement, f.no);
+      f.doc.activeElement = f.doc.body;   // the confirm is removed
+      f.open = false;
+      back.focus();
+      return f.watch.onBack({ target: back, relatedTarget: null });
+    };
+    return f;
+  };
+  // Load and Preview: while the confirm was open the chosen sound, its part or Load's spot changed (the Orba's own
+  // part switch, the Looper Remote or the pipe choosing a sound, a My sounds rescan). ui.js gives the focus back to
+  // the element that had it, still shown: without this, the next Enter loads a sound the user did not pick.
+  for (const name of ['load', 'preview']) {
+    for (const [why, now] of [['another sound', T('B.artipreset')], ['another part', T('L.artipreset', 'lead')], ['the spot', T('A.artipreset', 'bass', 'open')], ['nothing chosen', T(null)]]) {
+      const f = setup();
+      f.move(f[name]);
+      assert.equal(f.confirm(f[name], () => { f.shown = now; }), f.root, `${name}: ${why}`);
+      assert.equal(f.doc.activeElement, f.root, `${name}: ${why}: the grid itself, where Enter does nothing`);
+    }
+    const f = setup();
+    f.move(f[name]);
+    assert.equal(f.confirm(f[name]), null, `${name}: nothing changed: it stays`);
+    assert.equal(f.doc.activeElement, f[name]);
+  }
+  // A cover: its sound changed, what Enter on it does changed, or it was the chosen one and the choice moved on.
+  for (const [why, change] of [
+    ['its sound', f => { f.slots[0].file = 'Other.artipreset'; }],
+    ['Enter now opens My sounds', f => { f.slots[0].kind = 'open'; }],
+    ['the choice moved to another card', f => { f.slots[0].chosen = false; f.slots[6].chosen = true; }],
+  ]) {
+    const f = setup();
+    f.move(f.slots[0].main);
+    assert.equal(f.confirm(f.slots[0].main, () => change(f)), f.root, `cover: ${why}`);
+    assert.ok(!f.covers().includes(f.doc.activeElement), 'never a cover');
+  }
+  let f = setup();
+  f.move(f.slots[0].main);
+  assert.equal(f.confirm(f.slots[0].main, () => { f.slots[3].file = 'Elsewhere.artipreset'; }), null, 'cover: another card changed: it stays');
+  f = setup();
+  f.move(f.slots[2].star);
+  assert.equal(f.confirm(f.slots[2].star, () => { f.slots[2].kind = 'open'; }), null, 'star: its sound is the same');
+  f = setup();
+  f.move(f.slots[2].star);
+  assert.equal(f.confirm(f.slots[2].star, () => { f.slots[2].file = 'Other.artipreset'; }), f.root, 'star: its sound changed');
+  // Two confirms, one on top of the other: the note waits until the focus is out of both.
+  f = setup();
+  f.move(f.load);
+  f.move(f.no);
+  assert.equal(f.move(f.yes), null, 'inside the confirm: nothing');
+  f.shown = T('B.artipreset');
+  f.doc.activeElement = f.doc.body;
+  f.load.focus();
+  assert.equal(f.watch.onBack({ target: f.load, relatedTarget: null }), f.root);
+  // Round 3 (N-b): while a confirm is still open, a focus that lands outside it (ui.js pulls it back in at once) does
+  // not use the note up: the focus the confirm gives back when it closes is still checked. Before, that focus used the
+  // note, so the confirm closed onto a Load whose sound the Looper Remote had changed meanwhile, unchecked.
+  f = setup();
+  f.move(f.load);
+  f.move(f.no);
+  f.open = true;
+  assert.equal(f.move(f.nav), null, 'a focus outside the open confirm: nothing moves');
+  f.move(f.no);                    // ui.js brings it back into the dialog
+  f.shown = T('B.artipreset');     // the Looper Remote chose another sound while it was open
+  f.doc.activeElement = f.doc.body;
+  f.open = false;
+  f.load.focus();
+  assert.equal(f.watch.onBack({ target: f.load, relatedTarget: null }), f.root, 'the confirm closes onto Load: the grid itself');
+  assert.equal(f.doc.activeElement, f.root);
+  // The same with nothing changed: Load keeps it.
+  f = setup();
+  f.move(f.load);
+  f.move(f.no);
+  f.open = true;
+  f.move(f.nav);
+  f.move(f.no);
+  f.doc.activeElement = f.doc.body;
+  f.open = false;
+  f.load.focus();
+  assert.equal(f.watch.onBack({ target: f.load, relatedTarget: null }), null);
+  assert.equal(f.doc.activeElement, f.load);
+  // A move of the user's own (the nav, the dock, a click there) drops the note: Tab back to Load, which shows its new
+  // label, keeps the focus there.
+  f = setup();
+  f.move(f.load);
+  f.move(f.nav);
+  f.shown = T('B.artipreset');
+  assert.equal(f.move(f.load), null, 'the user moved it: what they move to, they see');
+  assert.equal(f.doc.activeElement, f.load);
+  // A move inside the grid takes no note.
+  f = setup();
+  f.move(f.load);
+  f.move(f.slots[0].main);
+  f.shown = T('B.artipreset');
+  assert.equal(f.move(f.load), null);
+  // The window lost the focus and got it back with nothing changed: it stays; with a change: the grid itself.
+  f = setup();
+  f.move(f.load);
+  f.watch.onOut({ target: f.load, relatedTarget: null });
+  assert.equal(f.watch.onBack({ target: f.load, relatedTarget: null }), null);
+  f.watch.onOut({ target: f.load, relatedTarget: null });
+  f.shown = T('B.artipreset');
+  assert.equal(f.watch.onBack({ target: f.load, relatedTarget: null }), f.root);
+  // The confirm gave the focus outside the grid: nothing moves, and the note is used up.
+  f = setup();
+  f.move(f.load);
+  f.move(f.no);
+  f.shown = T('B.artipreset');
+  assert.equal(f.move(f.nav), null);
+  assert.equal(f.doc.activeElement, f.nav);
+  assert.equal(f.move(f.load), null, 'the note is gone: a later Tab into Load is the user\'s own');
+  // focusBack by itself: no note, the grid itself, or outside the grid: nothing.
+  f = fakeGrid();
+  f.load.focus();
+  assert.equal(focusBack({ root: f.root, active: f.load, slots: f.slots, away: null, loadNow: T('B') }), null);
+  assert.equal(focusBack({ root: f.root, active: f.root, slots: f.slots, away: { load: T('A'), covers: [] }, loadNow: T('B') }), null);
+  assert.equal(focusBack({ root: f.root, active: f.nav, slots: f.slots, away: { load: T('A'), covers: [] }, loadNow: T('B') }), null);
+  assert.equal(focusBack({ root: f.root, active: f.mysounds, slots: f.slots, away: { load: T('A'), covers: [] }, loadNow: T('B') }), null, 'My sounds does not act on the chosen sound');
+  assert.deepEqual(coverNote(f.slots[0]), { file: 'S0.artipreset', kind: 'load', chosen: true });
+  assert.equal(coverNote(undefined), null);
+  // views/sounds.js wires both listeners (focusout on the grid, focusin on the document, capture) and removes them
+  // at unmount; the confirm is ui.js's .modal-back.
+  const s = stripComments(src('renderer/views/sounds.js'));
+  assert.match(s, /const watch = awayWatch\(\{ root, slots, loadNow: \(\) => shownLoad, open: \(\) => !!ui\.confirmOpen\?\.\(\) \}\);\s*root\.addEventListener\('focusout', watch\.onOut\);\s*document\.addEventListener\('focusin', watch\.onBack, true\);\s*offs\.push\(\(\) => \{ root\.removeEventListener\('focusout', watch\.onOut\); document\.removeEventListener\('focusin', watch\.onBack, true\); \}\);/);
+  assert.match(stripComments(src('renderer/ui.js')), /h\('div', \{ class: 'modal-back', role: 'dialog'/);
+});
+
+// ---- P3 fixes 2, round 3 (the verifiers' nits N-a, N-c) -------------------------------------------------------
+test('P3 fixes 2, round 3, N-a: a confirm that closes onto an opener a hide took gives the focus by the grid\'s own rule (the other arrow, the search box, the grid itself), never <body> or a cover', async () => {
+  const { gridFallback, hideTarget } = await import('../src/renderer/views/sounds.js');
+  const fb = (f, opener) => gridFallback(opener, { root: f.root, search: f.search, prev: f.prev, next: f.next });
+  // The last page was reached while the confirm was open (a remapped looper-erase key opened it on Next): Previous.
+  let f = fakeGrid();
+  f.hide(f.next);
+  assert.equal(fb(f, f.next), f.prev, 'Next hidden: the other arrow, shown');
+  f = fakeGrid();
+  f.hide(f.prev);
+  assert.equal(fb(f, f.prev), f.next, 'Previous hidden: Next');
+  f = fakeGrid();
+  f.hide(f.prev); f.hide(f.next);
+  for (const n of ['prev', 'next']) assert.equal(fb(f, f[n]), f.root, `${n}: both hidden, the grid itself`);
+  // Clear: the search box; Load and Preview (Control went off): the grid itself, with both arrows shown.
+  f = fakeGrid();
+  f.hide(f.clear); f.hide(f.load); f.hide(f.preview);
+  assert.equal(fb(f, f.clear), f.search);
+  for (const n of ['load', 'preview']) assert.equal(fb(f, f[n]), f.root, n);
+  // A cover or a star (a short page emptied its card): the grid itself, never another cover.
+  for (const n of [f.slots[11].main, f.slots[11].star, f.slots[0].main]) {
+    const to = fb(f, n);
+    assert.equal(to, f.root);
+    assert.ok(!f.covers().includes(to), 'never a cover');
+  }
+  // An opener outside the grid (the nav, the dock), none, or the grid itself: the grid itself (never <body>).
+  for (const n of [f.nav, null, undefined, f.root, f.doc.body]) assert.equal(fb(f, n), f.root, String(n?.classes ? [...n.classes] : n));
+  // hideTarget is the rule gridRefocus uses for a hide under the focus: the same answers.
+  f = fakeGrid();
+  f.hide(f.next);
+  assert.equal(hideTarget('next', { root: f.root, search: f.search, prev: f.prev, next: f.next }), f.prev);
+  assert.equal(hideTarget('clear', { root: f.root, search: f.search, prev: f.prev, next: f.next }), f.search);
+  assert.equal(hideTarget('load', { root: f.root, search: f.search, prev: f.prev, next: f.next }), f.root);
+  // views/sounds.js sets it while the grid is mounted (removed at unmount with the other offs); gridRefocus uses
+  // hideTarget too, so the two never differ.
+  const s = stripComments(src('renderer/views/sounds.js'));
+  assert.match(s, /offs\.push\(ui\.setFocusFallback\?\.\(opener => gridFallback\(opener, \{ root, search, prev: prevBtn, next: nextBtn \}\)\) \|\| \(\(\) => \{\}\)\);/);
+  assert.match(s, /if \(hid\) to = hideTarget\(hid\.dataset\?\.g, \{ root, search, prev, next \}\);/);
+  // ui.js asks the fallback only for an opener that is hidden or gone and has no one shown twin.
+  const u = stripComments(src('renderer/ui.js'));
+  assert.match(u, /const fallback = \(\) => \(focusFallback \? focusFallback\(before\) : null\);\s*const to = focusBackTarget\(returnFocus, before, fallback\);/);
+});
+
+test('P3 fixes 2, round 3, N-c: an arrow key on the chosen cover moves the focus once, to the new cover; the repaint it runs does not first take it to the grid', async () => {
+  const { gridRefocus } = await import('../src/renderer/views/sounds.js');
+  /** paintOnce, as paint() runs it inside the arrow key's lib.select (ownMove). */
+  const own = (f, change, ownMove = true) => {
+    const before = f.doc.activeElement;
+    const s0 = f.slots.find(s => s.main === before);
+    const coverBefore = s0 ? { file: s0.file, kind: s0.kind, chosen: s0.chosen } : null;
+    const fileBefore = s0?.file ?? null;
+    change();
+    return gridRefocus({ root: f.root, search: f.search, prev: f.prev, next: f.next, slots: f.slots, before, fileBefore, coverBefore, ownMove, doc: f.doc });
+  };
+  // ArrowRight on cover 0 (the chosen one): lib.select chooses cover 1 and repaints. The focus stays on cover 0 for
+  // that repaint (the key handler moves it to cover 1 right after): no stop on the grid itself.
+  let f = fakeGrid();
+  f.slots[0].main.focus();
+  const n0 = f.slots[0].main.focused;
+  assert.equal(own(f, () => { f.slots[0].chosen = false; f.slots[1].chosen = true; }), null);
+  assert.equal(f.doc.activeElement, f.slots[0].main);
+  assert.equal(f.root.focused, 0, 'the grid itself was never focused');
+  assert.equal(f.slots[0].main.focused, n0);
+  // The same repaint not from the arrow key (, or ., the Looper Remote, the pipe): the grid itself, as before (N2).
+  f = fakeGrid();
+  f.slots[0].main.focus();
+  assert.equal(own(f, () => { f.slots[0].chosen = false; f.slots[1].chosen = true; }, false), f.root);
+  // The arrow key's repaint still checks the cover's sound and what Enter on it does (the file and kind rules).
+  f = fakeGrid();
+  f.slots[0].main.focus();
+  assert.equal(own(f, () => { f.slots[0].file = 'Next_page.artipreset'; f.slots[0].chosen = false; }), f.root, 'a page turn: its sound changed');
+  f = fakeGrid();
+  f.slots[0].main.focus();
+  assert.equal(own(f, () => { f.slots[0].kind = 'open'; f.slots[0].chosen = false; }), f.root, 'Enter on it now opens My sounds');
+  // A Load or a hidden press under the focus is unchanged by it.
+  f = fakeGrid();
+  f.load.focus();
+  assert.equal(gridRefocus({ root: f.root, slots: f.slots, before: f.load, loadBefore: { file: 'A' }, loadNow: { file: 'B' }, ownMove: true, doc: f.doc }), f.root);
+  // views/sounds.js: the grid's arrow keys set the flag around lib.select only (reset in finally), and paint hands it on.
+  const s = stripComments(src('renderer/views/sounds.js'));
+  assert.match(s, /ownMove = true;\s*try \{ lib\.select\(b\.items\[to\]\); \} finally \{ ownMove = false; \}\s*const idx = lib\.browse\(\)\.pageItems\.indexOf\(b\.items\[to\]\);\s*if \(idx >= 0\) \{ setRoving\(idx\); slots\[idx\]\.main\.focus\(\); \}/);
+  assert.equal([...s.matchAll(/ownMove = true/g)].length, 1, 'set in one place only');
+  assert.match(s, /const was = ownMove && coverBefore \? \{ \.\.\.coverBefore, chosen: false \} : coverBefore;/);
+});
+
+/** Names of 40 characters (the name box's maxlength), with and without spaces, of wide and of plain letters. */
+const NAMES_40 = ['W'.repeat(40), 'M'.repeat(40), `${'W'.repeat(19)} ${'W'.repeat(20)}`, 'WWWWWWWWW WWWWWWWWW WWWWWWWWW WWWWWWWWWW',
+  'Thunderous deep sub bass from the garage', 'x'.repeat(40), 'Ab'.repeat(20), 'Ω'.repeat(40)];
+
+test('P3 fixes 2 L1: the last-load line never takes more than two lines for a name of up to 40 characters, with or without spaces (shortened with "…"; the full text stays in the title and on the status line)', () => {
+  const W = G.PAGEINFO_MIN_W;
+  for (const n of NAMES_40) assert.equal([...n].length, 40, n);
+  const spot = G.loadSpotFor(BASS, []);
+  for (const name of NAMES_40) {
+    for (const part of ['drum', 'bass', 'chord', 'lead']) {
+      for (const level of ['info', 'error']) {
+        const full = level === 'info' ? `Loaded ${name} into ${PART_NAMES_T[part]}.` : `${name} was not loaded: The Orba did not answer.`;
+        const last = { text: full, level, name, part };
+        const t = G.lastLine(last);
+        assert.ok(wrapLines(t, W, LINE2_PX) <= G.LOADWHY_LINES, `"${t}": ${wrapLines(t, W, LINE2_PX)} lines`);
+        // The name, or its start and "…": nothing else changes in the line.
+        const shown = level === 'info' ? t.slice('Loaded '.length, t.lastIndexOf(` into ${PART_NAMES_T[part]}.`)) : t.slice(0, t.lastIndexOf(' was not loaded.'));
+        assert.ok(shown === name || (shown.endsWith('…') && shown.length > 1 && name.startsWith(shown.slice(0, -1))), `"${shown}" from "${name}"`);
+        assert.equal(G.pageWhy({ spot, last }), t);
+        assert.equal(G.pageWhyFull({ spot, last }), full, 'the cell\'s title: the whole text');
+      }
+    }
+    // The old line (the whole name) is too long for the cell: the model is strict enough to need the shortening.
+    if (!name.includes(' ') || /^W/.test(name)) assert.ok(wrapLines(`Loaded ${name} into Chord.`, W, LINE2_PX) > 2, name);
+  }
+  // A name that fits is never shortened (the stock sounds' longest names, a short one).
+  for (const name of [...LONG_NAMES, 'Deep']) {
+    assert.equal(G.lastLine({ level: 'info', name, part: 'lead' }), `Loaded ${name} into Lead.`);
+    assert.equal(G.lastLine({ level: 'error', name, part: 'lead' }), `${name} was not loaded.`);
+  }
+  // pageTexts (the fit test above and the grid hook's fit check) has names of 40 characters with and without spaces.
+  assert.ok(G.FIT_NAMES.length >= 2);
+  for (const n of G.FIT_NAMES) assert.equal([...n].length, G.NAME_MAX, n);
+  assert.equal(G.NAME_MAX, 40);
+  assert.ok(G.FIT_NAMES.some(n => n.includes(' ')) && G.FIT_NAMES.some(n => !n.includes(' ')), 'with and without spaces');
+  const set = new Set(G.pageTexts({}).line2);
+  for (const name of G.FIT_NAMES) for (const part of ['drum', 'bass', 'chord', 'lead']) for (const level of ['info', 'error']) {
+    assert.ok(set.has(G.lastLine({ level, name, part })), `${name} ${part} ${level}`);
+  }
+  // The grid hook says it measured them.
+  assert.match(src('renderer/views/sounds.js'), /and \$\{FIT_NAMES\.length\} names of 40 characters/);
+  // The app's own model (soundsgrid.js) is at least as wide as this test's for every character.
+  for (const ch of 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .,:;\'!|-_“”‘’"()–—·…Ω%@&') {
+    assert.ok(G.modelWidth(ch, 14) >= textWidth(ch, 14) - 1e-9, ch);
+  }
+  assert.equal(G.modelLines('W'.repeat(16)), Infinity, 'a word wider than the cell never fits');
+  assert.equal(G.modelLines('Page 3 of 4'), 1);
+});
+const PART_NAMES_T = { drum: 'Drum', bass: 'Bass', chord: 'Chord', lead: 'Lead' };
+
+test('P3 fixes 2 L2: with Control off, line 2 says why in short plain words for each reason the Orba gives (core/device.js, the holds, app.js), on two lines at most; the full reason stays in the title', async () => {
+  const dev = readFileSync(new URL('../src/core/device.js', import.meta.url), 'utf8');
+  const app = src('renderer/app.js');
+  const D = await import('../src/core/device.js');
+  const T = await import('../src/renderer/soundtransfer.js');
+  // Every reason the device can set for read-only: its constants, the baseline waits, the observe() calls, the holds.
+  const reasons = new Set(['']);
+  for (const m of dev.matchAll(/const BASELINE_WAIT = '([^']+)'/g)) reasons.add(m[1]);
+  // A template's start (up to its first ${…}; one of them holds a template of its own): reasons match by their start.
+  for (const m of dev.matchAll(/\bwait\(`([^`$]+)/g)) reasons.add(m[1]);
+  for (const m of dev.matchAll(/\bobserve\('([^']+)'\)/g)) reasons.add(m[1]);
+  // P3 fixes 2, round 2: observe() with a template too (its start, up to the first ${…}), as for wait().
+  for (const m of dev.matchAll(/\bobserve\(`([^`$]+)/g)) reasons.add(m[1]);
+  for (const m of dev.matchAll(/_setMode\('observe', '([^']+)'/g)) reasons.add(m[1]);
+  for (const m of app.matchAll(/device\.observe\('([^']+)'\)/g)) reasons.add(m[1]);
+  for (const m of app.matchAll(/device\.observe\(`([^`$]+)/g)) reasons.add(m[1]);
+  for (const r of [D.TRANSFER_STOPPED, D.NO_ANSWER_AFTER_TRANSFER, ...Object.values(T.HOLD_REASONS), T.VERIFY_HOLD_REASON]) reasons.add(r);
+  // Every observe( and wait( call of the device is one the scans above read (none is left out by its quotes; the
+  // lookahead leaves out observe's own definition, observe(reason) {).
+  const devCode = stripComments(dev);
+  const calls = [...devCode.matchAll(/\b(observe|wait)\((?!reason\))/g)].length;
+  const read = [...devCode.matchAll(/\bobserve\('[^']+'\)|\bobserve\(`|\bwait\(`/g)].length;
+  assert.ok(calls >= 10, `${calls} calls`);
+  assert.equal(read, calls, `every observe( and wait( call is read (${read} of ${calls})`);
+  // The unexpected reply of _read, in full, for every register the Orba can be asked for (its label in the middle).
+  const { REGISTERS } = await import('../src/core/registers.js');
+  const unexpected = dev.match(/observe\(`The Orba answered \$\{r\.label\} with an unexpected reply\. Control is paused to be safe\.`\)/);
+  assert.ok(unexpected, 'device.js still words the unexpected reply this way');
+  for (const r of REGISTERS) if (r.label) reasons.add(`The Orba answered ${r.label} with an unexpected reply. Control is paused to be safe.`);
+  assert.ok(reasons.has('The Orba answered '), 'the template observe() is read');
+  assert.ok(reasons.has('The Orba answered Tempo (BPM x100) with an unexpected reply. Control is paused to be safe.'));
+  assert.ok(reasons.size >= 20, `${reasons.size} reasons`);
+  assert.ok([...reasons].some(r => r.startsWith('The saved safety baseline file was damaged')), 'the template with a template inside');
+  assert.ok(reasons.has('Simulated: read-only') && reasons.has('Waiting for the safety baseline'));
+  const spot = G.loadSpotFor(BASS, []);
+  const set = new Set(G.pageTexts({}).line2);
+  for (const r of reasons) {
+    for (const how of ['mode', 'held']) {
+      if (how === 'held' && !r) continue;
+      const d = { ...READY, mode: 'observe', modeReason: how === 'mode' ? r : '' };
+      const full = G.loadReason({ entry: BASS, dev: d, held: how === 'held' ? r : null });
+      assert.ok(full.startsWith(G.CONTROL_ON), full);
+      const line = G.pageWhy({ spot, reason: full });
+      assert.notEqual(line, G.CONTROL_ON, `"${r}": line 2 says why Control is off`);
+      assert.match(line, /^Control is off\. [A-Z]/, line);
+      assert.ok(wrapLines(line, G.PAGEINFO_MIN_W, LINE2_PX) <= G.LOADWHY_LINES, `"${line}": ${wrapLines(line, G.PAGEINFO_MIN_W, LINE2_PX)} lines`);
+      assert.doesNotMatch(line, G.PLAIN_WORDS_RE, line);
+      assert.ok(set.has(line), `in pageTexts (the hook measures it at each size): "${line}"`);
+      assert.equal(G.pageWhyFull({ spot, reason: full }), full, 'the title: the full reason');
+    }
+  }
+  assert.equal(G.pageReason(G.controlWhy('Simulated: read-only')), 'Control is off. The simulated Orba is read-only.');
+  assert.equal(G.pageReason(G.controlWhy(D.TRANSFER_STOPPED)), 'Control is off. A sound transfer stopped early.');
+  // The verifiers' case: before, this fell back to its first sentence, three lines long, so line 2 said no reason.
+  for (const label of ['Key', 'Tempo (BPM x100)']) {
+    assert.equal(G.pageReason(G.controlWhy(`The Orba answered ${label} with an unexpected reply. Control is paused to be safe.`)), 'Control is off. The Orba gave an unexpected reply.', label);
+  }
+  assert.equal(G.pageReason(G.controlWhy('')), 'Control is off. Waiting for the Orba.');
+  // A reason the list does not know: its first sentence when it fits, else the old sentence alone.
+  assert.equal(G.pageReason(G.controlWhy('Busy')), 'Control is off. Busy.');
+  assert.equal(G.pageReason(G.controlWhy('Something unusual stopped control on the Orba for a reason this app cannot put in a few words. More.')), G.CONTROL_ON);
+  // What is true: soundsgrid.js no longer says the nav's mode box beside the grid shows the reason (it is cut at 1000
+  // and 1088 px wide: "Read-only Simulated: rea…"); the comment says so instead.
+  const g = src('renderer/soundsgrid.js');
+  assert.doesNotMatch(g, /mode box beside it/);
+  assert.match(g, /the nav's mode box is cut at 1000 and 1088 px wide/);
+});
+
+test('P3 fixes 2 L3: while a search or a tag is set, the header and I say how many match ("13 of 51 sounds match."); with no filter the header stays as it is', async () => {
+  assert.equal(G.matchLine({ n: 13, of: 51 }), '13 of 51 sounds match.');
+  assert.equal(G.matchLine({ n: 1, of: 51 }), '1 of 51 sounds matches.');
+  assert.equal(G.matchLine({ n: 0, of: 51 }), '0 of 51 sounds match.');
+  assert.equal(G.matchLine({ n: 1, of: 1 }), '1 of 1 sound matches.');
+  // Round 3 (the verifiers' L3-of-number): the second number counts what On my Orba and Favorites leave, so the words
+  // name those filters while they are on; the shot "13 of 51 sounds match." said nothing of what 51 is.
+  assert.equal(G.matchLine({ n: 13, of: 51, onOrba: true }), '13 of 51 sounds on your Orba match.');
+  assert.equal(G.matchLine({ n: 1, of: 51, onOrba: true }), '1 of 51 sounds on your Orba matches.');
+  assert.equal(G.matchLine({ n: 2, of: 5, favorites: true }), '2 of 5 favorites match.');
+  assert.equal(G.matchLine({ n: 1, of: 1, favorites: true }), '1 of 1 favorite matches.');
+  assert.equal(G.matchLine({ n: 1, of: 3, onOrba: true, favorites: true }), '1 of 3 favorites on your Orba matches.');
+  assert.equal(G.matchLine({ n: 13, of: 72, onOrba: false, favorites: false }), '13 of 72 sounds match.');
+  // The longest sentence is the one the grid hook measures in the header (head fit).
+  const lens = [];
+  for (const onOrba of [false, true]) for (const favorites of [false, true]) lens.push(G.matchLine({ n: 1188, of: 1188, onOrba, favorites }).length);
+  assert.equal(G.matchLine(G.MATCH_LONGEST).length, Math.max(...lens));
+  assert.doesNotMatch(G.matchLine(G.MATCH_LONGEST), G.PLAIN_WORDS_RE);
+  const rows = [{ id: 'a', source: 'app', title: 'DeepSubE1', stem: 'DeepSubE1' }];
+  // With a filter: the match count first (the one line ends in "…" only after it), then the Bass now part.
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, match: { n: 13, of: 51 } }), '13 of 51 sounds match.');
+  assert.equal(G.bassNowLine({ bassName: 'DeepSubE1', rows, all: 72, onOrba: 51, match: { n: 13, of: 51 } }), '13 of 51 sounds match. Bass now: DeepSubE1, one of your sounds.');
+  // No filter: as before.
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, match: null }), '72 sounds, 51 on your Orba.');
+  assert.equal(G.bassNowLine({ bassName: 'DeepSubE1', rows, all: 72, onOrba: 51 }), 'Bass now: DeepSubE1, one of your sounds. 72 sounds, 51 on your Orba.');
+  // I says it too, after the page.
+  assert.equal(G.gridWhere({ part: 'lead', page: 0, pages: 2, match: { n: 13, of: 51 } }), 'Lead sounds, page 1 of 2. 13 of 51 sounds match.');
+  assert.equal(G.gridWhere({ part: 'lead', page: 0, pages: 2 }), 'Lead sounds, page 1 of 2.');
+  assert.equal(G.gridWhere({ part: 'lead', page: 0, pages: 2, match: { n: 13, of: 51, onOrba: true } }), 'Lead sounds, page 1 of 2. 13 of 51 sounds on your Orba match.');
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, match: { n: 13, of: 51, onOrba: true } }), '13 of 51 sounds on your Orba match.');
+  // The library keeps the number the grid would show without the search and the tag (the filters On my Orba and
+  // Favorites still apply).
+  const library = (await import('../src/renderer/engines/library.js')).default;
+  const { STOCK_BASS_FILE } = await import('../src/renderer/engines/addsound.js');
+  const defs = {};
+  let st = { device: { status: 'ready', mode: 'control', state: {} }, settings: {}, library: { presets: [], songs: [], loaded: true } };
+  const ctx = {
+    device: { state: {}, held: null, on: () => () => {}, selectPreset: async () => 'x' }, store: { get: () => st, set: p => { st = { ...st, ...p }; }, subscribe: () => () => {} },
+    actions: { define: d => { defs[d.id] = d; } }, ui: { status: () => {}, pushEscape: () => () => {} },
+    settings: { get: () => ({}), save() {} }, engines: {}, stockFiles: new Set([STOCK_BASS_FILE]), allowedFiles: null,
+  };
+  const lib = await library.install(ctx);
+  lib.showPart('bass');
+  const all = lib.list({ part: 'bass' }).length;
+  const onOrba = lib.list({ part: 'bass', onlyOnOrba: true }).length;
+  assert.ok(all > onOrba && onOrba >= 1, `${all} bass sounds, ${onOrba} on the Orba`);
+  assert.equal(lib.browse().unfiltered, onOrba, 'no search: the shown count');
+  lib.setQuery('zzzz no such sound');
+  assert.deepEqual([lib.browse().total, lib.browse().unfiltered], [0, onOrba]);
+  defs['sounds.onlyOnOrba.off'].run();
+  lib.setQuery('bass');
+  const b = lib.browse();
+  assert.ok(b.total >= 1 && b.total <= all);
+  assert.equal(b.unfiltered, all, 'On my Orba off: every bass sound');
+  lib.setQuery('');
+  assert.equal(lib.browse().unfiltered, lib.browse().total);
+  // views/sounds.js: the header and I get the match count while a search or a tag is set.
+  const s = stripComments(src('renderer/views/sounds.js'));
+  assert.match(s, /const matchOf = b => \(b\.query \|\| b\.tag \? \{ n: b\.total, of: b\.unfiltered \?\? b\.total, onOrba: !!b\.onlyOnOrba, favorites: !!b\.onlyFavorites \} : null\);/);
+  assert.match(s, /bassNowLine\(\{ [^\n]*match: matchOf\(b\) \}\)/);
+  assert.match(s, /gridWhere\(\{ [^\n]*match: matchOf\(b\) \}\)/);
+  // It fits at every size: the grid hook measures the longest match sentence in the header (head fit), and
+  // tools/check-grid.mjs requires "head fit: none" (above).
+  assert.match(s, /log\(`head fit: \$\{bad\.length \? bad\.join\(' \| '\) : 'none'\}/);
+  assert.match(s, /for \(const t of \[matchLine\(MATCH_LONGEST\), matchLine\(\{ n: 1, of: 1 \}\)\]\) \{/);
+});
+
+test('P3 fixes 2 L4: the grid hint names the keys in words (round 3, N-d: the keys the user set for the previous and the next sound)', async () => {
+  const { DEFAULT_KEYS } = await import('../src/renderer/input.js').catch(() => ({ DEFAULT_KEYS: { 'sound.prev': 'Comma', 'sound.next': 'Period' } }));
+  // The defaults (Comma and Period, input.js): in words; "period", as the app's own key name and US English.
+  const want = 'Arrow keys move between covers. Enter loads. Comma and period change sounds from any screen.';
+  assert.equal(G.gridHint(), want);
+  assert.equal(G.gridHint({ prev: DEFAULT_KEYS['sound.prev'], next: DEFAULT_KEYS['sound.next'] }), want);
+  assert.equal(G.gridHint({ prev: ['Comma'], next: ['Period', 'NumpadDecimal'] }), want, 'a list: its first key, as the buttons show it');
+  // A remap: the hint names the keys that work, never the old ones.
+  assert.equal(G.gridHint({ prev: 'Shift+KeyJ', next: 'Shift+KeyH' }), 'Arrow keys move between covers. Enter loads. Shift+J and Shift+H change sounds from any screen.');
+  assert.equal(G.gridHint({ prev: 'Ctrl+Comma', next: 'Digit9' }), 'Arrow keys move between covers. Enter loads. Ctrl+comma and 9 change sounds from any screen.');
+  assert.equal(G.gridHint({ prev: 'BracketLeft', next: 'BracketRight' }), 'Arrow keys move between covers. Enter loads. Left bracket and right bracket change sounds from any screen.');
+  // One key removed: the other one alone; both removed: no key named.
+  assert.equal(G.gridHint({ prev: null, next: 'Period' }), 'Arrow keys move between covers. Enter loads. Period goes to the next sound from any screen.');
+  assert.equal(G.gridHint({ prev: 'Comma', next: [] }), 'Arrow keys move between covers. Enter loads. Comma goes to the previous sound from any screen.');
+  assert.equal(G.gridHint({ prev: '', next: null }), 'Arrow keys move between covers. Enter loads.');
+  // Never a key as a bare sign (", and . change sounds" read oddly), never a code name (KeyJ, Digit9).
+  for (const k of ['Comma', 'Period', 'Shift+KeyJ', 'Slash', 'Minus', 'Digit9', 'Numpad1']) {
+    const t = G.gridHint({ prev: k, next: k });
+    assert.doesNotMatch(t, /(^|\s|\+)[,./−-](\s|$)/, t);
+    assert.doesNotMatch(t, /\b(Key|Digit|Numpad)[A-Z0-9]/, t);
+  }
+  assert.equal(G.keyWords(undefined), '');
+  // views/sounds.js builds it from the keymap on every paint (a remap saves the settings, which repaints the grid).
+  const s = stripComments(src('renderer/views/sounds.js'));
+  assert.match(s, /const km = ctx\.keymap\?\.\(\) \|\| \{\};\s*hintEl\.textContent = gridHint\(\{ prev: km\['sound\.prev'\], next: km\['sound\.next'\] \}\);/);
+  assert.match(s, /offs\.push\(store\.subscribe\(paint, \['device', 'settings', 'library'\]\)\);/);
+  assert.doesNotMatch(s, /full stop|, and \. change sounds|Comma and full stop/);
 });

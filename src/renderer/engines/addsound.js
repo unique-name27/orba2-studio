@@ -161,8 +161,13 @@ export function remindText(ll = {}, way = null) {
  */
 export const TRASH_ON_ORBA_WHY = 'To move it to the Recycle Bin, it must not be on your Orba.';
 export const trashFoundWhy = title => `Your Orba has files of ${title}. Press Check ${title} on my Orba… first.`;
-/** SOUND's place sentences of part 1 that are not a row state's own (SPEC 4.2). */
-export const FOUND_TEXT = title => `Found on your Orba. Press Check ${title} on my Orba…`;
+/**
+ * SOUND's place sentences of part 1 that are not a row state's own (SPEC 4.2). P3 fixes 2 (F1): a found sound's Main
+ * (Enter) is Check {t} on my Orba…, and its sentence names that press.
+ */
+export const FOUND_TEXT = title => `Found on your Orba. Press Check ${title} on my Orba… to make sure all of it is there.`;
+/** Round 3 (N-e): the same while Check cannot run (Main is hidden, its reason on the result line): it names no press. */
+export const FOUND_LATER_TEXT = title => `Found on your Orba. When your Orba is ready, Check ${title} on my Orba… makes sure all of it is there.`;
 export const NOT_FOUND_TEXT = 'The last list of your Orba did not show it.';
 /** The listing's result lines (SPEC 4.3). */
 export const LIST_NEW_TEXT = 'This app now knows your Orba. If it was updated, the first load of each size of sound warns you again.';

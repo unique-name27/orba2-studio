@@ -1817,6 +1817,10 @@ test('P3 (P2 check C): the send press has one name everywhere: "Send {t} to my O
   assert.equal(E.RESUME_LABEL.pc, 'Send it to my Orba…');
   assert.equal(E.sendAgainNext('Try again in a moment.', 'Wob'), 'Press Send Wob to my Orba.');
   assert.equal(M.rowAction(row({ stateKey: 'pc' })).label, E.sendLabel('Bass1'));
+  // P3 fixes 2, round 2 (N3): a found row's press is SOUND's Main, Check (F1); the helper never offers Send then.
+  const foundAction = M.rowAction(row({ stateKey: 'pc', state: 'On this PC only', found: true }));
+  assert.deepEqual(foundAction, { id: 'addsound.verify', label: E.verifyLabel('Bass1') });
+  assert.equal(`${foundAction.id}|${foundAction.label}`, bt(screenOf(P2_SOUNDS.found()).spots.main), 'the same press as the found screen\'s Main');
   const sendPc = screenOf(CASES.find(c => c.name === 'send-pc').f());
   assert.equal(sendPc.spots.main.label, E.sendLabel('Bass1'));
   assert.equal(screenOf(P2_SOUNDS.pc()).spots.main.label, E.sendLabel('Bass1'));
@@ -2961,7 +2965,8 @@ const P2_SOUNDS = {
 test('P2 SOUND: every place of the part 1 table (4.2): the sentence, Main, Alt, and the Recycle Bin in ans0 only under its rule', () => {
   const want = {
     pc: ['Saved on this PC. Not on your Orba.', 'addsound.resume|Send Bass1 to my Orba…', 'addsound.hearRow|Hear it on this PC', 'addsound.trash|Move to the Recycle Bin…'],
-    found: [E.FOUND_TEXT('Bass1'), 'addsound.resume|Send Bass1 to my Orba…', 'addsound.verify|Check Bass1 on my Orba…', null],
+    // P3 fixes 2 (F1): while found, Main is Check (its sentence names it) and Alt is Hear it on this PC; no Send.
+    found: [E.FOUND_TEXT('Bass1'), 'addsound.verify|Check Bass1 on my Orba…', 'addsound.hearRow|Hear it on this PC', null],
     stopped: ['Part of it is on your Orba.', 'addsound.resume|Finish sending Bass1…', null, null],
     partial: [E.PARTIAL_TEXT, null, null, null],
     bass: ['Bass1 is your Bass.', 'addsound.verify|Check Bass1 on my Orba…', 'addsound.hearRow|Hear it on this PC', null],
@@ -3016,6 +3021,67 @@ test('P2 SOUND: every place of the part 1 table (4.2): the sentence, Main, Alt, 
       if (b.id === 'addsound.trash') assert.equal(at, 'ans0', name);
     }
   }
+});
+
+test('P3 fixes 2 F1: a found sound (On this PC only, its files found on the Orba): Main is Check, its sentence names Main, Alt is Hear it on this PC, no Send; a Check that cannot run is hidden with its reason, as on every Check screen', () => {
+  assert.equal(E.FOUND_TEXT('Bass1'), 'Found on your Orba. Press Check Bass1 on my Orba… to make sure all of it is there.');
+  const sc = screenOf(P2_SOUNDS.found());
+  assert.equal(sc.key, 'sound');
+  assert.equal(sc.place, 'pc');
+  assert.equal(bt(sc.spots.main), 'addsound.verify|Check Bass1 on my Orba…');
+  assert.equal(sc.spots.main.why, null, 'Check can run');
+  assert.equal(bt(sc.spots.alt), 'addsound.hearRow|Hear it on this PC');
+  assert.equal(sc.spots.ans0, null, 'the Recycle Bin stays hidden while found');
+  assert.equal(sc.result, E.TRASH_ON_ORBA_WHY);
+  // The line that tells the user what to press names what Enter (Main) does.
+  assert.equal(sc.enter, 'main');
+  assert.equal(sc.focus, 'main');
+  assert.ok(sc.text.includes(`Press ${sc.spots.main.label}`), sc.text);
+  const where = M.where(sc, P2_SOUNDS.found().s, P2_SOUNDS.found().env);
+  assert.match(where, /Press Enter for Check Bass1 on my Orba\./, where);
+  assert.doesNotMatch(where, /Send Bass1/, where);
+  // Send is not offered while found: no press of the screen sends.
+  for (const { b } of pressesOf(sc)) assert.notEqual(b.id, 'addsound.resume', `${b.id} ${b.label}`);
+  assert.doesNotMatch(`${sc.text} ${sc.result}`, /Send Bass1/);
+  // Check reads only: the screen's Orba-changing presses are none.
+  assert.ok(pressesOf(sc).every(({ b }) => !ORBA_IDS.has(b.id)), 'nothing on the found screen changes the Orba');
+  // A plain On this PC only row keeps Send as Main and Hear it on this PC as Alt.
+  const pc = screenOf(P2_SOUNDS.pc());
+  assert.equal(bt(pc.spots.main), 'addsound.resume|Send Bass1 to my Orba…');
+  assert.equal(bt(pc.spots.alt), 'addsound.hearRow|Hear it on this PC');
+  assert.ok(pc.text.endsWith('Saved on this PC. Not on your Orba.'), pc.text);
+  // Check cannot run (no Orba, Control off, a job on the Orba): the found screen does what every Check screen does
+  // (the Bass now row's Main is Check too): Main hidden, or the waiting screen, with the reason said.
+  const bassRow = o => soundAt(row({ stateKey: 'bass', state: 'Your Bass sound now' }), { device: { state: { bassName: 'Bass1' }, ...(o.device || {}) }, ...(o.why ? { why: o.why } : {}) });
+  const foundRow = o => soundAt(row({ stateKey: 'pc', state: 'On this PC only', found: true }), { ...(o.device ? { device: o.device } : {}), ...(o.why ? { why: o.why } : {}) });
+  let hiddenSeen = 0;
+  for (const [name, o] of Object.entries({
+    unplugged: { device: { status: 'disconnected' } },
+    'control off': { device: { mode: 'observe', modeReason: 'Simulated: read-only' } },
+    busy: { why: { 'addsound.verify': 'Wait until the current job on the Orba finishes.' } },
+  })) {
+    const a = screenOf(foundRow(o)), b = screenOf(bassRow(o));
+    assert.equal(a.key, b.key, `${name}: the same screen as a Check Main elsewhere`);
+    if (a.key === 'sound') {
+      assert.equal(a.spots.main?.id, 'addsound.verify', name);
+      assert.ok(a.spots.main.gone && a.spots.main.why, `${name}: Main hidden with its reason`);
+      assert.ok(a.result.includes(a.spots.main.why.replace(/\.$/, '')), `${name}: the reason on the result line: ${a.result}`);
+      assert.notEqual(a.enter, 'main', `${name}: Enter does not press a hidden Main`);
+      // Round 3 (N-e): with Main hidden, the place sentence names no press: it says what Check does once it can run.
+      assert.ok(a.text.endsWith(E.FOUND_LATER_TEXT('Bass1')), `${name}: ${a.text}`);
+      assert.doesNotMatch(`${a.text} ${a.result}`, /\bPress Check\b/, `${name}: no line asks for the hidden press`);
+      hiddenSeen++;
+    } else {
+      assert.equal(a.main, null, `${name}: the waiting screen has no Main`);
+      assert.ok(a.text, `${name}: it says why`);
+    }
+    for (const { b: p } of pressesOf(a)) assert.notEqual(p.id, 'addsound.resume', `${name}: no Send`);
+  }
+  assert.ok(hiddenSeen >= 1, 'at least one case shows the found screen with Main hidden');
+  // Round 3 (N-e): the two sentences, in plain words; the one with Main shown asks for it, the other does not.
+  assert.equal(E.FOUND_LATER_TEXT('Bass1'), 'Found on your Orba. When your Orba is ready, Check Bass1 on my Orba… makes sure all of it is there.');
+  for (const t of [E.FOUND_TEXT('Bass1'), E.FOUND_LATER_TEXT('Bass1')]) assert.doesNotMatch(t, PLAIN_P2, t);
+  assert.ok(sc.text.endsWith(E.FOUND_TEXT('Bass1')), 'Main shown: the sentence asks for it');
 });
 
 test('P2 SOUND: Hear it on this PC plays the chosen row (hearRow, with its own row); Stop hearing while it plays', () => {

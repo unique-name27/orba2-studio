@@ -11,35 +11,123 @@ import { mountMySounds, unmountMySounds, openInMySounds } from './mysounds.js';
 import {
   FRAME_ORIGIN, gridUnit, loadVsSpots, artColor, badgeFor, mineRowFor, loadSpotFor, loadReason, previewReason, hiddenControls,
   bassNowLine, metaLine, pageLine, pageWhy, pageWhyFull, pageTexts, LOADWHY_LINES, focusAfterHide, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY,
+  loadTargetChanged, coverChanged, matchLine, MATCH_LONGEST, FIT_NAMES, gridHint,
 } from '../soundsgrid.js';
 
 /**
  * P3 check A: after a repaint of the grid, the focus is never left where the next Enter would do what the user
  * did not see coming. Before the repaint the caller notes `before` (the focused element, when it was inside the
- * grid) and `fileBefore` (the sound of its card, when it was a cover or a star). The focus moves, and the element
+ * grid), `fileBefore` (the sound of its card, when it was a cover or a star) and `loadBefore` (what Load and Preview
+ * acted on at the last paint: { file, part, kind }); `loadNow` is the same after it. The focus moves, and the element
  * is returned, when:
  *  - the press under it went hidden (C1: the last page's Next, the first page's Previous, Clear, Load, Preview):
- *    Clear hands it to the search box, any other to the grid itself (focusAfterHide);
+ *    Clear hands it to the search box, Next or Previous to the other arrow while that one is shown (P3 fixes 2 A3),
+ *    any other to the grid itself (focusAfterHide);
  *  - it is on a card whose sound changed under it (a page turn, a rescan, a filter, the Orba's list): the grid;
+ *  - it is on Load or Preview and the chosen sound, its part or what Load's spot does changed without a press on
+ *    them (A2: a key for the next page, the Looper Remote, the pipe, a part change, a filter, a rescan): the grid;
+ *  - it is on a cover (not its star) whose own sound stayed, but what Enter on it does changed (a rescan made
+ *    Open in My sounds a load, or the other way), or it was the chosen sound and the choice moved to another card
+ *    (P3 fixes 2, round 2, N2; `coverBefore` is the card's { file, kind, chosen } as the last paint showed it, and
+ *    each slot carries the same after this one): the grid. `ownMove` (round 3, N-c): the repaint comes from the grid's
+ *    own arrow key, which moves the focus to the new cover right after it, so the choice moving on is not a change
+ *    here (its sound and what Enter does still are);
  *  - the repaint took it out of the grid (an emptied card is inert, a tag chip was rebuilt): the grid.
  * The grid itself (.snd, tabindex -1) is where Enter and Space do nothing. Never a cover: Enter on a cover loads
  * its sound with no confirm. -> the element given the focus, or null when it stays.
  */
-export function gridRefocus({ root, search = null, slots = [], before = null, fileBefore = null, doc = globalThis.document }) {
+export function gridRefocus({ root, search = null, prev = null, next = null, slots = [], before = null, fileBefore = null,
+  loadBefore = null, loadNow = null, coverBefore = null, ownMove = false, doc = globalThis.document }) {
   if (!root || !doc) return null;
   const active = doc.activeElement;
   let to = null;
   if (active && active !== root && root.contains(active)) {
     const hid = active.closest?.('.snd-gone');
-    if (hid) to = focusAfterHide(hid.dataset?.g) === 'search' && search ? search : root;
+    if (hid) to = hideTarget(hid.dataset?.g, { root, search, prev, next });
     else {
       const card = slots.find(s => s.main === active || s.star === active);
+      const g = active.dataset?.g;
+      const was = ownMove && coverBefore ? { ...coverBefore, chosen: false } : coverBefore;
       if (card && card.file !== fileBefore) to = root;
+      else if (card && card.main === active && coverChanged(was, card)) to = root;
+      else if ((g === 'load' || g === 'preview') && loadTargetChanged(loadBefore, loadNow)) to = root;
     }
   } else if ((!active || active === doc.body) && before && before !== root) to = root;
   if (!to) return null;
   try { to.focus({ preventScroll: true }); } catch { /* gone */ }
   return to;
+}
+
+/**
+ * Where the focus goes when the press `name` (its data-g) hides under it (focusAfterHide): the search box for Clear,
+ * the other arrow for Next or Previous while that one is shown (A3), else the grid itself (root). -> an element.
+ */
+export function hideTarget(name, { root, search = null, prev = null, next = null }) {
+  const shown = n => !!n && !n.closest?.('.snd-gone');
+  const where = focusAfterHide(name, { prev: shown(prev), next: shown(next) });
+  return where === 'search' && search ? search : where === 'prev' ? prev : where === 'next' ? next : root;
+}
+/**
+ * P3 fixes 2, round 3 (N-a): the grid's confirm fallback (ui.setFocusFallback). A confirm closes and the element that
+ * opened it is hidden or gone (a hide while it was open: the last page, Control off, a short page's emptied card): the
+ * same rule as a hide under the focus (hideTarget by the opener's data-g; an opener outside the grid, a cover or a
+ * star: the grid itself). Never <body>, never a cover. -> an element.
+ */
+export function gridFallback(opener, { root, search = null, prev = null, next = null }) {
+  const name = opener && opener !== root && root?.contains?.(opener) ? opener.dataset?.g : null;
+  return hideTarget(name, { root, search, prev, next });
+}
+/**
+ * P3 fixes 2, round 2 (N1): the focus came back into the grid from outside it, with no repaint after that could
+ * check it: a confirm closing gives the focus back to the element that had it (ui.js), and a paint that ran while
+ * the confirm was open could not move a focus that was not in the grid. `away` is what the grid showed when the focus
+ * left: { load: what Load and Preview acted on (as paint's loadTarget), covers: each card's { file, kind, chosen } }.
+ * When what the element now under the focus acts on changed since then (A2 for Load and Preview, the cover's rules of
+ * gridRefocus for a cover, its sound for a star), the focus goes to the grid itself, where Enter does nothing.
+ * `active` is the element that took the focus. -> the element given the focus, or null when it stays.
+ */
+export function focusBack({ root, active, slots = [], away = null, loadNow = null }) {
+  if (!root || !away || !active || active === root || !root.contains(active)) return null;
+  const i = slots.findIndex(s => s.main === active || s.star === active);
+  const g = active.dataset?.g;
+  let changed = false;
+  if (i >= 0) {
+    const was = away.covers?.[i] || null;
+    changed = !was || (slots[i].main === active ? coverChanged(was, slots[i]) : (was.file ?? null) !== (slots[i].file ?? null));
+  } else if (g === 'load' || g === 'preview') changed = !away.load || !loadNow || loadTargetChanged(away.load, loadNow);
+  const to = changed ? root : null;
+  if (!to) return null;
+  try { to.focus({ preventScroll: true }); } catch { /* gone */ }
+  return to;
+}
+/** N2: a card's { file, kind, chosen } as the last paint showed it (null for no card). */
+export const coverNote = s => (s ? { file: s.file ?? null, kind: s.kind ?? null, chosen: !!s.chosen } : null);
+/**
+ * N1: the grid's two focus listeners. onOut (a focusout in the grid): the focus leaves the grid for a confirm
+ * (.modal-back) or for nowhere (the page itself, another window), so what the grid shows is noted (`loadNow()` is
+ * paint's last loadTarget); a move to anywhere else (the nav, the dock, a click there) drops the note, because what
+ * the user moves to, they see. onBack (a focusin anywhere, capture): the first focus outside the confirm uses the
+ * note up; when it is back in the grid, focusBack checks it as a repaint would. Round 3 (N-b): while a confirm is still
+ * open (`open()`: ui.confirmOpen), a focus outside it (ui.js pulls it back in) leaves the note for the focus that
+ * comes after the last confirm closes. -> { onOut, onBack }.
+ */
+export function awayWatch({ root, slots = [], loadNow = () => null, open = () => false }) {
+  let away = null;
+  const onOut = e => {
+    const to = e?.relatedTarget || null;
+    if (to && root.contains(to)) return;
+    away = !to || to.closest?.('.modal-back') ? { load: loadNow(), covers: slots.map(coverNote) } : null;
+  };
+  const onBack = e => {
+    if (!away) return null;
+    const t = e?.target || null;
+    if (t?.closest?.('.modal-back')) return null;   // still in the confirm (or a confirm on top of it)
+    if (open()) return null;                          // a confirm is still open: this focus is not the one it gives back
+    const was = away;
+    away = null;
+    return focusBack({ root, active: t, slots, away: was, loadNow: loadNow() });
+  };
+  return { onOut, onBack };
 }
 
 const STYLE_ID = 'snd-style';
@@ -186,7 +274,11 @@ export const GRID_SHOTS = Object.freeze({
 /** The rectangles the hook logs, by name (data-g on the grid's own elements; nav = the nav's Stop all sound). */
 export const GRID_RECT_NAMES = Object.freeze(['head', 'row1', 'row2', 'tabs', 'search', 'clear', 'filters', 'tags', 'load', 'pager', 'prev',
   'pageinfo', 'next', 'mysounds', 'cover0', 'detail', 'nav']);
-/** The labels that must fit their box (SPEC 8.4 cut); the header, page info, cover names and tag lines end in "…" by design. */
+/**
+ * The labels that must fit their box (SPEC 8.4 cut); the header, cover names and tag lines end in "…" by design. The
+ * page info is measured on its own (pageinfo fit, below: line 2 takes up to two lines), and the header's match count too
+ * (head fit).
+ */
 const CUT_NAMES = ['load', 'mysounds', 'prev', 'next', 'clear'];
 async function runGridHook(el, ctx, want) {
   const { store } = ctx;
@@ -273,7 +365,9 @@ async function runGridHook(el, ctx, want) {
   log(`pager: h=${pager ? Math.round(pager.getBoundingClientRect().height) : '-'}, lines=${linesOf(el.querySelector('[data-g="pageline"]'))},${linesOf(el.querySelector('[data-g="loadwhy"]'))}`);
   // P3 fix W: every text the page info can show, measured in the cell itself at this size: line 1 on one line, line 2
   // on at most LOADWHY_LINES, nothing cut and nothing over the cell. The cell's own words are put back at once (no
-  // paint in between, so the shot shows them). The last-load lines use the three longest names of sounds on the Orba.
+  // paint in between, so the shot shows them). The last-load lines use the three longest names of sounds on the Orba
+  // and (P3 fixes 2, L1) pageTexts' names of 40 characters, with and without spaces; line 2 has every reason the Orba
+  // gives for Control off (L2).
   const pl = el.querySelector('[data-g="pageline"]'), lw = el.querySelector('[data-g="loadwhy"]'), pi = nodeOf('pageinfo');
   if (pl && lw && pi && !hidden(pi)) {
     const keep = [pl.textContent, lw.textContent];
@@ -287,8 +381,22 @@ async function runGridHook(el, ctx, want) {
     pl.textContent = keep[0];
     for (const t of line2) { lw.textContent = t; const n = linesOf(lw); if (n > LOADWHY_LINES || over(lw) || cellOver()) bad.push(`line 2 "${t}" (${why(n, lw)})`); }
     lw.textContent = keep[1];
-    log(`pageinfo fit: ${bad.length ? bad.join(' | ') : 'none'} | ${line1.length + line2.length} texts | cell ${fmt(box(pi))} | longest names: ${names.join(', ') || '-'}`);
+    log(`pageinfo fit: ${bad.length ? bad.join(' | ') : 'none'} | ${line1.length + line2.length} texts | cell ${fmt(box(pi))} | longest names: ${names.join(', ') || '-'} | and ${FIT_NAMES.length} names of 40 characters`);
   } else log('pageinfo fit: no page info');
+  // P3 fixes 2 (L3): the header's match count is read in full at this size: the longest (round 3: with both filters
+  // named) and the shortest match sentence, with the "…" the line ends in when a "Bass now" after it is too long, fit
+  // the header line.
+  const head = el.querySelector('.snd-libline');
+  if (head && !hidden(head)) {
+    const keepHead = head.textContent;
+    const bad = [];
+    for (const t of [matchLine(MATCH_LONGEST), matchLine({ n: 1, of: 1 })]) {
+      head.textContent = `${t} …`;
+      if (head.scrollWidth > head.clientWidth + 0.5) bad.push(`"${t}" ${head.scrollWidth}>${head.clientWidth}`);
+    }
+    head.textContent = keepHead;
+    log(`head fit: ${bad.length ? bad.join(' | ') : 'none'} | header ${fmt(box(head))} | ${head.scrollWidth > head.clientWidth + 0.5 ? 'ends in …' : 'whole'}: "${keepHead}"`);
+  } else log('head fit: no header');
   const b = lib?.browse?.();
   const sel = b?.selected ? lib.get(b.selected) : null;
   log(`grid: part=${b?.part || '-'} page ${(b?.page ?? 0) + 1} of ${b?.pages ?? '-'} | chosen ${sel ? sel.name : '-'} | query ${b?.query || '-'} | on my Orba only ${b?.onlyOnOrba ? 'yes' : 'no'}`);
@@ -447,7 +555,8 @@ function mountGrid(el, ctx) {
         h('div', { class: 'snd-cover', ...(i === 0 ? { 'data-g': 'cover0' } : {}) }, art, img, badge), h('div', { class: 'snd-text' }, name, tagLine));
       const star = h('button', { class: 'snd-star', type: 'button', tabindex: '-1', 'aria-pressed': 'false' }, h('span', { 'aria-hidden': 'true' }, '☆'));
       const card = h('div', { class: 'snd-card empty-slot', role: 'listitem' }, main, star);
-      const slot = { i, card, main, star, img, art, badge, name, tagLine, file: null, src: '' };
+      // file, kind, chosen: what Enter on this cover does, as the last paint showed it (N2: gridRefocus, focusBack).
+      const slot = { i, card, main, star, img, art, badge, name, tagLine, file: null, kind: null, chosen: false, src: '' };
       watchCover(img, slot);
       main.addEventListener('click', () => { if (slot.file) run('sounds.select', { fileName: slot.file }); });
       main.addEventListener('focus', () => { if (slot.file) setRoving(slot.i); });
@@ -455,8 +564,9 @@ function mountGrid(el, ctx) {
       slots.push(slot);
       grid.append(card);
     }
-    const left = h('div', {}, pager, h('div', { class: 'snd-gridwrap' }, grid, gridMsg),
-      h('p', { class: 'snd-hint' }, 'Arrow keys move between covers. Enter loads. , and . change sounds from any screen.'));
+    // L4 (round 3, N-d): the keys in words, and the keys the user set for the previous and the next sound (paintBars).
+    const hintEl = h('p', { class: 'snd-hint' }, gridHint());
+    const left = h('div', {}, pager, h('div', { class: 'snd-gridwrap' }, grid, gridMsg), hintEl);
 
     // ---- detail panel ----
     const dImg = h('img', { alt: '', 'aria-hidden': 'true', draggable: 'false' });
@@ -504,6 +614,7 @@ function mountGrid(el, ctx) {
     previewBtn.addEventListener('click', () => { if (!off(previewBtn)) run('sound.audition', { part: cur?.part || lib.browse().part }); });
 
     // ---- roving focus in the grid ----
+    let ownMove = false;   // N-c: true while the grid's own arrow key moves the choice (gridRefocus, paint)
     function setRoving(i) {
       for (const s of slots) s.main.tabIndex = s.i === i && s.file ? 0 : -1;
     }
@@ -531,7 +642,10 @@ function mountGrid(el, ctx) {
       } else return;
       e.preventDefault();
       if (to < 0 || to >= b.items.length) return;
-      lib.select(b.items[to]);                       // repaints (and turns the page if needed)
+      // N-c: the repaint lib.select runs is the arrow key's own move: the focus goes to the new cover just below, so
+      // gridRefocus does not first take it to the grid because the old cover is no longer the chosen one.
+      ownMove = true;
+      try { lib.select(b.items[to]); } finally { ownMove = false; }   // repaints (and turns the page if needed)
       const idx = lib.browse().pageItems.indexOf(b.items[to]);
       if (idx >= 0) { setRoving(idx); slots[idx].main.focus(); }
     });
@@ -615,6 +729,10 @@ function mountGrid(el, ctx) {
       slots.forEach((s, i) => {
         const e = items[i];
         s.file = e ? e.fileName : null;
+        // N2: what Enter on it does (Load, or Open in My sounds for a Connect sound My sounds lists) and whether it is
+        // the chosen sound, for the focus step after this paint and for a focus that comes back from a confirm.
+        s.kind = e ? loadSpotFor(e, rows, b.part).kind : null;
+        s.chosen = !!e && e.fileName === b.selected;
         s.card.setAttribute('aria-hidden', String(!e));
         // An empty card of a short last page: inert, never greyed (it is visibility: hidden as well).
         s.main.inert = !e;
@@ -649,6 +767,11 @@ function mountGrid(el, ctx) {
       }
     };
 
+    /**
+     * L3: { n, of, onOrba, favorites } while a search or a tag is set (n of the sounds the grid shows without them; round
+     * 3: with the two filters that count, so the words name them), else null.
+     */
+    const matchOf = b => (b.query || b.tag ? { n: b.total, of: b.unfiltered ?? b.total, onOrba: !!b.onlyOnOrba, favorites: !!b.onlyFavorites } : null);
     const paintBars = () => {
       const b = lib.browse();
       tabs.set(b.part);
@@ -664,25 +787,47 @@ function mountGrid(el, ctx) {
       fFav.setAttribute('aria-label', b.onlyFavorites ? 'Only favorites: on' : 'Only favorites: off');
       if (document.activeElement !== search && search.value !== b.query) search.value = b.query;
       const c = lib.counts(b.part);
+      // L3: while a search or a tag is set, the header says how many match (the tab's counts are not that number).
       libLine.textContent = !lib.libraryLoaded() ? LIBRARY_READING : !lib.libraryCount() ? NO_LIBRARY
-        : bassNowLine({ bassName: store.get().device?.state?.bassName || '', rows: mineRows(), all: c.all, onOrba: c.onOrba });
+        : bassNowLine({ bassName: store.get().device?.state?.bassName || '', rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b) });
       libLine.title = libLine.textContent;
+      const km = ctx.keymap?.() || {};
+      hintEl.textContent = gridHint({ prev: km['sound.prev'], next: km['sound.next'] });
     };
 
+    // P3 fixes 2 (A2): what Load and Preview act on as the last paint showed it: the chosen sound, its part (the
+    // tab's when none is chosen) and what Load's spot does (Load into X, or Open in My sounds).
+    let shownLoad = null;
+    const loadTarget = () => ({ file: cur?.fileName ?? null, part: cur?.part || lib.browse().part, kind: lastWhy.spot?.kind ?? null });
     const paint = () => {
       // P3 check A: what the focus is on before the repaint (inside the grid only), and the sound of its card.
       const ae = document.activeElement;
       const before = ae && ae !== root && root.contains(ae) ? ae : null;
       const fileBefore = before ? slots.find(s => s.main === before || s.star === before)?.file ?? null : null;
+      const loadBefore = shownLoad;
+      const coverBefore = coverNote(slots.find(s => s.main === before));
       paintBars();
       paintSlots();
       paintDetail();
-      // A press that went hidden under the focus, a card whose sound changed under it, or a focus the repaint took:
-      // the search box (Clear) or the grid itself, where Enter does nothing. Never a cover, never the nav.
-      gridRefocus({ root, search, slots, before, fileBefore });
+      shownLoad = loadTarget();
+      // A press that went hidden under the focus (Next or Previous: the other arrow while it is shown), a card whose
+      // sound changed under it, Load or Preview whose sound, part or spot changed under it, a cover whose Enter now
+      // does another thing or that is no longer the chosen sound, or a focus the repaint took: the search box (Clear),
+      // the other arrow, or the grid itself, where Enter does nothing. Never a cover, never the nav.
+      gridRefocus({ root, search, prev: prevBtn, next: nextBtn, slots, before, fileBefore, loadBefore, loadNow: shownLoad, coverBefore, ownMove });
     };
     offs.push(lib.onChange(paint));
     offs.push(store.subscribe(paint, ['device', 'settings', 'library']));
+    // P3 fixes 2, round 2 (N1): the focus that leaves the grid for a confirm (or for nowhere: the page itself, another
+    // window) takes a note of what the grid showed; when it comes back with no move of the user's own in between (a
+    // confirm closing gives it back to the element that had it), focusBack checks it as a repaint would (awayWatch).
+    const watch = awayWatch({ root, slots, loadNow: () => shownLoad, open: () => !!ui.confirmOpen?.() });
+    root.addEventListener('focusout', watch.onOut);
+    document.addEventListener('focusin', watch.onBack, true);
+    offs.push(() => { root.removeEventListener('focusout', watch.onOut); document.removeEventListener('focusin', watch.onBack, true); });
+    // Round 3 (N-a): a confirm that closes onto an opener a hide took (or a card emptied) gives the focus by the grid's
+    // own rule: the other arrow, the search box for Clear, else the grid itself; never <body>, never a cover.
+    offs.push(ui.setFocusFallback?.(opener => gridFallback(opener, { root, search, prev: prevBtn, next: nextBtn })) || (() => {}));
     // My sounds' rows ("In My sounds", Open in My sounds, the Bass now line) and its job (Load's busy reason).
     let mineSeen = [A().mySounds, A().job?.phase];
     offs.push(store.subscribe(s => {
@@ -695,7 +840,7 @@ function mountGrid(el, ctx) {
     const eng = ctx.engines?.addsound;
     offs.push(eng?.setGridWhere?.(() => {
       const b = lib.browse();
-      return gridWhere({ part: b.part, page: b.page, pages: b.pages, entry: cur, badge: lastWhy.badge, spot: lastWhy.spot, reason: lastWhy.reason });
+      return gridWhere({ part: b.part, page: b.page, pages: b.pages, entry: cur, badge: lastWhy.badge, spot: lastWhy.spot, reason: lastWhy.reason, match: matchOf(b) });
     }) || (() => {}));
     paint();
     // P3 check A: a switch from My sounds (its frame left the page and took the focus with it) leaves the focus on
