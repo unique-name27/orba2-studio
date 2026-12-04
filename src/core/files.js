@@ -426,6 +426,10 @@ export function parseFactoryList(bytes) {
     const line = raw.endsWith('\r') ? raw.slice(0, -1) : raw;
     if (!line) continue;
     if (!line.startsWith(root) || line.length === root.length || line.includes('/')) throw refuse(`the factory list has a line that is not a .\\Root\\ path (line ${count + 1}; spec K7b)`);
+    // Round 2: a line counts only as a file path: printable ASCII, and no part empty, '.', '..', or with a space at
+    // either end (the real list's 1,693 lines have none of these).
+    const parts = line.slice(root.length).split('\\');
+    if (/[^\x20-\x7e]/.test(line) || parts.some(p => !p || p === '.' || p === '..' || p !== p.trim())) throw refuse(`the factory list has a line that is not a file path (line ${count + 1}; spec K7b)`);
     paths.add(`/${line.slice(root.length).split('\\').join('/')}`.toLowerCase());
     count++;
   }
@@ -443,6 +447,21 @@ export function factoryVersionOf(bytes) {
 // The guards a session read with loadRemoveGuards: session -> { factory: Set, version, count }. Kept here,
 // not on the session, so nothing outside this module can set or change them.
 const REMOVE_GUARDS = new WeakMap();
+// The one DeleteFile deleteCheckedFile is sending: session -> { dir, name }, set just before its one _set (hardening
+// H12). The first encode takes it (round 2: _encCtx reads it once and deletes it), so no other frame can use it, not
+// even one a transport or clock sends from inside that same _send; deleteCheckedFile's finally deletes it too.
+// Module-private like the guards: no data property a caller sets on a session can arm a DeleteFile in a remove-only
+// session. (Code that holds the session can still replace its methods or use its transport directly; this guards
+// against mistakes in this app, not against such code.)
+const ARMED_DELETE = new WeakMap();
+/**
+ * Why deleteCheckedFile refused (err.reason, hardening H6). These three mean the file on the Orba is not the
+ * one the checks saw (it changed on the Orba: gone, another size, other bytes); every other reason is a program
+ * error of the caller. factoryFlag and readOnlyFlag are not among them: the file is then byte-identical to the
+ * PC copy, which a plan never holds with those flags (planUserPresetRemove refuses it), so it did not change.
+ */
+export const DELETE_CHANGED_REASONS = Object.freeze(['notListed', 'sizeDiffers', 'bytesDiffer']);
+const refuseWhy = (reason, msg) => { const e = refuse(msg); e.reason = reason; return e; };
 
 const ackCode = r => (r.length === 3 && r[0] === 0x01 ? (r[1] << 8) | r[2] : null);
 /**
@@ -486,9 +505,10 @@ export class FileSession {
     if (!Number.isInteger(this.maxMessage) || this.maxMessage < 32 || this.maxMessage > LIMITS.MESSAGE_MAX) throw new Error(`maxMessage must be 32-${LIMITS.MESSAGE_MAX}`);
     this.enableGetFileCrc = opts.enableGetFileCrc === true;
     this.enableLoadSound = opts.enableLoadSound === true;   // §4 R11 (F1): AssignBassPreset / SelectBassSlot, via loadBassPreset only
-    this.removeOnly = opts.removeOnly === true;             // K7b: deleteCheckedFile only, never with a write, load or read-only session
+    // K7b: deleteCheckedFile only, never with a write, load or read-only session. Fixed for the session's life
+    // (not writable): a remove-only session cannot be switched back to a normal one (hardening H12).
+    Object.defineProperty(this, 'removeOnly', { value: opts.removeOnly === true, enumerable: true, writable: false, configurable: false });
     if (this.removeOnly && (this.readOnly || this.enableLoadSound)) throw new Error('a removeOnly session cannot also be readOnly or load a sound (spec K7b)');
-    this._checkedDelete = null;   // { dir, name } only while deleteCheckedFile sends its one DeleteFile
     this.maxFileBytes = opts.maxFileBytes ?? 64 * 1024 * 1024;   // no free-space query exists (F8); a sane cap on reads and writes
     this.maxPullsPerBuffer = opts.maxPullsPerBuffer ?? 512;
     this.maxTxBuffer = opts.maxTxBuffer ?? 16384 + 16;           // the largest bulk buffer Connect ever selects (§2.5)
@@ -549,7 +569,11 @@ export class FileSession {
     if (!this.stopped) { this.stopped = `${err.kind}: ${err.message}`; this.stopKind = err.kind; this._log('note', 'stop', null, this.stopped); }
     return err;
   }
-  _encCtx() { return { readOnly: this.readOnly, removeOnly: this.removeOnly, checkedDelete: this._checkedDelete, gates: { getFileCrc: this.enableGetFileCrc, loadSound: this.enableLoadSound }, maxMessage: this.maxMessage, rxType: this._rxType }; }
+  _encCtx() {
+    const checkedDelete = ARMED_DELETE.get(this) ?? null;   // read once (round 2): the next encode no longer sees it
+    ARMED_DELETE.delete(this);
+    return { readOnly: this.readOnly, removeOnly: this.removeOnly, checkedDelete, gates: { getFileCrc: this.enableGetFileCrc, loadSound: this.enableLoadSound }, maxMessage: this.maxMessage, rxType: this._rxType };
+  }
 
   /** Encode (guards first: nothing is sent if they throw), send once, record. resend > 0 only for RxBulkTransfer. */
   async _send(cmd, group, param, data = [], { resend = 0, cleanup = false } = {}) {
@@ -1070,13 +1094,16 @@ export class FileSession {
    * Read the Orba's factory list and content version IN THIS SESSION and keep them for deleteCheckedFile
    * (only reads: any session may run it). Refused unless the list parses to 1,000-5,000 entries (A4) and
    * the version is 40 hex digits; until it has passed, deleteCheckedFile refuses. -> { version, count }.
+   * The entries counted are the DIFFERENT paths (case-insensitive), not the lines (hardening H10): a list of
+   * 1,000 copies of one line names one file and protects nothing else.
    */
   loadRemoveGuards() {
     return this._exclusive(async () => {
       REMOVE_GUARDS.delete(this);
       const listBytes = await this._read(FACTORY_LIST_FILE.dir, FACTORY_LIST_FILE.name);
       const versionBytes = await this._read(FACTORY_VERSION_FILE.dir, FACTORY_VERSION_FILE.name);
-      const { paths, count } = parseFactoryList(listBytes);
+      const { paths } = parseFactoryList(listBytes);
+      const count = paths.size;   // distinct paths (H10), not the line count
       if (count < FACTORY_LIST_RANGE.min || count > FACTORY_LIST_RANGE.max) throw refuse(`the factory list has ${count} entries; it must have ${FACTORY_LIST_RANGE.min}-${FACTORY_LIST_RANGE.max} (spec K7b, A4)`);
       const version = factoryVersionOf(versionBytes);
       if (!version) throw refuse('the content version is not 40 hex digits (spec K7b)');
@@ -1099,36 +1126,42 @@ export class FileSession {
    * PC copy's bytes, not a hash), and a settings file has no factory="1" or readOnly="1". Then ONE DeleteFile,
    * never resent (no answer: kind 'timeout' and the session stops), and a listing that must no longer show
    * the name (else kind 'device', "the delete did not take"). -> { deleted: true }.
+   * Every refusal carries err.reason (H6): DELETE_CHANGED_REASONS when the file on the Orba is not the one the
+   * checks saw, anything else for a program error. The listing has no size field on this firmware (spec §2.8),
+   * so the size is checked on the read-back, before the byte compare (SPEC 6.8.5, hardening H15).
    */
   deleteCheckedFile(dir, name, expectedBytes, { allowRemove = false } = {}) {
-    if (allowRemove !== true) return Promise.reject(refuse('deleteCheckedFile needs { allowRemove: true } (spec K7b)'));
-    if (!this.removeOnly) return Promise.reject(refuse('deleteCheckedFile only in a removeOnly session (spec K7b)'));
+    if (allowRemove !== true) return Promise.reject(refuseWhy('allowRemove', 'deleteCheckedFile needs { allowRemove: true } (spec K7b)'));
+    if (!this.removeOnly) return Promise.reject(refuseWhy('notRemoveOnly', 'deleteCheckedFile only in a removeOnly session (spec K7b)'));
     const g = REMOVE_GUARDS.get(this);
-    if (!g) return Promise.reject(refuse('the factory list and version were not read in this session: loadRemoveGuards() first (spec K7b)'));
-    if (!removeAllowedByPolicy(dir, name)) return Promise.reject(refuse(`${joinPath(String(dir), String(name))} is not a user Bass settings file or a sound file in a User pool (spec K7b)`));
+    if (!g) return Promise.reject(refuseWhy('noGuards', 'the factory list and version were not read in this session: loadRemoveGuards() first (spec K7b)'));
+    if (!removeAllowedByPolicy(dir, name)) return Promise.reject(refuseWhy('policy', `${joinPath(String(dir), String(name))} is not a user Bass settings file or a sound file in a User pool (spec K7b)`));
     const path = joinPath(dir, name);
-    if (g.factory.has(path.toLowerCase())) return Promise.reject(refuse(`${path} is in the Orba's factory list; never deleted (spec K7b)`));
-    if (this.openFile) return Promise.reject(refuse(`a file may still be open on the Orba (${joinPath(this.openFile.dir, this.openFile.name)}); nothing deleted (spec K7b)`));
-    try { checkFile(dir, name); } catch (e) { return Promise.reject(e); }
+    if (g.factory.has(path.toLowerCase())) return Promise.reject(refuseWhy('factoryList', `${path} is in the Orba's factory list; never deleted (spec K7b)`));
+    if (this.openFile) return Promise.reject(refuseWhy('fileOpen', `a file may still be open on the Orba (${joinPath(this.openFile.dir, this.openFile.name)}); nothing deleted (spec K7b)`));
+    try { checkFile(dir, name); } catch (e) { if (e?.kind === 'refused' && e.reason == null) e.reason = 'policy'; return Promise.reject(e); }
     const want = expectedBytes instanceof Uint8Array ? expectedBytes : null;
-    if (!want || !want.length) return Promise.reject(refuse('deleteCheckedFile needs the bytes of the PC copy (spec K7b)'));
+    if (!want || !want.length) return Promise.reject(refuseWhy('noPcBytes', 'deleteCheckedFile needs the bytes of the PC copy (spec K7b)'));
     return this._exclusive(async () => {
       const before = await this._list(dir);
       const e = before.find(x => x.name === name);
-      if (!e || e.dir) throw refuse(`${path} is not listed on the Orba as a file; nothing deleted (spec K7b)`);
+      if (!e || e.dir) throw refuseWhy('notListed', `${path} is not listed on the Orba as a file; nothing deleted (spec K7b)`);
       const back = await this._read(dir, name);
-      if (back.length !== want.length) throw refuse(`${path} on the Orba is ${back.length} bytes, the PC copy ${want.length}: the size differs; nothing deleted (spec K7b)`);
-      if (!sameBytes(back, want)) throw refuse(`${path} on the Orba is not byte-identical to the PC copy; nothing deleted (spec K7b)`);
+      if (back.length !== want.length) throw refuseWhy('sizeDiffers', `${path} on the Orba is ${back.length} bytes, the PC copy ${want.length}: the size differs; nothing deleted (spec K7b)`);
+      if (!sameBytes(back, want)) throw refuseWhy('bytesDiffer', `${path} on the Orba is not byte-identical to the PC copy; nothing deleted (spec K7b)`);
       if (/\.artipreset$/i.test(name)) {
         const text = decodeUtf8(back);
-        if (FACTORY_FLAG_RE.test(text)) throw refuse(`${path} says factory="1"; never deleted (spec K7b)`);
-        if (READONLY_FLAG_RE.test(text)) throw refuse(`${path} says readOnly="1"; never deleted (spec K7b)`);
+        if (FACTORY_FLAG_RE.test(text)) throw refuseWhy('factoryFlag', `${path} says factory="1"; never deleted (spec K7b)`);
+        if (READONLY_FLAG_RE.test(text)) throw refuseWhy('readOnlyFlag', `${path} says readOnly="1"; never deleted (spec K7b)`);
       }
       const fields = fileFields(dir, name);
-      this._checkedDelete = { dir, name };
-      let code;
-      try { code = await this._set(GROUP.FILE, FILE_OP.DELETE, fields); }   // ONE DeleteFile: _send never resends it (§2.10, K9)
-      finally { this._checkedDelete = null; }
+      // Armed for this one frame only (H12): _set -> _send encodes it before its first await, and that encode takes
+      // the entry (round 2), so no other DeleteFile can be encoded, before or after the Orba answers.
+      ARMED_DELETE.set(this, Object.freeze({ dir, name }));
+      let sent;
+      try { sent = this._set(GROUP.FILE, FILE_OP.DELETE, fields); }   // ONE DeleteFile: _send never resends it (§2.10, K9)
+      finally { ARMED_DELETE.delete(this); }
+      const code = await sent;
       if (code !== 0) throw this._stop(new FileTransferError(`DeleteFile ${path}: device answered ${errorName(code)} (0x${h2(code)})`, { kind: 'device', op: 'DeleteFile', code }));
       const after = await this._list(dir);
       if (after.some(x => x.name.toLowerCase() === name.toLowerCase())) throw this._stop(new FileTransferError(`DeleteFile ${path}: the delete did not take (it is still listed)`, { kind: 'device', op: 'DeleteFile' }));

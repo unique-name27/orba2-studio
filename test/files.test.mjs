@@ -18,6 +18,8 @@ import { crc16 } from '../src/core/vendor/orba-protocol.js';
 import { OrbaTransport } from '../src/core/transport.js';
 import { REGISTERS, SCALE_COMMIT, TRANSPORT, SELECT_COMMIT, PAD_TABLES } from '../src/core/registers.js';
 import { removeAllowedByPolicy, parseFactoryList, factoryVersionOf, FACTORY_LIST_FILE, FACTORY_VERSION_FILE, FACTORY_LIST_RANGE } from '../src/core/files.js';
+import { DELETE_CHANGED_REASONS } from '../src/core/files.js';
+import { readdirSync } from 'node:fs';
 import {
   mockFactoryList, mockUsedSound, mockWav, applyMockFault, MOCK_CONTENT_VERSION, MOCK_FACTORY_LIST_FILE, MOCK_FACTORY_LIST_LINES, MOCK_STATE_FILE, MOCK_SONGS,
   MOCK_AUTOSAVE_SONG, MOCK_USED_NAME, REMOVE_MOCK_FAULTS, MOCK_FAULTS,
@@ -500,7 +502,9 @@ test('transport message ids skip 0xFF (Connect never uses it, §2.1)', () => {
 test('static: the files-* self-tests and the backup never call a write path', () => {
   for (const f of ['../src/renderer/filetests.js', '../src/core/backup.js', '../src/renderer/selftest.js']) {
     const src = readFileSync(new URL(f, import.meta.url), 'utf8').replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '');
-    for (const bad of [/\.writeFile\s*\(/, /\.mkdir\s*\(/, /\.deleteFile\s*\(/, /rollbackPartial/, /closeAfterAbort/, /allowWrite/, /readOnly\s*:\s*false/, /\._send\s*\(/, /\._?bulkPush\s*\(/, /\._?bulkPull\s*\(/, /\._?pushRx\s*\(/, /encodeCommand/]) {
+    for (const bad of [/\.writeFile\s*\(/, /\.mkdir\s*\(/, /\.deleteFile\s*\(/, /rollbackPartial/, /closeAfterAbort/, /allowWrite/, /readOnly\s*:\s*false/, /\._send\s*\(/, /\._?bulkPush\s*\(/, /\._?bulkPull\s*\(/, /\._?pushRx\s*\(/, /encodeCommand/,
+      // P4a hardening H4: nor the remove path (K7b)
+      /deleteCheckedFile/, /allowRemove/, /removeOnly/, /removeUserPreset/, /loadRemoveGuards/]) {
       assert.doesNotMatch(src, bad, `${f} ${bad}`);
     }
   }
@@ -1213,7 +1217,11 @@ test('P4a K7b a remove-only session sends no write, mkdir, ProcessRx, write chun
   assert.ok(t.fs.get(RM_POOL, RM_WAV));
 });
 
-test('P4a K7b the DeleteFile frame and its reply equal R8\'s and R9\'s (test/fixtures/hw-r8r9-delete.json)', async () => {
+// What the hardware data proves (P4a hardening H3): a transcript keeps only the first 48 bytes of a frame and its
+// length. So the first 48 bytes and the length (260) of each DeleteFile frame, the 3-byte reply and the first 48
+// bytes and length (144) of the listing after it come from the real R8/R9 runs; the rest of each frame is the same
+// fileFields encoding (two 128-byte NUL-padded slots) that R8/R9 sent through K7's deleteFile.
+test('P4a K7b the DeleteFile frame matches R8\'s and R9\'s recorded 48-byte view and length (260), the rest is the same fileFields encoding they ran through K7; the reply, and the listing\'s 48-byte view and length, match too (test/fixtures/hw-r8r9-delete.json)', async () => {
   const fx = JSON.parse(readFileSync(new URL('./fixtures/hw-r8r9-delete.json', import.meta.url), 'utf8'));
   assert.deepEqual(fx.deletes.map(d => d.rung), ['R8', 'R9', 'R9']);
   assert.doesNotMatch(JSON.stringify(fx), /[A-Za-z]:[\\/]|Users[\\/]|AppData/i, 'no user path');
@@ -1316,4 +1324,184 @@ test('P4a (SPEC 6.6) the remove seeds: a 1,693-line factory list naming every se
   const raw = rmMock();
   assert.deepEqual(await raw.request([SET, 0x09, 0x00, 0x03, ...slot(BASS), ...slot(ORBA2BASS)]), [0x01, 0x00, 0x00]);
   assert.deepEqual(raw.deletes, [{ dir: BASS, name: ORBA2BASS, factory: true }]);
+});
+
+// ---- P4a hardening (2026-12-04): defence in depth for the remove path (K7b) -----------------------------------
+// Each test below fails on a copy of the code with its hardening item taken back out (mut-p4ah in the build notes).
+const srcFiles = () => {
+  const root = new URL('../src/', import.meta.url), out = [];
+  const walk = rel => { for (const e of readdirSync(new URL(rel || '.', root), { withFileTypes: true })) { const p = `${rel}${e.name}`; if (e.isDirectory()) walk(`${p}/`); else out.push(p); } };
+  walk('');
+  return out.map(f => ({ f, text: readFileSync(new URL(f, root), 'latin1') }));
+};
+
+test('P4a-H4 source: deleteCheckedFile appears in src/ only in core/files.js and core/install.js; removeUserPreset only in core/install.js', () => {
+  const files = srcFiles();
+  assert.ok(files.length >= 70 && files.some(x => x.f === 'core/files.js') && files.some(x => x.f === 'renderer/soundtransfer.js'), `walked all of src/ (${files.length} files)`);
+  const where = id => files.filter(x => x.text.includes(id)).map(x => x.f).sort();
+  assert.deepEqual(where('deleteCheckedFile'), ['core/files.js', 'core/install.js']);
+  assert.deepEqual(where('removeUserPreset'), ['core/install.js'], 'P4b adds renderer/soundtransfer.js here on purpose');
+});
+
+test('P4a-H6 deleteCheckedFile: every refusal carries err.reason; only the three "changed on the Orba" reasons (gone, another size, other bytes) are DELETE_CHANGED_REASONS', async () => {
+  assert.deepEqual([...DELETE_CHANGED_REASONS], ['notListed', 'sizeDiffers', 'bytesDiffer']);
+  const t = rmMock();
+  const { preset } = plantUser(t);
+  const reason = p => p.then(() => 'deleted', e => { assert.equal(e.kind, 'refused', e.message); return e.reason; });
+  // program errors of the caller: never DELETE_CHANGED_REASONS
+  const normal = new FileSession(t, { timeoutMs: 60 });
+  await normal.loadRemoveGuards();
+  const program = {
+    notRemoveOnly: await reason(normal.deleteCheckedFile(BASS, RM_PRESET, preset, { allowRemove: true })),
+    noGuards: await reason(new FileSession(t, { removeOnly: true, timeoutMs: 60 }).deleteCheckedFile(BASS, RM_PRESET, preset, { allowRemove: true })),
+  };
+  const s = await removeSession(t);
+  program.allowRemove = await reason(s.deleteCheckedFile(BASS, RM_PRESET, preset));
+  program.policy = await reason(s.deleteCheckedFile('/Songs', RM_PRESET, preset, { allowRemove: true }));
+  const longPool = `/SamplePools/User/${'A'.repeat(40)}_${H('b')}`, longWav = `${'B'.repeat(40)}_${H('c')}.wav`;
+  assert.equal(removeAllowedByPolicy(longPool, longWav), true, 'the shape passes; the 108-character path limit does not');
+  program.pathTooLong = await reason(s.deleteCheckedFile(longPool, longWav, preset, { allowRemove: true }));
+  program.factoryList = await reason(s.deleteCheckedFile(BASS, ORBA2BASS, t.fs.get(BASS, ORBA2BASS).data, { allowRemove: true }));
+  s.openFile = { mode: 'read', dir: BASS, name: B1981, confirmed: false };
+  program.fileOpen = await reason(s.deleteCheckedFile(BASS, RM_PRESET, preset, { allowRemove: true }));
+  s.openFile = null;
+  program.noPcBytes = await reason(s.deleteCheckedFile(BASS, RM_PRESET, null, { allowRemove: true }));
+  assert.deepEqual(program, { notRemoveOnly: 'notRemoveOnly', noGuards: 'noGuards', allowRemove: 'allowRemove', policy: 'policy', pathTooLong: 'policy', factoryList: 'factoryList', fileOpen: 'fileOpen', noPcBytes: 'noPcBytes' });
+  for (const r of Object.values(program)) assert.ok(!DELETE_CHANGED_REASONS.includes(r), r);
+  // what changed on the Orba (and the flags: a file identical to the PC copy that says factory or readOnly did not
+  // change, and no plan holds such a copy, so those two are program errors too)
+  const flipped = Uint8Array.from(preset); flipped[60] ^= 1;
+  const fac = `Fac_${H('1')}.artipreset`, ro = `Ro_${H('2')}.artipreset`;
+  const facBytes = t.fs.addFile(BASS, fac, ascii('<?xml version="1.0"?>\r\n<PresetEntry name="Fac" mode="Bass" readOnly="0" factory="1"/>\r\n'));
+  const roBytes = t.fs.addFile(BASS, ro, ascii('<?xml version="1.0"?>\r\n<PresetEntry name="Ro" mode="Bass" readOnly="1" factory="0"/>\r\n'));
+  const changed = {
+    notListed: await reason(s.deleteCheckedFile(BASS, `MyBass_${H('e')}.artipreset`, preset, { allowRemove: true })),
+    sizeDiffers: await reason(s.deleteCheckedFile(BASS, RM_PRESET, preset.slice(0, -1), { allowRemove: true })),
+    bytesDiffer: await reason(s.deleteCheckedFile(BASS, RM_PRESET, flipped, { allowRemove: true })),
+    factoryFlag: await reason(s.deleteCheckedFile(BASS, fac, facBytes, { allowRemove: true })),
+    readOnlyFlag: await reason(s.deleteCheckedFile(BASS, ro, roBytes, { allowRemove: true })),
+  };
+  assert.deepEqual(changed, { notListed: 'notListed', sizeDiffers: 'sizeDiffers', bytesDiffer: 'bytesDiffer', factoryFlag: 'factoryFlag', readOnlyFlag: 'readOnlyFlag' });
+  for (const r of ['factoryFlag', 'readOnlyFlag']) assert.ok(!DELETE_CHANGED_REASONS.includes(r), r);
+  assert.equal(deleteFrames(t).length, 0);
+  assert.equal(s.stopped, null);
+});
+
+test('P4a-H15 deleteCheckedFile: a listing has no size on this firmware (spec §2.8), so the size is checked on the read-back, before the byte compare and any DeleteFile (sizeDiffers)', async () => {
+  const t = rmMock();
+  const { wav } = plantUser(t);
+  const s = await removeSession(t);
+  const entry = (await s.listDirectory(RM_POOL)).find(e => e.name === RM_WAV);
+  assert.deepEqual(Object.keys(entry).sort(), ['attr', 'crc', 'dir', 'flags', 'name'], 'a listing entry: name, attributes and CRC; no size');
+  // the PC copy is the Orba's file with one byte more, or one byte less: the bytes they share agree, only the size differs
+  for (const bytes of [Uint8Array.from([...wav, 0]), wav.slice(0, -1)]) {
+    const e = await s.deleteCheckedFile(RM_POOL, RM_WAV, bytes, { allowRemove: true }).catch(x => x);
+    assert.equal(e.reason, 'sizeDiffers', e.message);
+    assert.match(e.message, new RegExp(`is ${wav.length} bytes, the PC copy ${bytes.length}: the size differs`));
+  }
+  assert.equal(deleteFrames(t).length, 0);
+  assert.ok(t.fs.get(RM_POOL, RM_WAV));
+});
+
+test('P4a-H10 loadRemoveGuards counts the different paths, not the lines: 1,000 copies of one line, or 999 paths written twice, are refused', async () => {
+  const one = '.\\Root\\Presets\\Bass\\X_1.artipreset\r\n';
+  assert.deepEqual([parseFactoryList(ascii(one.repeat(1000))).count, parseFactoryList(ascii(one.repeat(1000))).paths.size], [1000, 1], '1,000 lines, one path');
+  const t = rmMock();
+  t.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, ascii(one.repeat(1000)));
+  const s = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
+  await assert.rejects(s.loadRemoveGuards(), /has 1 entries; it must have 1000-5000/);
+  await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, userPreset(), { allowRemove: true }), /loadRemoveGuards\(\) first/);
+  const lines = n => new TextDecoder().decode(mockFactoryList([joinPath(BASS, ORBA2BASS)], n));
+  const upper = text => text.split('\r\n').map(l => (l ? `.\\Root\\${l.slice(7).toUpperCase()}` : l)).join('\r\n');
+  for (const [why, text, ok] of [['999 twice', lines(999) + lines(999), false], ['999 and the same in capitals', lines(999) + upper(lines(999)), false], ['1,000 twice', lines(1000) + lines(1000), true]]) {
+    const u = rmMock();
+    u.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, ascii(text));
+    const us = new FileSession(u, { removeOnly: true, timeoutMs: 60 });
+    if (ok) assert.equal((await us.loadRemoveGuards()).count, 1000, why);
+    else await assert.rejects(us.loadRemoveGuards(), /has 999 entries; it must have 1000-5000/, why);
+  }
+});
+
+test('P4a-H12 the armed DeleteFile is module-private: no data property set on a remove-only session arms one, removeOnly cannot be switched off, and the arming ends before the Orba answers', async () => {
+  const t = rmMock();
+  const { wav } = plantUser(t);
+  const s = await removeSession(t);
+  const del = fileFields(RM_POOL, RM_WAV);
+  for (const prop of ['_checkedDelete', 'checkedDelete', '_armed', 'armed', '_armedDelete']) {
+    s[prop] = { dir: RM_POOL, name: RM_WAV };
+    await assert.rejects(s._send(SET, 0x09, 0x0003, del), /only through deleteCheckedFile/, prop);
+  }
+  assert.throws(() => { s.removeOnly = false; }, TypeError, 'removeOnly cannot be switched off');
+  assert.throws(() => Object.defineProperty(s, 'removeOnly', { value: false }), TypeError);
+  assert.equal(s.removeOnly, true);
+  await assert.rejects(s._send(SET, 0x09, 0x0003, del), /only through deleteCheckedFile/);
+  assert.throws(() => { new FileSession(t, { timeoutMs: 60 }).removeOnly = true; }, TypeError, 'nor switched on later');
+  assert.equal(deleteFrames(t).length, 0);
+  // while deleteCheckedFile waits for the Orba's answer to its one DeleteFile, nothing is armed any more: another
+  // task that tries a DeleteFile in that wait (after the frame went out, before the answer) is refused
+  const request = t.request.bind(t);
+  let inner = null, nested = false;
+  t.request = async (p, o) => {
+    if (isCmd(p, SET, 0x09, 0x0003) && !nested) {
+      nested = true;
+      await Promise.resolve();   // another task: it runs once the sending code has returned to its await
+      inner = await s._send(SET, 0x09, 0x0003, del).then(() => 'sent', e => e.message);
+    }
+    return request(p, o);
+  };
+  assert.deepEqual(await s.deleteCheckedFile(RM_POOL, RM_WAV, wav, { allowRemove: true }), { deleted: true });
+  assert.match(inner, /only through deleteCheckedFile/);
+  assert.equal(deleteFrames(t).length, 1);
+  assert.equal(s.stopped, null);
+});
+
+// ---- P4a hardening, round 2 (2026-12-04): the checkers' nits on the device layer ----------------------------------
+test('P4a-H12 (round 2) the armed DeleteFile is taken by its own encode: a DeleteFile tried from inside that same _send (the transcript log, the transport\'s request call) is refused', async () => {
+  const del = fileFields(RM_POOL, RM_WAV);
+  // from the transport's request call, synchronously (no await before it): the frame is on its way, nothing is armed
+  const t = rmMock();
+  const { wav } = plantUser(t);
+  const s = await removeSession(t);
+  const request = t.request.bind(t);
+  let inner = null, nested = false;
+  t.request = (p, o) => {
+    if (isCmd(p, SET, 0x09, 0x0003) && !nested) { nested = true; inner = s._send(SET, 0x09, 0x0003, del).then(() => 'sent', e => e.message); }
+    return request(p, o);
+  };
+  assert.deepEqual(await s.deleteCheckedFile(RM_POOL, RM_WAV, wav, { allowRemove: true }), { deleted: true });
+  assert.match(await inner, /only through deleteCheckedFile/);
+  assert.equal(deleteFrames(t).length, 1);
+  assert.equal(s.stopped, null);
+  // from the transcript log of the DeleteFile going out (it runs between the encode and the transport)
+  const u = rmMock();
+  const p = plantUser(u);
+  const us = await removeSession(u);
+  const log = us._log.bind(us);
+  let fromLog = null;
+  us._log = (dir, op, bytes, note) => {
+    if (dir === 'out' && op === 'DeleteFile' && fromLog === null) fromLog = us._send(SET, 0x09, 0x0003, del).then(() => 'sent', e => e.message);
+    return log(dir, op, bytes, note);
+  };
+  assert.deepEqual(await us.deleteCheckedFile(RM_POOL, RM_WAV, p.wav, { allowRemove: true }), { deleted: true });
+  assert.match(await fromLog, /only through deleteCheckedFile/);
+  assert.equal(deleteFrames(u).length, 1);
+});
+
+test('P4a-H10 (round 2) parseFactoryList counts a line only as a file path: an empty, "." or ".." part, a space at either end of a part, or a character that is not printable ASCII refuses the whole list', async () => {
+  const ok = parseFactoryList(ascii('.\\Root\\.factorySamplesLoaded\r\n.\\Root\\Presets\\Bass\\Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset\r\n.\\Root\\SamplePools\\Fill #1\\a-b.wav\r\n'));
+  assert.deepEqual([...ok.paths], ['/.factorysamplesloaded', '/presets/bass/orba2bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset', '/samplepools/fill #1/a-b.wav']);
+  for (const line of ['.\\Root\\Presets\\\\Bass\\x.artipreset', '.\\Root\\Presets\\Bass\\', '.\\Root\\.\\x.wav', '.\\Root\\..\\x.wav', '.\\Root\\ x.wav', '.\\Root\\x.wav ', '.\\Root\\Presets \\x.wav', '.\\Root\\a\tb.wav']) {
+    assert.throws(() => parseFactoryList(ascii(`${line}\r\n`)), /not a file path/, JSON.stringify(line));
+  }
+  assert.throws(() => parseFactoryList([...ascii('.\\Root\\Caf'), 0xc3, 0xa9, ...ascii('.wav\r\n')]), /not a file path/, 'a letter that is not ASCII');
+  // one such line among 1,693 refuses the whole list, and deleteCheckedFile then refuses too
+  const t = rmMock();
+  const good = new TextDecoder().decode(mockFactoryList([joinPath(BASS, ORBA2BASS)]));
+  assert.ok(good.includes('\\Fill\\Fill0010'));
+  t.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, ascii(good.replace('\\Fill\\Fill0010', '\\Fill\\\\Fill0010')));
+  const s = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
+  await assert.rejects(s.loadRemoveGuards(), /not a file path \(line 13; spec K7b\)/);
+  await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, userPreset(), { allowRemove: true }), /loadRemoveGuards\(\) first/);
+  // the simulated list (as the real one) passes
+  assert.equal((await new FileSession(rmMock(), { removeOnly: true, timeoutMs: 60 }).loadRemoveGuards()).count, MOCK_FACTORY_LIST_LINES);
 });
