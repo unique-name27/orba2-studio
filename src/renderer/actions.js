@@ -19,8 +19,6 @@ export function createActions({ onStatus = () => {}, onError = () => {}, burstMs
       defs.set(def.id, { group: 'General', external: true, ...def });
     },
     get: id => defs.get(id),
-    /** Why an action is refused now (its whyNot, or the plain line), or null when it is enabled. */
-    refusal(id) { const d = defs.get(id); return !d ? `Unknown action "${id}"` : this.isEnabled(id) ? null : refusalOf(d); },
     list: () => [...defs.values()],
     isEnabled(id) {
       const d = defs.get(id);

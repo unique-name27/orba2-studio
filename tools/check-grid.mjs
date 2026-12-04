@@ -5,13 +5,15 @@
 // --screenshot=…/grid-<shot>.png). Shots are matched by name and window size; every rectangle of the
 // "[grid-hook] rects" line must be the same in both, unless its name is in --moved. A shot of the before set
 // that is missing after fails too. --audits: every after log must also say load-vs-spots: none, greyed: none,
-// cut: none and pager: h=64, lines=1,1 (from the "grid fixes" step on). Exit code 0 when everything passes.
+// cut: none and pager: h=64 with line 1 on one line (from the "grid fixes" step on); from the P3 fixes on (W), line 2
+// may take two lines and the log must say pageinfo fit: none (every text the page info can show fits its cell at that
+// size). Exit code 0 when everything passes.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const LINE = '[grid-hook]';
-/** One log's text -> { shot, viewport, rects: { name: 'x,y,w,h' | '-' }, audits: { loadVsSpots, greyed, cut, pager } }. */
+/** One log's text -> { shot, viewport, rects: { name: 'x,y,w,h' | '-' }, audits: { loadVsSpots, greyed, cut, pager, fit } }. */
 export function parseGridLog(text) {
   const out = { shot: null, viewport: null, rects: null, audits: {} };
   for (const raw of String(text).split(/\r?\n/)) {
@@ -26,6 +28,7 @@ export function parseGridLog(text) {
     else if ((m = /^greyed: (.*)$/.exec(l))) out.audits.greyed = m[1].trim();
     else if ((m = /^cut: (.*)$/.exec(l))) out.audits.cut = m[1].trim();
     else if ((m = /^pager: (.*)$/.exec(l))) out.audits.pager = m[1].trim();
+    else if ((m = /^pageinfo fit: ([^|]*)/.exec(l))) out.audits.fit = m[1].trim();
   }
   return out;
 }
@@ -39,14 +42,20 @@ export function readGridDir(dir) {
   }
   return by;
 }
-/** The audit lines a log must have from the "grid fixes" step on (SPEC 8.4); -> the problems, [] when none. */
+/**
+ * The audit lines a log must have from the "grid fixes" step on (SPEC 8.4), with the P3 fixes' page info (W): the
+ * pager 64 px tall, line 1 on one line, line 2 on one or two, and every text the cell can show fitting it. -> the
+ * problems, [] when none.
+ */
 export function auditProblems(g) {
   const a = g.audits || {};
   const bad = [];
   if (a.loadVsSpots !== 'none') bad.push(`load-vs-spots: ${a.loadVsSpots ?? 'missing'}`);
   if (a.greyed !== 'none') bad.push(`greyed: ${a.greyed ?? 'missing'}`);
   if (a.cut !== 'none') bad.push(`cut: ${a.cut ?? 'missing'}`);
-  if (a.pager !== 'h=64, lines=1,1') bad.push(`pager: ${a.pager ?? 'missing'}`);
+  const pm = /^h=(\d+), lines=(\d+),(\d+)$/.exec(a.pager || '');
+  if (!pm || pm[1] !== '64' || pm[2] !== '1' || !['1', '2'].includes(pm[3])) bad.push(`pager: ${a.pager ?? 'missing'}`);
+  if (a.fit !== 'none') bad.push(`pageinfo fit: ${a.fit ?? 'missing'}`);
   return bad;
 }
 /** Compare two sets: -> { lines, failures, moved: [...] }. */

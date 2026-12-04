@@ -13,7 +13,8 @@ Part 1 replaces the Add sound screen. It has run on the simulated Orba only, not
   load and check still reads back every file of that one sound before anything is loaded, and every press that changes
   the Orba still asks first. What the old setup recorded is carried over once, when the app starts: the Connect sound
   its first step checked counts as checked, the port layout it saw is kept, and a test tone that failed is marked
-  "Did not work". Nothing on the Orba and nothing in the sound folders on this PC is changed by that.
+  "Did not work". Nothing on the Orba is changed by that. On this PC, that mark is the only change in the sound
+  folders: it is written into the test tone's own record (its sound.json), and no sound file is touched.
 - **My sounds is on the Sounds page.** The Add sound item is gone from the nav (9 items now). The Sounds page has a big
   My sounds button, in the same place on every tab, and key A opens it (a key set for Add sound moves to it). My sounds
   is the same one-step screen as before, with every button spot in the same pixel place. "All sounds" on its list goes

@@ -3515,6 +3515,51 @@ test('P3 (P2 check A): a sound that did not work and is the Bass, with nothing u
   } finally { h3.done(); }
 });
 
+test('P3 check C: "Use the stock Bass now" works out again after its confirm which sound it replaces: a load decided meanwhile takes the failed sound\'s read-back; a Bass that changed loads nothing', async () => {
+  // Bass1 did not work and is the Bass; its load was never kept, so on start it is undecided again (no way back is
+  // known, so the stock Bass is the way back: the "waiting" path before the confirm).
+  const UNKEPT = { installedAt: '2026-12-01T10:00:00.000Z', lastResult: 'on the Orba', loadedAt: '2026-12-01T10:05:00.000Z', failedAt: '2026-12-01T10:05:30.000Z', failedWhy: 'noAnswer' };
+  const loadsNoChange = loads => actions => actions.define({ id: 'sound.load', label: 'Load the chosen sound', run: async ({ fileName } = {}) => { loads.push(fileName); } });
+  const loads = [];
+  const h = await engineHarness({ bass: 'Bass1', sounds: [savedSound(UNKEPT)], actionsExtra: loadsNoChange(loads) });
+  try {
+    await settle();
+    const ll = h.A().lastLoad;
+    assert.deepEqual([ll?.title, ll?.decision], ['Bass1', null], 'undecided again');
+    assert.equal(h.row(ID).stateKey, 'failedbass');
+    assert.equal(h.api.whyNot('addsound.putBack'), 'There is no earlier Bass sound to put back.');
+    assert.equal(h.api.whyNot('addsound.stockNow'), null, 'the stock Bass is the way back');
+    // While the question is open the load is decided (a restart's record, the Remote): Bass1 is still the Bass and
+    // still did not work, so the second check passes through the failed sound. The stock Bass loads, the Orba still
+    // reports Bass1 (this load fake changes nothing): the read-back says so in red.
+    h.ctx.ui.confirm = async o => { h.confirms.push(o); h.store.set({ addSound: { ...h.A(), lastLoad: { ...h.A().lastLoad, decision: 'putBack' } } }); return true; };
+    assert.equal(await h.run('addsound.stockNow'), true);
+    await settle();
+    assert.match(bodyText(h.confirms.at(-1)), /in place of Bass1\./);
+    assert.deepEqual(loads, [E.STOCK_BASS_FILE]);
+    assert.deepEqual(h.statusLog.at(-1), { t: `The Orba still reports Bass1 as its Bass sound. Loading ${E.STOCK_BASS_NAME} did not work. Try again.`, level: 'error', opts: {} });
+  } finally { h.done(); }
+  // While the question is open the Bass changes to another sound of the user's that did not work (the Orba's own
+  // buttons): the load is decided, and the second check would pass through that other sound. The confirm named Bass1,
+  // so nothing is loaded and the line says why.
+  const OTHER = soundRow('Other', { loadedAt: '2026-11-28T10:00:00.000Z', keptAt: '2026-11-28T10:01:00.000Z', failedAt: '2026-11-30T10:00:00.000Z', failedWhy: 'noAnswer' });
+  const loads2 = [];
+  const h2 = await engineHarness({ bass: 'Bass1', sounds: [savedSound(UNKEPT), OTHER], actionsExtra: loadsNoChange(loads2) });
+  try {
+    await settle();
+    assert.equal(h2.A().lastLoad?.title, 'Bass1');
+    assert.equal(h2.api.whyNot('addsound.stockNow'), null);
+    h2.ctx.ui.confirm = async o => { h2.confirms.push(o); setBass(h2.store, 'Other'); await settle(); return true; };
+    await h2.run('addsound.stockNow');
+    await settle();
+    assert.equal(h2.A().lastLoad.decision, 'putBack', 'decided by the Bass change');
+    assert.equal(h2.row(OTHER.id).stateKey, 'failedbass');
+    assert.deepEqual(loads2, [], 'the stock Bass never replaces a sound the confirm did not name');
+    assert.deepEqual(h2.statusLog.at(-1), { t: 'The Bass changed while the question was open: Other is your Bass sound now. Nothing was loaded.', level: 'warn', opts: {} });
+    assert.equal(h2.api.whyNot('addsound.stockNow'), null, 'pressed again, it offers to replace Other');
+  } finally { h2.done(); }
+});
+
 test('P3 (P2 check H): a first listing that cannot confirm control is back records no version, so the next listing still carries the counts and says the Orba is new', async () => {
   const OLD_COUNTS = { 9: '2026-11-30T10:00:00.000Z' };
   const box = { calls: [] };

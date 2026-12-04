@@ -2304,11 +2304,10 @@ export default {
     async function stockNow() {
       const why = stockNowBlocker(store.get());
       if (why) throw own(why);
-      const ll = A().lastLoad;
-      const waiting = undecided(ll);
-      // The sound it replaces: the undecided load's, else the failed sound the Orba plays (P2 check A).
-      const failed = waiting ? null : failedBassRow(store.get());
-      const t = waiting ? ll.title : failed.title;
+      // The sound it replaces: the undecided load's, else the failed sound the Orba plays (P2 check A). This is the
+      // name the confirm asks about.
+      const asked = A().lastLoad;
+      const t = undecided(asked) ? asked.title : failedBassRow(store.get()).title;
       const ok = await confirmHere({
         title: 'Use the stock Bass now?',
         lines: [`This loads ${STOCK_BASS_NAME}, a sound that came with your Orba, in place of ${t}.`],
@@ -2317,6 +2316,17 @@ export default {
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
       const why2 = stockNowBlocker(store.get());
       if (why2) { ui.status(why2, 'warn'); return false; }
+      // P3 check C: worked out again after the confirm. A load decided while it was open (the Bass changed, or a
+      // restart's record) leaves the failed sound the Orba plays: that one is replaced, and its read-back runs. The
+      // stock Bass never replaces a sound the confirm did not name: a Bass that changed loads nothing.
+      const ll = A().lastLoad;
+      const waiting = undecided(ll);
+      const failed = waiting ? null : failedBassRow(store.get());
+      const tNow = waiting ? ll.title : failed?.title;
+      if (!tNow || norm(tNow) !== norm(t)) {
+        ui.status(`The Bass changed while the question was open${tNow ? `: ${tNow} is your Bass sound now` : ''}. Nothing was loaded.`, 'warn');
+        return false;
+      }
       const done = await actions.run('sound.load', { part: 'bass', fileName: STOCK_BASS_FILE }, { source: 'click' });
       if (!waiting) return stockAfterFailed(done, failed);
       if (done) await settleLibraryBack(ll, `Loading ${STOCK_BASS_NAME}`);
@@ -3044,7 +3054,8 @@ export default {
 
     // SPEC 7 item 2: the records the removed setup steps left in settings (read only by migrateRecords) become My
     // sounds records, once: the old step 1's Connect sound, the layout seen, a test tone that did not work. A mock run
-    // keeps them in memory. Never the Orba, never the sound folders (the tone's mark goes through sounds.update).
+    // keeps them in memory. Never the Orba; in the sound folders only the failed tone's own record (its sound.json,
+    // through sounds.update), never a sound file.
     async function migrateSetupRecords() {
       if (!settingsApi) return;
       let app = [];

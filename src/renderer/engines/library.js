@@ -244,9 +244,10 @@ export default {
     const queued = {};                // part -> newest requested file not finished yet
     const lastDone = {};              // part -> last file this app loaded
     let lastLoadedPart = null;
-    // The last load's result as the status line said it (the grid's page info shows it, SPEC 3.4).
+    // The last load's result as the status line said it, with the sound's name and part (the grid's page info shows
+    // it in its own short words, SPEC 3.4 and P3 fix W; the full sentence is the cell's title).
     let lastResult = null;
-    const setResult = (text, level) => { lastResult = { text: String(text || ''), level }; emit(); };
+    const setResult = (text, level, e, part) => { lastResult = { text: String(text || ''), level, name: e?.name || '', part: part || e?.part || null }; emit(); };
 
     function load(part, fileName) {
       const e = byFile.get(fileName);
@@ -267,7 +268,7 @@ export default {
           const ok = !got || e._keys.includes(norm(got)) || norm(got) === norm(e.stem);
           const said = ok ? `Loaded ${e.name} into ${PART_NAMES[part]}.` : `Asked the Orba to load ${e.name} into ${PART_NAMES[part]}; it now reports “${got}”.`;
           ui.status(said, ok ? 'info' : 'warn');
-          setResult(said, ok ? 'info' : 'warn');
+          setResult(said, ok ? 'info' : 'warn', e, part);
           if (S().audition) auditionSoon(part);
           return { fileName, name: got };
         } finally {
@@ -275,7 +276,7 @@ export default {
         }
       });
       chain = run.catch(() => {});
-      run.catch(err => setResult(`${e.name} was not loaded: ${err?.message || err}`, 'error'));
+      run.catch(err => setResult(`${e.name} was not loaded: ${err?.message || err}`, 'error', e, part));
       return run;
     }
 
@@ -568,7 +569,7 @@ export default {
         tagNext = Number.isInteger(next) ? next : null;
       },
       setQuery: q => change({ query: String(q || '') }),
-      /** The last load's result ({ text, level }, as the status line said it), or null before the first load. */
+      /** The last load's result ({ text, level, name, part }; text as the status line said it), or null before the first load. */
       lastResult: () => lastResult,
       onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
       libraryLoaded: () => !!store.get().library?.loaded,

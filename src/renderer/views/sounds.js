@@ -9,13 +9,44 @@ import { PART_NAMES } from '../../core/registers.js';
 import { soundsModeOf, soundsSwitch } from '../soundsmode.js';
 import { mountMySounds, unmountMySounds, openInMySounds } from './mysounds.js';
 import {
-  FRAME_ORIGIN, gridUnit, loadVsSpots, artColor, badgeFor, mineRowFor, loadSpotFor, loadReason, deviceReason, previewReason, hiddenControls,
-  bassNowLine, metaLine, pageLine, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY,
+  FRAME_ORIGIN, gridUnit, loadVsSpots, artColor, badgeFor, mineRowFor, loadSpotFor, loadReason, previewReason, hiddenControls,
+  bassNowLine, metaLine, pageLine, pageWhy, pageWhyFull, pageTexts, LOADWHY_LINES, focusAfterHide, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY,
 } from '../soundsgrid.js';
+
+/**
+ * P3 check A: after a repaint of the grid, the focus is never left where the next Enter would do what the user
+ * did not see coming. Before the repaint the caller notes `before` (the focused element, when it was inside the
+ * grid) and `fileBefore` (the sound of its card, when it was a cover or a star). The focus moves, and the element
+ * is returned, when:
+ *  - the press under it went hidden (C1: the last page's Next, the first page's Previous, Clear, Load, Preview):
+ *    Clear hands it to the search box, any other to the grid itself (focusAfterHide);
+ *  - it is on a card whose sound changed under it (a page turn, a rescan, a filter, the Orba's list): the grid;
+ *  - the repaint took it out of the grid (an emptied card is inert, a tag chip was rebuilt): the grid.
+ * The grid itself (.snd, tabindex -1) is where Enter and Space do nothing. Never a cover: Enter on a cover loads
+ * its sound with no confirm. -> the element given the focus, or null when it stays.
+ */
+export function gridRefocus({ root, search = null, slots = [], before = null, fileBefore = null, doc = globalThis.document }) {
+  if (!root || !doc) return null;
+  const active = doc.activeElement;
+  let to = null;
+  if (active && active !== root && root.contains(active)) {
+    const hid = active.closest?.('.snd-gone');
+    if (hid) to = focusAfterHide(hid.dataset?.g) === 'search' && search ? search : root;
+    else {
+      const card = slots.find(s => s.main === active || s.star === active);
+      if (card && card.file !== fileBefore) to = root;
+    }
+  } else if ((!active || active === doc.body) && before && before !== root) to = root;
+  if (!to) return null;
+  try { to.focus({ preventScroll: true }); } catch { /* gone */ }
+  return to;
+}
 
 const STYLE_ID = 'snd-style';
 const CSS = `
 .snd [hidden] { display: none !important; }
+/* P3 check A: the grid itself takes the focus when the press under it hides; Enter and Space do nothing there. */
+.snd:focus { outline: none; }
 /* Q4 (SPEC 3.4): flat and square on this page; Lead is a neutral grey here (the global --lead is lavender). */
 .snd { --radius-sm: 0; --lead-flat: #8f949b; }
 .snd .part-lead { --part: var(--lead-flat); }
@@ -45,10 +76,15 @@ const CSS = `
 @media (max-width: 1280px) { .snd-body { grid-template-columns: minmax(0, 1fr); } }
 /* C2 (SPEC 3.4): [Previous] [page info] [Next] [My sounds]; the row is pinned at 64 px, whatever the text. */
 .snd-pager { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 176px; gap: 12px; align-items: start; height: 64px; margin: 0 0 12px; }
-.snd-pageinfo { height: 64px; min-width: 0; display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: center; color: var(--text-2); font-weight: 600; }
-/* Two one-line rows: the page, and why Load is hidden (or the last load); each ends in "…", the full text is the title. */
-.snd-pi { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#main .snd-loadwhy { font-weight: 400; font-size: 14px; color: var(--text-3); }
+.snd-pageinfo { height: 64px; min-width: 0; overflow: hidden; display: flex; flex-direction: column; justify-content: center; gap: 2px; text-align: center; color: var(--text-2); font-weight: 600; }
+/* P3 fix W: line 1 (the page) on one line; line 2 (why Load is hidden, or the last load) on at most two lines of 14 px,
+   so each is read in full at every target size; 22 + 2 + 2 x 18 = 60 px, the row stays 64 (line 1 is 22 px: the font needs 21,
+   so 20 would cut it by a pixel). The texts are short enough
+   (soundsgrid.js pageWhy; the hook's "pageinfo fit" measures them); "…" would only show for a sound name too long. */
+.snd-pi { min-width: 0; overflow: hidden; }
+.snd-pageline { line-height: 22px; white-space: nowrap; text-overflow: ellipsis; }
+#main .snd-loadwhy { font-weight: 400; font-size: 14px; line-height: 18px; color: var(--text-3); white-space: normal; overflow-wrap: break-word;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 #main .snd-loadwhy.warn { color: var(--warn); }
 .snd-mine { width: 176px; min-width: 0; padding: 0 12px; }
 .snd-gridwrap { position: relative; }
@@ -235,6 +271,24 @@ async function runGridHook(el, ctx, want) {
   };
   const pager = nodeOf('pager');
   log(`pager: h=${pager ? Math.round(pager.getBoundingClientRect().height) : '-'}, lines=${linesOf(el.querySelector('[data-g="pageline"]'))},${linesOf(el.querySelector('[data-g="loadwhy"]'))}`);
+  // P3 fix W: every text the page info can show, measured in the cell itself at this size: line 1 on one line, line 2
+  // on at most LOADWHY_LINES, nothing cut and nothing over the cell. The cell's own words are put back at once (no
+  // paint in between, so the shot shows them). The last-load lines use the three longest names of sounds on the Orba.
+  const pl = el.querySelector('[data-g="pageline"]'), lw = el.querySelector('[data-g="loadwhy"]'), pi = nodeOf('pageinfo');
+  if (pl && lw && pi && !hidden(pi)) {
+    const keep = [pl.textContent, lw.textContent];
+    const names = [...new Set((lib?.list?.({ onlyOnOrba: true }) || []).map(e => e.name))].sort((a, b) => b.length - a.length).slice(0, 3);
+    const { line1, line2 } = pageTexts({ names });
+    const over = n => n.scrollWidth > n.clientWidth + 0.5 || n.scrollHeight > n.clientHeight + 0.5;
+    const cellOver = () => pi.scrollHeight > pi.clientHeight + 0.5;
+    const bad = [];
+    const why = (n, x) => `${n} lines, ${x.scrollWidth}x${x.scrollHeight} in ${x.clientWidth}x${x.clientHeight}, cell ${pi.scrollHeight} in ${pi.clientHeight}`;
+    for (const t of line1) { pl.textContent = t; const n = linesOf(pl); if (n !== 1 || over(pl) || cellOver()) bad.push(`line 1 "${t}" (${why(n, pl)})`); }
+    pl.textContent = keep[0];
+    for (const t of line2) { lw.textContent = t; const n = linesOf(lw); if (n > LOADWHY_LINES || over(lw) || cellOver()) bad.push(`line 2 "${t}" (${why(n, lw)})`); }
+    lw.textContent = keep[1];
+    log(`pageinfo fit: ${bad.length ? bad.join(' | ') : 'none'} | ${line1.length + line2.length} texts | cell ${fmt(box(pi))} | longest names: ${names.join(', ') || '-'}`);
+  } else log('pageinfo fit: no page info');
   const b = lib?.browse?.();
   const sel = b?.selected ? lib.get(b.selected) : null;
   log(`grid: part=${b?.part || '-'} page ${(b?.page ?? 0) + 1} of ${b?.pages ?? '-'} | chosen ${sel ? sel.name : '-'} | query ${b?.query || '-'} | on my Orba only ${b?.onlyOnOrba ? 'yes' : 'no'}`);
@@ -261,7 +315,8 @@ function mountGrid(el, ctx) {
     const off = b => b.classList.contains('snd-gone');
     const button = (id, o) => ui.actionButton(id, { ...o, aria: false });
 
-    const root = h('div', { class: 'snd', tabindex: '-1' });
+    // tabindex -1: the grid itself can hold the focus (P3 check A); it has no key handler, so Enter and Space do nothing there.
+    const root = h('div', { class: 'snd', tabindex: '-1', role: 'group', 'aria-label': 'All sounds' });
     el.append(root);
 
     // ---- header ----
@@ -365,9 +420,10 @@ function mountGrid(el, ctx) {
     root.append(h('div', { class: 'snd-bar', 'data-g': 'row2' }, h('div', { class: 'snd-filters', 'data-g': 'filters', role: 'group', 'aria-label': 'Filters' }, fOrba, fFav), tagStrip, loadBtn));
 
     // ---- pager + grid ----
-    // The page info: line 1 the page, line 2 why Load is hidden or the last load (one line each, "…"; the full
-    // text is the cell's title, I says it, and a refused Load, Enter, , or . puts it on the status line).
-    const pageLineEl = h('div', { class: 'snd-pi', 'data-g': 'pageline' }, '');
+    // The page info: line 1 the page, line 2 why Load is hidden or the last load (P3 fix W: in words that fit the
+    // cell, line 2 on up to two lines; the full text is the cell's title, I says it, and a refused Load, Enter, , or .
+    // puts it on the status line).
+    const pageLineEl = h('div', { class: 'snd-pi snd-pageline', 'data-g': 'pageline' }, '');
     const loadWhyEl = h('div', { class: 'snd-pi snd-loadwhy', 'data-g': 'loadwhy' }, '');
     const pageInfo = h('div', { class: 'snd-pageinfo', 'data-g': 'pageinfo', 'aria-live': 'off' }, pageLineEl, loadWhyEl);
     const prevBtn = button('sounds.pagePrev', { label: '◀ Previous page' });
@@ -507,12 +563,13 @@ function mountGrid(el, ctx) {
       loadLabel.textContent = spot.label;
       loadBtn.setAttribute('aria-label', e ? `${spot.label}: ${e.name}` : spot.label);
       gone(loadBtn, !!reason);
-      // Line 2: the reason Load is hidden, else the last load's result, else what Load does.
+      // Line 2: the reason Load is hidden, else the last load's result, else what Load does (in the cell's words;
+      // the full sentence is the title).
       const last = lib.lastResult?.() || null;
-      const text = reason || (spot.kind === 'open' ? 'Its own screen is in My sounds.' : last?.text || `Press ${spot.label}, or Enter on its cover.`);
-      loadWhyEl.textContent = text;
-      loadWhyEl.className = `snd-pi snd-loadwhy${reason || last?.level === 'warn' || last?.level === 'error' ? ' warn' : ''}`;
-      pageInfo.title = `${pageLineEl.textContent}\n${text}`;
+      const shown = spot.kind === 'open' ? null : last;
+      loadWhyEl.textContent = pageWhy({ spot, reason, last: shown });
+      loadWhyEl.className = `snd-pi snd-loadwhy${reason || shown?.level === 'warn' || shown?.level === 'error' ? ' warn' : ''}`;
+      pageInfo.title = `${pageLineEl.textContent}\n${pageWhyFull({ spot, reason, last: shown })}`;
       lastWhy = { spot, reason, badge: e ? badgeFor(e, !!mineRowFor(e, mineRows()))[0] : null };
     };
 
@@ -580,7 +637,7 @@ function mountGrid(el, ctx) {
       });
       const focusedSlot = slots.findIndex(s => s.main === document.activeElement && s.file);
       setRoving(focusedSlot >= 0 ? focusedSlot : selIdx >= 0 ? selIdx : 0);
-      pageLineEl.textContent = pageLine({ page: b.page, pages: b.pages, total: b.total, shown: b.pageItems.length, size: lib.PAGE_SIZE });
+      pageLineEl.textContent = pageLine({ page: b.page, pages: b.pages, total: b.total });
       const hide = hiddenControls({ page: b.page, pages: b.pages, query: search.value || b.query });
       gone(prevBtn, hide.prev);
       gone(nextBtn, hide.next);
@@ -613,15 +670,16 @@ function mountGrid(el, ctx) {
     };
 
     const paint = () => {
+      // P3 check A: what the focus is on before the repaint (inside the grid only), and the sound of its card.
+      const ae = document.activeElement;
+      const before = ae && ae !== root && root.contains(ae) ? ae : null;
+      const fileBefore = before ? slots.find(s => s.main === before || s.star === before)?.file ?? null : null;
       paintBars();
       paintSlots();
       paintDetail();
-      // A press that went hidden under the focus: the focus goes to the chosen cover (or the grid), never the nav.
-      const f = document.activeElement;
-      if (f && root.contains(f) && f.closest('.snd-gone')) {
-        const s = slots.find(x => x.main.tabIndex === 0 && x.file);
-        (s ? s.main : root).focus({ preventScroll: true });
-      }
+      // A press that went hidden under the focus, a card whose sound changed under it, or a focus the repaint took:
+      // the search box (Clear) or the grid itself, where Enter does nothing. Never a cover, never the nav.
+      gridRefocus({ root, search, slots, before, fileBefore });
     };
     offs.push(lib.onChange(paint));
     offs.push(store.subscribe(paint, ['device', 'settings', 'library']));
@@ -640,6 +698,9 @@ function mountGrid(el, ctx) {
       return gridWhere({ part: b.part, page: b.page, pages: b.pages, entry: cur, badge: lastWhy.badge, spot: lastWhy.spot, reason: lastWhy.reason });
     }) || (() => {}));
     paint();
+    // P3 check A: a switch from My sounds (its frame left the page and took the focus with it) leaves the focus on
+    // the grid itself, never on <body> and never on a cover. A nav button that has the focus keeps it.
+    if (!document.activeElement || document.activeElement === document.body) root.focus({ preventScroll: true });
 }
 function unmountGrid() { offs.forEach(f => { try { f(); } catch (e) { console.error(e); } }); offs = []; }
 
