@@ -6,6 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { crc16arc, FileSession } from '../src/core/files.js';
 import { MockTransport } from '../src/core/mock.js';
 import { planUserPresetInstall, installUserPreset, checkWavCanonical, parseSampleRefs } from '../src/core/install.js';
@@ -18,7 +20,7 @@ import {
 } from '../src/core/soundbuild.js';
 
 const f = Math.fround;
-const LIB = 'C:/Users/dogtr/OneDrive/Documents/Artiphon/Common';
+const LIB = join(homedir(), 'OneDrive', 'Documents', 'Artiphon', 'Common');
 const INC_PRESET = `${LIB}/Presets/Bass/INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset`;
 const D26_PRESET = `${LIB}/Presets/Bass/2026-04-10-14-56_d289cce471d440d59fffa29c745aafeb.artipreset`;
 const INC_F0 = 89.76889038085938, D26_F0 = 49.875858306884766;

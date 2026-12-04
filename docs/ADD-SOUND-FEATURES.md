@@ -5,6 +5,33 @@ then ranked. "Risk" is device risk per docs/SOUND-TRANSFER-SPEC.md. Effort: S sm
 Nothing here is built yet unless marked. The Add sound screen (v0) and all eight v1 features below are built and
 tested on the simulated Orba only (2026-11-30). None of it has run on the real Orba yet.
 
+## Part 1 of "My sounds on the Sounds page": built 2026-12-03, simulator only
+
+Part 1 replaces the Add sound screen. It has run on the simulated Orba only, not on the real Orba.
+
+- **The setup is gone.** The five first-time checks (v1 item 1 below) and the start-up check are removed. Every send,
+  load and check still reads back every file of that one sound before anything is loaded, and every press that changes
+  the Orba still asks first. What the old setup recorded is carried over once, when the app starts: the Connect sound
+  its first step checked counts as checked, the port layout it saw is kept, and a test tone that failed is marked
+  "Did not work". Nothing on the Orba and nothing in the sound folders on this PC is changed by that.
+- **My sounds is on the Sounds page.** The Add sound item is gone from the nav (9 items now). The Sounds page has a big
+  My sounds button, in the same place on every tab, and key A opens it (a key set for Add sound moves to it). My sounds
+  is the same one-step screen as before, with every button spot in the same pixel place. "All sounds" on its list goes
+  back to the grid. If the app was closed on the Add sound screen, it opens on My sounds once.
+- **Main changes on the My sounds list.** Main there is now "Add a sound". Before, it opened the marked sound; now a press
+  on a sound in the list opens it. The list says so until Main has been pressed there once.
+- **The listing.** "List what is on my Orba…" reads the Orba's sound folders and writes nothing. Each sound's place
+  then shows: Your Bass now, On your Orba, On this PC only, Stopped part way, Cannot be finished, Did not work, or Made
+  in Artiphon Connect. It is needed once per Orba content version: the first use of this build is that listing (Send,
+  Use and Check lead to it until it has run), and after that only when the Orba changed, for example after an update.
+- **The grid.** Load is in one fixed spot, the right end of the second row, clear of every My sounds button spot. When
+  it cannot be used it is hidden and the line under the page number says why; Preview, the page arrows and Clear are
+  hidden with a reason too. Nothing is greyed. Colours are flat and corners square, and a Lead sound without a cover
+  picture is grey on this page. The top line says "Bass now: X, one of your sounds" when the Bass is one of yours.
+  A sound made in Artiphon Connect that My sounds lists shows "In My sounds", and Load's spot becomes "Open in My
+  sounds" for it.
+- **Remove stays "Not yet"** (see the table at the end). It is part 2, after a test step on a throwaway sound.
+
 ## v1 (before the first real use): built 2026-11-30, simulator only
 
 Status: all eight are built. A review found 22 real problems; all are fixed and rechecked. Before the first real run

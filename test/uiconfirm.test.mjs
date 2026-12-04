@@ -517,8 +517,9 @@ test('app.js: Undo is off unless the Add sound job is idle; closing or reloading
   assert.match(bu.slice(0, 200), /if \(UNLOAD_GUARDED\.has\(jp\)\) \{ e\.preventDefault\(\); e\.returnValue = ''; \}/);
   // When a job starts or ends the action buttons show their availability again.
   assert.match(app, /store\.subscribe\(s => \{\s*const p = s\.addSound\?\.job\?\.phase;[\s\S]*?syncActionButtons\(\);\s*\}, \['addSound'\]\);/);
-  // C1 (SPEC 3.3, P2): never in the My sounds frame (.wz), which hides a press it cannot run instead of dimming it.
-  assert.match(app, /function syncActionButtons\(\) \{\n  for \(const b of document\.querySelectorAll\('button\[data-action\]'\)\) if \(!b\.closest\('\.wz'\)\) setActionDisabled\(b, !actions\.isEnabled\(b\.dataset\.action\)\);\n\}/);
+  // C1 (SPEC 3.3, P2, P3): never in the My sounds frame (.wz) or the Sounds grid (.snd), which hide a press they
+  // cannot run instead of dimming it.
+  assert.match(app, /function syncActionButtons\(\) \{\n  for \(const b of document\.querySelectorAll\('button\[data-action\]'\)\) if \(!b\.closest\('\.wz, \.snd'\)\) setActionDisabled\(b, !actions\.isEnabled\(b\.dataset\.action\)\);\n\}/);
   assert.equal(app.match(/setActionDisabled\(b, /g)?.length, 1, 'every generic loop goes through syncActionButtons');
   // The mode box tooltip holds the full text (the short-window box is one cut line).
   assert.match(app, /mode\.title = d\.mode === 'control' \? `Control on\. \$\{why\}` : held \? `Busy: \$\{why\}` : `Read-only: \$\{why\}`;/);
@@ -738,4 +739,8 @@ test('P2 (P1 check watch item): a confirm whose Yes changes nothing (danger: fal
   assert.match(engine, /confirmHere\(\{ title: LIST_CONFIRM\.title, lines: \[\.\.\.LIST_CONFIRM\.lines\], confirmLabel: LIST_CONFIRM\.confirmLabel, cancelLabel: LIST_CONFIRM\.cancelLabel, danger: false \}\);/);
   assert.match(engine, /async function confirmHere\(\{ title, lines: ls = null, body = null, confirmLabel, cancelLabel = 'Not now', danger = true \}\)/);
   assert.match(engine, /\.\.\.\(danger \? \{\} : \{ danger: false \}\)/);
+  // P3 (P2 check M): the focused answer shows its ring also after a click (focus starts on Not now), so the plain
+  // Yes's white edge is never taken for the focus.
+  const look = readFileSync(new URL('../src/renderer/look.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(look, /^\.modal-back \.btn:focus \{ outline: 3px solid var\(--focus\); outline-offset: 3px; \}$/m);
 });

@@ -8,11 +8,12 @@
 import { readFileSync, writeFileSync, renameSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
+import { homedir } from 'node:os';
 import { crc16arc } from '../src/core/files.js';
 import { parseXml, writeXml, presetBytesToText, presetTextToBytes } from '../src/core/artipreset.js';
 
 const SIZE = 9940, CRC = 47881;
-const DEFAULT_SRC = 'C:/Users/dogtr/OneDrive/Documents/Artiphon/Common/Presets/Bass/INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset';
+const DEFAULT_SRC = path.join(homedir(), 'OneDrive', 'Documents', 'Artiphon', 'Common', 'Presets', 'Bass', 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset');
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', 'src', 'core', 'vendor', 'bass-template.js');
 const src = process.argv[2] || DEFAULT_SRC;

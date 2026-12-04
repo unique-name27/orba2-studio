@@ -7,6 +7,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { joinPath, GET, SET } from '../src/core/files.js';
 import { MockTransport, MOCK_CONTENT_VERSION } from '../src/core/mock.js';
 import { filenameBytes } from '../src/core/vendor/orba-protocol.js';
@@ -245,7 +247,7 @@ test('plan: a sound built by buildBassSound from a sawtooth passes, installs and
   assert.equal(loaded.e, undefined, loaded.e?.message);
   assert.equal(loaded.r.bassAfter, 'Saw55');
 
-  const LIB = 'C:/Users/dogtr/OneDrive/Documents/Artiphon/Common';
+  const LIB = join(homedir(), 'OneDrive', 'Documents', 'Artiphon', 'Common');
   const name = 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset';
   if (existsSync(`${LIB}/Presets/Bass/${name}`)) {
     const presetBytes = new Uint8Array(readFileSync(`${LIB}/Presets/Bass/${name}`));

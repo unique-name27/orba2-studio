@@ -13,11 +13,15 @@ import { createUI, h, clear, PARTS_UI, setActionDisabled } from './ui.js';
 import { VIEWS } from './views/index.js';
 import { ENGINES } from './engines/index.js';
 import { startUi, withSoundsMode } from './soundsmode.js';
+import { migrateUi } from '../core/mysounds-migrate.js';
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
 const flags = await host.flags();
-const savedSettings = await host.getSettings();
+// SPEC 7 item 1: the old Add sound screen is My sounds on the Sounds page now (lastView, its key), before
+// anything reads lastView. Written back once on a real run (below, migratedMySounds: 1).
+const uiMigration = migrateUi(await host.getSettings());
+const savedSettings = uiMigration.settings;
 // --theme=<name>: an extra stylesheet from ./themes/ on top of styles.css (design trials).
 if (flags.theme) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: `./themes/${flags.theme}.css` }));
 
@@ -42,7 +46,7 @@ const allowedByPart = Object.fromEntries(ALLOW_TARGETS.map(t => [t, new Set()]))
 const store = createStore({
   device: { status: 'searching', mode: 'observe', modeReason: '', state: {}, journal: 0 },
   // SPEC 3.1: the Sounds page's mode ('all' | 'mine', memory only); --view=mysounds opens My sounds.
-  ui: startUi(flags.view, savedSettings.lastView),
+  ui: startUi(flags.view, savedSettings.lastView, uiMigration.startMode),
   settings,
   library: { presets: [], songs: [], roots: [], loaded: false },
   status: { text: '', level: 'info' },
@@ -88,6 +92,7 @@ function saveSettings(patch) {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => { saveTimer = null; host.setSettings(store.get().settings); }, 300);
 }
+if (uiMigration.patch && !flags.mock) saveSettings(uiMigration.patch);
 // Keys: action-declared defaults (def.keys) < app defaults < the user's remaps.
 let actionKeys = {};
 const keymap = () => ({ ...actionKeys, ...DEFAULT_KEYS, ...store.get().settings.keymap });
@@ -335,11 +340,12 @@ function paintChrome(s) {
   paintPlay(ts === 0);
   clear($('#dockInfo')).append(h('span', { class: 'k' }, 'Looper'), h('span', { class: 'v' }, ok ? `${transportName(ts)}${ds.loopPresent ? ' · loop saved' : ''}` : '—'));
   // aria-disabled, never the native disabled property: a focused button must keep the focus. C1 (SPEC 3.3): never
-  // in the My sounds frame (.wz): it hides a press it cannot run and says why, and is never dimmed.
+  // in the My sounds frame (.wz) or the Sounds grid (.snd): they hide a press they cannot run and say why, and
+  // are never dimmed.
   syncActionButtons();
 }
 function syncActionButtons() {
-  for (const b of document.querySelectorAll('button[data-action]')) if (!b.closest('.wz')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
+  for (const b of document.querySelectorAll('button[data-action]')) if (!b.closest('.wz, .snd')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
 }
 store.subscribe(paintChrome, ['device', 'settings']);
 // Undo and Load on the Sounds screen are off while an Add sound job runs: when a job starts or ends,

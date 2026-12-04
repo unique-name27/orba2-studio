@@ -10,7 +10,7 @@ import {
   RESUME_LABEL, connectResumeName, verifyLabel, TICK_TEXT, TICK_LABEL, TICK_STATEMENTS, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
   LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, SPACE_LIMIT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
-  sendLabel, tryAgainLabel, FOUND_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed,
+  sendLabel, tryAgainLabel, FOUND_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
 import { STARTERS } from '../../core/starters.js';
@@ -116,7 +116,7 @@ export function rowAction(row) {
   const k = row.stateKey;
   if (k === 'onorba' || k === 'bass' || k === 'failed' || k === 'failedbass') return { id: 'addsound.verify', label: verifyLabel(row.title) };
   if (row.source === 'connect') return { id: 'addsound.resume', label: `${connectResumeName(row.title)}…` };
-  if (k === 'pc') return { id: 'addsound.resume', label: RESUME_LABEL.pc };
+  if (k === 'pc') return { id: 'addsound.resume', label: sendLabel(row.title) };
   return { id: 'addsound.resume', label: RESUME_LABEL.stopped };
 }
 
@@ -639,7 +639,7 @@ function SEND(c) {
     : v === 'send-stopped' ? 'Part of it is on your Orba. Finish sending checks the files that are there and sends the rest. Nothing is loaded.'
       : `${t} is saved on this PC but not on your Orba yet. The app sends every file and reads each one back. Nothing is loaded.`;
   const main = v === 'send' ? act(`Put ${stem} on my Orba…`, 'addsound.send')
-    : v === 'send-stopped' ? act(`Finish sending ${t}…`, 'addsound.resume', { id: row.id }) : act(`Send ${t} to the Orba…`, 'addsound.resume', { id: row.id });
+    : v === 'send-stopped' ? act(`Finish sending ${t}…`, 'addsound.resume', { id: row.id }) : act(sendLabel(t), 'addsound.resume', { id: row.id });
   const line = [`Name ${stem}`, `note ${String(note).replace(/\s*\(.*\)\s*$/, '')}`, secs].filter(Boolean).join(' · ') + (d.analysis?.cappedFrom ? ' · only the first 20 s is used' : '');
   return {
     id: 'send', key: v, ...newKicker(2), title, text,
@@ -757,7 +757,7 @@ function FINISH(c, fin) {
   const fr = (c.A.mySounds || []).find(x => x.id === fin.args.id) || null;
   return {
     id: 'finish', key: 'finish', ...plainKicker('Not finished'), title: `${fr?.title || 'A sound'} is not finished`,
-    text: fr?.source === 'connect' ? 'The Orba passed the check. Finish putting it on the Orba reads every file and writes the ones that are missing. Nothing is loaded.'
+    text: fr?.source === 'connect' ? `The Orba passed the check. Press ${connectResumeName(fr.title)}: it reads every file and writes the ones that are missing. Nothing is loaded.`
       : 'The Orba passed the check. Part of it is on your Orba. Finish sending checks the files that are there and sends the rest. Nothing is loaded.',
     // step4NextLabel ends in "…" already.
     main: act(step4NextLabel(fin, c.A.mySounds), 'addsound.resume', { id: fin.args.id }),
@@ -955,12 +955,15 @@ function SOUNDS(c) {
   const on = rows.slice(page * size, page * size + size);
   // The cell the keyboard is on (SPEC 4.1): marked (a thick border); Enter on it opens it. Main adds a sound.
   const focusRow = on.find(r => r.id === c.V.soundFocus) || null;
+  // P2 check B: Tab always reaches exactly one cell of the page (focused: its tabindex is 0): the row the
+  // keyboard is on, else the page's first. Only the keyboard's own row is marked (current).
+  const tabRow = focusRow || on[0] || null;
   const cells = [0, 1, 2, 3].map(i => {
     const r = on[i];
     if (!r) return null;
     return { label: r.title, sub: soundSub(r), cls: WARN_KEYS.has(r.stateKey) ? 'warn' : '',
       aria: `${r.title}. ${sentence(r.state)}${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
-      focused: r === focusRow, current: r === focusRow };
+      focused: r === tabRow, current: r === focusRow };
   });
   const empty = !rows.length;
   const used = Number.isFinite(c.A.checklist?.spaceUsed) ? c.A.checklist.spaceUsed : spaceUsed(rows, { bassName: c.dev.state?.bassName });
@@ -1015,7 +1018,8 @@ export function soundPlan(sel, c) {
   switch (place) {
     case 'pc': text = sel.found ? FOUND_TEXT(t) : 'Saved on this PC. Not on your Orba.'; main = act(sendLabel(t), 'addsound.resume', id); alt = sel.found ? check : hear; break;
     case 'stopped': text = 'Part of it is on your Orba.'; main = act(`Finish sending ${t}…`, 'addsound.resume', id); break;
-    case 'partial': text = PARTIAL_TEXT; result = 'Make it again under a new name.'; break;
+    // P2 check D: PARTIAL_TEXT says "Make it again under a new name" already, so the result line does not repeat it.
+    case 'partial': text = PARTIAL_TEXT; break;
     case 'onorba': text = checkedOn ? `Every file was checked ${checkedOn}.` : 'Every file was checked.'; main = act(`Use ${t} as my Bass…`, 'addsound.load', id); alt = check; break;
     case 'bass': text = `${t} is your Bass.`; main = check; alt = hear; break;
     case 'failed': {
@@ -1039,6 +1043,9 @@ export function soundPlan(sel, c) {
   if (sel.stateKey === 'notfound') { text = NOT_FOUND_TEXT; alt = check; }
   // ans0: the Recycle Bin, app sounds only; its rule hides it (with the reason on the result line).
   const ans0 = app ? act('Move to the Recycle Bin…', 'addsound.trash', null, { cls: 'danger' }) : null;
+  // P2 check D: a found sound's text names Check {t} on my Orba… already; when the engine hides the Recycle Bin,
+  // the line adds only the rule (sayAs: the words the screen shows; the refusal itself stays the engine's).
+  if (ans0 && place === 'pc' && sel.found) ans0.sayAs = TRASH_ON_ORBA_WHY;
   return { place, text, main, alt, ans0, result };
 }
 function SOUND(c) {
@@ -1227,7 +1234,7 @@ function finish(X, c) {
   for (const n of ANSWER_SPOTS) {
     const b = spots[n];
     if (!b?.why) continue;
-    sayWhy(b.why);
+    sayWhy(b.sayAs || b.why);
     // C1: a timed answer (the wait, a click burst, a Bass sound loading) is hidden and comes back by itself:
     // it stays on the screen as gone, so the view keeps its place and the where line can name it.
     if (b.timed) { b.gone = true; continue; }

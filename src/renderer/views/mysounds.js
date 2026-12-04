@@ -922,8 +922,20 @@ async function runShotHook(el, ctx, want, view) {
 let offs = [];
 // The view state V (SPEC 3.1): kept across remounts while the app runs.
 let V = null;
+/** The place the next mount opens on (the grid's Open in My sounds), or null. */
+let openNext = null;
 /** The frame, mounted by views/sounds.js in mode 'mine' (SPEC 3.1). */
 export function mountMySounds(el, ctx) { return mySounds.mount(el, ctx); }
+/**
+ * P3 (SPEC 3.4, Q3): the grid's Open in My sounds, for a library sound My sounds lists as a Connect row: the
+ * engine chooses that row, then the Sounds page shows My sounds on its SOUND place (as pressing its cell does).
+ * A row the engine does not choose (gone from the list) opens My sounds on its list.
+ */
+export async function openInMySounds(ctx, id) {
+  const ok = await ctx.actions.run('addsound.select', { id }, { source: 'click' });
+  openNext = ok && ctx.store.get().addSound?.selected === id ? { place: 'sound', soundFocus: id } : { place: 'sounds' };
+  ctx.showSounds?.('mine');
+}
 export function unmountMySounds() { return mySounds.unmount(); }
 const mySounds = {
   id: 'mysounds', title: 'My sounds', icon: '+',
@@ -1031,6 +1043,7 @@ const mySounds = {
     // ---- view state (spec §3.1): module-level, so a remount keeps the place; this mount's own parts start over ----
     V ||= { place: 'sounds', skipFinish: null, filter: lastFilter, page: 0, focusIdx: 0, tried: lastTried, soundFocus: null, helpTopic: null, helpFrom: 'sounds', mineMainSeen: false };
     Object.assign(V, { filter: lastFilter, tried: lastTried, listing: {}, reading: null, decoding: null, fromList: false, libLoad: null, libError: null });
+    if (openNext) { Object.assign(V, openNext); openNext = null; }
     let cur = null, curKey = null, armedAt = mountedAt, lastFocusSeq = A().focusSeq || 0;
     let libraryBusy = false, libPoll = null, repaintAt = null, repaintTimer = null, pendingCell = null;
     // pressing: a holding press's run is going (HOLDS_PRESSES, PRESS_BUSY). readSeq: the newest file read or pick (a row read

@@ -1,10 +1,11 @@
 // My sounds data migration (SPEC 7, src/core/mysounds-migrate.js): pure functions, tested on hand-built
 // data shaped like a user's settings (never on real files). P2 builds item 3: carryLoadedCounts, with
-// versionOfBytes for the backup's copy of temari_factory_content_version.txt. P3 adds migrateUi and
-// migrateRecords to this file.
+// versionOfBytes for the backup's copy of temari_factory_content_version.txt. P3 adds migrateUi (item 1),
+// migrateRecords (item 2) and tools/try-migrate.mjs (the local check), tested on a fixture with the shape of
+// the data the old setup left (made-up ids; the times are the ones SPEC 1.1 lists).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { carryLoadedCounts, versionOfBytes } from '../src/core/mysounds-migrate.js';
+import { carryLoadedCounts, versionOfBytes, migrateUi, migrateRecords, LEGACY_SETUP1_FILE } from '../src/core/mysounds-migrate.js';
 
 const V1 = 'a'.repeat(40), V2 = '0123456789abcdef0123456789abcdef01234567';
 const bytes = t => new TextEncoder().encode(t);
@@ -73,4 +74,138 @@ test('mysounds-migrate.js is pure: no fs, no device, no clock', async () => {
   const { readFileSync } = await import('node:fs');
   const src = readFileSync(new URL('../src/core/mysounds-migrate.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /\bimport\b|\brequire\(|Date\.now|new Date|process\./);
+});
+
+// ---- P3: items 1 and 2, on data shaped like the user's (SPEC 1.1) ------------------------------------
+const LEGACY_REF = `connect:${LEGACY_SETUP1_FILE}`;
+const R13A = '2026-12-03T01:52:15.712Z', R13E = '2026-12-03T01:55:30.684Z';
+const DEEP_LOADED = '2026-12-03T01:56:26.129Z', TONE_LOADED = '2026-12-03T01:54:43.871Z';
+/** settings.json as the old setup left it: lastView sounds, an empty keymap, the setup's steps and its test tone. */
+const USER_SETTINGS = () => ({
+  lastView: 'sounds', keymap: {}, confirmedFiles: [], transferRate: 70.27,
+  inAppRungs: {
+    layout: 'single', tones: ['TestTone1'],
+    steps: {
+      r13a: { transcript: 'app-verify-x.json', passedAt: R13A },
+      r13b: { id: `TestTone1_${'1'.repeat(32)}`, passedAt: '2026-12-03T01:54:02.027Z' },
+      r13c: { bassBefore: 'INCEPTION', passedAt: '2026-12-03T01:54:32.128Z' },
+      r13d: { loadedAt: TONE_LOADED, passedAt: '2026-12-03T01:55:09.387Z', heard: true },
+      r13e: { passedAt: R13E },
+    },
+  },
+  loadedCounts: { 9: '2026-12-03T01:54:32.000Z', 10: '2026-12-03T01:56:26.000Z' },
+});
+const DEEP_ID = `DeepSubE1_${'2'.repeat(32)}`, TONE_ID = `TestTone1_${'1'.repeat(32)}`;
+/** The two sounds this app made, as host.sounds.list gives them. */
+const USER_LIST = () => [
+  { id: DEEP_ID, manifest: { title: 'DeepSubE1', stem: 'DeepSubE1', count: 10, totalBytes: 393974, createdAt: '2026-12-03T01:55:56.959Z', installedAt: '2026-12-03T01:56:10.454Z',
+    loadedAt: DEEP_LOADED, lastResult: 'on the Orba', keptAt: '2026-12-03T02:20:05.519Z', bassBefore: 'INCEPTION', backRef: LEGACY_REF } },
+  { id: TONE_ID, manifest: { title: 'TestTone1', stem: 'TestTone1', count: 9, totalBytes: 393587, createdAt: '2026-12-03T01:53:45.879Z', installedAt: '2026-12-03T01:54:01.779Z',
+    loadedAt: TONE_LOADED, lastResult: 'on the Orba', keptAt: null, bassBefore: 'INCEPTION', backRef: LEGACY_REF } },
+];
+const rowsOf = list => list.map(({ id, manifest: m }) => ({ id, title: m.title, backRef: m.backRef, loadedAt: m.loadedAt, failedAt: m.failedAt ?? null }));
+
+test('migrateUi (SPEC 7 item 1): a saved Add sound screen opens My sounds once; its key moves to My sounds; the patch is written once', () => {
+  // The user's settings: lastView sounds, keymap {}: only the mark is written; the start is the grid.
+  const u = migrateUi(USER_SETTINGS());
+  assert.deepEqual(u.patch, { migratedMySounds: 1 });
+  assert.equal(u.startMode, null);
+  assert.equal(u.settings.lastView, 'sounds');
+  assert.deepEqual(u.settings.keymap, {});
+  // The old screen: lastView becomes sounds, the start mode is mine (this start only).
+  const a = migrateUi({ lastView: 'addsound', keymap: { 'view.addsound': 'KeyQ', 'sound.next': 'Period' } });
+  assert.deepEqual(a.patch, { migratedMySounds: 1, lastView: 'sounds', keymap: { 'sound.next': 'Period', 'sounds.mine': 'KeyQ' } });
+  assert.equal(a.startMode, 'mine');
+  assert.equal(a.settings.lastView, 'sounds');
+  assert.deepEqual(a.settings.keymap, { 'sound.next': 'Period', 'sounds.mine': 'KeyQ' });
+  // A key the user set for My sounds already wins; the old id is dropped either way.
+  assert.deepEqual(migrateUi({ keymap: { 'view.addsound': 'KeyQ', 'sounds.mine': 'KeyM' } }).patch.keymap, { 'sounds.mine': 'KeyM' });
+  assert.deepEqual(migrateUi({ keymap: { 'view.addsound': '' } }).patch.keymap, {}, 'an empty key moves nowhere');
+  assert.deepEqual(migrateUi({ keymap: { 'view.addsound': null, 'sounds.mine': null } }).patch.keymap, { 'sounds.mine': null }, 'an unset My sounds key stays as it was');
+  assert.equal(Object.hasOwn(migrateUi({ keymap: { 'x.y': 'KeyZ' } }).patch, 'keymap'), false, 'no old key: the keymap is not written');
+  // Migrated before: nothing changes, nothing is written (a later lastView 'addsound' would be the user's flag).
+  const again = migrateUi({ ...a.settings, migratedMySounds: 1, lastView: 'addsound' });
+  assert.deepEqual([again.patch, again.startMode, again.settings.lastView], [null, null, 'addsound']);
+  // Nothing or junk read: the mark only.
+  for (const v of [undefined, null, [], 'x', 5]) assert.deepEqual(migrateUi(v), { settings: { migratedMySounds: 1 }, startMode: null, patch: { migratedMySounds: 1 } }, String(v));
+  assert.deepEqual(migrateUi({ keymap: [] }).patch, { migratedMySounds: 1 }, 'a broken keymap is left alone');
+  // Pure: the settings given are not changed.
+  const s = { lastView: 'addsound', keymap: { 'view.addsound': 'KeyQ' } };
+  const before = structuredClone(s);
+  migrateUi(s);
+  assert.deepEqual(s, before);
+});
+
+test('migrateRecords (SPEC 7 item 2, D6): the old step 1\'s Connect sound checked, INCEPTION\'s time as the Bass kept, the layout seen without a version', () => {
+  const m = migrateRecords(USER_SETTINGS(), rowsOf(USER_LIST()));
+  assert.deepEqual(m.patch, {
+    migratedRecords: 1,
+    // lastBassAt: the latest of r13e (INCEPTION put back) and DeepSubE1's loadedAt (the moment it replaced INCEPTION).
+    connectSounds: { [LEGACY_SETUP1_FILE]: { checkedAt: R13A, lastBassAt: DEEP_LOADED } },
+    orbaSeen: { layout: 'single', contentVersion: null, at: null },
+  });
+  assert.deepEqual(m.toneFailures, [], 'testToneFailed is null on this PC');
+  assert.equal(LEGACY_SETUP1_FILE, 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset');
+  // Without a later load from INCEPTION, r13e is the time it was last the Bass.
+  assert.equal(migrateRecords(USER_SETTINGS(), []).patch.connectSounds[LEGACY_SETUP1_FILE].lastBassAt, R13E);
+  // No time at all: no lastBassAt (only checkedAt).
+  const noE = USER_SETTINGS(); delete noE.inAppRungs.steps.r13e;
+  assert.deepEqual(migrateRecords(noE, []).patch.connectSounds, { [LEGACY_SETUP1_FILE]: { checkedAt: R13A } });
+  // r13a never passed, or a record of that file exists: no Connect record is seeded; other records stay.
+  const noA = USER_SETTINGS(); delete noA.inAppRungs.steps.r13a;
+  assert.equal(Object.hasOwn(migrateRecords(noA, rowsOf(USER_LIST())).patch, 'connectSounds'), false);
+  const had = { ...USER_SETTINGS(), connectSounds: { [LEGACY_SETUP1_FILE]: { checkedAt: '2026-12-04T00:00:00.000Z' } } };
+  assert.equal(Object.hasOwn(migrateRecords(had, []).patch, 'connectSounds'), false);
+  const other = `Other_${'3'.repeat(32)}.artipreset`;
+  assert.deepEqual(migrateRecords({ ...USER_SETTINGS(), connectSounds: { [other]: { checkedAt: 'x' } } }, []).patch.connectSounds,
+    { [other]: { checkedAt: 'x' }, [LEGACY_SETUP1_FILE]: { checkedAt: R13A, lastBassAt: R13E } });
+  // An orbaSeen already there, or no layout: none is written.
+  assert.equal(Object.hasOwn(migrateRecords({ ...USER_SETTINGS(), orbaSeen: { layout: 'single', contentVersion: 'a'.repeat(40) } }, []).patch, 'orbaSeen'), false);
+  const noLayout = USER_SETTINGS(); delete noLayout.inAppRungs.layout;
+  assert.equal(Object.hasOwn(migrateRecords(noLayout, []).patch, 'orbaSeen'), false);
+  // Migrated before: null (nothing runs twice).
+  assert.equal(migrateRecords({ ...USER_SETTINGS(), migratedRecords: 1 }, rowsOf(USER_LIST())), null);
+  // Nothing left by the setup: only the mark.
+  assert.deepEqual(migrateRecords({}, []), { patch: { migratedRecords: 1 }, toneFailures: [] });
+  assert.deepEqual(migrateRecords(null, null), { patch: { migratedRecords: 1 }, toneFailures: [] });
+  // inAppRungs, testToneFailed and loadedCounts are not in the patch (they stay on disk, ignored).
+  for (const k of ['inAppRungs', 'testToneFailed', 'loadedCounts']) assert.equal(Object.hasOwn(m.patch, k), false, k);
+  // Pure: neither input is changed.
+  const s = USER_SETTINGS(), rows = rowsOf(USER_LIST());
+  const sb = structuredClone(s), rb = structuredClone(rows);
+  migrateRecords(s, rows);
+  assert.deepEqual([s, rows], [sb, rb]);
+});
+
+test('migrateRecords: a test tone that did not work (testToneFailed) gets failedAt through sounds.update; a row that has failedAt keeps it', () => {
+  const at = '2026-12-03T01:55:00.000Z';
+  const s = { ...USER_SETTINGS(), testToneFailed: { at } };
+  assert.deepEqual(migrateRecords(s, rowsOf(USER_LIST())).toneFailures, [{ id: TONE_ID, patch: { failedAt: at, failedWhy: 'error' } }]);
+  const failed = rowsOf(USER_LIST()).map(r => (r.id === TONE_ID ? { ...r, failedAt: '2026-12-03T01:56:00.000Z' } : r));
+  assert.deepEqual(migrateRecords(s, failed).toneFailures, []);
+  assert.deepEqual(migrateRecords({ ...s, testToneFailed: {} }, rowsOf(USER_LIST())).toneFailures, [], 'no time: nothing marked');
+  assert.deepEqual(migrateRecords({ ...s, inAppRungs: { ...s.inAppRungs, tones: ['Nope'] } }, rowsOf(USER_LIST())).toneFailures, [], 'only the setup\'s tones');
+});
+
+test('tools/try-migrate.mjs (the local check): the user\'s shape of data gives the grid, no question, and the three expected places; it reads only', async () => {
+  const { tryMigrate, readOnlyFs } = await import('../tools/try-migrate.mjs');
+  const r = tryMigrate(USER_SETTINGS(), USER_LIST(), { bass: 'DeepSubE1' });
+  assert.deepEqual(r.start, { view: 'sounds', soundsMode: 'all' });
+  assert.equal(r.question, null, 'no question opens');
+  assert.equal(r.listed, false, 'not listed yet: Send, Use and Check wait for the listing');
+  assert.deepEqual(r.rows.map(x => [x.title, x.source, x.place]), [
+    ['DeepSubE1', 'app', 'Your Bass sound now'],
+    ['TestTone1', 'app', 'On your Orba'],
+    ['INCEPTION', 'connect', 'On your Orba'],
+  ]);
+  assert.deepEqual(Object.keys(r.patch).sort(), ['connectSounds', 'migratedMySounds', 'migratedRecords', 'orbaSeen']);
+  // E1: with TestTone1 as the Bass, its load (not kept) is asked about at the start.
+  assert.equal(tryMigrate(USER_SETTINGS(), USER_LIST(), { bass: 'TestTone1' }).question, 'TestTone1');
+  assert.equal(tryMigrate(USER_SETTINGS(), USER_LIST(), { bass: 'INCEPTION' }).question, null);
+  // A saved Add sound screen opens My sounds.
+  assert.deepEqual(tryMigrate({ ...USER_SETTINGS(), lastView: 'addsound' }, USER_LIST()).start, { view: 'sounds', soundsMode: 'mine' });
+  // Its file system refuses every write.
+  assert.deepEqual(Object.keys(readOnlyFs).sort(), ['lstat', 'open', 'readdir', 'stat']);
+  await assert.rejects(readOnlyFs.open('x', 'w'), /reads only/);
+  await assert.rejects(readOnlyFs.open('x', 'r+'), /reads only/);
 });

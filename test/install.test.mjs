@@ -5,6 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { crc16arc, joinPath, GET, SET } from '../src/core/files.js';
 import { MockTransport } from '../src/core/mock.js';
 import { fileTestPlanError, FILE_WRITE_TEST_NAMES } from '../src/renderer/filetests.js';
@@ -275,7 +277,7 @@ test('install: a PC file that does not match the expected record is refused befo
 });
 
 // ---- the real INCEPTION files (when this PC has them) ---------------------------------------------------
-const LIB = 'C:/Users/dogtr/OneDrive/Documents/Artiphon/Common';
+const LIB = join(homedir(), 'OneDrive', 'Documents', 'Artiphon', 'Common');
 const incPreset = `${LIB}/Presets/Bass/${INCEPTION.presetName}`;
 test('INCEPTION from the PC library: matches the April record, plans, and installs on the simulated Orba', { skip: !existsSync(incPreset) && 'no INCEPTION files on this PC' }, async () => {
   const presetBytes = new Uint8Array(readFileSync(incPreset));

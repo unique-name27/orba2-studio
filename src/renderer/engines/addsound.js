@@ -25,7 +25,7 @@ import { analyzeSource, buildBassSound, cleanStem, countForF0, f0Range, noteName
 import { createSoundTransfer } from '../soundtransfer.js';
 import { MOCK_CONTENT_VERSION } from '../../core/mock.js';
 import { decodeToMono48k, createPreview, wavSeconds, TOO_LONG } from '../audio.js';
-import { carryLoadedCounts, versionOfBytes } from '../../core/mysounds-migrate.js';
+import { carryLoadedCounts, versionOfBytes, migrateRecords } from '../../core/mysounds-migrate.js';
 
 export const MAX_FILE_BYTES = 64 * 1024 * 1024;
 export const MAX_PACKED_BYTES = 16 * 1024 * 1024;   // mp3/flac/ogg/m4a: the decoded file is held in memory
@@ -45,7 +45,8 @@ export const STOP_TEXT = 'Stopping after this file. The Orba finishes the file i
 export const PARTIAL_TEXT = 'This sound cannot be finished. Make it again under a new name; the unfinished files stay on the Orba but are never played.';
 export const LOAD_NO_ANSWER = { text: 'The Orba did not answer after the load.', next: 'Do not switch it off. Wait 10 seconds, then press Check the Orba.' };
 /** The My sounds button that sends or checks the chosen row, by row state (the view shows these). */
-export const RESUME_LABEL = Object.freeze({ stopped: 'Finish sending…', pc: 'Send it to the Orba…', connect: 'Send it to my Orba…' });
+// P2 check C: one name for the send press everywhere (sendLabel, connectResumeName): "Send … to my Orba".
+export const RESUME_LABEL = Object.freeze({ stopped: 'Finish sending…', pc: 'Send it to my Orba…', connect: 'Send it to my Orba…' });
 const buttonName = key => RESUME_LABEL[key].replace(/…$/, '');
 /** The writing Connect-row button's name as the view shows it (F7, SPEC 4.2): "Send <title> to my Orba". */
 export const connectResumeName = title => `Send ${title} to my Orba`;
@@ -724,7 +725,7 @@ function nextAction(s) {
   // The one-step screens name the draft's own sound on their big button (it chooses that row itself).
   if (row?.stateKey === 'onorba') return `press Use ${row.title} as my Bass.`;
   if (row?.stateKey === 'stopped') return `press Finish sending ${row.title}.`;
-  if (row?.stateKey === 'pc') return `press Send ${row.title} to the Orba.`;
+  if (row?.stateKey === 'pc') return `press ${sendLabel(row.title).replace(/…$/, '')}.`;
   return `press Put ${d.nameStem} on my Orba.`;
 }
 
@@ -941,11 +942,11 @@ export function busyEscText(job = {}) {
 
 /**
  * The next step after a send that sent nothing (refused before the Orba was held): the sound is
- * saved and in My sounds now, so the screen's button is "Send <title> to the Orba" (on the send
+ * saved and in My sounds now, so the screen's button is "Send <title> to my Orba" (sendLabel, on the send
  * screen and in My sounds alike); the text names that button.
  */
 export function sendAgainNext(next, title = '', button = null) {
-  const btn = button || (title ? `Send ${title} to the Orba` : buttonName('pc'));
+  const btn = button || (title ? sendLabel(title).replace(/…$/, '') : buttonName('pc'));
   const n = dropDot(next);
   if (!n) return `Press ${btn}.`;
   if (/^Press the button again/i.test(n)) return `Press ${btn} and confirm again.`;
@@ -955,7 +956,7 @@ export function sendAgainNext(next, title = '', button = null) {
 /** The button that finishes a stopped row, by its name on screen. */
 const finishName = (title, source = 'app') => (source === 'connect' ? connectResumeName(title) : `Finish sending ${title}`);
 
-/** The confirm for Finish sending / Send it to the Orba / Send it to my Orba (a Connect sound), from the row and its plan. */
+/** The confirm for Finish sending / Send <title> to my Orba (an app sound or a Connect sound), from the row and its plan. */
 /**
  * A sound's files as the confirms count them: "9 sound files and its settings file (0.4 MB)", the same words
  * the run uses ("Sending sound file 2 of 9", then "Sending the settings file"; P1 check).
@@ -1503,7 +1504,7 @@ export default {
       const samples = new Map();
       for (const ref of parseSampleRefs(latin1(presetBytes))) {
         const sb = await host.readUserSampleBytes(ref.subdirectory, ref.fileName);
-        if (!sb?.bytes) throw new Error(`the sample ${ref.fileName} is missing on this PC`);
+        if (!sb?.bytes) throw new Error(`the sound file ${ref.fileName} is missing on this PC`);
         samples.set(ref.fileName, toU8(sb.bytes));
       }
       return { part: 'bass', presetName: fileName, presetBytes, samples, title };
@@ -2274,11 +2275,21 @@ export default {
       return true;
     }
 
-    /** "Use the stock Bass now": only while a new sound is undecided and the in-app way back is refused. */
+    /**
+     * P2 check A: a sound of the user's that did not work and is the Bass now (place failedbass), when no load
+     * waits for a decision: the stock Bass is its way back on its own SOUND screen (4.2), so that screen always
+     * has a Main. The row whose title the Orba reports, never a guess.
+     */
+    const failedBassRow = s => (s.addSound?.mySounds || []).find(r => r.stateKey === 'failedbass' && isBassRow(r, s.device?.state?.bassName || '')) || null;
+    /**
+     * "Use the stock Bass now": while a new sound is undecided and the in-app way back is refused, or (P2 check A)
+     * while one of the user's sounds that did not work is the Bass and nothing is undecided.
+     */
     function stockNowBlocker(s, e = env(s)) {
       if (jobBusy(s)) return BUSY_TEXT;
       const ll = s.addSound?.lastLoad;
-      if (!undecided(ll)) return 'There is no new Bass sound to replace.';
+      const waiting = undecided(ll);
+      if (!waiting && !failedBassRow(s)) return 'There is no new Bass sound to replace.';
       const dv = s.device || {};
       if (s.addSound?.latchStopped) return 'An earlier send stopped early. Press Check the Orba first.';
       if (dv.status !== 'ready') return usbWhy(dv);
@@ -2287,23 +2298,38 @@ export default {
       if (side) return side;
       if (norm(dv.state?.bassName) === norm(STOCK_BASS_NAME)) return `${STOCK_BASS_NAME} is your Bass sound already.`;
       // B2: only when Put back is refused (also after it was refused inside its session: ll.backRefused).
-      if (!putBackBlocker(s, e)) return `Put ${ll.bassBefore} back is ready. Use that.`;
+      if (waiting && !putBackBlocker(s, e)) return `Put ${ll.bassBefore} back is ready. Use that.`;
       return null;
     }
     async function stockNow() {
       const why = stockNowBlocker(store.get());
       if (why) throw own(why);
       const ll = A().lastLoad;
+      const waiting = undecided(ll);
+      // The sound it replaces: the undecided load's, else the failed sound the Orba plays (P2 check A).
+      const failed = waiting ? null : failedBassRow(store.get());
+      const t = waiting ? ll.title : failed.title;
       const ok = await confirmHere({
         title: 'Use the stock Bass now?',
-        lines: [`This loads ${STOCK_BASS_NAME}, a sound that came with your Orba, in place of ${ll.title}.`],
+        lines: [`This loads ${STOCK_BASS_NAME}, a sound that came with your Orba, in place of ${t}.`],
         confirmLabel: 'Use the stock Bass',
       });
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
       const why2 = stockNowBlocker(store.get());
       if (why2) { ui.status(why2, 'warn'); return false; }
       const done = await actions.run('sound.load', { part: 'bass', fileName: STOCK_BASS_FILE }, { source: 'click' });
+      if (!waiting) return stockAfterFailed(done, failed);
       if (done) await settleLibraryBack(ll, `Loading ${STOCK_BASS_NAME}`);
+      return done;
+    }
+    /** P2 check A: the read-back after the stock Bass replaced a sound that did not work: the Bass name the Orba reports. */
+    async function stockAfterFailed(done, failed) {
+      if (!done) return done;
+      await new Promise(r => setTimeout(r, 80));
+      if (isBassRow(failed, store.get().device?.state?.bassName || '')) {
+        ui.status(`The Orba still reports ${failed.title} as its Bass sound. Loading ${STOCK_BASS_NAME} did not work. Try again.`, 'error');
+      }
+      await refreshList().catch(() => {});
       return done;
     }
 
@@ -2601,8 +2627,10 @@ export default {
     }
     /**
      * List what is on my Orba… (addsound.listOrba): one confirm, then soundtransfer.listOnOrba in its own
-     * held, read-only session. It records the content version and port layout (orbaSeen) and says what it
-     * found. Part 1 changes no record of a sound (D1); a listing that stopped latches like a stopped check.
+     * held, read-only session. Once control is back it records the content version and port layout (orbaSeen),
+     * carries the old first-load counts to a new version (carryCounts), records what it found row by row
+     * (recordListing, A10: awayCheckedAt, foundAt, the ledger; D1: it never writes to the Orba) and says what it
+     * found. A listing that stopped latches like a stopped check; one that ends without control changes nothing.
      */
     async function checkOrba() {
       const s0 = store.get();
@@ -2640,8 +2668,12 @@ export default {
         if (!err && res?.version) {
           const before = readOrbaSeen(), layout = currentLayout();
           news = !before || before.contentVersion !== res.version || (before.layout ?? null) !== (layout ?? null);
-          if (news) writeOrbaSeen({ layout, contentVersion: res.version, at: iso() });
-          orbaChanged = false;
+          // P2 check H: recorded only when control came back. A listing that cannot confirm it leaves orbaSeen and
+          // the changed mark as they were, so the next listing still sees the news (counts carried, the new line).
+          if (controlBack(res)) {
+            if (news) writeOrbaSeen({ layout, contentVersion: res.version, at: iso() });
+            orbaChanged = false;
+          }
           setA({ lastList: { at: iso(), version: res.version, complete: !!res.complete, unnamedFolders: Number(res.unnamedFolders) || 0,
             rows: (res.rows || []).map(x => ({ id: x.id, result: x.result ?? null, found: x.found ?? null, of: x.of ?? null })) } });
           bump();
@@ -2838,6 +2870,9 @@ export default {
     // (D7: the Sounds view in mode 'mine') it is what the I key and the Where am I button say. Elsewhere
     // describeState says it.
     let whereFn = null;
+    // P3 (SPEC 3.4): the mounted grid hands in its own line too (setGridWhere): the page, the chosen sound and
+    // what Load's spot does, or the full reason it is hidden. Said after "Sounds screen." and any job.
+    let gridWhereFn = null;
     function say() {
       // While a confirm is open it is said again (ui.status 'now' re-speaks the dialog).
       const c = (() => { try { return ui.confirmOpen?.() || null; } catch { return null; } })() || openConfirm;
@@ -2847,6 +2882,11 @@ export default {
         let line = '';
         try { line = String(whereFn() ?? '').trim(); } catch (e) { log(`where: ${e?.message || e}`); }
         if (line) { ui.status(line, 'info', { speak: 'now' }); return; }
+      }
+      if (gridWhereFn && s?.ui?.view === 'sounds' && !mineShown(s)) {
+        let line = '';
+        try { line = String(gridWhereFn() ?? '').trim(); } catch (e) { log(`grid where: ${e?.message || e}`); }
+        if (line) { ui.status(`${describeState(s)} ${line}`, 'info', { speak: 'now' }); return; }
       }
       ui.status(describeState(s), 'info', { speak: 'now' });
     }
@@ -3002,6 +3042,28 @@ export default {
       leftoverLoad = { ids: [run.rowId, run.altId].filter(Boolean) };
     }
 
+    // SPEC 7 item 2: the records the removed setup steps left in settings (read only by migrateRecords) become My
+    // sounds records, once: the old step 1's Connect sound, the layout seen, a test tone that did not work. A mock run
+    // keeps them in memory. Never the Orba, never the sound folders (the tone's mark goes through sounds.update).
+    async function migrateSetupRecords() {
+      if (!settingsApi) return;
+      let app = [];
+      try { app = (await host.sounds.list()) || []; } catch (e) { log(`migrate: ${logSafe(e)}`); return; }
+      const m = migrateRecords(settingsNow(), app.map(appRow).filter(Boolean));
+      if (!m) return;
+      for (const t of m.toneFailures) await update(t.id, t.patch);
+      if (m.patch.connectSounds) {
+        const next = cleanConnectSounds(m.patch.connectSounds);
+        if (persist) saveSetting('connectSounds', next); else connectSoundsMem = next;
+      }
+      if (m.patch.orbaSeen && persist) saveSetting('orbaSeen', m.patch.orbaSeen);
+      if (persist) saveSetting('migratedRecords', 1);
+      const what = [m.patch.connectSounds ? 'the Connect sound of the old setup' : '', m.patch.orbaSeen ? 'the port layout' : '',
+        m.toneFailures.length ? `${m.toneFailures.length} test tone(s) that did not work` : ''].filter(Boolean);
+      if (what.length) log(`migrated from the old setup: ${what.join(', ')}`);
+    }
+    try { await migrateSetupRecords(); } catch (e) { log(`migrate: ${logSafe(e)}`); }
+
     onView(store.get());
     syncLatch({ tell: false });   // the device was told about a leftover stop right after init
     refreshList().catch(e => log(`list: ${e?.message || e}`));
@@ -3015,6 +3077,12 @@ export default {
       rowById, selectedRow: () => selOf(store.get()), pages,
       /** Read the Connect-made sounds (the first time the screen opens; again when the library changes). */
       ensureConnectScan() { connectWanted = true; scanConnect().catch(e => log(`connect scan: ${e?.message || e}`)); },
+      /** The grid's where line while it is mounted (views/sounds.js); -> a function that removes it. */
+      setGridWhere(fn) {
+        const f = typeof fn === 'function' ? fn : null;
+        gridWhereFn = f;
+        return () => { if (gridWhereFn === f) gridWhereFn = null; };
+      },
       /**
        * E1: the view's "where am I" line (fn() -> text), said by addsound.say while Add sound is the
        * screen and no confirm is open. Returns off(); an off from an earlier mount never removes a newer fn.

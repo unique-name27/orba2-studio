@@ -13,11 +13,13 @@ const MINE_VIEWS = new Set(['mysounds', 'addsound']);
 /**
  * The store's ui at app start: { view, soundsMode }. The mode is 'all', except when --view=mysounds or
  * --view=addsound was given, or the saved lastView is 'addsound' (the screen before My sounds moved to the
- * Sounds page): then the view is 'sounds' in mode 'mine'. viewFlag wins over lastView, as before.
+ * Sounds page), or migrateUi (SPEC 7 item 1) turned that lastView into 'sounds' with startMode 'mine': then the
+ * view is 'sounds' in mode 'mine'. viewFlag wins over lastView and startMode, as before.
  */
-export function startUi(viewFlag, lastView) {
+export function startUi(viewFlag, lastView, startMode = null) {
   const v = viewFlag || lastView || 'now';
-  return MINE_VIEWS.has(v) ? { view: 'sounds', soundsMode: 'mine' } : { view: v, soundsMode: 'all' };
+  if (MINE_VIEWS.has(v) || (!viewFlag && v === 'sounds' && startMode === 'mine')) return { view: 'sounds', soundsMode: 'mine' };
+  return { view: v, soundsMode: 'all' };
 }
 /** ctx.showSounds(mode): the ui after it (the view id stays the caller's to set through showView). */
 export const withSoundsMode = (ui, mode) => ({ ...(ui || {}), soundsMode: mode === 'mine' ? 'mine' : 'all' });

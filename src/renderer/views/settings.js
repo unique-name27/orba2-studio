@@ -164,7 +164,7 @@ export function installSettings(ctx, { play } = {}) {
     ui.status(get().speak ? 'Every message will be spoken.' : 'Every message will be spoken once “Speak warnings and errors” is on.', get().speak ? 'info' : 'warn');
   } });
   def({ id: 'settings.speakAll.off', label: 'Speak every message: off', run: () => { save({ speakAll: false }); ui.status('Only warnings and errors are spoken.'); } });
-  def({ id: 'earcons.preview', label: 'Play a sample of an app sound', burstMs: 150, run: ({ name = 'ok' } = {}) => {
+  def({ id: 'earcons.preview', label: 'Play one of the app sounds to hear it', burstMs: 150, run: ({ name = 'ok' } = {}) => {
     const ok = play?.(name, { force: true });
     ui.status(ok ? `Played the “${name}” sound.` : 'Could not play a sound: audio is not available.', ok ? 'info' : 'warn');
   } });
@@ -485,7 +485,7 @@ export default {
     // ---- library ----
     const libBox = h('div', { 'aria-live': 'polite' });
     const libBtns = h('div', { class: 'row', style: { marginTop: '14px' } });
-    if (actions.get('vault.create')) libBtns.append(ui.actionButton('vault.create', { label: 'Make a safe copy of the sound library (factory and your own presets)' }));
+    if (actions.get('vault.create')) libBtns.append(ui.actionButton('vault.create', { label: 'Make a safe copy of the sound library (the factory sounds and your own)' }));
     if (actions.get('vault.open')) libBtns.append(ui.actionButton('vault.open', { label: 'Open the safe copies folder' }));
     libBtns.append(ui.actionButton('capture.openFolder', { label: 'Open captures folder' }));
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Library'), h('div', { class: 'card' },

@@ -178,9 +178,21 @@ test('P2 3.1: the start mode: --view=mysounds or --view=addsound or a saved Add 
   assert.deepEqual(startUi('mix', 'addsound'), { view: 'mix', soundsMode: 'all' });
   assert.deepEqual(startUi(undefined, 'sounds'), { view: 'sounds', soundsMode: 'all' }, 'the Sounds page opens on the grid');
   assert.deepEqual(startUi('sounds', undefined), { view: 'sounds', soundsMode: 'all' });
+  // P3 (SPEC 7 item 1): a saved Add sound screen is migrated to lastView 'sounds' with the start mode 'mine' (this
+  // start only); a flag still wins, and without the start mode the saved Sounds page opens on the grid.
+  assert.deepEqual(startUi(undefined, 'sounds', 'mine'), { view: 'sounds', soundsMode: 'mine' });
+  assert.deepEqual(startUi(undefined, 'sounds', null), { view: 'sounds', soundsMode: 'all' });
+  assert.deepEqual(startUi('sounds', 'sounds', 'mine'), { view: 'sounds', soundsMode: 'all' }, '--view=sounds is the grid');
+  assert.deepEqual(startUi('mix', 'sounds', 'mine'), { view: 'mix', soundsMode: 'all' });
+  assert.deepEqual(startUi(undefined, 'mix', 'mine'), { view: 'mix', soundsMode: 'all' }, 'the start mode is for the Sounds page only');
   // app.js starts with it, and ctx.showSounds sets the mode, then shows the Sounds page if it is not up.
   const app = src('app.js');
-  assert.match(app, /ui: startUi\(flags\.view, savedSettings\.lastView\),/);
+  assert.match(app, /ui: startUi\(flags\.view, savedSettings\.lastView, uiMigration\.startMode\),/);
+  // migrateUi runs on the settings as read, before anything reads them; its patch is saved once, on real runs only.
+  assert.match(app, /^const uiMigration = migrateUi\(await host\.getSettings\(\)\);\nconst savedSettings = uiMigration\.settings;$/m);
+  assert.equal(app.match(/host\.getSettings\(\)/g)?.length, 1, 'the settings are read once');
+  assert.match(app, /^if \(uiMigration\.patch && !flags\.mock\) saveSettings\(uiMigration\.patch\);$/m);
+  assert.ok(app.indexOf('if (uiMigration.patch') > app.indexOf('function saveSettings('), 'after saveSettings is defined');
   assert.match(app, /function showSounds\(mode\) \{\n  store\.set\(\{ ui: withSoundsMode\(store\.get\(\)\.ui, mode\) \}\);\n  if \(store\.get\(\)\.ui\.view !== 'sounds' \|\| current\?\.id !== 'sounds'\) showView\('sounds'\);\n\}/);
   assert.match(app, /ctx\.showSounds = showSounds;/);
 });

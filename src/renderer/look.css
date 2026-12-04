@@ -139,6 +139,9 @@ body { background: var(--bg); }
 .empty { border: 1px dashed var(--edge); border-radius: var(--radius); color: var(--text-2); }
 .modal-back { background: rgba(0, 0, 0, .66); }
 .modal { background: var(--bg); border: 1px solid var(--edge); border-radius: var(--radius); }
+/* A dialog's focused answer always shows its ring, also when a click opened the dialog (focus starts on Not now):
+   the plain Yes's white edge (List it) is never the only marked button. */
+.modal-back .btn:focus { outline: 3px solid var(--focus); outline-offset: 3px; }
 table.data { font-size: 15px; }
 table.data th { color: var(--text-3); font-weight: 600; }
 

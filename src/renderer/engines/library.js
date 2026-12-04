@@ -7,6 +7,7 @@
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
 import { padTable, rootOf } from '../../core/scales.js';
+import { NOT_ON_ORBA, deviceReason } from '../soundsgrid.js';
 
 export const PAGE_SIZE = 12;
 export const TAB_PARTS = ['drum', 'bass', 'chord', 'lead'];          // Orba pad order ([A] + pad 1-4)
@@ -14,7 +15,8 @@ const RECENTS_MAX = 30;
 const TOP_TAGS = 10;
 const AUDITION_MS = 2000;
 
-export const NOT_ON_ORBA = 'This sound is not on your Orba, so it cannot be loaded here.';
+// The words live with the grid's other reasons (soundsgrid.js, SPEC 3.4).
+export { NOT_ON_ORBA };
 
 /** Lowercase, letters and digits only: "Orba + Chill" -> "orbachill". */
 export const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -242,6 +244,9 @@ export default {
     const queued = {};                // part -> newest requested file not finished yet
     const lastDone = {};              // part -> last file this app loaded
     let lastLoadedPart = null;
+    // The last load's result as the status line said it (the grid's page info shows it, SPEC 3.4).
+    let lastResult = null;
+    const setResult = (text, level) => { lastResult = { text: String(text || ''), level }; emit(); };
 
     function load(part, fileName) {
       const e = byFile.get(fileName);
@@ -260,7 +265,9 @@ export default {
           lastLoadedPart = part;
           markRecent(fileName);
           const ok = !got || e._keys.includes(norm(got)) || norm(got) === norm(e.stem);
-          ui.status(ok ? `Loaded ${e.name} into ${PART_NAMES[part]}.` : `Asked the Orba to load ${e.name} into ${PART_NAMES[part]}; it now reports “${got}”.`, ok ? 'info' : 'warn');
+          const said = ok ? `Loaded ${e.name} into ${PART_NAMES[part]}.` : `Asked the Orba to load ${e.name} into ${PART_NAMES[part]}; it now reports “${got}”.`;
+          ui.status(said, ok ? 'info' : 'warn');
+          setResult(said, ok ? 'info' : 'warn');
           if (S().audition) auditionSoon(part);
           return { fileName, name: got };
         } finally {
@@ -268,6 +275,7 @@ export default {
         }
       });
       chain = run.catch(() => {});
+      run.catch(err => setResult(`${e.name} was not loaded: ${err?.message || err}`, 'error'));
       return run;
     }
 
@@ -288,12 +296,12 @@ export default {
       const e = byFile.get(fileName);
       const none = why => ({ available: false, items: [], tuning: '', kit: false, why });
       if (!e) return none('This sound is not in the list.');
-      if (!e.inLibrary) return none('The preset file is not in the sound library on this PC, so its gestures are not known.');
+      if (!e.inLibrary) return none('The sound file is not in the sound library on this PC, so its gestures are not known.');
       if (gestureCache.has(fileName)) return gestureCache.get(fileName);
       let xml = null;
-      try { xml = await ctx.host.readPreset(part || e.part, fileName); } catch (err) { return none(`Could not read the preset file: ${err.message}`); }
+      try { xml = await ctx.host.readPreset(part || e.part, fileName); } catch (err) { return none(`Could not read the sound file: ${err.message}`); }
       const g = parseGestures(xml);
-      if (!g.available) g.why = 'This preset file does not list its gestures in a way the app understands.';
+      if (!g.available) g.why = 'This sound file does not list its gestures in a way the app understands.';
       gestureCache.set(fileName, g);
       return g;
     }
@@ -497,9 +505,11 @@ export default {
       return e;
     };
 
-    def({ id: 'sound.next', label: 'Next sound (active part)', enabled: canSelect, run: () => step(activeKey(), +1) });
-    def({ id: 'sound.prev', label: 'Previous sound (active part)', enabled: canSelect, run: () => step(activeKey(), -1) });
-    def({ id: 'sound.load', label: 'Load the chosen sound', enabled: canSelect, run: async (args = {}) => {
+    // A refused , . or Load says why on the status line (SPEC 3.4): no Orba, no Control (the nav's reason), or busy.
+    const whyNot = s => deviceReason({ dev: s.device || {}, held: device.held || null, busy: !addSoundIdle(s) });
+    def({ id: 'sound.next', label: 'Next sound (active part)', enabled: canSelect, whyNot, run: () => step(activeKey(), +1) });
+    def({ id: 'sound.prev', label: 'Previous sound (active part)', enabled: canSelect, whyNot, run: () => step(activeKey(), -1) });
+    def({ id: 'sound.load', label: 'Load the chosen sound', enabled: canSelect, whyNot, run: async (args = {}) => {
       const e = target(args);
       await load(args.part || e.part, e.fileName);
     } });
@@ -558,6 +568,8 @@ export default {
         tagNext = Number.isInteger(next) ? next : null;
       },
       setQuery: q => change({ query: String(q || '') }),
+      /** The last load's result ({ text, level }, as the status line said it), or null before the first load. */
+      lastResult: () => lastResult,
       onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
       libraryLoaded: () => !!store.get().library?.loaded,
       libraryCount: () => (store.get().library?.presets || []).length,

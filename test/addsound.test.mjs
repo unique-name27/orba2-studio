@@ -393,12 +393,12 @@ test('a name taken by an own sound that is not on the Orba points to its My soun
   assert.equal(why({ name: 'Epic', stopped: false }), 'There is already a Bass sound called Epic. Pick another name.');
   assert.equal(why({ name: 'Wobble', stopped: false, stateKey: 'onorba' }), 'There is already a Bass sound called Wobble. Pick another name.');
   // After a send that sent nothing, the next step names the button on screen (SEND's Main and SOUND's
-  // Main are both "Send <title> to the Orba…"), never a place to go to first.
-  assert.equal(E.sendAgainNext('Close it, then try again.', 'Wob'), 'Close it, then press Send Wob to the Orba.');
-  assert.equal(E.sendAgainNext('Try again in a moment.', 'Wob'), 'Press Send Wob to the Orba.');
-  assert.equal(E.sendAgainNext('Wait until it stops.', 'Wob'), 'Wait until it stops. Then press Send Wob to the Orba.');
-  assert.equal(E.sendAgainNext('Press the button again and confirm.', 'Wob'), 'Press Send Wob to the Orba and confirm again.');
-  assert.equal(E.sendAgainNext('Try again in a moment.'), 'Press Send it to the Orba.', 'no title: the generic name, still no "in My sounds"');
+  // Main are both "Send <title> to my Orba…", P2 check C), never a place to go to first.
+  assert.equal(E.sendAgainNext('Close it, then try again.', 'Wob'), 'Close it, then press Send Wob to my Orba.');
+  assert.equal(E.sendAgainNext('Try again in a moment.', 'Wob'), 'Press Send Wob to my Orba.');
+  assert.equal(E.sendAgainNext('Wait until it stops.', 'Wob'), 'Wait until it stops. Then press Send Wob to my Orba.');
+  assert.equal(E.sendAgainNext('Press the button again and confirm.', 'Wob'), 'Press Send Wob to my Orba and confirm again.');
+  assert.equal(E.sendAgainNext('Try again in a moment.'), 'Press Send it to my Orba.', 'no title: the generic name, still no "in My sounds"');
   for (const t of [E.sendAgainNext('x', 'Wob'), E.sendAgainNext('', 'Wob')]) assert.doesNotMatch(t, /in My sounds/);
 });
 
@@ -702,7 +702,7 @@ test('engine: a take that starts while a new sound is saved stops the send at th
     assert.equal(h.A().draft.phase, 'ready', h.A().draft.error || '');
     assert.equal(await h.run('addsound.send'), true);
     assert.equal(h.dev.holds.length, 0, 'never held');
-    assert.deepEqual(h.A().job.error, { text: 'The looper is busy with a take.', next: 'Wait until it stops. Then press Send Wob to the Orba.' });
+    assert.deepEqual(h.A().job.error, { text: 'The looper is busy with a take.', next: 'Wait until it stops. Then press Send Wob to my Orba.' });
     assert.equal(h.row(h.A().selected)?.stateKey, 'pc');
   } finally { h.done(); }
 });
@@ -714,7 +714,7 @@ test('engine: after a send that Artiphon Connect refused, the next step and the 
     await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
     await h.run('addsound.send');
     assert.equal(h.dev.holds.length, 0);
-    assert.deepEqual(h.A().job.error, { text: 'Artiphon Connect is open. Nothing was sent.', next: 'Close it, then press Send Wob to the Orba.' });
+    assert.deepEqual(h.A().job.error, { text: 'Artiphon Connect is open. Nothing was sent.', next: 'Close it, then press Send Wob to my Orba.' });
     assert.equal(h.api.whyNot('addsound.send'), 'Wob is in My sounds. Pick it there and press Send Wob to my Orba, or type another name.');
   } finally { h.done(); }
 });
@@ -731,7 +731,7 @@ test('engine: a sound that was saved but could not be marked as being sent says 
     await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
     await h.run('addsound.send');
     assert.equal(h.dev.holds.length, 0, 'nothing was sent');
-    assert.deepEqual(h.A().job.error, { text: 'The sound is saved on this PC, but it could not be marked as being sent. Nothing was sent.', next: 'Press Send Wob to the Orba.' });
+    assert.deepEqual(h.A().job.error, { text: 'The sound is saved on this PC, but it could not be marked as being sent. Nothing was sent.', next: 'Press Send Wob to my Orba.' });
     const row = h.A().mySounds.find(r => r.title === 'Wob');
     assert.equal(row?.stateKey, 'pc', 'the saved sound is listed, ready to send from My sounds');
   } finally { h.done(); }
@@ -1994,7 +1994,7 @@ test('engine v1 E2-P: "Where am I" gives the true next step after a send, a Keep
   assert.match(E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', decision: null } } }), /^My sounds\. Wob is your Bass now\. Next:/);
   // Stopped part way, and saved but not sent: the shown button in My sounds.
   assert.match(here({ mySounds: [kick({ stateKey: 'stopped' })] }), /New sound 2 of 3, Finish sending Kick\..*Next: press Finish sending Kick\.$/);
-  assert.match(here({ mySounds: [kick({ stateKey: 'pc' })] }), /New sound 2 of 3, Put Kick on your Orba\..*Next: press Send Kick to the Orba\.$/);
+  assert.match(here({ mySounds: [kick({ stateKey: 'pc' })] }), /New sound 2 of 3, Put Kick on your Orba\..*Next: press Send Kick to my Orba\.$/);
   assert.match(here({ mySounds: [kick({ stateKey: 'partial' })] }), /Next: Type another name\.$/);
   // A new name: as before.
   assert.match(here({ mySounds: [] }), /New sound 2 of 3, Put Kick on your Orba\..*Next: press Put Kick on my Orba\.$/);
@@ -2596,7 +2596,7 @@ test('round 7 L2: the first screen after a send is already the next step (never 
     assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'send');
     assert.equal(await h.run('addsound.send'), true);
     await settle();
-    // The send: USE at once, never SEND ("Send Wob to the Orba…") again.
+    // The send: USE at once, never SEND ("Send Wob to my Orba…") again.
     assert.deepEqual(seen.keys, ['use']);
     assert.equal(h.A().mySounds.find(r => r.title === 'Wob')?.stateKey, 'onorba');
   } finally { seen.off(); h.done(); }
@@ -3455,5 +3455,206 @@ test('P2 carryCounts (SPEC 7 item 3): the first listing that records a version c
       if (seen || backup.simulated) assert.deepEqual(reads, [], `${what}: nothing read`);
       assert.deepEqual(h.store.get().settings.loadedCounts, OLD_COUNTS, `${what}: the old record stays on disk`);
     } finally { h.done(); }
+  }
+});
+
+// ==== P3: the P2 check's frame items (A, H) =========================================================
+test('P3 (P2 check A): a sound that did not work and is the Bass, with nothing undecided: SOUND shows Use the stock Bass now…, which asks first and reads the Bass back', async () => {
+  const FAILED = { installedAt: '2026-12-01T10:00:00.000Z', lastResult: 'on the Orba', loadedAt: '2026-12-01T10:05:00.000Z', keptAt: '2026-12-01T10:06:00.000Z', failedAt: '2026-12-02T10:00:00.000Z', failedWhy: 'noAnswer' };
+  const loads = [];
+  const h = await engineHarness({ bass: 'Bass1', sounds: [savedSound(FAILED)], actionsExtra: soundLoadFake(loads) });
+  try {
+    await settle();
+    assert.equal(h.row(ID).stateKey, 'failedbass');
+    assert.equal(h.A().lastLoad, null, 'nothing undecided (kept before it failed)');
+    // The engine's own reason, not a fixture's: the stock Bass is offered.
+    assert.equal(h.api.whyNot('addsound.stockNow'), null);
+    const sound = () => V.screenFor(h.store.get(), { place: 'sound' }, { whyNot: (x, a) => h.api.whyNot(x, a), isEnabled: x => !h.api.whyNot(x), selectedRow: () => h.row(ID), now: Date.now() });
+    await h.run('addsound.select', { id: ID });
+    let sc = sound();
+    assert.equal(sc.place, 'failedbass');
+    assert.equal(sc.spots.main?.id, 'addsound.stockNow');
+    assert.ok(!sc.spots.main.gone, 'Main is shown');
+    assert.equal(sc.enter, 'main');
+    // Its confirm names the sound it replaces; No loads nothing.
+    const c0 = h.confirms.length;
+    h.ctx.ui.confirm = async o => { h.confirms.push(o); return false; };
+    await h.run('addsound.stockNow');
+    assert.equal(h.confirms.length, c0 + 1);
+    assert.equal(h.confirms.at(-1).title, 'Use the stock Bass now?');
+    assert.match(bodyText(h.confirms.at(-1)), /in place of Bass1\./);
+    assert.deepEqual(loads, [], 'cancelled: nothing loaded');
+    // Yes: the stock Bass loads; the Orba reports it, so the row is Did not work (no longer the Bass).
+    h.ctx.ui.confirm = async o => { h.confirms.push(o); return true; };
+    assert.equal(await h.run('addsound.stockNow'), true);
+    await settle();
+    assert.deepEqual(loads, [E.STOCK_BASS_FILE]);
+    assert.equal(h.store.get().device.state.bassName, E.STOCK_BASS_NAME);
+    assert.equal(h.row(ID).stateKey, 'failed');
+    assert.equal(h.api.whyNot('addsound.stockNow'), 'There is no new Bass sound to replace.', 'nothing left to replace');
+    sc = sound();
+    assert.equal(sc.place, 'failed');
+  } finally { h.done(); }
+  // The read-back: the Orba still reports the failed sound after the load: said in red, nothing decided.
+  const loads2 = [];
+  const h2 = await engineHarness({ bass: 'Bass1', sounds: [savedSound(FAILED)], actionsExtra: (actions, store) => actions.define({ id: 'sound.load', label: 'Load the chosen sound', run: async ({ fileName } = {}) => { loads2.push(fileName); } }) });
+  try {
+    await settle();
+    assert.equal(await h2.run('addsound.stockNow'), true);
+    await settle();
+    assert.deepEqual(loads2, [E.STOCK_BASS_FILE]);
+    assert.deepEqual(h2.statusLog.at(-1), { t: `The Orba still reports Bass1 as its Bass sound. Loading ${E.STOCK_BASS_NAME} did not work. Try again.`, level: 'error', opts: {} });
+    assert.equal(h2.row(ID).stateKey, 'failedbass');
+  } finally { h2.done(); }
+  // Not the Bass any more, or the Orba unplugged: refused with the engine's reasons.
+  const h3 = await engineHarness({ bass: 'Epic', sounds: [savedSound(FAILED)] });
+  try {
+    await settle();
+    assert.equal(h3.row(ID).stateKey, 'failed');
+    assert.equal(h3.api.whyNot('addsound.stockNow'), 'There is no new Bass sound to replace.');
+  } finally { h3.done(); }
+});
+
+test('P3 (P2 check H): a first listing that cannot confirm control is back records no version, so the next listing still carries the counts and says the Orba is new', async () => {
+  const OLD_COUNTS = { 9: '2026-11-30T10:00:00.000Z' };
+  const box = { calls: [] };
+  let mode = 'observe';
+  const hostBackup = { backup: {
+    latest: async () => ({ id: 'b1', completedAt: '2026-11-29T10:00:00.000Z', files: 10, bytes: 100 }),
+    read: async () => ({ bytes: new TextEncoder().encode(`${SEEN_VERSION}\n`) }),
+  } };
+  const h = box.h = await harnessFor(box, { settings: { loadedCounts: { ...OLD_COUNTS } }, sounds: [savedSound(ON)], hostExtra: hostBackup, transfer: ladderTransfer(box, {
+    listOnOrba: async () => {
+      if (mode === 'observe') box.h.store.set({ device: { ...box.h.store.get().device, mode: 'observe', modeReason: 'Waiting for a stable reading.' } });
+      return { version: SEEN_VERSION, complete: true, rows: [{ id: ID, result: 'all' }], mode };
+    },
+  }) });
+  try {
+    assert.equal(h.api.orba().seen, null, 'a new Orba: not listed yet');
+    await h.run('addsound.listOrba');
+    await settle();
+    assert.deepEqual(h.A().job.error, E.noControlVerify());
+    assert.equal(h.store.get().settings.orbaSeen, undefined, 'no version recorded without control');
+    assert.equal(h.store.get().settings.loadedCountsBy, undefined, 'nothing carried');
+    assert.equal(h.api.orba().expectedVersion, null, 'send, use and check still lead to the listing');
+    // Control is back (a restart): the next listing still sees a new Orba.
+    mode = 'control';
+    h.store.set({ device: { ...h.store.get().device, mode: 'control', modeReason: '' } });
+    await settle();
+    assert.equal(await h.run('addsound.listOrba'), true);
+    await settle();
+    assert.equal(h.store.get().settings.orbaSeen?.contentVersion, SEEN_VERSION);
+    assert.deepEqual(h.store.get().settings.loadedCountsBy, { [SEEN_VERSION]: OLD_COUNTS }, 'the counts carried on the listing that recorded the version');
+    assert.equal(h.A().lastList.line, E.LIST_NEW_TEXT, 'the new-Orba line shows');
+  } finally { h.done(); }
+});
+
+// ==== P3: the data migration in the engine (SPEC 7 items 2, 4, 5: D6, E1, E2) ===========================
+const { LEGACY_SETUP1_FILE } = await import('../src/core/mysounds-migrate.js');
+const LEG_ID = `connect:${LEGACY_SETUP1_FILE}`;
+const LEG_LIB = { loaded: true, presets: [{ part: 'bass', source: 'user', usesSamples: true, fileName: LEGACY_SETUP1_FILE, name: 'INCEPTION' }], songs: [], roots: [] };
+const legHost = { readLibraryBytes: async (_p, f) => (f === LEGACY_SETUP1_FILE ? { bytes: new Uint8Array([60, 63]), root: 'user' } : null), readUserSampleBytes: async () => null };
+const MIG_R13A = '2026-12-03T01:52:15.712Z', MIG_DEEP_LOADED = '2026-12-03T01:56:26.129Z';
+/** settings.json with the shape the old setup left on the user's PC (SPEC 1.1). */
+const migSettings = (o = {}) => ({
+  lastView: 'sounds', keymap: {}, addSoundPending: null, testToneFailed: null, confirmedFiles: [],
+  inAppRungs: { layout: 'single', tones: ['TestTone1'], steps: {
+    r13a: { passedAt: MIG_R13A }, r13b: { passedAt: '2026-12-03T01:54:02.027Z' }, r13c: { bassBefore: 'INCEPTION', passedAt: '2026-12-03T01:54:32.128Z' },
+    r13d: { loadedAt: '2026-12-03T01:54:43.871Z', passedAt: '2026-12-03T01:55:09.387Z' }, r13e: { passedAt: '2026-12-03T01:55:30.684Z' } } },
+  loadedCounts: { 9: '2026-12-03T01:54:32.000Z', 10: '2026-12-03T01:56:26.000Z' },
+  ...o,
+});
+/** The two sounds the setup and the user made (made-up ids): DeepSubE1 kept, TestTone1 put back (not kept). */
+const DEEP = soundRow('DeepSubE1', { count: 10, installedAt: '2026-12-03T01:56:10.454Z', loadedAt: MIG_DEEP_LOADED, keptAt: '2026-12-03T02:20:05.519Z', bassBefore: 'INCEPTION', backRef: LEG_ID }, '2');
+const TONE = soundRow('TestTone1', { installedAt: '2026-12-03T01:54:01.779Z', loadedAt: '2026-12-03T01:54:43.871Z', keptAt: null, bassBefore: 'INCEPTION', backRef: LEG_ID }, '1');
+const migHarness = (box, o = {}) => engineHarness({ flags: {}, library: LEG_LIB, hostExtra: legHost, sounds: [DEEP, TONE], device: { t: { ports: { layout: 'single' } } }, transfer: ladderTransfer(box), ...o });
+
+test('P3 E1 (SPEC 7 item 5): the user\'s data with DeepSubE1 as the Bass: no question at the start; the records are migrated once and the places are the expected ones', async () => {
+  const box = { calls: [] };
+  const settings = migSettings();
+  const h = box.h = await migHarness(box, { bass: 'DeepSubE1', settings });
+  let saved;
+  try {
+    await settle();
+    assert.equal(h.A().lastLoad, null, 'no question opens');
+    assert.equal(h.pending.length, 0);
+    const s = h.store.get().settings;
+    assert.deepEqual(s.connectSounds, { [LEGACY_SETUP1_FILE]: { checkedAt: MIG_R13A, lastBassAt: MIG_DEEP_LOADED } });
+    assert.deepEqual(s.orbaSeen, { layout: 'single', contentVersion: null, at: null });
+    assert.equal(s.migratedRecords, 1);
+    assert.deepEqual(s.inAppRungs, settings.inAppRungs, 'the old records stay on disk');
+    assert.deepEqual(s.loadedCounts, settings.loadedCounts);
+    // The version is not seeded: Send, Use and Check lead to the listing first.
+    assert.equal(h.api.orba().seen, null);
+    assert.equal(h.api.orba().expectedVersion, null);
+    // MINE: Your Bass now, On your Orba, On your Orba (a Connect sound).
+    assert.deepEqual([h.row(DEEP.id)?.state, h.row(TONE.id)?.state, h.row(LEG_ID)?.state], ['Your Bass sound now', 'On your Orba', 'On your Orba']);
+    assert.equal(h.row(LEG_ID).source, 'connect');
+    assert.ok(h.logs.some(l => l === 'migrated from the old setup: the Connect sound of the old setup, the port layout'), h.logs.join('\n'));
+    assert.equal(h.updates.length, 0, 'no sound folder is rewritten');
+    saved = structuredClone(s);
+  } finally { h.done(); }
+  // The next start: migrated before, nothing runs again.
+  const box2 = { calls: [] };
+  const h2 = box2.h = await migHarness(box2, { bass: 'DeepSubE1', settings: saved });
+  try {
+    await settle();
+    assert.ok(!h2.logs.some(l => /migrated from the old setup/.test(l)));
+    assert.deepEqual(h2.store.get().settings.connectSounds, saved.connectSounds);
+  } finally { h2.done(); }
+});
+
+test('P3 E1: with TestTone1 as the Bass (loaded by the setup, never kept), the start asks: keep it or put INCEPTION back', async () => {
+  const box = { calls: [] };
+  const h = box.h = await migHarness(box, { bass: 'TestTone1', settings: migSettings() });
+  try {
+    await settle();
+    const ll = h.A().lastLoad;
+    assert.deepEqual({ id: ll?.id, title: ll?.title, decision: ll?.decision, bassBefore: ll?.bassBefore, backKind: ll?.backKind, backRef: ll?.backRef },
+      { id: TONE.id, title: 'TestTone1', decision: null, bassBefore: 'INCEPTION', backKind: 'mine', backRef: LEG_ID });
+    assert.equal(h.pending.at(-1)?.id, TONE.id, 'closing asks too');
+    assert.equal(h.row(TONE.id).stateKey, 'bass');
+  } finally { h.done(); }
+});
+
+test('P3 (SPEC 7 item 2): a simulated run keeps the migrated records in memory only; a test tone that did not work is marked through sounds.update', async () => {
+  const box = { calls: [] };
+  const at = '2026-12-03T01:55:00.000Z';
+  const h = box.h = await migHarness(box, { flags: { mock: true }, bass: 'DeepSubE1', settings: migSettings({ testToneFailed: { at } }) });
+  try {
+    await settle();
+    const s = h.store.get().settings;
+    for (const k of ['connectSounds', 'orbaSeen', 'migratedRecords']) assert.equal(Object.hasOwn(s, k), false, `${k} is not saved on a simulated run`);
+    assert.equal(h.row(LEG_ID)?.state, 'On your Orba', 'the Connect record is kept in memory');
+    assert.deepEqual(h.updates, [[TONE.id, { failedAt: at, failedWhy: 'error' }]]);
+    assert.equal(h.row(TONE.id).stateKey, 'failed');
+    assert.ok(h.logs.some(l => /migrated from the old setup: .*1 test tone\(s\) that did not work/.test(l)), h.logs.join('\n'));
+  } finally { h.done(); }
+});
+
+test('P3 E2 (SPEC 7 item 4): the ways back drop the setup\'s; a pending record without way and markers of kind install, load and verify are read as before', async () => {
+  assert.deepEqual(E.BACK_WAYS, ['putBack', 'stock']);
+  const { createRequire } = await import('node:module');
+  const { PENDING_WAYS, cleanPendingBass } = createRequire(import.meta.url)('../src/main/soundstore.js');
+  assert.deepEqual(PENDING_WAYS, ['putBack', 'stock']);
+  assert.deepEqual(cleanPendingBass({ id: ID, title: 'Bass1', before: 'Old' }), { id: ID, title: 'Bass1', before: 'Old' }, 'main\'s record: no way');
+  // settings.addSoundPending as saved (it never had a way): asked again while the Orba reports that sound.
+  const cid = `connect:${BOOMY}`;
+  const box = { calls: [] };
+  const rec = { id: cid, title: 'Boomy', before: 'Old', backRef: OLD.id, at: '2026-12-01T10:00:00.000Z' };
+  const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN(), addSoundPending: rec }, bass: 'Boomy', sounds: [OLD], library: BOTH_LIB, hostExtra: bothHost, transfer: ladderTransfer(box) });
+  try {
+    const ll = h.A().lastLoad;
+    assert.deepEqual({ id: ll?.id, decision: ll?.decision, bassBefore: ll?.bassBefore, backRef: ll?.backRef, restored: ll?.restored }, { id: cid, decision: null, bassBefore: 'Old', backRef: OLD.id, restored: true });
+  } finally { h.done(); }
+  // The transfer marker holds kind, presetName and startedAt only: each kind names its row and step.
+  for (const kind of ['install', 'load', 'verify']) {
+    const b = { calls: [] };
+    const hk = b.h = await engineHarness({ bass: 'Epic', sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' })], marker: { kind, presetName: PRESET, startedAt: 'then' },
+      transfer: ladderTransfer(b, { init: latchedInit('The app was closed while a sound was being sent.', kind) }) });
+    try {
+      await settle();
+      assert.deepEqual({ kind: hk.A().latch?.kind, rowId: hk.A().latch?.rowId }, { kind, rowId: ID }, kind);
+    } finally { hk.done(); }
   }
 });
