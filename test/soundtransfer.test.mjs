@@ -14,7 +14,7 @@ import { USER_POOLS, planUserPresetInstall, parseSampleRefs } from '../src/core/
 import { presetTextToBytes, presetBytesToText, parseXml, writeXml } from '../src/core/artipreset.js';
 import { buildPresetText, buildBassSound, analyzeSource, connectT0, sampleCount } from '../src/core/soundbuild.js';
 import { testWav } from '../src/renderer/filewrite.js';
-import { createSoundTransfer, listTargetOf, listResultOf, VERSION_FILE, VERSION_STEP, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP } from '../src/renderer/soundtransfer.js';
+import { createSoundTransfer, listTargetOf, listResultOf, VERSION_FILE, VERSION_STEP, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP, LIST_STEP_TEXT } from '../src/renderer/soundtransfer.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../src/core/device.js';
 
 const mock = (files = {}) => new MockTransport({ files: { latencyMs: 0, ...files } });
@@ -1234,7 +1234,7 @@ test('B1: a lost reply while the version is read is a stop: latched, nothing aft
 /** A My sounds row for the listing: the PC copy's settings file. */
 const rowOf = (sound, id = sound.title) => ({ id, presetName: sound.presetName, presetBytes: sound.presetBytes });
 
-test('listOnOrba: the version first, then /Presets/Bass, /SamplePools/User and the folders of the rows that are there; all, some, none, odd', async () => {
+test('listOnOrba: the version first, then /Presets/Bass, /SamplePools, /SamplePools/User and the folders of the rows that are there; all, some, none, odd', async () => {
   const a = makeSound({ stem: 'ALLHERE', seed: 1 }), b = makeSound({ stem: 'SOMEHERE', seed: 2 }), c = makeSound({ stem: 'NOTHERE', seed: 3 });
   const d = makeSound({ stem: 'EXTRA', seed: 4 }), f = makeSound({ stem: 'CHANGED', seed: 5 });
   const t = installedMock(a);
@@ -1262,7 +1262,7 @@ test('listOnOrba: the version first, then /Presets/Bass, /SamplePools/User and t
   assert.equal(r.rows[5].why, 'the PC copy could not be read');
   assert.equal(r.unnamedFolders, 1, 'one user sound folder no row names');
   const saved = JSON.parse(x.saved.at(-1).text);
-  assert.deepEqual(saved.result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', `list ${USER_POOLS}`,
+  assert.deepEqual(saved.result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools', `list ${USER_POOLS}`,
     `list ${planUserPresetInstall(a).poolDir}`, `list ${pb.poolDir}`, `list ${pd.poolDir}`, `list ${pf.poolDir}`], 'NOTHERE\'s folder is not there, so it is not listed');
   assert.deepEqual(opened(t), [VERSION_PATH], 'names only: no file is read but the version');
   assert.match(x.saved.at(-1).file, /^app-list-/);
@@ -1338,6 +1338,12 @@ test('listResultOf: names and the settings file\'s listed CRC; 0x4040 is no CRC'
   assert.equal(listResultOf(t, [], pools, []).result, 'none');
   assert.equal(listResultOf(t, [], pools, [{ name: 'x.wav', dir: false, crc: 0x4040 }]).result, 'odd', 'its folder holds only files the PC copy does not name');
   assert.equal(listResultOf(t, bass, pools, folder.map(f => ({ ...f, name: f.name.toUpperCase() }))).result, 'all', 'names compare without case');
+  // P1 check item 6: an entry of the same name but the other kind is not this sound's.
+  assert.equal(listResultOf(t, [{ ...bass[0], dir: true }], pools, folder).result, 'some', 'a folder named like the settings file is not it');
+  assert.equal(listResultOf(t, bass, [{ ...pools[0], dir: false }], folder).result, 'some', 'a file named like the sound folder is not it');
+  assert.equal(listResultOf(t, bass, [{ ...pools[0], dir: false }], folder).folderThere, false);
+  assert.equal(listResultOf(t, [{ ...bass[0], dir: true }], [{ ...pools[0], dir: false }], folder).result, 'none');
+  assert.equal(listResultOf(t, bass, pools, [...folder, { name: 'sub', dir: true, crc: 0 }]).result, 'all', 'a folder inside the sound folder is not a sound file');
   assert.equal(listTargetOf({ id: 1, presetName: 'bad name', presetBytes: sound.presetBytes }).why, 'the PC copy could not be read');
 });
 
@@ -1417,4 +1423,53 @@ test('static: no other renderer file makes a FileSession, writes, or loads a sou
   const ft = stripComments(readFileSync(new URL('filetests.js', root), 'utf8'));
   assert.equal((ft.match(/new FileSession\(/g) || []).length, 1);
   for (const bad of BAD.slice(1)) assert.doesNotMatch(ft, bad, `filetests.js: ${bad}`);
+});
+
+// ---- P2 (P1 check watch items: an empty Orba lists; the listing's own words) ---------------------------------------
+test('P2 listOnOrba: an Orba with no /SamplePools/User folder (no sound of its own yet) lists to its end: every row is none, the version is recorded', async () => {
+  const sound = makeSound();
+  const t = mock();
+  assert.ok(t.fs.getDir('/SamplePools').children.delete('user'), 'the User folder is gone');
+  assert.equal(t.fs.getDir(USER_POOLS), null);
+  const x = await harness({ t, releaseValue: { mode: 'control', modeReason: '' } });
+  const { r, e } = await x.list([rowOf(sound)]);
+  assert.equal(e, undefined, e?.message);
+  assert.equal(r.ok, true);
+  assert.equal(r.complete, true, 'complete: the A10 rules may record it');
+  assert.equal(r.version, V);
+  assert.deepEqual(r.rows.map(x2 => [x2.id, x2.result]), [[sound.title, 'none']]);
+  assert.equal(r.unnamedFolders, 0);
+  const saved = JSON.parse(x.saved.at(-1).text);
+  assert.deepEqual(saved.result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools'], 'User is not asked for');
+  assert.deepEqual(fileMutations(t), [], 'it still writes nothing (no folder is made)');
+  assert.equal(x.tr.stopped, null);
+  // A file (not a folder) called User is not the folder either.
+  const t2 = mock();
+  t2.fs.getDir('/SamplePools').children.delete('user');
+  t2.fs.addFile('/SamplePools', 'User', new Uint8Array([1, 2, 3]));
+  const x2 = await harness({ t: t2 });
+  const l2 = await x2.list([rowOf(sound)]);
+  assert.equal(l2.e, undefined, l2.e?.message);
+  assert.deepEqual(JSON.parse(x2.saved.at(-1).text).result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools']);
+  assert.equal(l2.r.rows[0].result, 'none');
+});
+
+test('P2 LIST_STEP_TEXT (4.3): the listing\'s run says what it reads, in plain words, never "Checking the Orba"', async () => {
+  assert.equal(LIST_STEP_TEXT(VERSION_STEP), 'Reading your Orba’s version');
+  assert.equal(LIST_STEP_TEXT('list /Presets/Bass'), 'Listing the Bass sounds');
+  assert.equal(LIST_STEP_TEXT('list /SamplePools'), 'Listing the sound folders');
+  assert.equal(LIST_STEP_TEXT(`list ${USER_POOLS}`), 'Listing the sound folders');
+  assert.equal(LIST_STEP_TEXT(`list ${USER_POOLS}/Bass1_${'b'.repeat(32)}`), 'Listing the files of your sounds');
+  assert.equal(LIST_STEP_TEXT('something else'), 'Listing what is on your Orba');
+  // The run: each step's words reach onStep (the clock moves on after each one, past the progress throttle).
+  const a = makeSound();
+  const t = installedMock(a);
+  const x = await harness({ t, releaseValue: { mode: 'control', modeReason: '' } });
+  const steps = [];
+  const { e } = await x.list([rowOf(a)], { onStep: s => { steps.push(s); x.advance(PROGRESS_MS); } });
+  assert.equal(e, undefined, e?.message);
+  const labels = [...new Set(steps.map(s => s.label))];
+  assert.deepEqual(labels, ['Reading your Orba’s version', 'Listing the Bass sounds', 'Listing the sound folders', 'Listing the files of your sounds', 'Done']);
+  assert.ok(steps.filter(s => s.phase !== 'done').every(s => s.phase === 'check'));
+  assert.ok(!steps.some(s => /Checking|preset|sample/i.test(s.label)), steps.map(s => s.label).join(' | '));
 });

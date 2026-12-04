@@ -1,7 +1,9 @@
 // Unit tests for renderer pieces that run without a DOM: the keyboard layer under a confirm
-// dialog, the scenes engine's undo tempo, and the Diagnostics report / value labels.
+// dialog, the scenes engine's undo tempo, the Diagnostics report / value labels, and the Sounds
+// page's two modes (soundsmode.js, P2).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { pushEscape, hasModal } from '../src/renderer/escape.js';
 import { MockTransport } from '../src/core/mock.js';
 import { OrbaDevice } from '../src/core/device.js';
@@ -85,4 +87,125 @@ test('Diagnostics marks a port map made on the other port layout; usbPortLayout 
   assert.match(await report('single', null), /usbPortLayout: 0 \(Raw 0 \(see Port layout for what Windows shows\)\) · live port layout: single/);
   assert.equal(fmtValue('usbPortLayout', 1), 'Raw 1 (merged, per spec)');
   assert.ok(!/Four ports/.test(fmtValue('usbPortLayout', 0)));
+});
+
+// ---- P2 (SPEC 3.1, E4): the Sounds page's two modes ---------------------------------------------------
+const { SOUNDS_MODES, soundsModeOf, childFor, startUi, withSoundsMode, soundsSwitch } = await import('../src/renderer/soundsmode.js');
+const { createStore } = await import('../src/renderer/store.js');
+const src = p => readFileSync(new URL(`../src/renderer/${p}`, import.meta.url), 'utf8');
+
+test('P2 E4: one child per mode: the frame for mine, the grid for all; a second sync of the same mode mounts nothing', () => {
+  assert.deepEqual(SOUNDS_MODES, ['all', 'mine']);
+  assert.equal(childFor('mine'), 'frame');
+  assert.equal(childFor('all'), 'grid');
+  assert.equal(childFor(undefined), 'grid');
+  assert.equal(soundsModeOf({ ui: { view: 'sounds', soundsMode: 'mine' } }), 'mine');
+  assert.equal(soundsModeOf({ ui: { view: 'sounds' } }), 'all');
+  assert.equal(soundsModeOf({ ui: { soundsMode: 'odd' } }), 'all');
+  assert.equal(soundsModeOf(null), 'all');
+  const log = [];
+  const kid = name => ({ mount: () => log.push(`mount ${name}`), unmount: () => log.push(`unmount ${name}`) });
+  const sw = soundsSwitch({ children: { grid: kid('grid'), frame: kid('frame') }, empty: () => log.push('empty') });
+  assert.equal(sw.child, null);
+  assert.equal(sw.sync('all'), true);
+  assert.deepEqual(log, ['empty', 'mount grid']);
+  assert.equal(sw.sync('all'), false, 'the same mode: nothing');
+  assert.equal(sw.sync('mine'), true);
+  assert.deepEqual(log, ['empty', 'mount grid', 'unmount grid', 'empty', 'mount frame'], 'the old child goes first, then the element is emptied');
+  assert.equal(sw.child, 'frame');
+  sw.stop();
+  assert.equal(sw.child, null);
+  assert.equal(log.at(-1), 'unmount frame');
+  sw.stop();
+  assert.equal(log.filter(x => x === 'unmount frame').length, 1, 'stopped once');
+  // A child whose unmount throws: the next one still mounts.
+  const errs = [], prev = console.error;
+  console.error = e => errs.push(e);
+  try {
+    const sw2 = soundsSwitch({ children: { grid: { mount() {}, unmount() { throw new Error('boom'); } }, frame: kid('frame2') } });
+    sw2.sync('all');
+    sw2.sync('mine');
+    assert.equal(sw2.child, 'frame');
+    assert.equal(errs.length, 1);
+  } finally { console.error = prev; }
+});
+
+test('P2 E4: the mode lives in the store, so a remount of the Sounds page (or leaving it) keeps My sounds', async () => {
+  const flush = () => new Promise(r => setTimeout(r, 0));   // the store tells its subscribers in a microtask
+  const store = createStore({ ui: { view: 'sounds', soundsMode: 'all' } });
+  const log = [];
+  const kid = name => ({ mount: () => log.push(name), unmount() {} });
+  // As views/sounds.js: sync at mount and on every ui change; stop at unmount.
+  const mount = () => {
+    const sw = soundsSwitch({ children: { grid: kid('grid'), frame: kid('frame') } });
+    sw.sync(soundsModeOf(store.get()));
+    const off = store.subscribe(s => { sw.sync(soundsModeOf(s)); }, ['ui']);
+    return () => { off(); sw.stop(); };
+  };
+  let unmount = mount();
+  assert.deepEqual(log, ['grid']);
+  // ctx.showSounds('mine'): the ui gets the mode; the view swaps its child without a remount.
+  store.set({ ui: withSoundsMode(store.get().ui, 'mine') });
+  await flush();
+  assert.deepEqual(log, ['grid', 'frame']);
+  unmount();
+  store.set({ ui: { ...store.get().ui, view: 'mix' } });
+  await flush();
+  assert.deepEqual(log, ['grid', 'frame'], 'unmounted: no sync');
+  store.set({ ui: { ...store.get().ui, view: 'sounds' } });
+  await flush();
+  unmount = mount();
+  assert.deepEqual(log, ['grid', 'frame', 'frame'], 'back on the Sounds page: still My sounds');
+  store.set({ ui: withSoundsMode(store.get().ui, 'all') });
+  await flush();
+  assert.deepEqual(log, ['grid', 'frame', 'frame', 'grid']);
+  unmount();
+  assert.deepEqual(withSoundsMode({ view: 'sounds', other: 1 }, 'mine'), { view: 'sounds', other: 1, soundsMode: 'mine' });
+  assert.deepEqual(withSoundsMode(null, 'odd'), { soundsMode: 'all' });
+  // views/sounds.js does exactly this, with the grid and the frame as its children.
+  const view = src('views/sounds.js');
+  assert.match(view, /sw\.sync\(soundsModeOf\(store\.get\(\)\)\);/);
+  assert.match(view, /pageOffs\.push\(store\.subscribe\(s => \{ sw\.sync\(soundsModeOf\(s\)\); \}, \['ui'\]\)\);/);
+  assert.match(view, /grid: \{ mount: \(\) => \{[^}]*mountGrid\(el, ctx\); \}, unmount: unmountGrid \}/);
+  assert.match(view, /frame: \{ mount: \(\) => \{[^}]*mountMySounds\(el, ctx\); \}, unmount: unmountMySounds \}/);
+});
+
+test('P2 3.1: the start mode: --view=mysounds or --view=addsound or a saved Add sound screen opens My sounds; a flag wins over the saved view', () => {
+  assert.deepEqual(startUi(undefined, undefined), { view: 'now', soundsMode: 'all' });
+  assert.deepEqual(startUi('mysounds', 'mix'), { view: 'sounds', soundsMode: 'mine' });
+  assert.deepEqual(startUi('addsound', undefined), { view: 'sounds', soundsMode: 'mine' });
+  assert.deepEqual(startUi(undefined, 'addsound'), { view: 'sounds', soundsMode: 'mine' });
+  assert.deepEqual(startUi('mix', 'addsound'), { view: 'mix', soundsMode: 'all' });
+  assert.deepEqual(startUi(undefined, 'sounds'), { view: 'sounds', soundsMode: 'all' }, 'the Sounds page opens on the grid');
+  assert.deepEqual(startUi('sounds', undefined), { view: 'sounds', soundsMode: 'all' });
+  // app.js starts with it, and ctx.showSounds sets the mode, then shows the Sounds page if it is not up.
+  const app = src('app.js');
+  assert.match(app, /ui: startUi\(flags\.view, savedSettings\.lastView\),/);
+  assert.match(app, /function showSounds\(mode\) \{\n  store\.set\(\{ ui: withSoundsMode\(store\.get\(\)\.ui, mode\) \}\);\n  if \(store\.get\(\)\.ui\.view !== 'sounds' \|\| current\?\.id !== 'sounds'\) showView\('sounds'\);\n\}/);
+  assert.match(app, /ctx\.showSounds = showSounds;/);
+});
+
+test('P2 3.1: key A is My sounds (sounds.mine); All sounds (sounds.all) has no key; My sounds is no screen of its own', async () => {
+  const app = src('app.js');
+  assert.match(app, /def\(\{ id: 'sounds\.mine', label: 'My sounds', group: 'Screens', burstMs: 150, run: \(\) => showSounds\('mine'\) \}\);/);
+  assert.match(app, /def\(\{ id: 'sounds\.all', label: 'All sounds', group: 'Screens', burstMs: 150, noKey: true, run: \(\) => showSounds\('all'\) \}\);/);
+  const index = src('views/index.js');
+  assert.doesNotMatch(index, /addsound/);
+  assert.match(index, /export const VIEWS = \[nowView, soundsView, mixView, looperView, captureView, scenesView, liveView, settingsView, diagnosticsView\];/);
+  const listeners = [];
+  const had = Object.hasOwn(globalThis, 'window'), prev = globalThis.window;
+  globalThis.window = { addEventListener: (_t, fn) => listeners.push(fn), removeEventListener() {} };
+  try {
+    const { createInput, DEFAULT_KEYS } = await import('../src/renderer/input.js');
+    assert.equal(DEFAULT_KEYS['sounds.mine'], 'KeyA');
+    assert.equal(DEFAULT_KEYS['view.addsound'], undefined);
+    assert.equal(DEFAULT_KEYS['sounds.all'], undefined);
+    const ran = [];
+    const input = createInput({ actions: { run: id => { ran.push(id); return Promise.resolve(true); } }, getKeymap: () => DEFAULT_KEYS });
+    for (const fn of listeners) fn({ code: 'KeyA', repeat: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'BUTTON', dataset: {} }, preventDefault() {} });
+    assert.deepEqual(ran, ['sounds.mine']);
+    input.dispose();
+  } finally {
+    if (had) globalThis.window = prev; else delete globalThis.window;
+  }
 });

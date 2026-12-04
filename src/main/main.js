@@ -50,7 +50,6 @@ const FLAGS = {
   // --mock-latency=<ms> (0..20, default 2): how long the simulated Orba takes to answer each file
   // request (the Add sound screenshots use 0 and 2).
   mockLatency: /^\d{1,2}$/.test(String(flag('mock-latency') ?? '')) && Number(flag('mock-latency')) <= 20 ? Number(flag('mock-latency')) : 2,
-  pickAudio: null,                     // set below, simulated runs only
   // SPEC 5.1 [D9]: each one is read only when FLAGS.mock is set (below); never on a real Orba.
   mockGates: false,                    // the checklist and its gates on the simulated Orba
   mockOrba: null,                      // 'new' | 'changed': the simulated Orba not listed yet, or another version
@@ -63,8 +62,6 @@ const FLAGS = {
 // A screenshot run must never sit next to the user's open app on the real Orba (shared control port,
 // interleaved requests, start-up writes). It is simulated unless --real is given on purpose.
 if (FLAGS.screenshot && !FLAGS.mock && !FLAGS.real) FLAGS.mock = true;
-// --pick-audio=<file> (simulated runs only): "Choose a sound file" answers with that file, no dialog.
-if (FLAGS.mock && typeof flag('pick-audio') === 'string' && flag('pick-audio')) FLAGS.pickAudio = flag('pick-audio');
 // --mock-gates (simulated runs only, literal): the checklist and its gates (the backup, the tick, the
 // 200 MB, the `orba` item) run on the simulated Orba, with a simulated device backup. Never on a real Orba.
 if (FLAGS.mock && argv.includes('--mock-gates')) FLAGS.mockGates = true;
@@ -484,21 +481,9 @@ ipcMain.handle('file:openFolder', mainOnly(async (_e, subdir) => {
   return shell.openPath(dir);
 }));
 
-// ---- Add sound (src/main/soundstore.js; the screen is src/renderer/views/addsound.js) -------------
-// The audio file: only the path the open dialog returned is read (the page never names a path).
-// A simulated run with --pick-audio=<file> answers with that file instead, so tests never open the dialog.
-ipcMain.handle('audio:open', mainOnly(async () => {
-  let file = FLAGS.mock ? FLAGS.pickAudio : null;
-  if (!file) {
-    const r = await dialog.showOpenDialog(win, {
-      title: 'Choose a sound file', properties: ['openFile'],
-      filters: [{ name: 'Audio', extensions: [...soundstore.AUDIO_EXTS] }],
-    });
-    if (r.canceled || !r.filePaths?.length) return null;
-    file = r.filePaths[0];
-  }
-  return soundstore.readPickedAudio(file);
-}));
+// ---- Add sound (src/main/soundstore.js; the screen is src/renderer/views/mysounds.js, on the Sounds page) -------------
+// D8 (My sounds SPEC 4.4): no Windows file window. A sound file comes from the file list inside the app
+// (below) or is dropped on the screen; the page never names a path.
 // The file list inside the app (src/main/audiofind.js): a folder is read only when the user presses it.
 // The page gets an opaque token per file (and its name, folder label, size, date and length), never a
 // path; the paths stay here, for the newest listing only, and are never logged or sent. A token from an
@@ -543,7 +528,7 @@ ipcMain.handle('audio:openListed', mainOnly(async (_e, token) => {
   const full = typeof token === 'string' ? listed.get(token) : null;
   if (!full) return { refused: { code: 'notListed', text: NOT_LISTED } };
   try {
-    return await soundstore.readPickedAudio(full);   // the same checks and plain messages as the Windows file window
+    return await soundstore.readPickedAudio(full);   // the checked read: its plain messages never name the path
   } catch (e) {
     const code = LISTED_CODES.has(e?.kind) ? e.kind : 'read';
     const text = String(e?.message || '');

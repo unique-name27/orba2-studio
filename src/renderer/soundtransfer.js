@@ -90,8 +90,10 @@ export function listTargetOf(row) {
  */
 export function listResultOf(t, bassList, poolList, folderList) {
   if (t.why) return { id: t.id, presetName: t.presetName, result: null, why: t.why };
-  const preset = bassList.find(x => same(x.name, t.presetName));
-  const folderThere = poolList.some(x => same(x.name, t.poolFolder));
+  // P1 check item 6: the settings file is a file in /Presets/Bass, and the sound folder a folder in
+  // /SamplePools/User; an entry of the same name of the other kind is not this sound's.
+  const preset = bassList.find(x => !x.dir && same(x.name, t.presetName));
+  const folderThere = poolList.some(x => x.dir && same(x.name, t.poolFolder));
   const names = folderThere ? (folderList ?? []).filter(x => !x.dir).map(x => x.name) : [];
   const found = t.wavs.filter(w => names.some(n => same(n, w))).length + (preset ? 1 : 0);
   const extra = names.filter(n => !t.wavs.some(w => same(n, w)));
@@ -110,6 +112,13 @@ const modeOf = v => (v == null ? null : typeof v === 'string' ? v : typeof v.mod
 // came during the hold and answered later): a stop, kept until Check the Orba passes.
 const DEVICE_STOPS = new Set([NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED]);
 const NO_ANSWER_AFTER = 'the Orba did not answer after it';
+/** A listing step's words on the run screen (SPEC 4.3): the version read, then the folders it lists. */
+export const LIST_STEP_TEXT = label => (label === VERSION_STEP ? 'Reading your Orba’s version'
+  : String(label) === `list ${BASS_PRESETS}` ? 'Listing the Bass sounds'
+    : String(label).startsWith(`list ${USER_POOLS}/`) ? 'Listing the files of your sounds'
+      : String(label).startsWith(`list ${POOLS_ROOT}`) ? 'Listing the sound folders' : 'Listing what is on your Orba');
+/** The folder that holds /SamplePools/User (the listing reads it first: an Orba may have no User folder yet). */
+const POOLS_ROOT = USER_POOLS.slice(0, USER_POOLS.lastIndexOf('/'));
 
 /** The version text as read (ASCII, trimmed), or null for anything that is not short plain text. */
 const versionText = bytes => {
@@ -250,8 +259,10 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     };
   }
   /** Step label (install.js / this file) -> { phase, i (file number, null = unchanged), text (plain), guard (Connect check first) }. */
-  function describer(files) {
+  function describer(files, kind = null) {
     const n = files.length;
+    // The listing's own steps (P1 check: its run said "Checking the Orba"): what it reads, in plain words.
+    if (kind === 'list') return label => ({ phase: 'check', i: null, guard: false, text: LIST_STEP_TEXT(label) });
     // Plain words: the last file is the sound's settings (never "preset" in what the user reads or hears).
     const what = k => (k === n - 1 ? 'the settings file' : `sound file ${k + 1} of ${n - 1}`);
     return label => {
@@ -362,7 +373,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         catch (e) { throw refuse(`the app could not note that a transfer is starting (${e.message}); nothing was sent`); }
       }
       try {
-        res = await work(meter(h.transport, progress, tally), { name, progress, describe: describer(files) });
+        res = await work(meter(h.transport, progress, tally), { name, progress, describe: describer(files, kind) });
       } catch (e) {
         // Not expected (work catches its own errors): treat it as the worst case.
         unexpected = e;
@@ -661,10 +672,15 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
           try {
             await readVersion(s, step, r, null, { record: true });
             const bass = await step(`list ${BASS_PRESETS}`, () => s.listDirectory(BASS_PRESETS));
-            const pools = await step(`list ${USER_POOLS}`, () => s.listDirectory(USER_POOLS));
+            // An Orba that never had a sound of its own may have no /SamplePools/User folder yet (it is not
+            // factory content): /SamplePools is listed first, and with no User folder in it nothing of the
+            // user's sounds is there (P1 check: an empty Orba lists, so the `orba` item can turn ok).
+            const top = await step(`list ${POOLS_ROOT}`, () => s.listDirectory(POOLS_ROOT));
+            const userThere = top.some(x => x.dir && same(x.name, USER_POOLS.slice(POOLS_ROOT.length + 1)));
+            const pools = userThere ? await step(`list ${USER_POOLS}`, () => s.listDirectory(USER_POOLS)) : [];
             const folders = new Map();
             for (const t of targets) {
-              if (t.why || folders.has(t.poolFolder.toLowerCase()) || !pools.some(x => same(x.name, t.poolFolder))) continue;
+              if (t.why || folders.has(t.poolFolder.toLowerCase()) || !pools.some(x => x.dir && same(x.name, t.poolFolder))) continue;
               folders.set(t.poolFolder.toLowerCase(), await step(`list ${joinPath(USER_POOLS, t.poolFolder)}`, () => s.listDirectory(joinPath(USER_POOLS, t.poolFolder))));
             }
             r.rows = targets.map(t => listResultOf(t, bass, pools, t.poolFolder ? folders.get(t.poolFolder.toLowerCase()) : null));

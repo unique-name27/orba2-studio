@@ -54,7 +54,7 @@ registerHooks({
 
 const E = await import('../src/renderer/engines/addsound.js');
 const { decodeToMono48k, wavSeconds, TOO_LONG, MAX_DECODED_SECONDS } = await import('../src/renderer/audio.js');
-const V = await import('../src/renderer/views/addsound.js');
+const V = await import('../src/renderer/views/mysounds.js');
 const { sawWav } = V;
 const { createStore } = await import('../src/renderer/store.js');
 const { createActions } = await import('../src/renderer/actions.js');
@@ -191,7 +191,11 @@ test('My sounds row states in plain text', () => {
   const con = (o = {}) => ({ source: 'connect', title: 'INCEPTION', ...o });
   assert.deepEqual(E.rowState(con()), { key: 'connect', text: 'Made in Artiphon Connect' });
   assert.deepEqual(E.rowState(con({ onOrba: true })), { key: 'onorba', text: 'On your Orba' });
-  assert.deepEqual(E.rowState(con(), 'Inception'), { key: 'bass', text: 'Your Bass sound now' });
+  // P2 (SPEC 5.6, P1 check watch item): only a Connect sound checked on this Orba is Your Bass now; an
+  // unchecked one stays Made in Artiphon Connect while the Orba plays it.
+  assert.deepEqual(E.rowState(con(), 'Inception'), { key: 'connect', text: 'Made in Artiphon Connect' });
+  assert.deepEqual(E.rowState(con({ onOrba: true }), 'Inception'), { key: 'bass', text: 'Your Bass sound now' });
+  assert.deepEqual(E.rowState(con({ checkedAt: '2026-12-03T01:00:00.000Z' }), 'Inception'), { key: 'bass', text: 'Your Bass sound now' });
 });
 
 test('files of a stopped send that are verified on the Orba', () => {
@@ -259,10 +263,13 @@ test('Use it as your Bass sound / Finish sending / Check the Orba / Recycle Bin:
   assert.equal(E.checkBlocker(state({ ...latched, device: { mode: 'observe', modeReason: 'A sound transfer stopped early.' } }), env()), null);
   assert.equal(E.checkBlocker(state({ ...latched, device: { status: 'searching' } }), env()), 'Connect your Orba with USB first.');
   assert.match(E.checkBlocker(state(latched), env({ looperPhase: 'overdub' })), /looper/);
-  // trash
-  assert.equal(E.trashBlocker(s, on), null);
+  // trash (SPEC 4.2, A10): only a sound of this app with no files on an Orba
+  assert.equal(E.trashBlocker(s, pc), null, 'never sent');
+  assert.equal(E.trashBlocker(s, on), E.TRASH_ON_ORBA_WHY, 'on the Orba: hidden, with the reason');
+  assert.equal(E.trashBlocker(s, stopped), E.TRASH_ON_ORBA_WHY);
+  assert.equal(E.trashBlocker(s, partial), E.TRASH_ON_ORBA_WHY);
   assert.match(E.trashBlocker(s, con), /Artiphon Connect/);
-  assert.equal(E.trashBlocker(state({ job: { phase: 'sending' } }), on), 'Wait until the current job on the Orba finishes.');
+  assert.equal(E.trashBlocker(state({ job: { phase: 'sending' } }), pc), 'Wait until the current job on the Orba finishes.');
 });
 
 test('Lower / Higher stop at the sample-count limits and say which limit; Detected only after a move', () => {
@@ -338,7 +345,7 @@ test('static: every job action is window-only and click-only; no native disabled
     assert.match(line, /noKey: true/, id);
   }
   assert.match(src.split('\n').find(l => l.includes("id: 'addsound.stop'")), /burstMs: 0, enabled: stopEnabled/);
-  const view = readFileSync(new URL('../src/renderer/views/addsound.js', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/renderer/views/mysounds.js', import.meta.url), 'utf8');
   assert.doesNotMatch(view, /\.disabled\s*=/);
   for (const f of [src, view, readFileSync(new URL('../src/renderer/audio.js', import.meta.url), 'utf8')]) {
     assert.doesNotMatch(f, /new FileSession\(|readOnly\s*:\s*false|allowWrite|\.writeFile\s*\(|\.mkdir\s*\(|\.deleteFile\s*\(|loadBassPreset\s*\(|enableLoadSound/);
@@ -381,7 +388,7 @@ test('the port map check counts as busy for every send, load and check (regressi
 test('a name taken by an own sound that is not on the Orba points to its My sounds button (screen-4)', () => {
   const why = t => E.sendBlocker(state(), env({ takenBy: () => t }));
   // The button by the name the sound's own screen in My sounds gives it.
-  assert.equal(why({ name: 'Wobble', stopped: false, stateKey: 'pc' }), 'Wobble is in My sounds. Pick it there and press Send Wobble to the Orba, or type another name.');
+  assert.equal(why({ name: 'Wobble', stopped: false, stateKey: 'pc' }), 'Wobble is in My sounds. Pick it there and press Send Wobble to my Orba, or type another name.');
   assert.equal(why({ name: 'Wobble', stopped: true, stateKey: 'stopped' }), 'Wobble stopped part way. Pick it in My sounds and press Finish sending Wobble, or type another name.');
   assert.equal(why({ name: 'Epic', stopped: false }), 'There is already a Bass sound called Epic. Pick another name.');
   assert.equal(why({ name: 'Wobble', stopped: false, stateKey: 'onorba' }), 'There is already a Bass sound called Wobble. Pick another name.');
@@ -404,22 +411,24 @@ test('a load that found files missing marks the row so Finish sending is offered
 test('a Connect sound\'s check is worded as what it does: it writes what is missing (screen-7)', () => {
   const plan = { wavs: Array.from({ length: 9 }), totalBytes: 1_300_000 };
   const w = E.resumeWording({ source: 'connect', title: 'INCEPTION', stateKey: 'connect' }, plan);
-  // v1 (F7) names the writing Connect-row button "Finish putting <title> on the Orba…"; its confirm and
-  // every text that points at it use that name.
-  assert.equal(w.title, 'Finish putting INCEPTION on your Orba?');
-  assert.equal(w.confirmLabel, 'Finish putting it on the Orba');
+  // v1 (F7) named the writing Connect-row button by what it does; My sounds (SPEC 4.2) calls it "Send <title>
+  // to my Orba…". Its confirm and every text that points at it use that name.
+  assert.equal(w.title, 'Send INCEPTION to your Orba?');
+  assert.equal(w.confirmLabel, 'Send it to my Orba');
+  // The confirm counts the files as the run does (P1 check): "9 sound files and its settings file".
+  assert.match(w.lines.join(' '), /in all 9 sound files and its settings file \(1\.3 MB\)/);
   assert.match(w.lines.join(' '), /Every file of INCEPTION on the Orba is read back and checked/);
   assert.match(w.lines.join(' '), /missing on the Orba is written/);
   assert.match(w.lines.join(' '), /Nothing is overwritten and nothing is loaded/);
-  assert.equal(E.RESUME_LABEL.connect, 'Finish putting it on the Orba…');
-  assert.equal(E.connectResumeName('INCEPTION'), 'Finish putting INCEPTION on the Orba');
+  assert.equal(E.RESUME_LABEL.connect, 'Send it to my Orba…');
+  assert.equal(E.connectResumeName('INCEPTION'), 'Send INCEPTION to my Orba');
   assert.equal(V.rowAction({ source: 'connect', title: 'INCEPTION', stateKey: 'connect' }).label, `${E.connectResumeName('INCEPTION')}…`);
   const rec = E.recoverySteps({ addSound: { stoppedRun: { rowId: 'connect:x', kind: 'install', rung: null }, job: { phase: 'idle' },
     mySounds: [{ id: 'connect:x', source: 'connect', title: 'INCEPTION', stateKey: 'connect' }] } }, 0);
-  assert.equal(rec.steps[2].text, 'Then press Finish putting INCEPTION on the Orba.');
+  assert.equal(rec.steps[2].text, 'Then press Send INCEPTION to my Orba.');
   assert.equal(E.resumeWording({ source: 'app', title: 'Bass1', stateKey: 'stopped' }, plan).title, 'Finish sending Bass1?');
   assert.equal(E.resumeWording({ source: 'app', title: 'Bass1', stateKey: 'pc' }, plan).confirmLabel, 'Put it on the Orba');
-  const view = readFileSync(new URL('../src/renderer/views/addsound.js', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/renderer/views/mysounds.js', import.meta.url), 'utf8');
   assert.doesNotMatch(view, /Check it on the Orba/, 'the view uses the engine\'s labels');
 });
 
@@ -439,7 +448,7 @@ test('Esc on the Add sound screen: Stop while sending, a word during other jobs,
   assert.equal(E.busyEscText({ phase: 'sending', stopRequested: true }), E.STOP_TEXT);
   assert.equal(E.jobGoesOn({ phase: 'loading', current: { title: 'Wob' } }), 'Loading Wob goes on.');
   assert.equal(E.jobGoesOn({ phase: 'idle' }), '');
-  // The view's own Esc rule (escapeFor, with the engine's sideBusy) is tested in addsound-model.test.mjs.
+  // The view's own Esc rule (escapeFor, with the engine's sideBusy) is tested in mysounds-model.test.mjs.
 });
 
 test('a focused button that hides hands its focus to its neighbour (screen-6)', () => {
@@ -460,7 +469,7 @@ test('a focused button that hides hands its focus to its neighbour (screen-6)', 
   assert.ok(!check.cls.has('as-gone'));
   V.showKeepingFocus(check, false, send, doc);   // not focused: the focus is left where it is
   assert.equal(send.focused, 1);
-  // The spot fallback (Main, Alt, the frame) is tested in addsound-model.test.mjs.
+  // The spot fallback (Main, Alt, the frame) is tested in mysounds-model.test.mjs.
 });
 
 test('Stop all sound says the notes off wait for the transfer while the Orba is held (regressions-4)', () => {
@@ -706,7 +715,7 @@ test('engine: after a send that Artiphon Connect refused, the next step and the 
     await h.run('addsound.send');
     assert.equal(h.dev.holds.length, 0);
     assert.deepEqual(h.A().job.error, { text: 'Artiphon Connect is open. Nothing was sent.', next: 'Close it, then press Send Wob to the Orba.' });
-    assert.equal(h.api.whyNot('addsound.send'), 'Wob is in My sounds. Pick it there and press Send Wob to the Orba, or type another name.');
+    assert.equal(h.api.whyNot('addsound.send'), 'Wob is in My sounds. Pick it there and press Send Wob to my Orba, or type another name.');
   } finally { h.done(); }
 });
 
@@ -1095,16 +1104,16 @@ test('v1 where am I: the screen, the step, the sound, the next action; "you can 
   assert.equal(E.describeState({ ui: { view: 'sounds' } }), 'Sounds screen.');
   const sending = { phase: 'sending', current: { title: 'Wob' }, progress: E.progressView({ phase: 'write', file: { i: 3, n: 10 }, bytesDone: 2, bytesTotal: 10, etaMs: 120000 }) };
   // E2-P: Stop (Esc) is on the Add sound screen only, so another screen says how to get there.
-  assert.equal(E.describeState({ ui: { view: 'mix' }, addSound: { job: sending } }), 'Mix screen. Sending Wob to the Orba. Sound file 3 of 9, 20 percent, about 2 minutes left. To stop it, open Add sound and press Esc.');
-  assert.match(E.describeState({ ui: { view: 'addsound' }, addSound: { job: sending } }), /You can stop after this file\.$/);
-  const here = s => E.describeState({ ui: { view: 'addsound' }, ...s });
+  assert.equal(E.describeState({ ui: { view: 'mix' }, addSound: { job: sending } }), 'Mix screen. Sending Wob to the Orba. Sound file 3 of 9, 20 percent, about 2 minutes left. To stop it, open My sounds and press Esc.');
+  assert.match(E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, addSound: { job: sending } }), /You can stop after this file\.$/);
+  const here = s => E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, ...s });
   assert.match(here({ addSound: { job: { ...sending, stopRequested: true } } }), /Stopping after this file\.$/);
   assert.doesNotMatch(here({ addSound: { job: { ...sending, stopRequested: true } } }), /You can stop/);
   const loading = here({ addSound: { job: { phase: 'loading', current: { title: 'Wob' }, progress: E.progressView({ phase: 'load', file: { i: 10, n: 10 } }) } } });
-  assert.match(loading, /^Add sound screen\. Loading Wob on the Orba\./);
+  assert.match(loading, /^My sounds\. Loading Wob on the Orba\./);
   assert.doesNotMatch(loading, /stop after/i);
   assert.match(here({ addSound: { job: { phase: 'checking', kind: 'verify', current: { title: 'INCEPTION' } } } }), /Checking INCEPTION on the Orba\. It only reads\./);
-  assert.equal(here({ addSound: { draft: { phase: 'empty' } } }), 'Add sound screen. New sound 1 of 3, Choose a sound. No file is chosen. Next: Choose a sound.');
+  assert.equal(here({ addSound: { draft: { phase: 'empty' } } }), 'My sounds. New sound 1 of 3, Choose a sound. No file is chosen. Next: Choose a sound.');
   const ready = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Wob' } } });
   assert.match(ready, /New sound 2 of 3, Put Wob on your Orba\. Sound Wob, note A1, 9 sound files\. Next: press Put Wob on my Orba\./);
   // Where the checklist is enforced, the tick comes first; never a setup step (P1).
@@ -1112,12 +1121,12 @@ test('v1 where am I: the screen, the step, the sound, the next action; "you can 
   assert.match(locked, /Next: Check the four things, then press All four are true for this session\.$/);
   assert.doesNotMatch(locked, /Setup|INCEPTION/);
   assert.match(here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55 }, nameStem: 'Wob' }, checklist: { gated: false, tick: { ticked: false } } } }), /Next: press Put Wob on my Orba\.$/, 'no tick asked where it is not enforced');
-  assert.match(here({ addSound: { job: { phase: 'listing', kind: 'list' } } }), /^Add sound screen\. Listing what is on your Orba\. It only reads\. Nothing is written\.$/);
+  assert.match(here({ addSound: { job: { phase: 'listing', kind: 'list' } } }), /^My sounds\. Listing what is on your Orba\. It only reads\. Nothing is written\.$/);
   // A stop: the recovery step that is now.
   assert.match(here({ addSound: { draft: { phase: 'empty' }, recovery: { steps: [{ text: E.RECOVERY_TEXT.wait, state: 'done' }, { text: E.RECOVERY_TEXT.check, state: 'now' }] } } }), /Next: Press Check the Orba\.$/);
   // An undecided load: keep it or put the old one back.
   assert.match(here({ device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', decision: null } } }), /Next: press Keep Wob, or pick another Bass sound on the Sounds screen\.$/, 'no known way back (backKind)');
-  assert.match(here({ device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', backKind: 'library', decision: null } } }), /^Add sound screen\. Wob is your Bass now\. Next: press Keep Wob, or Put Epic back\.$/);
+  assert.match(here({ device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', backKind: 'library', decision: null } } }), /^My sounds\. Wob is your Bass now\. Next: press Keep Wob, or Put Epic back\.$/);
   for (const t of [ready, locked, loading]) assert.doesNotMatch(t, TECH);
   for (const t of [ready, locked]) assert.doesNotMatch(t, /sample/i, 'sound files, never samples');
 });
@@ -1398,7 +1407,7 @@ test('engine v1: "Check <title> on the Orba" only reads: its own job phase, busy
     assert.equal(consent.kind, 'verify');
     assert.deepEqual(h.A().job.error, { text: 'Bass1 is not complete on your Orba.', next: 'Press Finish sending Bass1.' });
     assert.deepEqual(h.updates.at(-1), [ID, { lastResult: 'incomplete' }]);
-    assert.equal(E.verifyLabel('Bass1'), 'Check Bass1 on the Orba…');
+    assert.equal(E.verifyLabel('Bass1'), 'Check Bass1 on my Orba…');
     assert.match(E.busyEscText({ phase: 'checking', kind: 'verify' }), /^The check cannot be stopped\. It only reads\./);
     assert.equal(E.jobGoesOn({ phase: 'checking', kind: 'verify', current: { title: 'Bass1' } }), 'Checking Bass1 on the Orba goes on.');
   } finally { h.done(); }
@@ -1407,7 +1416,7 @@ test('engine v1: "Check <title> on the Orba" only reads: its own job phase, busy
 test('engine v1: progress is written but never spoken; "Where am I" speaks once, and says the open dialog again (F8)', async () => {
   let release = null;
   const h = await engineHarness({
-    sounds: [savedSound({ lastResult: 'stopped 3 of 10' })],
+    sounds: [savedSound({ lastResult: 'stopped 3 of 10' }), soundRow('PcOnly', { installedAt: null, lastResult: null }, 'c')],
     transfer: scripted({ installAndVerify: async (t, s, o) => {
       o.onStep({ phase: 'write', file: { i: 1, n: 10 }, label: 'Sending sound file 1 of 9', bytesDone: 10, bytesTotal: 100 });
       o.onStep({ phase: 'write', file: { i: 2, n: 10 }, label: 'Sending sound file 2 of 9', bytesDone: 20, bytesTotal: 100 });
@@ -1416,6 +1425,7 @@ test('engine v1: progress is written but never spoken; "Where am I" speaks once,
     confirm: o => (o.title.startsWith('Move') ? new Promise(r => { release = r; }) : true),
   });
   try {
+    await h.run('addsound.select', { id: ID });
     await h.run('addsound.resume');
     const prog = h.statusLog.filter(x => /^Sending sound file/.test(x.t));
     assert.equal(prog.length, 2);
@@ -1427,28 +1437,31 @@ test('engine v1: progress is written but never spoken; "Where am I" speaks once,
     await settle();
     await h.run('addsound.say');
     assert.deepEqual(h.statusLog.at(-1), { t: 'Sounds screen.', level: 'info', opts: { speak: 'now' } });
+    // The Recycle Bin is offered only for a sound with no files on an Orba (SPEC 4.2): PcOnly here.
+    await h.run('addsound.select', { id: `PcOnly_${'c'.repeat(32)}` });
     const trash = h.run('addsound.trash');
     await tick(520);   // past the say key's burst guard
     await h.run('addsound.say');
-    // E2-F: the Recycle Bin confirm says its space still counts.
-    assert.equal(h.statusLog.at(-1).t, `Move Bass1 to the Recycle Bin? ${E.TRASH_ON_ORBA_TEXT}`);
-    assert.equal(E.TRASH_ON_ORBA_TEXT, 'It stays on your Orba, but this app can no longer check or load it. The space it uses on your Orba still counts toward the 200 MB.');
+    assert.equal(h.statusLog.at(-1).t, 'Move PcOnly to the Recycle Bin? It is not on your Orba. You can make it again from its sound file.');
+    assert.equal(E.TRASH_ON_ORBA_TEXT, undefined, 'C5: the on-the-Orba wording is gone (never reachable)');
     assert.equal(h.statusLog.at(-1).opts.speak, 'now');
     release(false);
     await trash;
   } finally { h.done(); }
 });
 
-test('engine v1: "Go back to the app" shows Add sound and focuses Put back once (F4); the view sets the page size', async () => {
+test('engine v1: "Go back to the app" shows My sounds and focuses Put back once (F4, D7); the view sets the page size', async () => {
   let cb = null;
   const shown = [];
   const h = await engineHarness({ sounds: ['A1', 'A2', 'A3', 'A4'].map((s, i) => soundRow(s, {}, 'abcd'[i])), hostExtra: { onShowPutBack: f => { cb = f; return () => {}; } } });
   try {
     await settle();
-    h.ctx.showView = id => shown.push(id);
+    // D7 (SPEC 3.1): My sounds is the Sounds view in mode 'mine' (ctx.showSounds), never showView('addsound').
+    h.ctx.showView = id => shown.push(`view:${id}`);
+    h.ctx.showSounds = mode => shown.push(mode);
     assert.equal(typeof cb, 'function');
     cb();
-    assert.deepEqual(shown, ['addsound']);
+    assert.deepEqual(shown, ['mine']);
     assert.equal(h.api.takeFocusTarget(), 'addsound.putBack');
     assert.equal(h.api.takeFocusTarget(), null, 'one shot');
     // v1 fix R: the target is the way back on screen. Here Put back cannot be offered (no single earlier
@@ -1624,7 +1637,7 @@ test('engine v1 E1-G: leftover markers of Connect sounds name the right row and 
     h2.api.ensureConnectScan();
     await settle();
     assert.equal(h2.row(`connect:${BOOMY}`)?.stateKey, 'connect');
-    assert.equal(h2.A().recovery.steps.at(-1).text, 'Then press Finish putting Boomy on the Orba.');
+    assert.equal(h2.A().recovery.steps.at(-1).text, 'Then press Send Boomy to my Orba.');
     await h2.run('addsound.check');
     assert.deepEqual(h2.A().recovery.next, { id: 'addsound.resume', args: { id: `connect:${BOOMY}` } });
   } finally { h2.done(); }
@@ -1644,17 +1657,29 @@ async function unlocked(box, { settings = {}, ...o } = {}) {
 const BIG_ID = `Big_${'f'.repeat(32)}`;
 
 test('engine v1 E2-F: the space count keeps what is on the Orba (a ledger by id), and the Recycle Bin never takes it out', async () => {
-  // The engine (simulated Orba: the ledger lives in memory): a sound on the Orba goes to the Recycle Bin.
-  const h = await engineHarness({ sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' })] });
+  // The engine (simulated Orba: the ledger lives in memory). SPEC 4.2 (A10, C5): a sound on the Orba never goes
+  // to the Recycle Bin (without the PC copy the app could never check or remove its files); one that was
+  // never sent does, and its bytes were never counted.
+  const pcOnly = soundRow('PcOnly', { installedAt: null, lastResult: null }, 'c');
+  const h = await engineHarness({ sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' }), pcOnly] });
   try {
     await settle();
     assert.equal(h.A().checklist.spaceUsed, 9000);
     await h.run('addsound.select', { id: ID });
+    assert.equal(h.api.whyNot('addsound.trash'), E.TRASH_ON_ORBA_WHY);
+    const n = h.confirms.length;
+    await h.run('addsound.trash');
+    await settle();
+    assert.equal(h.confirms.length, n, 'no confirm opens for a refused press');
+    assert.ok(h.row(ID), 'still in My sounds');
+    assert.equal(h.A().checklist.spaceUsed, 9000);
+    await h.run('addsound.select', { id: pcOnly.id });
+    assert.equal(h.api.whyNot('addsound.trash'), null);
     assert.equal(await h.run('addsound.trash'), true);
     await settle();
-    assert.equal(h.row(ID), undefined, 'gone from My sounds');
-    assert.equal(h.A().checklist.spaceUsed, 9000, 'its files are still on the Orba, so its bytes still count');
-    assert.equal(bodyText(h.confirms.at(-1)), 'It stays on your Orba, but this app can no longer check or load it. The space it uses on your Orba still counts toward the 200 MB.');
+    assert.equal(h.row(pcOnly.id), undefined, 'gone from My sounds');
+    assert.equal(bodyText(h.confirms.at(-1)), 'It is not on your Orba. You can make it again from its sound file.');
+    assert.equal(h.A().checklist.spaceUsed, 9000, 'its bytes were never counted');
   } finally { h.done(); }
   // Pure: the ledger plus the listed rows not in it, each id once; a Connect sound the app finished counts too.
   const on = { ...ROW(), id: ID, stateKey: 'onorba' };
@@ -1666,7 +1691,6 @@ test('engine v1 E2-F: the space count keeps what is on the Orba (a ledger by id)
   assert.equal(E.spaceUsed([], { ledger: { [other]: 5e6 } }), 5e6, 'a Connect sound this app finished');
   assert.deepEqual(E.cleanLedger({ '../x': 5, [ID]: -1, [BIG_ID]: 'x', [INC_ID]: 7 }), { [INC_ID]: 7 });
   assert.equal(E.preflightItems(state(), { ledger: { [BIG_ID]: 150e6 }, ticked: true }).auto.find(i => i.id === 'space').label, 'Your sounds use 150.0 MB of 200 MB on your Orba');
-  assert.equal(E.TRASH_ON_ORBA_TEXT, 'It stays on your Orba, but this app can no longer check or load it. The space it uses on your Orba still counts toward the 200 MB.');
   // A real Orba: the ledger is a setting, written when a sound reaches the Orba (also a stopped one).
   const box = { calls: [] };
   const stopped = soundRow('Half', { installedAt: null, lastResult: 'stopped 3 of 10' }, 'a');
@@ -1759,23 +1783,26 @@ test('engine v1 E2-J: Put back only by evidence: a namesake this app never loade
 });
 
 test('engine v1 E2-K: the engine log keeps error codes, never PC paths or audio file names', async () => {
-  const leak = "Error invoking remote method 'audio:open': Error: EBUSY: resource busy or locked, open 'C:\\Users\\Anna\\Music\\Private demo for Anna.wav'";
+  const leak = "Error invoking remote method 'audio:openListed': Error: EBUSY: resource busy or locked, open 'C:\\Users\\Anna\\Music\\Private demo for Anna.wav'";
   const reports = [];
   const h = await engineHarness({ sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' })], transfer: scripted(), hostExtra: {
-    openAudio: async () => { throw new Error(leak); },
     saveReport: async o => { reports.push(o); return { dir: 'x' }; },
   } });
   try {
     await settle();
     h.ctx.host.sounds.update = async () => { throw new Error("ENOENT: no such file or directory, lstat 'C:\\Users\\Anna\\AppData\\Roaming\\orba2-studio\\sounds\\Bass1_x'"); };
-    await h.run('addsound.pick');
-    assert.equal(h.statuses.at(-1), 'This file could not be opened.');
+    // D8: no Windows file window ("Other file…" and audio:open are gone); a dropped file that is not audio,
+    // named for a private recording: its name never reaches the log.
+    assert.equal(h.actions.get('addsound.pick'), undefined);
+    await h.run('addsound.drop', { name: 'Private demo for Anna.wav', size: 8, bytes: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]) });
+    await settle();
+    assert.equal(h.statuses.at(-1), 'This file could not be read as audio.');
     await h.run('addsound.select', { id: ID });
     await h.run('addsound.load');   // its loadedAt cannot be written
     assert.equal(await h.run('addsound.report'), true);
     const log = reports[0].files.find(f => f.name === 'engine-log.txt').text;
     assert.doesNotMatch(log, /Private demo|Anna|C:\\|Users/);
-    assert.match(log, /open: EBUSY/);
+    assert.match(log, /read the chosen file: /);
     assert.match(log, /update Bass1_a{32}: ENOENT/);
   } finally { h.done(); }
   // The rule itself (pure).
@@ -1907,7 +1934,7 @@ test('engine v1 E2-N: the close question\'s record names the way back on screen,
     await settle();
     assert.deepEqual(h.pending.at(-1), { id: ID, title: 'Bass1', before: 'Old', way: 'stock' });
     assert.equal(h.A().backWay, 'stock');
-    assert.match(E.describeState({ ...h.store.get(), ui: { view: 'addsound' } }), /Next: press Keep Bass1, or Use the stock Bass now\.$/);
+    assert.match(E.describeState({ ...h.store.get(), ui: { view: 'sounds', soundsMode: 'mine' } }), /Next: press Keep Bass1, or Use the stock Bass now\.$/);
     h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 80 } } });
     await settle();
     assert.equal(h.pending.at(-1)?.way, 'putBack');
@@ -1954,17 +1981,17 @@ test('engine v1 E2-O: a check that leaves the Orba read-only asks for a restart 
 });
 
 test('engine v1 E2-P: "Where am I" gives the true next step after a send, a Keep, a stop, and while a load is undecided', () => {
-  const here = (a, device = {}) => E.describeState({ ui: { view: 'addsound' }, ...state({ device, addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Kick' }, ...a } }) });
+  const here = (a, device = {}) => E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, ...state({ device, addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Kick' }, ...a } }) });
   const kick = (o = {}) => ({ ...ROW({ title: 'Kick' }), id: `Kick_${'a'.repeat(32)}`, ...o });
   // After a send: the sound is on the Orba.
-  assert.equal(here({ mySounds: [kick({ stateKey: 'onorba' })], selected: kick().id }), 'Add sound screen. New sound 3 of 3, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
+  assert.equal(here({ mySounds: [kick({ stateKey: 'onorba' })], selected: kick().id }), 'My sounds. New sound 3 of 3, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
   // After Keep (or any decision): it is the Bass.
   const kept = here({ mySounds: [kick({ stateKey: 'bass' })], lastLoad: { title: 'Kick', bassBefore: 'Epic', decision: 'kept' } }, { state: { bassName: 'Kick' } });
-  assert.equal(kept, 'Add sound screen. Kick is your Bass sound. Sound Kick, note A1, 9 sound files. Next: press Add another sound.');
+  assert.equal(kept, 'My sounds. Kick is your Bass sound. Sound Kick, note A1, 9 sound files. Next: press Add another sound.');
   // Undecided: step 5.
   const undecided = here({ mySounds: [kick({ stateKey: 'bass' })], lastLoad: { title: 'Kick', bassBefore: 'Epic', backKind: 'library', decision: null } }, { state: { bassName: 'Kick' } });
-  assert.equal(undecided, 'Add sound screen. Kick is your Bass now. Next: press Keep Kick, or Put Epic back.');
-  assert.match(E.describeState({ ui: { view: 'addsound' }, device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', decision: null } } }), /^Add sound screen\. Wob is your Bass now\. Next:/);
+  assert.equal(undecided, 'My sounds. Kick is your Bass now. Next: press Keep Kick, or Put Epic back.');
+  assert.match(E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', decision: null } } }), /^My sounds\. Wob is your Bass now\. Next:/);
   // Stopped part way, and saved but not sent: the shown button in My sounds.
   assert.match(here({ mySounds: [kick({ stateKey: 'stopped' })] }), /New sound 2 of 3, Finish sending Kick\..*Next: press Finish sending Kick\.$/);
   assert.match(here({ mySounds: [kick({ stateKey: 'pc' })] }), /New sound 2 of 3, Put Kick on your Orba\..*Next: press Send Kick to the Orba\.$/);
@@ -2146,13 +2173,13 @@ test('engine fix (recheck): an error raised before the confirm is its own sound\
 });
 
 // ==== redesign step 2: E1 (say-hook), E5 (Check again), E6 (Look again) ==============================
-test('engine E1: setWhere hands addsound.say the view\'s own line while Add sound is the screen; an open confirm still comes first; off() ends it', async () => {
+test('engine E1: setWhere hands addsound.say the view\'s own line while My sounds is the screen (D7: the Sounds view in mode mine); an open confirm still comes first; off() ends it', async () => {
   const h = await engineHarness({ sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' })], transfer: scripted() });
   try {
     await settle();
     const say = () => h.actions.get('addsound.say').run();   // straight to the run: past the key's burst guard
     const last = () => h.statusLog.at(-1);
-    const LINE = 'Setup 2 of 5. Send a test tone. Press Enter for Setup 2: Send a test tone.';
+    const LINE = 'My sounds, page 1 of 1, 1 sound. Press Enter to add a sound. Press a sound to open it.';
     assert.equal(typeof h.api.setWhere, 'function');
     let asked = 0;
     const off = h.api.setWhere(() => { asked++; return LINE; });
@@ -2163,16 +2190,22 @@ test('engine E1: setWhere hands addsound.say the view\'s own line while Add soun
     await h.run('addsound.say');
     assert.deepEqual(last(), { t: 'Sounds screen.', level: 'info', opts: { speak: 'now' } });
     assert.equal(asked, 0);
-    // Add sound is the screen: the view's line, spoken now.
-    h.store.set({ ui: { view: 'addsound' } });
+    // D7: the grid of every sound (mode 'all') is not My sounds: still the engine's own words.
+    h.store.set({ ui: { view: 'sounds', soundsMode: 'all' } });
+    await settle();
+    await h.run('addsound.say');
+    assert.deepEqual(last(), { t: 'Sounds screen.', level: 'info', opts: { speak: 'now' } });
+    assert.equal(asked, 0);
+    // My sounds is the screen: the view's line, spoken now.
+    h.store.set({ ui: { view: 'sounds', soundsMode: 'mine' } });
     await settle();
     say();
     assert.deepEqual(last(), { t: LINE, level: 'info', opts: { speak: 'now' } });
     assert.equal(asked, 1);
     // A confirm is open: the confirm is said again, never the screen under it.
-    h.ctx.ui.confirmOpen = () => ({ title: 'Send a test tone?', text: 'Send a test tone? Nothing is loaded.' });
+    h.ctx.ui.confirmOpen = () => ({ title: 'List what is on your Orba?', text: 'List what is on your Orba? The app only reads.' });
     say();
-    assert.deepEqual(last(), { t: 'Send a test tone? Nothing is loaded.', level: 'info', opts: { speak: 'now' } });
+    assert.deepEqual(last(), { t: 'List what is on your Orba? The app only reads.', level: 'info', opts: { speak: 'now' } });
     assert.equal(asked, 1);
     delete h.ctx.ui.confirmOpen;
     // A line that fails or is empty: the engine's own words, never silence.
@@ -2191,7 +2224,7 @@ test('engine E1: setWhere hands addsound.say the view\'s own line while Add soun
     offNew();
     say();
     assert.equal(last().t, E.describeState(h.store.get()));
-    assert.match(last().t, /^Add sound screen\./);
+    assert.match(last().t, /^My sounds\./);
     h.store.set({ ui: { view: 'sounds' } });   // ends the 10 s Connect refresh
     await settle();
   } finally { h.done(); }
@@ -2257,7 +2290,7 @@ test('engine E6: rescanLibrary reads the Artiphon library again, then the Connec
 });
 
 // ==== v1 fixes, group V: the view and the shared UI ===================================================
-// The view's own rules (which screen, which press, Esc, focus) are model tests now: addsound-model.test.mjs.
+// The view's own rules (which screen, which press, Esc, focus) are model tests now: mysounds-model.test.mjs.
 
 test('view v1 fix T-view: once the stop\'s latch is clear, Send\'s place sends again and Finish sending <row> is in step 4\'s side slot', () => {
   // Latched: Check the Orba in Send's place; the side slot is empty.
@@ -2269,14 +2302,14 @@ test('view v1 fix T-view: once the stop\'s latch is clear, Send\'s place sends a
   assert.equal(V.step4Next(clear), null);
   assert.deepEqual(V.step4Side(clear), { id: 'addsound.resume', args: { id: ID } });
   assert.equal(V.step4NextLabel(V.step4Side(clear), [{ id: ID, title: 'Bass1', source: 'app' }]), 'Finish sending Bass1…');
-  assert.equal(V.step4NextLabel(V.step4Side({ next: { id: 'addsound.resume', args: { id: 'connect:x' } } }), [{ id: 'connect:x', title: 'Boomy', source: 'connect' }]), 'Finish putting Boomy on the Orba…');
+  assert.equal(V.step4NextLabel(V.step4Side({ next: { id: 'addsound.resume', args: { id: 'connect:x' } } }), [{ id: 'connect:x', title: 'Boomy', source: 'connect' }]), 'Send Boomy to my Orba…');
   assert.equal(V.step4Side({ next: { id: 'addsound.resume', args: {} } }), null, 'only a press for a named row');
   // A load's way back (step 5's) is in neither, and no setup press takes Send's place any more (P1).
   for (const id of ['addsound.putBack', 'addsound.keep', 'addsound.stockNow', 'addsound.rungInstall']) {
     assert.equal(V.step4Next({ next: { id, args: {} } }), null, id);
     assert.equal(V.step4Side({ next: { id, args: {} } }), null, id);
   }
-  // FINISH on screen and one Finish press per row: tested on screenFor in addsound-model.test.mjs.
+  // FINISH on screen and one Finish press per row: tested on screenFor in mysounds-model.test.mjs.
 });
 
 test('engine v1 fix T-view: after a stop and a passing Check, Send is available for a new sound while Finish sending <row> waits beside it', async () => {
@@ -2291,7 +2324,7 @@ test('engine v1 fix T-view: after a stop and a passing Check, Send is available 
   } finally { h.done(); }
 });
 
-test('view v1 fix R: "Go back to the app" focuses the way back the close question named; Add sound is not shown again when it is the screen', async () => {
+test('view v1 fix R: "Go back to the app" focuses the way back the close question named; My sounds is not shown again when it is the screen (D7)', async () => {
   // The pure rule and the reminder.
   assert.equal(E.focusTargetFor('stock'), 'addsound.stockNow');
   assert.equal(E.focusTargetFor('putBack'), 'addsound.putBack');
@@ -2306,26 +2339,32 @@ test('view v1 fix R: "Go back to the app" focuses the way back the close questio
   const box = { calls: [] };
   const h = await unlocked(box, { bass: 'Old', sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' }), OLD], hostExtra: { onShowPutBack: f => { cb = f; return () => {}; } } });
   try {
-    h.ctx.showView = id => shown.push(id);
+    h.ctx.showView = id => shown.push(`view:${id}`);
+    h.ctx.showSounds = mode => shown.push(mode);
     await h.run('addsound.select', { id: ID });
     assert.equal(await h.run('addsound.load'), true);
     await settle();
     assert.equal(h.A().backWay, 'putBack');
     cb();
     assert.equal(h.api.takeFocusTarget(), 'addsound.putBack');
-    assert.deepEqual(shown, ['addsound']);
-    // Add sound is the screen already: it is not mounted again (that would drop the focus).
-    h.store.set({ ui: { ...(h.store.get().ui || {}), view: 'addsound' } });
+    assert.deepEqual(shown, ['mine']);
+    // The Sounds view in mode 'all' (the grid) is not My sounds: it is opened.
+    h.store.set({ ui: { ...(h.store.get().ui || {}), view: 'sounds', soundsMode: 'all' } });
+    cb();
+    assert.deepEqual(shown, ['mine', 'mine']);
+    assert.equal(h.api.takeFocusTarget(), 'addsound.putBack');
+    // My sounds is the screen already: it is not mounted again (that would drop the focus).
+    h.store.set({ ui: { ...(h.store.get().ui || {}), view: 'sounds', soundsMode: 'mine' } });
     cb();
     assert.equal(h.api.takeFocusTarget(), 'addsound.putBack');
-    assert.deepEqual(shown, ['addsound'], 'not shown again');
+    assert.deepEqual(shown, ['mine', 'mine'], 'not shown again');
     // Put back cannot run (the battery): the stock Bass, which the screen shows in its place.
     h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 40 } } });
     await settle();
     assert.equal(h.A().backWay, 'stock');
     cb();
     assert.equal(h.api.takeFocusTarget(), 'addsound.stockNow');
-    // Which spot "Go back to the app" focuses (goBack / goBackSpot) is tested in addsound-model.test.mjs.
+    // Which spot "Go back to the app" focuses (goBack / goBackSpot) is tested in mysounds-model.test.mjs.
   } finally { h.done(); }
 });
 
@@ -2405,21 +2444,21 @@ test('view v1 final J: step 5 never says "no earlier Bass" for a namesake, and n
     assert.equal(t.split(/use the stock Bass/i).length - 1, 1, t);
     assert.doesNotMatch(t, /no earlier Bass/);
   }
-  // DECIDE's use of stockStep5Text is tested on screenFor in addsound-model.test.mjs.
+  // DECIDE's use of stockStep5Text is tested on screenFor in mysounds-model.test.mjs.
 });
 
 test('engine v1 final P: "Where am I" names the press that is on screen when another sound is chosen, and a sound that did not work is not step 4', () => {
-  const here = a => E.describeState({ ui: { view: 'addsound' }, ...state({ addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Kick' }, ...a } }) });
+  const here = a => E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, ...state({ addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Kick' }, ...a } }) });
   const kick = (o = {}) => ({ ...ROW({ title: 'Kick' }), id: `Kick_${'a'.repeat(32)}`, ...o });
   const other = { ...ROW({ title: 'Other' }), id: `Other_${'b'.repeat(32)}`, stateKey: 'onorba' };
   // Kick was sent (and chosen); the user then chose Other: step 5's button is "Use Other as my Bass…".
   // The one-step USE screen's button names the draft's own sound and chooses that row itself (E2).
   assert.equal(here({ mySounds: [kick({ stateKey: 'onorba' }), other], selected: other.id }),
-    'Add sound screen. New sound 3 of 3, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
+    'My sounds. New sound 3 of 3, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
   assert.match(here({ mySounds: [kick({ stateKey: 'onorba' }), other], selected: kick().id }), /Next: press Use Kick as my Bass\.$/);
   assert.match(here({ mySounds: [kick({ stateKey: 'onorba' })], selected: null }), /Next: press Use Kick as my Bass\.$/);
   // A sound that did not work on the Orba: said as it is, and the next step is another file.
-  assert.equal(here({ mySounds: [kick({ stateKey: 'failed' })] }), 'Add sound screen. Kick did not work on your Orba. Sound Kick, note A1, 9 sound files. Next: press Add another sound.');
+  assert.equal(here({ mySounds: [kick({ stateKey: 'failed' })] }), 'My sounds. Kick did not work on your Orba. Sound Kick, note A1, 9 sound files. Next: press Add another sound.');
 });
 
 test('view v1 final T-view: after the latch clears, a later job\'s result and an undecided load are shown, not the stopped sound\'s steps', () => {
@@ -2444,12 +2483,12 @@ test('view v1 final T-view: after the latch clears, a later job\'s result and an
   assert.equal(V.outMode({ phase: 'sending' }, linger), 'progress');
   assert.equal(V.outMode({ phase: 'sending' }, null), 'progress');
   assert.equal(V.outMode(done('install'), null), 'split');
-  // The new screen order (RUN, STOP, ANSWER, DECIDE) is tested on screenFor in addsound-model.test.mjs.
+  // The new screen order (RUN, STOP, ANSWER, DECIDE) is tested on screenFor in mysounds-model.test.mjs.
   // "Where am I": an undecided load comes before finishing the stopped sound, once the latch is clear.
-  const where = a => E.describeState({ ui: { view: 'addsound' }, device: { state: { bassName: 'New1' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'New1', bassBefore: 'Epic', backKind: 'library', decision: null }, ...a } });
-  assert.equal(where({ recovery: linger }), 'Add sound screen. New1 is your Bass now. Next: press Keep New1, or Put Epic back.');
+  const where = a => E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, device: { state: { bassName: 'New1' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'New1', bassBefore: 'Epic', backKind: 'library', decision: null }, ...a } });
+  assert.equal(where({ recovery: linger }), 'My sounds. New1 is your Bass now. Next: press Keep New1, or Put Epic back.');
   assert.match(where({ recovery: latched, latchStopped: 'Sending Xsnd stopped early.' }), /Next: Press Check the Orba\.$/, 'while latched, the stop first');
-  assert.match(E.describeState({ ui: { view: 'addsound' }, addSound: { draft: { phase: 'empty' }, recovery: linger } }), /Next: Then press Finish sending for Xsnd\.$/, 'nothing undecided: the stopped sound');
+  assert.match(E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, addSound: { draft: { phase: 'empty' }, recovery: linger } }), /Next: Then press Finish sending for Xsnd\.$/, 'nothing undecided: the stopped sound');
 });
 
 test('pre-run 2: stop texts name the press that is there; the click guard ends a second after the last click', () => {
@@ -2938,7 +2977,9 @@ test('P1 connectSounds (D6, 5.6): a Connect row\'s place comes from its record; 
   assert.equal(E.rowState(INC_ROW({ checkedAt: 'd', awayCheckedAt: 'c' })).key, 'onorba', 'checked again since');
   assert.equal(E.rowState(INC_ROW({ failedAt: 'b' })).key, 'failed');
   assert.equal(E.rowState(INC_ROW({ failedAt: 'b' }), 'INCEPTION').key, 'failedbass');
-  assert.equal(E.rowState(INC_ROW(), 'INCEPTION').key, 'bass', 'the Bass now, checked or not');
+  // SPEC 5.6 (P1 check, watch item): only a checked Connect sound is Your Bass now; it does not count toward the 200 MB.
+  assert.equal(E.rowState(INC_ROW(), 'INCEPTION').key, 'connect', 'the Bass now but not checked here');
+  assert.equal(E.spaceUsed([{ ...INC_ROW(), id: 'connect:x', totalBytes: 5e6, stateKey: E.rowState(INC_ROW(), 'INCEPTION').key }]), 0);
   assert.equal(E.rowState(INC_ROW()).key, 'connect');
   // The engine (a real run): Check INCEPTION on my Orba… passes.
   const box = { calls: [] };
@@ -3041,4 +3082,378 @@ test('P1 --mock-connect=pc|orba|checked (5.1): MockConn1 is the same every run; 
   const t = new MockTransport({ layout: 'single', files: { latencyMs: 0 } });
   const real = await engineHarness({ flags: { mockConnect: 'checked' }, library: LIB, hostExtra: libHost, device: { t }, ctxExtra: { mockConnectSound: mc } });
   try { await settle(); assert.equal(onOrba(t), false); } finally { real.done(); }
+});
+
+// ---- P2 (SPEC 4.2, 4.3, P1 check) -------------------------------------------------------------------
+const PC_ROW = () => soundRow('PcOnly', { installedAt: null, lastResult: null }, 'c');
+const PC_ID = `PcOnly_${'c'.repeat(32)}`;
+
+test('P2 A10 (4.3): a complete listing with the same version records what it did not find; a new version or an incomplete run records nothing; files of a sound on this PC only are saved as found', async () => {
+  let answer = null;
+  const box = { calls: [] };
+  const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN() }, sounds: [savedSound(ON), PC_ROW()], transfer: ladderTransfer(box, {
+    listOnOrba: async (t, rows) => { box.calls.push(['list', rows.map(r => r.id)]); return answer(); },
+  }) });
+  let carry = null;
+  try {
+    const ledger = () => ({ ...(h.store.get().settings.onOrbaBytes || {}) });
+    const l0 = ledger();
+    // (1) A run that did not list every folder to its end: no record changes.
+    answer = () => ({ version: SEEN_VERSION, complete: false, rows: [{ id: ID, result: 'none' }, { id: PC_ID, result: 'all' }], mode: 'control' });
+    const u0 = h.updates.length;
+    assert.equal(await h.run('addsound.listOrba'), true);
+    assert.ok(box.calls.at(-1)[1].includes(ID) && box.calls.at(-1)[1].includes(PC_ID), 'every row is asked for');
+    assert.equal(h.updates.length, u0, 'an incomplete run changes no record');
+    assert.deepEqual(ledger(), l0);
+    assert.deepEqual([h.row(ID).stateKey, h.row(PC_ID).stateKey, h.row(PC_ID).found], ['onorba', 'pc', false]);
+    // (2) A new version: the record keeps Bass1 on the Orba; this session shows "Not found on this Orba".
+    answer = () => ({ version: OTHER_VERSION, complete: true, rows: [{ id: ID, result: 'none' }, { id: PC_ID, result: 'none' }], mode: 'control' });
+    assert.equal(await h.run('addsound.listOrba'), true);
+    assert.equal(h.updates.length, u0, 'a new version changes no record');
+    assert.deepEqual(ledger(), l0);
+    assert.deepEqual([h.row(ID).stateKey, h.row(ID).recordKey, h.row(ID).state], ['notfound', 'onorba', 'Not found on this Orba']);
+    assert.equal(h.row(PC_ID).stateKey, 'pc', 'already on this PC only: nothing to say');
+    assert.equal(h.store.get().settings.orbaSeen.contentVersion, OTHER_VERSION);
+    assert.ok(!h.statuses.some(t => /was not found/.test(t)));
+    // (3) The same version again, complete: Bass1 is On this PC only now (its record says so); PcOnly's files are found.
+    answer = () => ({ version: OTHER_VERSION, complete: true, rows: [{ id: ID, result: 'none' }, { id: PC_ID, result: 'all' }], mode: 'control' });
+    assert.equal(await h.run('addsound.listOrba'), true);
+    const b = h.db.get(ID).manifest, p = h.db.get(PC_ID).manifest;
+    assert.ok(b.awayCheckedAt, 'awayCheckedAt');
+    assert.deepEqual([b.lastResult, b.installedAt], ['not on the Orba', null]);
+    assert.ok(p.foundAt, 'foundAt');
+    assert.equal(p.installedAt, null, 'found is not sent');
+    assert.equal(Object.hasOwn(ledger(), ID), false, 'Bass1 left the space count');
+    assert.equal(ledger()[PC_ID], 9000, 'PcOnly is counted (its full size)');
+    assert.deepEqual([h.row(ID).stateKey, h.row(ID).found], ['pc', false]);
+    assert.deepEqual([h.row(PC_ID).stateKey, h.row(PC_ID).found, h.row(PC_ID).state], ['pc', true, 'Found on your Orba']);
+    assert.ok(h.statuses.includes(`Listed just now: 1 of your sounds is on your Orba. ${E.notFoundNowText('Bass1')}`), h.statuses.slice(-2).join(' | '));
+    assert.equal(h.A().lastList.line, E.notFoundNowText('Bass1'), 'MINE says the changed record first');
+    // The Recycle Bin: Bass1 now (none of it is on the Orba); never PcOnly while its files were found.
+    await h.run('addsound.select', { id: ID });
+    assert.equal(h.api.whyNot('addsound.trash'), null);
+    await h.run('addsound.select', { id: PC_ID });
+    assert.equal(h.api.whyNot('addsound.trash'), E.trashFoundWhy('PcOnly'));
+    assert.equal(h.api.whyNot('addsound.verify'), null, 'a found sound can be checked');
+    carry = { sounds: [...h.db.values()].map(s => structuredClone(s)), settings: structuredClone(h.store.get().settings) };
+  } finally { h.done(); }
+  // (4) A restart: found is saved, so the Recycle Bin stays hidden; a later listing that finds none of it brings it back.
+  const box2 = { calls: [] };
+  const h2 = await harnessFor(box2, { settings: carry.settings, sounds: carry.sounds, transfer: ladderTransfer(box2, {
+    listOnOrba: async () => ({ version: OTHER_VERSION, complete: true, rows: [{ id: PC_ID, result: 'none' }], mode: 'control' }),
+  }) });
+  try {
+    await h2.run('addsound.select', { id: PC_ID });
+    assert.deepEqual([h2.row(PC_ID).stateKey, h2.row(PC_ID).found], ['pc', true]);
+    assert.equal(h2.api.whyNot('addsound.trash'), E.trashFoundWhy('PcOnly'));
+    assert.equal(await h2.run('addsound.listOrba'), true);
+    assert.ok(h2.db.get(PC_ID).manifest.awayCheckedAt);
+    assert.equal(Object.hasOwn(h2.store.get().settings.onOrbaBytes || {}, PC_ID), false, 'out of the space count');
+    assert.equal(h2.row(PC_ID).found, false);
+    assert.equal(h2.api.whyNot('addsound.trash'), null, 'offered again');
+    assert.ok(h2.statuses.some(t => t.includes(E.notFoundNowText('PcOnly'))));
+  } finally { h2.done(); }
+});
+
+test('P2 A10: a news listing never changes a found sound; a found sound whose files are gone (same version) gets awayCheckedAt', async () => {
+  const at = '2026-01-02T10:00:00.000Z';
+  let version = OTHER_VERSION;
+  const box = { calls: [] };
+  const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN(), onOrbaBytes: { [PC_ID]: 9000 } }, sounds: [savedSound(ON), soundRow('PcOnly', { installedAt: null, lastResult: null, foundAt: at }, 'c')], transfer: ladderTransfer(box, {
+    listOnOrba: async () => ({ version, complete: true, rows: [{ id: PC_ID, result: 'none' }], mode: 'control' }),
+  }) });
+  try {
+    assert.equal(h.row(PC_ID).found, true);
+    const u0 = h.updates.filter(([id]) => id === PC_ID).length;
+    assert.equal(await h.run('addsound.listOrba'), true);
+    assert.equal(h.updates.filter(([id]) => id === PC_ID).length, u0, 'a new version: the found record stays');
+    assert.equal(h.row(PC_ID).found, true);
+    assert.equal(h.store.get().settings.onOrbaBytes[PC_ID], 9000);
+    assert.equal(await h.run('addsound.listOrba'), true);
+    assert.ok(String(h.db.get(PC_ID).manifest.awayCheckedAt) > at);
+    assert.equal(h.row(PC_ID).found, false);
+    assert.equal(Object.hasOwn(h.store.get().settings.onOrbaBytes || {}, PC_ID), false);
+  } finally { h.done(); }
+});
+
+test('P2 P1-check 1: a listing that ends without control coming back changes no record, says so and names the restart', async () => {
+  const ANOMALY = 'The Orba answered Active part with an unexpected reply. Control is paused to be safe.';
+  const box = { calls: [] };
+  const h = box.h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN(), onOrbaBytes: { [ID]: 9000 } }, sounds: [savedSound(ON), PC_ROW()], transfer: ladderTransfer(box, {
+    listOnOrba: async () => {
+      box.h.store.set({ device: { ...box.h.store.get().device, mode: 'observe', modeReason: ANOMALY } });
+      return { version: SEEN_VERSION, complete: true, rows: [{ id: ID, result: 'none' }, { id: PC_ID, result: 'all' }], mode: 'observe' };
+    },
+  }) });
+  try {
+    await h.run('addsound.select', { id: ID });
+    const u0 = h.updates.length, k = h.statuses.length;
+    await h.run('addsound.listOrba');
+    await settle();
+    assert.equal(h.updates.length, u0, 'no record changes');
+    assert.deepEqual(h.store.get().settings.onOrbaBytes, { [ID]: 9000 });
+    assert.deepEqual(h.A().job.error, E.noControlVerify());
+    assert.ok(!h.statuses.slice(k).some(t => /Listed just now/.test(t)), 'never "Listed just now"');
+    assert.equal(h.A().lastList?.line, undefined, 'MINE has no listing sentence to show');
+    assert.equal(h.api.whyNot('addsound.listOrba'), `Read-only right now: ${ANOMALY.replace(/\.$/, '')}. ${E.RESTART_TEXT}`, 'the read-only note names the restart');
+    assert.equal(h.row(ID).stateKey, 'onorba');
+  } finally { h.done(); }
+});
+
+test('P2 Recycle Bin (4.2, A10): only a sound of this app with no files on an Orba by its record; found or later sent keeps it hidden with the reason', () => {
+  const s = state();
+  const app = (o = {}) => ({ id: ID, source: 'app', title: 'Bass1', stem: 'Bass1', totalBytes: 9000, installedAt: null, lastResult: null, ...o });
+  const T1 = '2026-12-01T10:00:00.000Z', T2 = '2026-12-02T10:00:00.000Z';
+  assert.equal(E.trashBlocker(s, app()), null, 'never sent');
+  assert.equal(E.trashBlocker(s, app({ lastResult: 'not sent' })), null, 'a send refused before any file');
+  assert.equal(E.trashBlocker(s, app({ lastResult: 'not on the Orba', awayCheckedAt: T2 })), null, 'a listing found none of it');
+  assert.equal(E.trashBlocker(s, app({ installedAt: T1, lastResult: 'on the Orba', awayCheckedAt: T2 })), E.TRASH_ON_ORBA_WHY, 'still marked on the Orba');
+  assert.equal(E.trashBlocker(s, app({ installedAt: T2, lastResult: 'on the Orba', awayCheckedAt: T1 })), E.TRASH_ON_ORBA_WHY, 'sent after the listing');
+  assert.equal(E.trashBlocker(s, app({ lastResult: 'stopped 3 of 10' })), E.TRASH_ON_ORBA_WHY);
+  assert.equal(E.trashBlocker(s, app({ lastResult: 'sending 2026-12-01T10:00:00.000Z' })), E.TRASH_ON_ORBA_WHY, 'the app closed while sending');
+  assert.equal(E.trashBlocker(s, app({ foundAt: T1 })), E.trashFoundWhy('Bass1'), 'found by a listing');
+  assert.equal(E.trashBlocker(s, app({ foundAt: T1, awayCheckedAt: T2 })), null, 'found, then a later listing found none');
+  assert.equal(E.trashBlocker(s, app({ foundAt: T2, awayCheckedAt: T1 })), E.trashFoundWhy('Bass1'), 'found again since');
+  assert.equal(E.trashBlocker(s, app({ removedAt: T2, lastResult: 'not on the Orba' })), null, 'removed from the Orba');
+  assert.equal(E.trashBlocker(s, app({ failedAt: T1, installedAt: T1, lastResult: 'on the Orba' })), E.TRASH_ON_ORBA_WHY, 'did not work, but its files are there');
+  assert.equal(E.trashBlocker(s, null), 'Pick a sound in My sounds first.');
+  assert.equal(E.trashBlocker(s, INC_ROW()), 'Sounds made in Artiphon Connect stay in the Artiphon folder. This app does not remove them.');
+  assert.equal(E.trashFoundWhy('Bass1'), 'Your Orba has files of Bass1. Press Check Bass1 on my Orba… first.');
+  assert.equal(E.TRASH_ON_ORBA_WHY, 'To move it to the Recycle Bin, it must not be on your Orba.');
+  assert.ok(E.neverSent(app()) && !E.neverSent(app({ foundAt: T1 })) && !E.neverSent(app({ awayCheckedAt: T1 })));
+  assert.ok(E.foundGone(app({ installedAt: T1, awayCheckedAt: T2 })) && !E.foundGone(app({ installedAt: T2, awayCheckedAt: T1 })));
+  assert.ok(E.foundOnOrba(app({ foundAt: T2, removedAt: T1 })) && !E.foundOnOrba(app({ foundAt: T1, removedAt: T2 })));
+});
+
+test('P2 SOUND (4.2): a passing check of a found sound clears found and away and counts its bytes; the Recycle Bin is hidden after it', async () => {
+  const box = { calls: [] };
+  const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN() }, sounds: [savedSound({ foundAt: '2026-12-02T10:00:00.000Z', awayCheckedAt: '2026-12-01T10:00:00.000Z' })], transfer: ladderTransfer(box) });
+  try {
+    await h.run('addsound.select', { id: ID });
+    assert.deepEqual([h.row(ID).stateKey, h.row(ID).found], ['pc', true]);
+    assert.equal(h.api.whyNot('addsound.verify'), null);
+    assert.equal(await h.run('addsound.verify'), true);
+    await settle();
+    assert.deepEqual(box.calls.at(-1).slice(0, 2), ['verify', PRESET]);
+    const rec = h.updates.filter(([id, p]) => id === ID && 'foundAt' in p).at(-1)?.[1];
+    assert.ok(rec?.installedAt);
+    assert.deepEqual([rec.lastResult, rec.awayCheckedAt, rec.foundAt], ['on the Orba', null, null]);
+    assert.ok(h.store.get().settings.onOrbaBytes[ID] > 0, 'counted');
+    assert.equal(h.row(ID).stateKey, 'onorba');
+    assert.equal(h.api.whyNot('addsound.trash'), E.TRASH_ON_ORBA_WHY);
+  } finally { h.done(); }
+});
+
+test('P2 P1-check 3: a load the Orba named as its Bass, then a later step failed, is unclear, never "did not work"', async () => {
+  const at = '2026-12-02T10:00:00.000Z';
+  assert.deepEqual(E.loadRecord({ ok: false, assignSent: true, nameMatches: true, bassAfter: 'Bass1', at }), { unclearAt: at, loadedAt: at, lastBassAt: at });
+  assert.deepEqual(E.loadRecord({ ok: false, assignSent: true, nameMatches: true, isConnect: true, at }), { unclearAt: at, loadedAt: at, lastBassAt: at, checkedAt: at });
+  assert.deepEqual(E.loadRecord({ ok: false, assignSent: true, nameMatches: true, noAnswer: true, at }).failedAt, undefined);
+  const box = { calls: [] };
+  const h = box.h = await engineHarness({ sounds: [savedSound(ON)], transfer: ladderTransfer(box, {
+    loadAfterVerify: async (t, sound) => {
+      t.opts.onAssignSent(sound.presetName);
+      setBass(box.h.store, sound.title);
+      throw Object.assign(new Error('the loaded-preset CRCs after the load do not match'), { details: { assignSent: true, nameMatches: true, bassAfter: 'Bass1' } });
+    },
+  }) });
+  try {
+    await settle();
+    await h.run('addsound.select', { id: ID });
+    await h.run('addsound.load');
+    await settle();
+    const recs = h.updates.filter(([id, p]) => id === ID && ['failedAt', 'unclearAt'].some(k => k in p)).map(([, p]) => p);
+    assert.equal(recs.length, 1, JSON.stringify(recs));
+    assert.ok(recs[0].unclearAt && !('failedAt' in recs[0]));
+    assert.notEqual(E.rowState(h.db.get(ID).manifest, 'Bass1').key, 'failed');
+    assert.notEqual(E.rowState(h.db.get(ID).manifest, 'Bass1').key, 'failedbass');
+  } finally { h.done(); }
+});
+
+test('P2 P1-check 4: only a lasting refusal of Put back (files missing or different, no answer) locks it for that load; a passing one leaves it offered', async () => {
+  const err = (msg, kind) => Object.assign(new Error(msg), { details: { assignSent: false }, ...(kind ? { kind } : {}) });
+  assert.equal(E.backLasting(err('refused: the Orba battery is at 30 %; writing needs at least 50 %; nothing was loaded')), false);
+  assert.equal(E.backLasting(err('refused: Artiphon Connect is open. Close it, then try again. Nothing was sent.')), false);
+  assert.equal(E.backLasting(err('The Orba is busy: Sending a sound to the Orba')), false);
+  assert.equal(E.backLasting(err('AssignBassPreset: no reply', 'timeout')), true);
+  assert.equal(E.backLasting(err('stopped', 'watchdog')), true);
+  assert.equal(E.backLasting(err('refused: a file of Old is missing on the Orba; nothing was loaded')), true);
+  assert.equal(E.backLasting(err('refused: Old_x.artipreset is not on the Orba')), true);
+  assert.equal(E.backLasting(err('refused: w3.wav differs from the PC copy; nothing was loaded')), true);
+  assert.equal(E.backLasting(err('anything'), true), true, 'no answer');
+  for (const [what, refusal, lasting] of [
+    ['battery', err('refused: the Orba battery is at 30 %; writing needs at least 50 %; nothing was loaded'), false],
+    ['missing', err('refused: a file of Old is missing on the Orba; nothing was loaded'), true],
+  ]) {
+    const box = { calls: [] };
+    let n = 0;
+    const h = box.h = await engineHarness({ bass: 'Old', sounds: [savedSound(ON), OLD], transfer: ladderTransfer(box, {
+      loadAfterVerify: async (t, sound) => {
+        box.calls.push(['load', sound.presetName]);
+        if (n++ === 0) { t.opts.onAssignSent(sound.presetName); setBass(box.h.store, sound.title); return { ok: true, bassBefore: 'Old', bassAfter: sound.title, nameMatches: true, assignSent: true, mode: 'control' }; }
+        throw refusal;
+      },
+    }) });
+    try {
+      await settle();
+      await h.run('addsound.select', { id: ID });
+      assert.equal(await h.run('addsound.load'), true);
+      await settle();
+      assert.equal(h.api.whyNot('addsound.putBack'), null, what);
+      await h.run('addsound.putBack');
+      await settle();
+      assert.deepEqual(box.calls.at(-1), ['load', OLD.presetName], `${what}: the Put back session ran`);
+      assert.equal(h.A().lastLoad.decision, null, `${what}: still undecided`);
+      if (lasting) {
+        const want = `${E.plainError(refusal).text} Use the stock Bass now.`;
+        assert.equal(h.A().lastLoad.backRefused, want, what);
+        assert.equal(h.api.whyNot('addsound.putBack'), want, `${what}: locked for this load`);
+        assert.equal(h.api.whyNot('addsound.stockNow'), null, `${what}: the stock Bass is the way back`);
+      } else {
+        assert.equal(h.A().lastLoad.backRefused, undefined, what);
+        assert.equal(h.api.whyNot('addsound.putBack'), null, `${what}: still offered once the cause is gone`);
+        assert.ok(h.A().job.error?.text, `${what}: said once`);
+      }
+    } finally { h.done(); }
+  }
+});
+
+test('P2 SOUND (4.2): Try again… is only for a sound that did not work, says so first, and is the load; Hear it plays one of its own files on this PC', async () => {
+  const box = { calls: [] };
+  let yes = true;
+  const failed = savedSound({ ...ON, failedAt: '2026-12-02T10:00:00.000Z', failedWhy: 'error' });
+  const h = box.h = await engineHarness({ sounds: [failed, soundRow('Fine', ON, 'c')], transfer: ladderTransfer(box), confirm: () => yes });
+  try {
+    await settle();
+    await h.run('addsound.select', { id: `Fine_${'c'.repeat(32)}` });
+    assert.equal(h.api.whyNot('addsound.tryAgain'), E.TRY_AGAIN_ONLY);
+    assert.equal(E.TRY_AGAIN_ONLY, 'Only a sound that did not work can be tried again.');
+    await h.run('addsound.select', { id: ID });
+    assert.equal(h.row(ID).stateKey, 'failed');
+    assert.equal(h.api.whyNot('addsound.load'), 'Bass1 did not work on your Orba. Do not load it again.');
+    assert.equal(h.api.whyNot('addsound.tryAgain'), null);
+    yes = false;
+    await h.run('addsound.tryAgain');
+    assert.ok(bodyText(h.confirms.at(-1)).startsWith(E.tryAgainLine('Bass1')), bodyText(h.confirms.at(-1)));
+    assert.ok(!box.calls.some(c => c[0] === 'load'), 'Not now: nothing loaded');
+    assert.ok(h.statuses.includes('Cancelled. Nothing was loaded.'));
+    yes = true;
+    assert.equal(await h.run('addsound.tryAgain'), true);
+    await settle();
+    assert.deepEqual(box.calls.at(-1), ['load', PRESET]);
+    const rec = h.updates.filter(([id, p]) => id === ID && 'failedAt' in p).at(-1)?.[1];
+    assert.deepEqual([rec?.failedAt, rec?.failedWhy], [null, null], 'a pass clears the mark');
+    assert.equal(h.api.whyNot('addsound.tryAgain'), E.TRY_AGAIN_ONLY, 'it worked: not offered again');
+  } finally { h.done(); }
+  // Hear it: app sounds only, never while a job runs; one of its own files (the middle one by name).
+  assert.equal(E.hearRowBlocker(state(), null), 'Pick a sound in My sounds first.');
+  assert.equal(E.hearRowBlocker(state(), INC_ROW()), 'Sounds made in Artiphon Connect are played on the Orba.');
+  assert.equal(E.hearRowBlocker(state({ job: { phase: 'sending' } }), { id: ID, source: 'app', title: 'Bass1' }), 'Wait until the current job on the Orba finishes.');
+  assert.equal(E.hearRowBlocker(state(), { id: ID, source: 'app', title: 'Bass1' }), null);
+  const seen = [];
+  const h2 = await engineHarness({ sounds: [savedSound(ON)] });
+  try {
+    const read = h2.ctx.host.sounds.read;
+    h2.ctx.host.sounds.read = async id => ({ ...(await read(id)), samples: { 'c.wav': new Uint8Array(30), 'a.wav': new Uint8Array(10), 'b.wav': new Uint8Array(20) } });
+    await settle();
+    await withDecoder(async () => {
+      await h2.run('addsound.hearRow', { id: ID });
+      await settle();
+    }, buf => { seen.push(buf.byteLength); return { numberOfChannels: 1, length: 4800, getChannelData: () => new Float32Array(4800) }; });
+    assert.deepEqual(seen, [20], 'the middle file by name');
+    assert.ok(h2.statuses.includes('Playing Bass1 on this PC.'), h2.statuses.slice(-2).join(' | '));
+    // A copy that cannot be played: said plainly, nothing played.
+    h2.ctx.host.sounds.read = async id => ({ ...(await read(id)), samples: {} });
+    await tick(600);   // past the press's own burst guard (500 ms)
+    await h2.run('addsound.hearRow', { id: ID });
+    await settle();
+    assert.equal(h2.statuses.at(-1), 'The copy of this sound on this PC could not be played.');
+  } finally { h2.done(); }
+});
+
+test('P2 D7: the Connect refresh starts when My sounds is shown (the Sounds view in mode mine) and not for the grid of all sounds', async () => {
+  let asked = 0;
+  const h = await engineHarness({ sounds: [savedSound(ON)], connect: () => { asked++; return null; } });
+  try {
+    await settle();
+    const a0 = asked;
+    h.store.set({ ui: { view: 'sounds', soundsMode: 'all' } });
+    await settle();
+    assert.equal(asked, a0, 'the grid: no refresh');
+    h.store.set({ ui: { view: 'sounds', soundsMode: 'mine' } });
+    await settle();
+    assert.equal(asked, a0 + 1, 'My sounds: asked at once');
+    h.store.set({ ui: { view: 'sounds', soundsMode: 'mine', other: 1 } });
+    await settle();
+    assert.equal(asked, a0 + 1, 'still shown: not asked again');
+    h.store.set({ ui: { view: 'mix', soundsMode: 'mine' } });
+    await settle();
+    h.store.set({ ui: { view: 'sounds', soundsMode: 'mine' } });
+    await settle();
+    assert.equal(asked, a0 + 2, 'shown again');
+    assert.equal(E.mineShown({ ui: { view: 'sounds', soundsMode: 'mine' } }), true);
+    assert.equal(E.mineShown({ ui: { view: 'sounds', soundsMode: 'all' } }), false);
+    assert.equal(E.mineShown({ ui: { view: 'sounds' } }), false);
+    assert.equal(E.mineShown({ ui: { view: 'addsound' } }), false, 'the old view id is gone');
+    h.store.set({ ui: { view: 'sounds', soundsMode: 'all' } });   // ends the 10 s refresh
+    await settle();
+  } finally { h.done(); }
+});
+
+test('P2 tryAgainBlocker (4.2): only a sound that did not work; every load refusal stays, in the same words as a load', () => {
+  const T1 = '2026-12-01T10:00:00.000Z';
+  const app = (o = {}) => ({ id: ID, source: 'app', title: 'Bass1', stem: 'Bass1', totalBytes: 9000, installedAt: T1, lastResult: 'on the Orba', ...o });
+  const failed = app({ failedAt: T1, failedWhy: 'error' });
+  const s = state();
+  assert.equal(E.tryAgainBlocker(s, env(), failed), null);
+  assert.equal(E.loadBlocker(s, env(), failed), 'Bass1 did not work on your Orba. Do not load it again.', 'Use is refused for it');
+  for (const r of [app(), app({ installedAt: null, lastResult: null }), app({ installedAt: null, lastResult: 'stopped 3 of 10' }), app({ lastResult: 'partial' }), INC_ROW({ checkedAt: T1 })]) {
+    assert.equal(E.tryAgainBlocker(s, env(), r), E.TRY_AGAIN_ONLY, r.lastResult || r.source);
+  }
+  assert.equal(E.tryAgainBlocker(state({ device: { state: { bassName: 'Bass1' } } }), env(), failed), 'Bass1 is already your Bass sound.', 'failedbass');
+  assert.equal(E.tryAgainBlocker(s, env(), null), 'Pick a sound in My sounds first.');
+  assert.equal(E.tryAgainBlocker(s, env(), INC_ROW({ checkedAt: T1, failedAt: T1, failedWhy: 'error' })), null, 'a Connect sound that did not work too');
+  // Each load gate refuses it, and says what a load of a sound on the Orba says.
+  const GATE = 'Make a backup of your Orba first.';
+  const gates = [
+    ['busy', state({ job: { phase: 'sending' } }), env()],
+    ['latch', state({ addSound: { latchStopped: 'Sending Bass1 stopped early: the Orba stopped answering.' } }), env()],
+    ['usb', state({ device: { status: 'searching' } }), env()],
+    ['control', state({ device: { mode: 'observe', modeReason: 'Waiting for a stable reading.' } }), env()],
+    ['battery', state({ device: { state: { battery: 30 } } }), env()],
+    ['looper', s, env({ looperPhase: 'recording' })],
+    ['gates', s, env({ preflight: { whyNot: k => (k === 'load' ? GATE : null) } })],
+  ];
+  for (const [what, st, e] of gates) {
+    const why = E.tryAgainBlocker(st, e, failed);
+    assert.ok(why, what);
+    assert.equal(why, E.loadBlocker(st, e, app()), what);
+  }
+  assert.equal(E.tryAgainBlocker(s, env({ preflight: { whyNot: k => (k === 'load' ? GATE : null) } }), failed), GATE);
+});
+
+test('P2 carryCounts (SPEC 7 item 3): the first listing that records a version carries the old first-load record when the latest backup is of that version', async () => {
+  const OLD_COUNTS = { 9: '2026-11-30T10:00:00.000Z' };
+  for (const [what, backup, seen, want] of [
+    ['same version', { id: 'b1', completedAt: '2026-11-29T10:00:00.000Z' }, null, { [SEEN_VERSION]: OLD_COUNTS }],
+    ['backup of another version', { id: 'b1', completedAt: '2026-11-29T10:00:00.000Z', version: OTHER_VERSION }, null, undefined],
+    ['a simulated backup', { id: 'b1', completedAt: '2026-11-29T10:00:00.000Z', simulated: true }, null, undefined],
+    ['the version is known already', { id: 'b1', completedAt: '2026-11-29T10:00:00.000Z' }, ORBA_SEEN(), undefined],
+  ]) {
+    const box = { calls: [] }, reads = [];
+    const hostBackup = { backup: {
+      latest: async () => ({ files: 10, bytes: 100, ...backup }),
+      read: async (id, name) => { reads.push([id, name]); return { bytes: new TextEncoder().encode(`${backup.version || SEEN_VERSION}\n`) }; },
+    } };
+    const h = await harnessFor(box, { settings: { loadedCounts: { ...OLD_COUNTS }, ...(seen ? { orbaSeen: seen } : {}) }, sounds: [savedSound(ON)], hostExtra: hostBackup, transfer: ladderTransfer(box, {
+      listOnOrba: async () => ({ version: SEEN_VERSION, complete: true, rows: [{ id: ID, result: 'all' }], mode: 'control' }),
+    }) });
+    try {
+      assert.equal(await h.run('addsound.listOrba'), true, what);
+      assert.deepEqual(h.store.get().settings.loadedCountsBy, want, what);
+      if (!seen && !backup.simulated) assert.deepEqual(reads, [['b1', 'files/temari_factory_content_version.txt']], `${what}: the backup's copy of the version file`);
+      if (seen || backup.simulated) assert.deepEqual(reads, [], `${what}: nothing read`);
+      assert.deepEqual(h.store.get().settings.loadedCounts, OLD_COUNTS, `${what}: the old record stays on disk`);
+    } finally { h.done(); }
+  }
 });

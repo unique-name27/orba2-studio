@@ -3,7 +3,11 @@
 // so keys, the Looper Remote, the pipe and the CLI can do the same things as a click.
 // Layout is fixed: at the default window size the whole page of 12 covers, the pager and the
 // Load button are visible without scrolling; only the detail panel's lower part may scroll.
+// The Sounds page has two modes (SPEC 3.1, E4): 'all' is this grid, 'mine' is My sounds, the one-step frame of
+// views/mysounds.js. Exactly one of them is mounted at a time, as a direct child of the view's element.
 import { PART_NAMES } from '../../core/registers.js';
+import { soundsModeOf, soundsSwitch } from '../soundsmode.js';
+import { mountMySounds, unmountMySounds } from './mysounds.js';
 
 const STYLE_ID = 'snd-style';
 const CSS = `
@@ -102,9 +106,30 @@ function watchCover(img, holder) {
 }
 
 let offs = [];
-export default {
-  id: 'sounds', title: 'Sounds', icon: '◎',
-  mount(el, ctx) {
+// ---- the grid hook (--view=sounds --screenshot=<dir>/grid-<shot>[-WxH].png, simulated Orba only) ------------
+// P2 starts it with the mount line (SPEC 8.3 item 8): which child is mounted, and #main's padding (22px 26px
+// with the grid, the page's own padding). P3 adds the rest.
+export const GRID_SHOT_RE = /grid-([a-z0-9]+(?:-[a-z0-9]+)*).png$/i;
+export const parseGridShot = file => { const m = GRID_SHOT_RE.exec(String(file ?? '')); return m ? { name: m[1].toLowerCase() } : null; };
+function runGridHook(el, ctx, want) {
+  const log = (...a) => console.log('[grid-hook]', ...a);
+  const report = () => {
+    const main = document.getElementById('main');
+    const view = el;
+    const as = [...view.children].filter(n => n.classList?.contains('as')).length;
+    const snd = [...view.children].filter(n => n.classList?.contains('snd')).length;
+    log(`shot ${want.name}`);
+    log(`mount: as=${as} snd=${snd} padding=${main ? getComputedStyle(main).padding : '-'}`);
+    const stop = document.querySelector('#nav #dockExtra .btn');
+    const r = stop?.getBoundingClientRect();
+    log(`nav stop: ${r ? [r.left, r.top, r.width, r.height].map(Math.round).join(',') : '-'}`);
+    log(`viewport ${innerWidth}x${innerHeight}`);
+  };
+  setTimeout(report, Math.max(0, (Number(ctx.flags?.wait) || 2500) - performance.now() - 300));
+}
+
+/** The grid (mode 'all'). */
+function mountGrid(el, ctx) {
     const { ui, store, actions } = ctx;
     const { h, clear } = ui;
     const lib = ctx.engines.library;
@@ -424,6 +449,27 @@ export default {
     offs.push(lib.onChange(paint));
     offs.push(store.subscribe(paint, ['device', 'settings', 'library']));
     paint();
+}
+function unmountGrid() { offs.forEach(f => { try { f(); } catch (e) { console.error(e); } }); offs = []; }
+
+// The view: one child at a time, by store.ui.soundsMode (changed through ctx.showSounds).
+let pageOffs = [];
+export default {
+  id: 'sounds', title: 'Sounds', icon: '◎',
+  mount(el, ctx) {
+    const { store, ui } = ctx;
+    const sw = soundsSwitch({
+      empty: () => ui.clear(el),
+      children: {
+        grid: { mount: () => { el.setAttribute('aria-label', 'Sounds'); mountGrid(el, ctx); }, unmount: unmountGrid },
+        frame: { mount: () => { el.setAttribute('aria-label', 'My sounds'); mountMySounds(el, ctx); }, unmount: unmountMySounds },
+      },
+    });
+    sw.sync(soundsModeOf(store.get()));
+    pageOffs.push(store.subscribe(s => { sw.sync(soundsModeOf(s)); }, ['ui']));
+    pageOffs.push(() => sw.stop());
+    const want = ctx.flags?.mock ? parseGridShot(ctx.flags.screenshot) : null;
+    if (want) runGridHook(el, ctx, want);
   },
-  unmount() { offs.forEach(f => { try { f(); } catch (e) { console.error(e); } }); offs = []; },
+  unmount() { pageOffs.forEach(f => { try { f(); } catch (e) { console.error(e); } }); pageOffs = []; },
 };

@@ -1,8 +1,13 @@
-// Add sound, one step at a time: the renderer of the screen model (views/addsound-model.js).
+// My sounds, one step at a time: the renderer of the screen model (views/mysounds-model.js).
+// It is the Sounds page in mode 'mine' (SPEC 3.1): views/sounds.js mounts it through mountMySounds(el, ctx)
+// and unmounts it when the mode changes; it is not in VIEWS. Its state V (the place, the filter, the
+// focus) is module-level, so it survives a remount. The default place is 'sounds' (MINE, the list).
 // mount() builds one fixed frame (.as > .wz) with 10 persistent spot buttons and the text areas, all
 // placed once from SPOTS / AREAS in --u units, so the same button is always in the same place at a
 // given window size. paint() writes whatever screenFor() returns: labels, data-action / data-wz,
-// aria-disabled, aria-label and .as-gone (hidden, space kept). Nothing here decides which screen is up.
+// aria-label and .as-gone (hidden, space kept). C1 (SPEC 3.3): a press that cannot run now is hidden with
+// its reason on the screen, never dimmed: no frame button ever has aria-disabled="true", and app.js's
+// generic aria-disabled loops skip the frame (.wz). Nothing here decides which screen is up.
 // Rules kept here (redesign spec §2.6): presses on the screen's own spots are dropped for 700 ms after
 // the screen changed (the arm guard); a refused press says why and runs nothing; Enter on the frame
 // runs the screen's Enter (Main, or the where line); Esc is escapeFor(); the focus moves only when the
@@ -17,11 +22,11 @@ import {
   SPOTS, SPOT_NAMES, AREAS, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
   FILTERS, fileRows, fileKey, ipcMessage, visibleName, showKeepingFocus, focusStays, CONNECT_UNCHECKED_TITLE, CONFIRMED_IDS, OWN_CONFIRM_IDS,
   canRetry, needsRelist, lastingProblem, listedProblem, triedText,
-} from './addsound-model.js';
+} from './mysounds-model.js';
 
 // The screen model (screenFor, SPOTS, the moved helpers and the rest) is re-exported, so the tests that
 // load this view find everything here.
-export * from './addsound-model.js';
+export * from './mysounds-model.js';
 // The screenshot hook's test sound lives in core/starters.js; re-exported for the tests that load this view.
 export { sawWav };
 
@@ -60,7 +65,8 @@ body:has(.as) #statusLine { white-space: normal; display: -webkit-box; -webkit-b
 .as-block { font-size: ${u(2.25)}; line-height: ${u(3)}; color: var(--text); white-space: pre-line; overflow: hidden; }
 .as-facts { font-size: ${u(2)}; line-height: ${u(3.5)}; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .as-msg { font-size: ${u(2.25)}; line-height: ${u(3)}; color: var(--text-2); overflow: hidden; }
-.as-count { font-size: ${u(2.25)}; line-height: ${u(8)}; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* MINE's part line (SPEC 4.1): two lines in the count area, in the frame's own text colour (no part colours) */
+.as-count { font-size: ${u(2.25)}; line-height: ${u(3)}; padding-top: ${u(1)}; color: var(--text); overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .as-bar { background: var(--panel-2); }
 .as-bar > i { display: block; height: 100%; width: 0; background: var(--lit); }
 .as-barline { font-size: ${u(2)}; line-height: ${u(3)}; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -83,7 +89,6 @@ body:has(.as) #statusLine { white-space: normal; display: -webkit-box; -webkit-b
 .wz [data-spot="alt"] { border: 2px solid var(--edge); }
 .wz .btn[data-spot="main"] { background: var(--lit); color: var(--lit-ink); border: 2px solid var(--lit); }
 .wz .btn[data-spot="main"]:hover:not([aria-disabled="true"]) { background: var(--text); border-color: var(--text); }
-.wz .btn[data-spot="main"][aria-disabled="true"] { opacity: .45; }
 .wz .btn[data-spot="stop"] { border: 1px solid var(--danger); }
 .wz .btn.danger { color: var(--danger); }
 .as-ic { flex: none; width: ${u(1.5)}; height: ${u(1.5)}; background: currentColor; }
@@ -294,21 +299,22 @@ export const whereForFocus = (line, focusedName, enter = '', how = '', main = ''
 };
 
 // ---- test hooks for --screenshot runs only (simulated Orba) ---------------------------------------
-// --screenshot=<dir>/addsound-<shot>[-<W>x<H>][-focus].png. Size segments (1088x688, 1360, 688…) are
-// dropped, "focus" sets the focus flag, and the old names go through SHOT_ALIASES. Each recipe walks the
+// --screenshot=<dir>/mysounds-<shot>[-<W>x<H>][-focus].png (or the old addsound-<shot>…, SPEC 8.2). Size
+// segments (1088x688, 1360, 688…) are dropped, "focus" sets the focus flag, and the old names go through
+// SHOT_ALIASES. Every walk starts on MINE (My sounds), the frame's first place. Each recipe walks the
 // simulated Orba to its screen by pressing the screen's own spots as a user does (it waits out the arm
 // guard) and presses Yes in the confirms like settings.js does; the test sound is the Starter sounds row
 // "Saw bass A1" (never the file dialog). The gates walk needs --mock-gates. report() logs the screen,
 // the 10 spot rectangles and their drift from SPOTS x --u, the where line, the focus and the layout
 // audits; tools/check-spots.mjs compares the spot lines of every shot of one window size.
-export const SHOT_RE = /addsound-([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/i;
+export const SHOT_RE = /(?:mysounds|addsound)-([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/i;
 const SIZE_SEGMENT = /^\d{3,4}(x\d{3,4})?$/;
 /** The shot names from before the one-step screen -> the new ones. */
 export const SHOT_ALIASES = Object.freeze({
   ready: 'send', confirm: 'send-confirm', progress: 'run-send', sent: 'use', loaded: 'decide', keep: 'donekept', checklist: 'checklist',
-  help: 'help', recovery: 'stop-wait', 'recovery-checked': 'finish',
+  help: 'help', recovery: 'stop-wait', 'recovery-checked': 'finish', mine: 'sounds',
 });
-/** A --screenshot path -> { name, raw, focus }, or null when it is not an Add sound shot. */
+/** A --screenshot path -> { name, raw, focus }, or null when it is not a My sounds shot. */
 export function parseShot(file) {
   const m = SHOT_RE.exec(String(file ?? ''));
   if (!m) return null;
@@ -337,7 +343,23 @@ export const SHOTS = Object.freeze({
   // (this Orba not listed yet); orbawait-connect needs --mock-connect-open.
   checklist: ['gates', 'checklist'], 'checklist-confirm': ['gates', 'checklist', true], 'orbawait-usb': ['gates', 'orbawait-usb'],
   'orbawait-connect': ['gates', 'orbawait-connect'], 'orbawait-orba': ['gates', 'orbawait-orba'], 'list-confirm': ['gates', 'orbawait-orba', true],
-  'run-list': ['gates', 'run-list'], 'sounds-empty': ['add', 'sounds-empty'],
+  'run-list': ['gates', 'run-list'],
+  // P2 (SPEC 8.2): MINE and SOUND. The fifth value is the place SOUND must show. A sound's record is set by
+  // the recipe in the simulated store (this run only), or by --mock-connect for the Connect sound.
+  'sounds-empty': ['mine', 'sounds-empty'], 'sounds-five': ['mine', 'sounds'], 'sounds-listed': ['mine', 'sounds'],
+  'sound-pc': ['mine', 'sound', false, null, 'pc'], 'sound-found': ['mine', 'sound', false, null, 'pc'],
+  'sound-stopped': ['mine', 'sound', false, null, 'stopped'], 'sound-partial': ['mine', 'sound', false, null, 'partial'],
+  'sound-onorba': ['mine', 'sound', false, null, 'onorba'], 'sound-bass': ['mine', 'sound', false, null, 'bass'],
+  'sound-failed': ['mine', 'sound', false, null, 'failed'], 'sound-failedbass': ['mine', 'sound', false, null, 'failedbass'],
+  'sound-connect': ['mine', 'sound', false, null, 'connect'], 'sound-connect-onorba': ['mine', 'sound', false, null, 'onorba'],
+  'try-confirm': ['mine', 'sound', true, null, 'failed'],
+  // FILES with no row that can be used (both Documents rows gave a lasting problem): Main is Use a starter sound.
+  'files-nouse': ['files', 'files', false, 'documents'],
+  // The load confirm with its first-load line (no sound of that size loaded on this Orba yet).
+  'use-confirm-first': ['add', 'use', true],
+  // A load that did not work (--mock-fault=load-noanswer): Keep is hidden, and the line says why.
+  'decide-failed': ['add', 'decide'],
+  'help-space': ['help', 'help-space'], 'help-keys': ['help', 'help-keys'],
   files: ['add', 'files'], send: ['add', 'send'], edit: ['add', 'edit'], 'send-confirm': ['add', 'send', true], 'run-send': ['add', 'run-send'],
   'run-stopping': ['add', 'run-stopping'],
   use: ['add', 'use'], 'use-confirm': ['add', 'use', true], 'run-load': ['add', 'run-load'],
@@ -346,7 +368,8 @@ export const SHOTS = Object.freeze({
   'deep-confirm': ['add', 'use', true], 'longest-confirm': ['add', 'use', true],
   'decide-wait': ['add', 'decide-wait'], decide: ['add', 'decide'], donekept: ['add', 'donekept'], doneback: ['add', 'doneback'],
   sounds: ['add', 'sounds'], sound: ['add', 'sound'],
-  help: ['help', 'help'], 'help-update': ['help', 'help-update'], 'help-send': ['add', 'help'],
+  // Help on SEND opens at "What sound to pick" (6.1), so its screen is help-pick.
+  help: ['help', 'help-pick'], 'help-update': ['help', 'help-update'], 'help-send': ['add', 'help'],
   'stop-wait': ['stop', 'stop-wait'], 'stop-check': ['stop', 'stop-check'], finish: ['stop', 'finish'],
   // L1: Help over the longest STOP title ("Unplug the Orba, then plug it back in"): its one-line result fits.
   'help-stop-unplug': ['stop', 'help-stop'],
@@ -356,9 +379,21 @@ export const SHOTS = Object.freeze({
 const isWavStart = p => p[0] === 0x03 && p[1] === 0x01 && p[2] === 0x00 && p[3] === 0x04 && p[4] === 0 && p[5] === 0 && p[6] === 0 && p[7] === 0x0c
   && p[12] === 0 && p[13] === 0 && p[14] === 0 && p[15] === 0 && p[16] === 0x52 && p[17] === 0x49 && p[18] === 0x46 && p[19] === 0x46;
 
+/** The record a P2 recipe gives the first sound of the list (simulated store, this run only); bass: it is the Bass. */
+const SOUND_SEEDS = Object.freeze({
+  'sound-found': { patch: at => ({ foundAt: at }) },
+  'sound-stopped': { patch: () => ({ lastResult: 'stopped 4 of 11' }) },
+  'sound-partial': { patch: () => ({ lastResult: 'partial' }) },
+  'sound-onorba': { patch: at => ({ installedAt: at, lastResult: 'on the Orba' }) },
+  'sound-bass': { patch: at => ({ installedAt: at, lastResult: 'on the Orba' }), bass: true },
+  'sound-failed': { patch: at => ({ installedAt: at, lastResult: 'on the Orba', failedAt: at, failedWhy: 'noAnswer' }) },
+  'sound-failedbass': { patch: at => ({ installedAt: at, lastResult: 'on the Orba', failedAt: at, failedWhy: 'noAnswer' }), bass: true },
+  'try-confirm': { patch: at => ({ installedAt: at, lastResult: 'on the Orba', failedAt: at, failedWhy: 'error' }) },
+});
+
 async function runShotHook(el, ctx, want, view) {
   const { store } = ctx;
-  const [walk, wantKey, wantModal, wantFilter] = SHOTS[want.name] || [null, want.name, false, null];
+  const [walk, wantKey, wantModal, wantFilter, wantPlace] = SHOTS[want.name] || [null, want.name, false, null, null];
   const log = (...a) => console.log('[shot-hook]', ...a);
   const wait = ms => new Promise(r => setTimeout(r, ms));
   const until = async (fn, ms) => { const t0 = performance.now(); while (!fn() && performance.now() - t0 < ms) await wait(50); return !!fn(); };
@@ -406,7 +441,7 @@ async function runShotHook(el, ctx, want, view) {
     if (!(await until(modalOpen, 4000))) { log(`confirm for ${what}: none opened`); return false; }
     await wait(950);
     log(`confirm for ${what}:`, document.querySelector('.modal h3')?.textContent || '(no title)');
-    document.querySelector('.modal .btn.danger')?.click();
+    document.querySelector('.modal [data-yes]')?.click();
     await until(() => !modalOpen(), 2000);
     return true;
   };
@@ -453,11 +488,18 @@ async function runShotHook(el, ctx, want, view) {
     log(`simulated Orba: answers ${ms} ms later, so the capture shows the job running`);
   };
 
-  // ---- the walks; each stops at its shot ----
+  // ---- the walks; each stops at its shot. Each starts on MINE (the frame's first place) ----
+  const onMine = () => screenIs(k => k === 'sounds' || k === 'sounds-empty', 15000);
+  // FILES: MINE's Main, "Add a sound".
+  const toFiles = async () => {
+    if (!(await onMine())) return false;
+    await pressSpot('main');
+    return screenIs('files', 5000);
+  };
   // --mock-gates: a starter sound, then the screen that covers SEND (the four things, or a check that failed).
   async function gatesWalk(to) {
     if (!ctx.flags?.mockGates) { log(`${want.name} needs --mock-gates (the checks on the simulated Orba)`); return; }
-    if (!(await screenIs('files', 15000))) return;
+    if (!(await toFiles())) return;
     if (!(await useStarter())) return;
     if (to === 'orbawait-connect') {
       if (!ctx.flags?.mockConnectOpen) log('orbawait-connect needs --mock-connect-open');
@@ -470,7 +512,8 @@ async function runShotHook(el, ctx, want, view) {
       if (to === 'orbawait-orba') return;
       await pressSpot('main');
       if (to === 'list-confirm') { await leaveOpen('the listing'); return; }
-      slow(40);
+      // A listing asks the Orba only a few times: each answer this late keeps RUN up until the capture.
+      slow(2500);
       await confirmYes('the listing');
       await screenIs('run-list', 8000);
       return;
@@ -491,16 +534,8 @@ async function runShotHook(el, ctx, want, view) {
     }
   }
   async function addWalk(to) {
-    if (!(await screenIs('files', 15000))) return;
+    if (!(await toFiles())) return;
     if (to === 'files') return;
-    // My sounds before any sound was made (the simulated Orba has none): the empty list.
-    // The Connect-made sounds on this PC are left out of this window's library (the store only), so the list is empty.
-    if (to === 'sounds-empty') {
-      const lib = store.get().library || {};
-      log('simulated: the library on this PC without its Artiphon Connect sounds (in this window only)');
-      store.set({ library: { ...lib, presets: (lib.presets || []).filter(x => x?.source !== 'user') } });
-      await pressSpot('sounds'); await screenIs('sounds-empty', 5000); return;
-    }
     const tenFiles = to === 'deep-confirm' || to === 'longest-confirm';
     if (!(await useStarter(tenFiles ? 'Deep sub E1' : 'Saw bass A1'))) return;
     if (!(await screenIs('send', 10000))) return;
@@ -547,22 +582,30 @@ async function runShotHook(el, ctx, want, view) {
       return;
     }
     await pressSpot('main');
-    if (to === 'use-confirm' || tenFiles) { await leaveOpen('load'); return; }
+    if (to === 'use-confirm' || to === 'use-confirm-first' || tenFiles) { await leaveOpen('load'); return; }
     if (to === 'run-load') slow(40);
     await confirmYes('load');
     if (to === 'run-load') { await until(() => A().job?.phase === 'loading', 8000); return; }
+    // decide-failed (--mock-fault=load-noanswer): the load's answer is lost, so the run stops early. After its
+    // 10 s the recipe presses Check the Orba, as a user does; then DECIDE shows the load that did not work.
+    if (to === 'decide-failed') {
+      if (ctx.flags?.mockFault !== 'load-noanswer') log('decide-failed needs --mock-fault=load-noanswer');
+      if (!(await screenIs(k => k === 'stop-check' || k === 'decide-wait' || k === 'decide', 60000))) { log('load error:', jobErr()); return; }
+      if (key() === 'stop-check') await pressSpot('main');
+    }
     if (!(await screenIs(k => k === 'decide-wait' || k === 'decide', 120000))) { log('load error:', jobErr()); return; }
     log('Bass now:', store.get().device?.state?.bassName || '-');
+    if (to === 'decide-failed') log('the load:', jobErr(), '| row', (A().mySounds || []).find(r => r.id === A().lastLoad?.id)?.stateKey || '-');
     if (to === 'decide-wait') return;
     // Keep waits KEEP_WAIT_MS after the load result.
     if (!(await screenIs('decide', KEEP_WAIT_MS + 2000))) return;
-    if (to === 'decide') return;
+    if (to === 'decide' || to === 'decide-failed') return;
     const back = to === 'doneback';
     await pressSpot(back ? 'ans0' : 'ans1'); await confirmYes(back ? 'put back' : 'keep');
     await screenIs(to, 60000);
   }
   async function stopWalk(to) {
-    if (!(await screenIs('files', 15000))) return;
+    if (!(await toFiles())) return;
     if (!(await useStarter())) return;
     if (!(await screenIs('send', 10000))) return;
     const t = ctx.device?.t;
@@ -594,7 +637,7 @@ async function runShotHook(el, ctx, want, view) {
   // The file list on the simulated list (MOCK_LISTING): a filter, then a row. The looking and reading
   // states are held open (view.hold) so the capture shows them; nothing else ever sets the hold.
   async function filesWalk(to) {
-    if (!(await screenIs('files', 15000))) return;
+    if (!(await toFiles())) return;
     const pressFilter = async k => {
       await armed();
       const i = FILTERS.findIndex(f => f.key === k), b = el.querySelectorAll('.wz .as-filter')[i];
@@ -622,12 +665,68 @@ async function runShotHook(el, ctx, want, view) {
     }
     // files-notlisted: the next read is refused as a row the main process no longer lists (view.hold.fail).
     if (to === 'files-notlisted') view.hold.fail = 'notListed';
+    // D8: both Documents rows give a problem a retry does not fix (not audio, too long): Main is Use a starter sound.
+    if (to === 'files-nouse') {
+      for (const [n, name] of ['Voice memo', 'Long recording'].entries()) {
+        const i = await pressRow(name);
+        if (i < 0) return;
+        await until(() => key() === 'files' && view.screen()?.list?.cells?.[i]?.cls === 'warn', 10000);
+        log(`row ${n + 1}:`, view.screen()?.list?.cells?.[i]?.sub || '-');
+      }
+      log('Main:', vn(view.screen()?.spots?.main?.label || '-'));
+      return;
+    }
     if (to === 'files-error' || to === 'files-long' || to === 'files-notlisted') {
       const i = await pressRow(to === 'files-long' ? 'Long recording' : to === 'files-notlisted' ? 'Bass pluck A1' : 'Voice memo');
       if (i < 0) return;
       await until(() => key() === 'files' && view.screen()?.list?.cells?.[i]?.cls === 'warn', 10000);
       log('draft:', A().draft?.phase, '| row', view.screen()?.list?.cells?.[i]?.sub || '-', '| Main', vn(view.screen()?.spots?.main?.label || '-'));
     }
+  }
+
+  // MINE and one sound (P2): the list, a listing, and each place of SOUND (SPEC 4.2).
+  async function mineWalk(to) {
+    if (!(await onMine())) return;
+    if (to === 'sounds-empty') {
+      // The Connect-made sounds on this PC are left out of this window's library (the store only), so the list is empty.
+      const lib = store.get().library || {};
+      log('simulated: the library on this PC without its Artiphon Connect sounds (in this window only)');
+      store.set({ library: { ...lib, presets: (lib.presets || []).filter(x => x?.source !== 'user') } });
+      await ctx.engines.addsound?.refreshList?.();
+      await screenIs('sounds-empty', 5000);
+      return;
+    }
+    // The simulated rows arrive a moment after mount, so wait for them before saying the flag is missing.
+    if (to === 'sounds-five') { if (!(await until(() => (A().mySounds || []).length >= 5, 8000))) log('sounds-five needs --mock-sounds=5'); return; }
+    if (to === 'sounds-listed') {
+      await pressSpot('alt');
+      await confirmYes('the listing');
+      await until(() => A().job?.phase === 'idle' && !!A().lastList?.text, 30000);
+      log('listed:', A().lastList?.text || jobErr());
+      await screenIs('sounds', 5000);
+      return;
+    }
+    const connect = to.startsWith('sound-connect');
+    const cells = view.screen()?.list?.cells || [];
+    const rows = A().mySounds || [];
+    const i = cells.findIndex(c => c && rows.some(r => r.id === c.args?.id && (r.source === 'connect') === connect));
+    if (i < 0) { log(`${to}: no ${connect ? 'Connect sound (--mock-connect=orba|checked)' : 'sound of this app (--mock-sounds=5)'} on ${key()}`); return; }
+    const row = rows.find(r => r.id === cells[i].args.id);
+    const seed = SOUND_SEEDS[to];
+    if (seed) {
+      const at = new Date().toISOString();
+      const patch = seed.patch(at);
+      await ctx.host?.sounds?.update?.(row.id, patch);
+      log(`simulated: ${row.title}'s record in the simulated store (this run only):`, JSON.stringify(patch));
+      if (seed.bass) {
+        const dev = store.get().device || {};
+        store.set({ device: { ...dev, state: { ...(dev.state || {}), bassName: row.title } } });
+        log(`simulated: the Orba reports ${row.title} as its Bass (in this window only)`);
+      }
+      await ctx.engines.addsound?.refreshList?.();
+    }
+    if (!(await pressCell(i)) || !(await screenIs('sound', 5000))) return;
+    if (to === 'try-confirm') { await pressSpot('alt'); await leaveOpen('try again'); }
   }
 
   // ---- what the capture should show, and the layout audits ----
@@ -643,8 +742,17 @@ async function runShotHook(el, ctx, want, view) {
     const uPx = parseFloat(getComputedStyle(el.querySelector('.as')).getPropertyValue('--u')) || 0;
     const below = uPx > 0 && uPx < 8;   // the narrow fallback: not a target size
     const modal = document.querySelector('.modal');
-    const ok = sc?.key === wantKey && !!modal === !!wantModal && (!wantFilter || sc?.list?.filter === wantFilter);
-    log(`screen=${sc?.key || '-'}${wantFilter ? ` filter=${sc?.list?.filter || '-'}` : ''} want=${want.name} ${ok ? 'ok' : 'MISMATCH'}${modal ? ` | confirm open: ${modal.querySelector('h3')?.textContent || '-'}` : ''}${below ? ' | below target size' : ''}`);
+    const ok = sc?.key === wantKey && !!modal === !!wantModal && (!wantFilter || sc?.list?.filter === wantFilter) && (!wantPlace || sc?.place === wantPlace);
+    log(`screen=${sc?.key || '-'}${sc?.place ? ` place=${sc.place}` : ''}${wantFilter ? ` filter=${sc?.list?.filter || '-'}` : ''} want=${want.name} ${ok ? 'ok' : 'MISMATCH'}${modal ? ` | confirm open: ${modal.querySelector('h3')?.textContent || '-'}` : ''}${below ? ' | below target size' : ''}`);
+    // SPEC 8.3: E4 (one child of the Sounds view: the frame, with its page rule), the frame's origin in the
+    // window, C1 (no frame button is greyed), and the nav's Stop all sound (it must not move with the nav).
+    log(`mount: as=${document.querySelectorAll('.as').length} snd=${document.querySelectorAll('.snd').length} padding=${getComputedStyle(main).padding}`);
+    log(`frame origin: ${Math.round(fr.left)},${Math.round(fr.top)}`);
+    const greyed = [...frame.querySelectorAll('[aria-disabled="true"]')].map(b => nameOf(b) || b.dataset.spot || b.dataset.area || b.tagName);
+    log(`greyed: ${greyed.length ? greyed.join(', ') : 'none'}`);
+    const navStop = document.querySelector('#nav #dockExtra .btn');
+    const nr = navStop?.getBoundingClientRect();
+    log(`nav stop: ${nr ? `${Math.round(nr.left)},${Math.round(nr.top)},${Math.round(nr.width)},${Math.round(nr.height)} ${visibleName(navStop.textContent)}` : 'none'}`);
     const rel = b => { const r = b.getBoundingClientRect(); return { x: r.left - fr.left, y: r.top - fr.top, w: r.width, h: r.height }; };
     log('spots', SPOT_NAMES.map(n => {
       const b = frame.querySelector(`[data-spot="${n}"]`), r = rel(b);
@@ -722,9 +830,10 @@ async function runShotHook(el, ctx, want, view) {
     const modalText = modal?.querySelector('p') || null;
     const textCut = !!modalText && modalText.scrollHeight > modalText.clientHeight + 1;
     // L4: Yes never opens under the press that opened the confirm (one more click there would say yes).
-    const yesBtn = modal?.querySelector('.btn.danger') || null;
+    const yesBtn = modal?.querySelector('[data-yes]') || null;
     const yr = yesBtn ? yesBtn.getBoundingClientRect() : null;
     const yesUnderPress = !!(yr && lastDown && lastDown.x >= yr.left && lastDown.x <= yr.right && lastDown.y >= yr.top && lastDown.y <= yr.bottom);
+    if (modal) log(`confirm covers: ${overMid.length ? overMid.join(', ') : 'none'}`);
     if (modal) {
       log('confirm buttons:', [...modal.querySelectorAll('button')].map(b => { const r = b.getBoundingClientRect(); return `${visibleName(b.textContent)} ${Math.round(r.left)}-${Math.round(r.right)} x ${Math.round(r.top)}-${Math.round(r.bottom)}`; }).join(' | '),
         '| over a spot\'s middle:', overMid.length ? overMid.join(', ') : 'none',
@@ -769,6 +878,7 @@ async function runShotHook(el, ctx, want, view) {
       yesUnderPress && 'Yes lies under the press that opened the confirm',
       textCut && 'the confirm\'s text scrolls',
       over.length && `overlap ${over.join(', ')}`, focusName === 'body' && 'focus on body',
+      greyed.length && `greyed ${greyed.join(', ')}`,
       helpOverAns0.length && `Help has ${helpOverAns0.join(', ')} in the ans0 rectangle`,
     ].filter(Boolean);
     log(`audit: ${audit.length ? audit.join('; ') : 'none'}`);
@@ -780,6 +890,7 @@ async function runShotHook(el, ctx, want, view) {
   else if (walk === 'add') await addWalk(want.name);
   else if (walk === 'stop') await stopWalk(want.name);
   else if (walk === 'files') await filesWalk(want.name);
+  else if (walk === 'mine') await mineWalk(want.name);
   else if (walk === 'help') {
     await addWalk('help');
     await pressSpot('help');
@@ -809,8 +920,13 @@ async function runShotHook(el, ctx, want, view) {
 }
 
 let offs = [];
-export default {
-  id: 'addsound', title: 'Add sound', icon: '+',
+// The view state V (SPEC 3.1): kept across remounts while the app runs.
+let V = null;
+/** The frame, mounted by views/sounds.js in mode 'mine' (SPEC 3.1). */
+export function mountMySounds(el, ctx) { return mySounds.mount(el, ctx); }
+export function unmountMySounds() { return mySounds.unmount(); }
+const mySounds = {
+  id: 'mysounds', title: 'My sounds', icon: '+',
   mount(el, ctx) {
     const { ui, store, actions } = ctx;
     const { h } = ui;
@@ -851,7 +967,7 @@ export default {
       const ic = h('span', { class: 'as-ic none', 'aria-hidden': 'true' });
       const lab = h('span', { class: 'lab' }, '');
       const kb = h('span', { class: 'kb', 'aria-hidden': 'true' }, '');
-      const b = h('button', { class: `btn ${cls}`, type: 'button', 'aria-disabled': 'false', ...attrs }, ic, lab, kb);
+      const b = h('button', { class: `btn ${cls}`, type: 'button', ...attrs }, ic, lab, kb);
       b._ic = ic; b._lab = lab; b._kb = kb;
       return b;
     };
@@ -889,7 +1005,7 @@ export default {
     const msgEls = { listMsg, emptyMsg };
     const cells = [0, 1, 2, 3].map(i => {
       const t = h('b', {}, ''), sm = h('small', {}, '');
-      const b = h('button', { class: 'btn as-cell', type: 'button', 'data-area': `cell${i}`, 'data-cell': String(i), tabindex: '-1', 'aria-disabled': 'false' }, t, sm);
+      const b = h('button', { class: 'btn as-cell', type: 'button', 'data-area': `cell${i}`, 'data-cell': String(i), tabindex: '-1' }, t, sm);
       b._b = t; b._s = sm;
       place(b, AREAS[`cell${i}`]);
       frame.append(b);
@@ -901,7 +1017,7 @@ export default {
     // The screens' own extras: one element per slot, made once (EDIT's name box is the one input).
     const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new Bass sound', spellcheck: 'false', autocomplete: 'off' });
     const edInput = area('edInput', 'div', {}, input);
-    const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'trash', 'helpPrev', 'helpNext'];
+    const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'helpPrev', 'helpNext'];
     const extra = {};
     for (const n of EXTRA_SLOTS) { const b = mkBtn('as-x'); place(b, AREAS[n]); b.dataset.area = n; frame.append(b); extra[n] = b; }
     // RUN: the progress bar and the line under it.
@@ -912,8 +1028,9 @@ export default {
     const factsEl = area('facts', 'p', { class: 'as-facts' });
     for (const n of ['alt', 'main', 'back', 'sounds', 'help', 'report', 'where']) mkSpot(n);
 
-    // ---- view-local state (spec §3.1) ----
-    const V = { place: 'flow', skipFinish: null, filter: lastFilter, page: 0, focusIdx: 0, tried: lastTried, listing: {}, reading: null, decoding: null, fromList: false, soundFocus: null, helpTopic: null, helpFrom: 'flow', libLoad: null, libError: null };
+    // ---- view state (spec §3.1): module-level, so a remount keeps the place; this mount's own parts start over ----
+    V ||= { place: 'sounds', skipFinish: null, filter: lastFilter, page: 0, focusIdx: 0, tried: lastTried, soundFocus: null, helpTopic: null, helpFrom: 'sounds', mineMainSeen: false };
+    Object.assign(V, { filter: lastFilter, tried: lastTried, listing: {}, reading: null, decoding: null, fromList: false, libLoad: null, libError: null });
     let cur = null, curKey = null, armedAt = mountedAt, lastFocusSeq = A().focusSeq || 0;
     let libraryBusy = false, libPoll = null, repaintAt = null, repaintTimer = null, pendingCell = null;
     // pressing: a holding press's run is going (HOLDS_PRESSES, PRESS_BUSY). readSeq: the newest file read or pick (a row read
@@ -931,6 +1048,8 @@ export default {
       claimed: () => eng.claimed?.() || null,
       takenBy: n => eng.takenBy?.(n) || null,
       rangeText: () => (typeof eng.rangeText === 'function' ? eng.rangeText() : eng.rangeText),
+      // C4: MINE's notice shows until Main was pressed there once (settings.mineMainSeen).
+      mineMainSeen: !!ctx.settings?.get?.()?.mineMainSeen,
       flags, now: Date.now,
     });
     const screenNow = () => screenFor(store.get(), libNow() || !V.libLoad ? V : { ...V, libLoad: null }, env());
@@ -958,7 +1077,8 @@ export default {
       // (Not the row Main uses: the line names it already. A row Main moved away from (H2: its problem will not
       // go away) is named: Enter there presses that row.)
       const cellAt = ae?.dataset?.cell == null ? null : cur?.list?.cells?.[Number(ae.dataset.cell)] || null;
-      const other = !!ae && ae !== spot.main && ae !== spot.where && (ae.dataset?.cell == null || (!!cellAt && !cellAt.current)) && frame.contains(ae) && ae.tagName === 'BUTTON' && !isGone(ae);
+      // MINE (SPEC 4.1): the marked cell is the focused one, and Enter presses it: it is named too.
+      const other = !!ae && ae !== spot.main && ae !== spot.where && (ae.dataset?.cell == null || (!!cellAt && (!cellAt.current || cur?.id === 'sounds'))) && frame.contains(ae) && ae.tagName === 'BUTTON' && !isGone(ae);
       return other ? whereForFocus(line, vn(ae._lab?.textContent ?? ae._b?.textContent ?? ae.textContent), enterSentence(sc), '', mainSentence(sc)) : line;
     };
 
@@ -1000,12 +1120,12 @@ export default {
     const nodeOf = name => (name === 'frame' ? frame : name === 'input' ? input : name === 'helpbox' ? helpBox : spot[name] || null);
     // Show now; hide after everything else is shown, so a focused element hands its focus to a shown one.
     let toHide = [];
-    // Where the focus goes when its element hides or a dialog's opener is gone: Main, then Alt, then the
-    // frame (never <body>). A spot that is about to hide in this paint is not a fallback. A page or note
-    // button that hides at the end of its range hands the focus to its pair first (Note lower to Note
-    // higher), so a key held on it never lands on Main.
+    // Where the focus goes when its element hides or a dialog's opener is gone (C1, SPEC 3.3): a page or note
+    // button that hides at the end of its range hands it to its pair (Note lower to Note higher), so a key
+    // held on it never lands on Main; anything else hands it to the frame (never <body>, never the nav).
+    // A dialog whose opener is gone gives it to the screen's own focus (setFocusFallback below).
     const PAIR = new Map([[pager.next, pager.prev], [pager.prev, pager.next], [extra.edLower, extra.edHigher], [extra.edHigher, extra.edLower]]);
-    const fallbackFor = (except = null) => [PAIR.get(except) || null, spot.main, spot.alt]
+    const fallbackFor = (except = null) => [PAIR.get(except) || null]
       .find(n => n && n !== except && !isGone(n) && !toHide.includes(n)) || frame;
     const focusNode = n => { try { n?.focus({ preventScroll: true }); } catch { /* gone */ } };
     const focusName = name => { const n = nodeOf(name); focusNode(n && !isGone(n) ? n : fallbackFor()); };
@@ -1038,13 +1158,15 @@ export default {
       put(b._lab, p.label);
       attr(b, 'data-action', p.id || null);
       attr(b, 'data-wz', p.wz || null);
-      attr(b, 'aria-disabled', p.why || (libNow() && libGuarded(b)) ? 'true' : 'false');
       put(b._kb, k);
       const name = vn(p.label);
       attr(b, 'aria-label', p.aria || (k ? `${name}${/[.?!:]$/.test(name) ? '' : '.'} Key ${k}` : null));
       klass(b._ic, p.icon ? `as-ic ${p.icon}` : 'as-ic none');
       b.classList.toggle('danger', p.cls === 'danger');
     }
+    // C1: a press is shown only when it can be pressed now: never gone, and not one of the screen's own while
+    // a Bass sound loads through the library (the screen's line says when they come back).
+    const live = (p, b) => !!p && !p.gone && !(libNow() && libGuarded(b));
     const keyOf = (n, p, sc) => {
       if (n === 'main') return sc.enter === 'main' ? 'Enter' : '';
       // J1: on Help, Esc leaves Help (Stop is still pressed here): the Esc key is shown only where Esc stops.
@@ -1083,12 +1205,12 @@ export default {
       filterBtns.forEach((b, i) => {
         const f = isFiles ? list.filters?.[i] : null;
         if (f) { paintPress(b, f); attr(b, 'aria-checked', !!f.checked); b.tabIndex = f.checked ? 0 : -1; }
-        show(b, !!f);
+        show(b, live(f, b));
       });
       put(countEl, isSounds ? list.count : '');
       show(countEl, isSounds);
       if (isSounds && list.folder) paintPress(folderBtn, list.folder);
-      show(folderBtn, isSounds && !!list.folder);
+      show(folderBtn, isSounds && live(list.folder, folderBtn));
       // The message in its own area (a list with no msgSlot has it over the cells).
       for (const [n, m] of Object.entries(msgEls)) {
         const on = !!list?.msg && (list.msgSlot || 'listMsg') === n;
@@ -1102,19 +1224,18 @@ export default {
           put(b._s, c.sub || '');
           klass(b, `btn as-cell${c.cls ? ` ${c.cls}` : ''}`);
           attr(b, 'aria-label', c.aria || null);
-          attr(b, 'aria-disabled', c.why || libNow() ? 'true' : 'false');
           // The row Main uses (FILES "Use X", My sounds "Open X"): one mark, the same on both lists.
           attr(b, 'aria-current', c.current ? 'true' : null);
           attr(b, 'data-action', c.id || null);
           attr(b, 'data-wz', c.wz || null);
           b.tabIndex = c.focused ? 0 : -1;
         } else b.tabIndex = -1;
-        show(b, !!c);
+        show(b, live(c, b));
       });
       for (const n of ['prev', 'next']) {
         const p = list?.[n] || null;
         if (p) paintPress(pager[n], { ...p, icon: n === 'prev' ? 'left' : 'right' });
-        show(pager[n], !!p);
+        show(pager[n], live(p, pager[n]));
       }
       // The screen's own extras, each in its own slot.
       const ex = Object.fromEntries((sc.extras || []).filter(x => x?.slot).map(x => [x.slot, x]));
@@ -1125,7 +1246,7 @@ export default {
       for (const n of EXTRA_SLOTS) {
         const p = ex[n] || null;
         if (p) paintPress(extra[n], p, keyOf(n, p, sc));
-        show(extra[n], !!p);
+        show(extra[n], live(p, extra[n]));
       }
       // RUN: the progress.
       const pr = sc.progress;
@@ -1148,7 +1269,7 @@ export default {
       for (const n of SPOT_NAMES) {
         const p = sc.spots?.[n] || null;
         if (p) paintPress(spot[n], p, keyOf(n, p, sc));
-        show(spot[n], !!p);
+        show(spot[n], live(p, spot[n]));
       }
       flushHide();
     }
@@ -1219,10 +1340,7 @@ export default {
     async function runPress(p) {
       if (!p?.id) return;
       if (p.id === 'addsound.say') { sayWhere(); return; }
-      const before = A().draft;
       const trashed = p.id === 'addsound.trash' ? A().selected ?? null : null;
-      // "Other file…": a row of the list still being read is dropped (the user chose something else).
-      if (p.id === 'addsound.pick') { V.fromList = false; readSeq++; V.reading = null; }
       const lib = libraryLoad(p.id, A().lastLoad);
       // G5: a way back through the library that fails leaves only a status line: kept for DECIDE's result.
       const backLl = p.id === 'addsound.putBack' || p.id === 'addsound.stockNow' ? A().lastLoad : null;
@@ -1250,8 +1368,6 @@ export default {
         // sound), while this same load is still undecided: DECIDE shows it in red.
         if (st && st !== st0 && st.level === 'error' && st.text && ll && ll.at === backLl.at && ll.decision == null) V.libError = { at: ll.at, text: st.text };
       }
-      // "Other file…" that gave a ready draft: the add flow goes on (a file press resets the place).
-      if (p.id === 'addsound.pick' && A().draft !== before && A().draft?.phase === 'ready') V.place = 'flow';
       // A sound moved to the Recycle Bin: back to the list. (The engine chose the next row; its own screen
       // would put another sound's "Move to the Recycle Bin…" where this one was.) The engine's line ("Moved X
       // to the Recycle Bin.") is the one left on the status line, not the list's name.
@@ -1285,7 +1401,7 @@ export default {
           endReadFor(a.place || 'flow');
           V.place = a.place || 'flow'; if (V.place !== 'help') V.helpTopic = null; break;
         case 'help':
-          if (cur?.id === 'nostart') { ui.status('Add sound did not start. See Diagnostics.', 'warn'); return; }
+          if (cur?.id === 'nostart') { ui.status('My sounds did not start. See Diagnostics.', 'warn'); return; }
           // Back on Help goes to the place it was opened from (My sounds, one sound, the file list…).
           if (V.place !== 'help') V.helpFrom = V.place;
           V.place = 'help'; V.helpTopic = a.topic || null; break;
@@ -1315,8 +1431,14 @@ export default {
           if (l && cur.id === 'files') ui.status(`Page ${(l.page | 0) + 1} of ${l.pages || 1}.`);
           return;
         }
-        case 'later': await run('addsound.clear'); ui.status(`${a.title || 'The sound'} is in My sounds.`); V.place = 'flow'; break;
-        case 'another': await run('addsound.clear'); V.place = 'flow'; break;
+        case 'later': await clearDraft(); ui.status(`${a.title || 'The sound'} is in My sounds.`); V.place = 'sounds'; break;
+        case 'another': await clearDraft(); V.place = 'files'; break;
+        // DONEKEPT, DONEBACK: Back to my sounds (the finished sound's draft is cleared, as Add another sound does).
+        case 'mine': await clearDraft(); V.place = 'sounds'; break;
+        // MINE's Main (SPEC 4.1): the file list. C4: the notice about Main goes once Main was pressed here.
+        case 'addSound':
+          if (!V.mineMainSeen) { V.mineMainSeen = true; try { ctx.settings?.save?.({ mineMainSeen: 1 }); } catch (e) { console.error(e); } }
+          V.place = 'files'; V.skipFinish = null; break;
         // "Add a different sound": the file list, also while the draft of the stopped sound is still there.
         case 'skipFinish': V.skipFinish = a.id || null; V.place = 'files'; break;
         case 'editDone': await editDone(); return;
@@ -1326,6 +1448,9 @@ export default {
       }
       paint();
     }
+
+    // The chosen file of a finished sound is cleared (never when there is none: the action would say so).
+    const clearDraft = async () => { if ((A().draft?.phase || 'empty') !== 'empty') await run('addsound.clear'); };
 
     // ---- ORBAWAIT-connect "Check again" (E5): one check at a time ----
     let checking = false;
@@ -1539,7 +1664,7 @@ export default {
       switch (kind) {
         case 'stop': actions.run('addsound.stop', {}, { source: 'key' }); break;
         case 'busy': { const t = busyEscText(A().job); if (t) ui.status(t); break; }
-        case 'back': if (cur?.back?.wz && !cur.back.why) doWz(cur.back); break;
+        case 'back': if (cur?.back && !cur.back.why) { if (cur.back.wz) doWz(cur.back); else runPress(cur.back); } break;
         case 'done': if (cur?.id === 'edit') editDone(); break;
         case 'say': ui.status(cur?.escSay || whereLine(), 'info', { speak: 'now' }); break;
         default: break;
@@ -1558,6 +1683,7 @@ export default {
         endReadFor('flow');
         V.place = 'flow';
       }
+      // A question the engine opened My sounds for (onShowPutBack): it covers every place, so nothing else moves.
       const sc = screenNow();
       // armKey: the key, or (SOUND) the key with its row, so another row under one sound's screen re-arms too.
       const ak = sc.armKey || sc.key;
@@ -1571,12 +1697,15 @@ export default {
       paintScreen(sc);
       // G2: each armed button that became pressable in this paint without a screen change gets its own guard.
       const tNow = performance.now();
+      const mainWas = pressable.get(spot.main);
       for (const n of ARMED_NODES) {
-        const now = !isGone(n) && n.getAttribute('aria-disabled') !== 'true';
+        const now = !isGone(n);
         if (changed) becameAt.delete(n);   // the screen change's own guard covers it
         else becameAt.set(n, becamePressable(pressable.get(n), now, tNow, becameAt.get(n)));
         pressable.set(n, now);
       }
+      // C1: Main shows again on the same screen: the focus goes to it only if it is still on the frame.
+      if (!changed && mainWas === false && pressable.get(spot.main) && document.activeElement === frame) focusNode(spot.main);
       syncEscape();
       // Said once in the live region (spoken only with "speak all"), unless a warning was just written. The
       // same screen in another state (a wait that ended, the file list looking or reading) says nothing new:
@@ -1617,13 +1746,13 @@ export default {
       try {
         for (let n = 0; n < 3; n++) {
           again = false;
-          try { paintOnce(); } catch (e) { console.error('add sound paint', e); }
+          try { paintOnce(); } catch (e) { console.error('my sounds paint', e); }
           if (!again) break;
         }
       } finally { painting = false; }
     }
-    // Subscribed after app.js's aria-disabled sync (device, settings, the job phase), so in the same
-    // flush this paint comes last and its own aria-disabled (a row's own reason) wins.
+    // Subscribed after app.js's aria-disabled sync (device, settings, the job phase); that sync skips the
+    // frame (.wz), so nothing here is ever dimmed by it.
     offs.push(store.subscribe(paint, ['addSound', 'device', 'settings', 'library', 'looper', 'scenes', 'capture', 'ui']));
     if (started) {
       eng.setPageSize?.(4);
@@ -1642,3 +1771,4 @@ export default {
   },
   unmount() { offs.forEach(f => { try { f(); } catch (e) { console.error(e); } }); offs = []; },
 };
+export default mySounds;

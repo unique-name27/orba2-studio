@@ -516,7 +516,10 @@ test('app.js: Undo is off unless the Add sound job is idle; closing or reloading
   const bu = app.slice(app.indexOf("window.addEventListener('beforeunload'"));
   assert.match(bu.slice(0, 200), /if \(UNLOAD_GUARDED\.has\(jp\)\) \{ e\.preventDefault\(\); e\.returnValue = ''; \}/);
   // When a job starts or ends the action buttons show their availability again.
-  assert.match(app, /store\.subscribe\(s => \{\s*const p = s\.addSound\?\.job\?\.phase;[\s\S]*?setActionDisabled\(b, !actions\.isEnabled\(b\.dataset\.action\)\);\s*\}, \['addSound'\]\);/);
+  assert.match(app, /store\.subscribe\(s => \{\s*const p = s\.addSound\?\.job\?\.phase;[\s\S]*?syncActionButtons\(\);\s*\}, \['addSound'\]\);/);
+  // C1 (SPEC 3.3, P2): never in the My sounds frame (.wz), which hides a press it cannot run instead of dimming it.
+  assert.match(app, /function syncActionButtons\(\) \{\n  for \(const b of document\.querySelectorAll\('button\[data-action\]'\)\) if \(!b\.closest\('\.wz'\)\) setActionDisabled\(b, !actions\.isEnabled\(b\.dataset\.action\)\);\n\}/);
+  assert.equal(app.match(/setActionDisabled\(b, /g)?.length, 1, 'every generic loop goes through syncActionButtons');
   // The mode box tooltip holds the full text (the short-window box is one cut line).
   assert.match(app, /mode\.title = d\.mode === 'control' \? `Control on\. \$\{why\}` : held \? `Busy: \$\{why\}` : `Read-only: \$\{why\}`;/);
 });
@@ -651,7 +654,7 @@ test('confirm: Enter or Space on a button counts as a press in its middle, so a 
 });
 
 test('the frame\'s Enter notes a press in Main\'s middle before it presses Main', () => {
-  const view = readFileSync(new URL('../src/renderer/views/addsound.js', import.meta.url), 'utf8');
+  const view = readFileSync(new URL('../src/renderer/views/mysounds.js', import.meta.url), 'utf8');
   assert.match(view, /if \(cur\?\.enter === 'main' && !isGone\(spot\.main\)\) \{ ui\.notePressAt\?\.\(spot\.main\); press\(spot\.main\); \}/);
 });
 
@@ -708,4 +711,31 @@ test('confirm: Yes is placed away from the press by the button row\'s own middle
   const src = readFileSync(new URL('../src/renderer/ui.js', import.meta.url), 'utf8');
   assert.match(src, /document\.body\.append\(back\);\n(\s+\/\/.*\n)+\s+const row = actionsRow\.getBoundingClientRect\?\.\(\);/);
   assert.match(src, /const yesLeft = lastPointer\.x >= row\.left \+ row\.width \/ 2;/);
+});
+
+test('P2 (P1 check watch item): a confirm whose Yes changes nothing (danger: false) has a plain Yes, not a red one; every Yes has data-yes; only the listing asks so', async () => {
+  const { ui } = makeUI({ speakOn: false });
+  screen('addsound.listOrba');
+  let p = ui.confirm({ title: 'List what is on your Orba?', body: 'The app only reads.', confirmLabel: 'List it', cancelLabel: 'Not now', danger: false });
+  let yes = byText('List it');
+  assert.ok(yes, 'the Yes button');
+  assert.equal(yes.className, 'btn primary big');
+  assert.equal(yes.getAttribute('data-yes'), '');
+  assert.equal(yes.getAttribute('aria-disabled'), 'true', 'it still arms after 700 ms');
+  runEscape();
+  assert.equal(await p, false);
+  // The default (any confirm that changes the Orba or deletes something): red.
+  p = ui.confirm({ title: 'Send Bass1 to your Orba?', body: 'It sends 10 files.', confirmLabel: 'Send it', cancelLabel: 'Not now' });
+  yes = byText('Send it');
+  assert.equal(yes.className, 'btn danger big');
+  assert.equal(yes.getAttribute('data-yes'), '');
+  assert.equal(byText('Not now').getAttribute('data-yes'), null, 'Not now is not the Yes');
+  runEscape();
+  assert.equal(await p, false);
+  // The engine: only "List what is on my Orba…" passes danger: false; confirmHere passes it on only when false.
+  const engine = readFileSync(new URL('../src/renderer/engines/addsound.js', import.meta.url), 'utf8');
+  assert.equal(engine.match(/danger: false \}\);/g)?.length, 1);
+  assert.match(engine, /confirmHere\(\{ title: LIST_CONFIRM\.title, lines: \[\.\.\.LIST_CONFIRM\.lines\], confirmLabel: LIST_CONFIRM\.confirmLabel, cancelLabel: LIST_CONFIRM\.cancelLabel, danger: false \}\);/);
+  assert.match(engine, /async function confirmHere\(\{ title, lines: ls = null, body = null, confirmLabel, cancelLabel = 'Not now', danger = true \}\)/);
+  assert.match(engine, /\.\.\.\(danger \? \{\} : \{ danger: false \}\)/);
 });

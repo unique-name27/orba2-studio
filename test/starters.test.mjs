@@ -14,7 +14,7 @@ import { checkWavCanonical } from '../src/core/install.js';
 import { wavSeconds, TOO_LONG } from '../src/renderer/audio.js';
 
 const E = await import('../src/renderer/engines/addsound.js');
-const V = await import('../src/renderer/views/addsound.js');
+const V = await import('../src/renderer/views/mysounds.js');
 const { createStore } = await import('../src/renderer/store.js');
 const { createActions } = await import('../src/renderer/actions.js');
 

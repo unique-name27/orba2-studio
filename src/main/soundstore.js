@@ -414,7 +414,7 @@ function createTransferState(file, { fs = fsp, maxBytes = TRANSFER_STATE_MAX } =
 }
 
 /**
- * A file the user picked in the open dialog (or --pick-audio in a simulated run): wav, mp3, flac, ogg
+ * A file the user picked in the file list inside the app (audio:openListed): wav, mp3, flac, ogg
  * or m4a, a file of at most 64 MB. Returns { name, size, bytes: Uint8Array }. The messages are plain:
  * they reach the user, and they go into problem reports, so an error of the file system (a file another
  * program holds, one gone since the dialog, an online-only file) is 'This file could not be opened.'

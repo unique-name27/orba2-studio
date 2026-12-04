@@ -1,14 +1,16 @@
-// Add sound, one step at a time: the screen model (redesign spec §2 to §6, §8.1). Pure: no DOM, no
-// logging, no `.disabled`, no clock of its own (env.now), so every screen is tested in node.
-// The view (views/addsound.js) creates the 10 fixed spot buttons once and paints whatever screenFor()
+// My sounds, one step at a time: the screen model (redesign spec §2 to §6, §8.1; My sounds SPEC 4). Pure: no
+// DOM, no logging, no `.disabled`, no clock of its own (env.now), so every screen is tested in node.
+// The view (views/mysounds.js) creates the 10 fixed spot buttons once and paints whatever screenFor()
 // returns: which screen is up, every text on it and every press it offers are decided here. A press is
-// { label, id?, args?, wz?, why?, confirm?, aria? }: id is an engine action, wz a view-only action, why a
-// refusal (null: allowed), confirm the view's own "are you sure" window (tick) before the id.
+// { label, id?, args?, wz?, why?, gone?, confirm?, aria? }: id is an engine action, wz a view-only action, why
+// a refusal (null: allowed), gone (C1, SPEC 3.3) a press that cannot run now: the view hides it (space kept)
+// and the screen says why; it is never shown dimmed. confirm: the view's own "are you sure" window (tick).
 // Rectangles live in SPOTS and AREAS only; a screen names an area (slot), never a rectangle.
 import {
   RESUME_LABEL, connectResumeName, verifyLabel, TICK_TEXT, TICK_LABEL, TICK_STATEMENTS, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
   LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, SPACE_LIMIT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
+  sendLabel, tryAgainLabel, FOUND_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
 import { STARTERS } from '../../core/starters.js';
@@ -148,10 +150,7 @@ export const ANSWER_SPOTS = Object.freeze(['ans0', 'ans1']);
 export const ARMED_SPOTS = Object.freeze(['main', 'alt', 'ans0', 'ans1', 'back']);
 /** Extras whose meaning never changes (Help's topic paging): the arm guard leaves them out. */
 export const UNARMED_EXTRAS = Object.freeze(['helpPrev', 'helpNext']);
-/**
- * The bar spots: a refused one is hidden, never dimmed. Only Main and an answer that waits for a moment
- * (the 3 s wait, a Bass sound that is loading: the answer is marked timed) are shown refused (G1).
- */
+/** The bar spots: a refused one is hidden, never dimmed (as every press is since C1, SPEC 3.3). */
 export const BAR_SPOTS = Object.freeze(['back', 'sounds', 'help', 'report', 'where']);
 /** The areas (not persistent buttons). A screen names one in `slot`; the rectangle is only here. */
 export const AREAS = Object.freeze({
@@ -176,7 +175,6 @@ export const AREAS = Object.freeze({
   // the screens' own extras (8u tall, at y 26u)
   edInput: rect(0, 26, 40, 8), edLower: rect(42, 26, 19, 8), edHigher: rect(63, 26, 19, 8), edDetected: rect(84, 26, 20, 8),
   sendEdit: rect(0, 26, 50, 8),
-  trash: rect(0, 26, 30, 8),
   // Help's topic paging sits in the Alt rectangle (HELP has no Alt): never under an answer spot, so a click
   // remembered from Help never answers DECIDE.
   helpPrev: rect(0, 40, 24, 12), helpNext: rect(26, 40, 24, 12),
@@ -184,9 +182,9 @@ export const AREAS = Object.freeze({
 /** Presses on the screen's own spots are dropped this long after the screen changed (§2.6). */
 export const SCREEN_ARM_MS = 700;
 /** Actions whose refusal depends on the button's own row (eng.whyNot(id, args)). */
-export const OWN_ARGS = new Set(['addsound.resume', 'addsound.load', 'addsound.verify']);
+export const OWN_ARGS = new Set(['addsound.resume', 'addsound.load', 'addsound.verify', 'addsound.tryAgain']);
 /** Every action that changes the Orba. Each one opens the engine's own confirm first. */
-export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
+export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
 /**
  * Presses that change nothing on the Orba but still ask first (SPEC 4.3): their run holds the Orba's port.
  * Each one's engine function calls confirmHere( (the same source scan as CONFIRMED_IDS).
@@ -207,36 +205,42 @@ const backTo = place => wz(BAR.back, 'place', { place });
 
 /** The checklist kind of a press (NEEDS_FOR / TICK_NEEDS keys). */
 const KIND_OF = Object.freeze({
-  'addsound.send': 'send', 'addsound.resume': 'resume', 'addsound.load': 'load', 'addsound.verify': 'verify', 'addsound.listOrba': 'list',
+  'addsound.send': 'send', 'addsound.resume': 'resume', 'addsound.load': 'load', 'addsound.tryAgain': 'load', 'addsound.verify': 'verify', 'addsound.listOrba': 'list',
   'addsound.putBack': 'putBack', 'addsound.stockNow': 'putBack',
 });
 export const kindOf = id => KIND_OF[id] || null;
 // The words the line shows. "No stop to check" and "Nothing else busy" are left out: a stop or a busy
 // part of the app has its own screen, so on the line they would only push the useful words out.
-const FACT_ORDER = Object.freeze(['usb', 'control', 'battery', 'connect', 'backup', 'space']);
+// 'orba' (P1 check item 5): the line says the Orba was listed, as the `orba` item blocks send, load and check.
+const FACT_ORDER = Object.freeze(['usb', 'control', 'orba', 'battery', 'connect', 'backup', 'space']);
 const SHORT = {
   usb: () => 'USB connected',
   control: () => 'Control on',
   battery: (it, s) => { const b = s?.device?.state?.battery; return b == null ? 'Battery not read' : `Battery ${b} %`; },
+  orba: () => 'Orba listed',
   connect: () => 'Connect closed',
-  // Short on purpose: the whole line must fit on one line at every target size (step 9 shots).
-  backup: (it, s) => {
+  // Short on purpose: the whole line must fit on one line at every target size (step 9 shots). With
+  // "Orba listed" (P1 check item 5) the year is left out when the backup is from this year (now's year;
+  // no clock given: the year is always said).
+  backup: (it, s, now) => {
     const b = s?.addSound?.checklist?.backup;
     if (b?.simulated) return 'Backup not needed';
     const d = b?.completedAt ? new Date(b.completedAt) : null;
-    return d && !Number.isNaN(d.getTime()) ? `Backup ${d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : 'Backup on this PC';
+    if (!d || Number.isNaN(d.getTime())) return 'Backup on this PC';
+    const thisYear = Number.isFinite(now) && new Date(now).getFullYear() === d.getFullYear();
+    return `Backup ${d.toLocaleDateString(undefined, thisYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })}`;
   },
   space: (it, s) => { const used = Number(s?.addSound?.checklist?.spaceUsed) || 0; return `${Math.max(0, Math.floor((SPACE_LIMIT - used) / 1e6))} MB free`; },
 };
-/** The short words of the automatic checks that passed and that a press of this kind needs ('' if none). */
-export function factWords(kind, s = {}) {
+/** The short words of the automatic checks that passed and that a press of this kind needs ('' if none). now: the clock (ms) or null. */
+export function factWords(kind, s = {}, now = null) {
   const auto = s?.addSound?.checklist?.auto || [];
   if (!kind) return '';
-  return FACT_ORDER.map(id => auto.find(x => x.id === id)).filter(it => it && it.ok && it.needsFor?.[kind]).map(it => SHORT[it.id](it, s)).join(' · ');
+  return FACT_ORDER.map(id => auto.find(x => x.id === id)).filter(it => it && it.ok && it.needsFor?.[kind]).map(it => SHORT[it.id](it, s, now)).join(' · ');
 }
 /** The line above the big buttons: "Ready: USB connected · Control on · …" for a press of this kind. */
-export function facts(kind, s = {}, prefix = 'Ready: ') {
-  const w = factWords(kind, s);
+export function facts(kind, s = {}, prefix = 'Ready: ', now = null) {
+  const w = factWords(kind, s, now);
   return w ? `${prefix}${w}` : '';
 }
 
@@ -269,12 +273,12 @@ export const HELP_TOPICS = Object.freeze([
   topic('pick', 'What sound to pick', ({ env }) => `Pick one low note that rings for 1 to 5 seconds: a bass note, a sub-bass sound, a low synth note or a low hum. Not a song, a drum loop, chords, talking or a high note. ${rangeLine(env)} WAV works best. Silence at the start and end is cut, and at most 20 seconds is used. Not sure? Try a starter sound.`),
   topic('checks', 'Checks before a change', ({ s }) => {
     const cl = s?.addSound?.checklist || {};
-    const lines = (cl.auto || []).map(it => `${it.label}: ${it.ok ? 'yes' : 'no'}. ${it.detail || ''}${it.id === 'space' ? ' Sounds moved to the Recycle Bin still count.' : ''}`.trim());
+    const lines = (cl.auto || []).map(it => `${it.label}: ${it.ok ? 'yes' : 'no'}. ${it.detail || ''}`.trim());
     const st = cl.tick?.statements?.length === TICK_STATEMENTS.length ? cl.tick.statements : TICK_STATEMENTS;
     return [...lines, `You check these four: ${st.map((t, i) => `${i + 1}. ${t}`).join(' ')}`].join('\n');
   }),
   topic('stop', 'If a send or load stops early', () => 'Keep the Orba plugged in and wait 10 seconds. Then press Check the Orba. Unplug the USB cable only when the app asks you to. When the check has passed, press Finish sending: files already on the Orba are checked, not sent again.'),
-  topic('restart', 'If the Orba keeps restarting', () => 'This can happen after a new sound is loaded. Let each restart finish, and do not load that sound again. To switch the Orba off, hold Volume down and Power together for 15 seconds. No fix is known for an Orba that keeps restarting. The backups on this PC (the Orba backup, the copy of INCEPTION in the Artiphon folder, and My sounds) cannot repair it. Press Save a problem report at the bottom.'),
+  topic('restart', 'If the Orba keeps restarting', () => 'This can happen after a new sound is loaded. Let each restart finish, and do not load that sound again. To switch the Orba off, hold Volume down and Power together for 15 seconds. No fix is known for an Orba that keeps restarting. The copies on this PC (the Orba backup, the Artiphon folder and My sounds) cannot repair it. Press Save a problem report at the bottom.'),
   topic('update', 'After an Orba update', () => UPDATE_HELP_TEXT),
   topic('space', 'Space on your Orba', () => 'Your sounds may use at most 200 MB on your Orba. This counts every sound of yours that is on it: the ones this app sent, a send that stopped part way, and sounds made in Artiphon Connect that were checked there. Only a sound with no files on your Orba can go to the Recycle Bin.'),
   topic('backups', 'What is on this PC', ({ s }) => {
@@ -283,11 +287,13 @@ export const HELP_TOPICS = Object.freeze([
     const when = bk?.completedAt ? new Date(bk.completedAt) : null;
     const bkText = !bk ? 'No complete backup of your Orba was found on this PC.' : bk.simulated ? 'The simulated Orba needs no backup.'
       : `The Orba backup on this PC is from ${when && !Number.isNaN(when.getTime()) ? when.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : 'an earlier day'}.`;
-    const inc = (a.mySounds || []).some(x => x.source === 'connect' && norm(x.title) === 'inception');
-    return `${bkText} ${inc ? 'A copy of INCEPTION is in the Artiphon folder on this PC.' : 'INCEPTION was not found in the Artiphon folder on this PC.'} Every sound made here is kept in My sounds (Open the folder shows it). None of these can repair an Orba that keeps restarting.`;
+    // INCEPTION was only the test (P1 check): the Artiphon folder is named for every sound made in Artiphon Connect.
+    const conn = (a.mySounds || []).filter(x => x.source === 'connect').length;
+    const connText = conn ? `${plural(conn, 'sound')} made in Artiphon Connect ${conn === 1 ? 'is' : 'are'} in the Artiphon folder on this PC.` : '';
+    return [bkText, connText, 'Every sound made here is kept in My sounds (Open the folder shows it). None of these can repair an Orba that keeps restarting.'].filter(Boolean).join(' ');
   }),
   topic('report', 'Problem report', () => 'Save a problem report puts the app’s recent log, the Orba’s mode changes, the state of the last transfer, the details of your sounds (not the names of your audio files), what this app knows of your Orba and the checks before a change into a new folder on this PC. The app adds its newest 3 transfer records, which hold parts of the sound data and the names of files on the Orba. Nothing is uploaded.'),
-  topic('keys', 'Keys and buttons', () => 'Enter presses the big button at the bottom right. Esc goes back, or stops a send. On Help, Esc only closes Help. I, or Where am I?, says where you are and what comes next. Stop after this file is at the top right while a sound is sent, also on Help. Space is the looper key.'),
+  topic('keys', 'Keys and buttons', () => 'Key A opens My sounds. Enter presses the big button at the bottom right. Esc goes back, or stops a send. On Help, Esc only closes Help. I, or Where am I?, says where you are and what comes next. Stop after this file is at the top right while a sound is sent, also on Help. Space is the looper key.'),
 ]);
 const TOPIC_KEYS = new Set(HELP_TOPICS.map(t => t.key));
 const validTopic = k => (TOPIC_KEYS.has(k) ? k : null);
@@ -472,7 +478,7 @@ function ctxOf(s, V, env) {
 }
 
 function NOSTART() {
-  return { id: 'nostart', key: 'nostart', ...plainKicker('Add sound'), title: 'Add sound did not start', text: 'See Diagnostics.', nospots: true };
+  return { id: 'nostart', key: 'nostart', ...plainKicker('My sounds'), title: 'My sounds did not start', text: 'See Diagnostics.', nospots: true };
 }
 
 // ---- 4.2 adding a sound ---------------------------------------------------------------------------
@@ -524,61 +530,65 @@ function FILES(c) {
   });
   // The empty folder's one cell: in the Tab order (focused), so the keyboard reaches it.
   if (empty) cells[0] = wz('Open the Sounds to add folder', 'openToAdd', null, { sub: 'Documents › Orba 2 Studio', aria: 'Open the Sounds to add folder', why: reading ? READING : null, focused: true });
-  const msg = looking ? 'Looking for sound files…'
-    : empty ? `${error ? sentence(error) : `No sound files were found in ${label}.`} Put files in Documents › Orba 2 Studio › Sounds to add, or try a starter sound.` : '';
+  const dropErr = d.phase === 'error' && !V.fromList;
+  // The file being read: a row of the list, else the one dropped on the screen.
+  const readName = !reading ? '' : rows.find(r => r.token === V.reading)?.name || d.source?.name || '';
+  // C1: while a file is read the cells are hidden, and the message over them says which file (SPEC 4.4).
+  const readMsg = reading ? (readName ? `Reading ${readName}…` : READING) : '';
+  const emptyText = empty ? `${error ? sentence(error) : `No sound files were found in ${label}.`} Put files in Documents › Orba 2 Studio › Sounds to add, or try a starter sound.` : '';
+  const msg = readMsg || (looking ? 'Looking for sound files…' : emptyText);
   const prev = page > 0 ? wz('Previous page', 'filesPage', { dir: -1 }, { slot: 'prev' }) : null;
   const next = page < pages - 1 ? wz('Next page', 'filesPage', { dir: 1 }, { slot: 'next' }) : null;
-  // H2: no row on this page can be used (each one has a problem a retry does not fix): Main opens "Other
-  // file…", and the Alt that does the same is gone (one spot for one thing).
-  const otherMain = !empty && !looking && !useRow;
-  const main = empty ? wz('Look again', 'relist', { key }, reading ? { why: READING } : {})
-    : looking ? wz(focused ? `Use ${focused.name}` : 'Use a sound', 'useRow', null, { why: reading ? READING : 'Looking for sound files…' })
-      : otherMain ? act('Other file…', 'addsound.pick')
+  // H2, D8: no row on this page can be used (each one has a problem a retry does not fix): Main switches the
+  // list to the starter sounds, which can always be used.
+  const starterMain = !empty && !looking && !useRow;
+  const main = empty ? wz('Look again', 'relist', { key }, reading ? { why: readMsg } : {})
+    : looking ? wz(focused ? `Use ${focused.name}` : 'Use a sound', 'useRow', null, { why: reading ? readMsg : 'Looking for sound files…' })
+      : starterMain ? wz('Use a starter sound', 'filter', { key: 'starter' }, reading ? { why: readMsg } : {})
         // J2: the row is no longer listed: Main lists the same folder again (its rows get new tokens).
-        : relist ? wz('Look again', 'relist', { key }, reading ? { why: READING } : {})
+        : relist ? wz('Look again', 'relist', { key }, reading ? { why: readMsg } : {})
         // The row gave a problem a retry can fix: Main tries it again, and says so (G4).
-          : wz(`${retry ? 'Try' : 'Use'} ${useRow.name}${retry ? ' again' : ''}`, 'useRow', { token: useRow.token }, reading ? { why: READING } : {});
-  const dropErr = d.phase === 'error' && !V.fromList;
+          : wz(`${retry ? 'Try' : 'Use'} ${useRow.name}${retry ? ' again' : ''}`, 'useRow', { token: useRow.token }, reading ? { why: readMsg } : {});
   const filesWord = plural(rows.length, 'file');
   const placeOf = f => [f.name, f.where, f.seconds != null ? durText(f.seconds) : ''].filter(Boolean).join(', ');
   // The focused row, said with the problem it gave when it was tried (its line 2 shows that instead); then
-  // what Enter does: use it, try it again, use the row Main moved to, or Other file.
+  // what Enter does: use it, try it again, use the row Main moved to, or the starter sounds.
   const at = focused ? placeOf(focused) + (problemOf(focused) ? `: ${dropDot(problemOf(focused))}` : '') : '';
   // The Enter sentence alone (enterSay on the screen): Where am I? with the focus on another button takes
   // exactly it out, also when a name or "1.5 s" in it has a dot.
-  const enterOnly = otherMain ? 'Press Enter for Other file.'
+  const enterOnly = starterMain ? 'Press Enter to use a starter sound.'
     : relist ? `Press Enter to look again in ${label}.`
       : use !== fi ? `Press Enter to use ${placeOf(useRow)}.`
         : `Press Enter to ${retry ? 'try it again' : 'use it'}.`;
-  const enterSay = otherMain ? `No other file on this page can be used. ${enterOnly}${next ? ' Or press Next page.' : prev ? ' Or press Previous page.' : ''}`
-    : `${enterOnly} Or press Other file.`;
+  const enterSay = starterMain ? `No other file on this page can be used. ${enterOnly}${next ? ' Or press Next page.' : prev ? ' Or press Previous page.' : ''}`
+    : enterOnly;
   const factsLine = dropErr ? `${d.source?.name || 'This file'}: ${d.error || 'it could not be read.'}` : FILE_HINT;
   // A file that could not be read is said again by Where am I? (its only place on screen is the facts line).
   const errSay = dropErr ? ` ${sentence(factsLine)}` : '';
-  // The file being read: a row of the list, else the one dropped or chosen with Other file….
-  const readName = !reading ? '' : rows.find(r => r.token === V.reading)?.name || d.source?.name || '';
   return {
     id: 'files', key: key2, ...newKicker(1),
     kicker: `New sound 1 of 3 · ${label}, page ${page + 1} of ${pages}${skippedBig > 0 ? ` · ${plural(skippedBig, 'big file')} not shown` : ''}`,
     title: 'Choose a sound',
     list: {
       filters: FILTERS.map((f, i) => wz(f.label, 'filter', { key: f.key }, { slot: `filter${i}`, checked: f.key === key })),
-      // msgSlot: the message's area (listMsg while looking; emptyMsg beside "Open the Sounds to add folder").
-      cells, msg, msgSlot: msg ? (empty ? 'emptyMsg' : 'listMsg') : null,
+      // msgSlot: the message's area (listMsg over the cells while looking or reading; emptyMsg beside "Open the
+      // Sounds to add folder").
+      cells, msg, msgSlot: msg ? (empty && !reading ? 'emptyMsg' : 'listMsg') : null,
       // A page spot that cannot be used is gone, never dimmed (F1).
       prev, next,
       page, pages, focusIdx: fi, filter: key,
     },
     facts: factsLine, factsCls: dropErr ? 'warn' : '',
-    main, alt: otherMain ? null : act('Other file…', 'addsound.pick'),
-    back: d.phase === 'ready' ? backTo('flow') : null, help: 'pick',
-    // While a file is read nothing but Other file… can be pressed: the line says so, never "Press Enter".
-    sayLine: reading ? `Choose a sound.${errSay} ${label}. ${readName ? `Reading ${readName}…` : READING} Or press Other file.`
-      : looking ? `Choose a sound.${errSay} ${label}: ${msg} Or press Other file.`
+    // D8: no "Other file…" (no Windows file picker): Alt is empty. Back goes to My sounds.
+    main, alt: null,
+    back: backTo('sounds'), help: 'pick',
+    // While a file is read nothing on the list can be pressed: the line says so, never "Press Enter".
+    sayLine: reading ? `Choose a sound.${errSay} ${label}. ${readMsg}`
+      : looking ? `Choose a sound.${errSay} ${label}: ${msg}`
         // The empty folder: what Enter does (Look again) and the folder button beside the message.
-        : msg ? `Choose a sound.${errSay} ${label}: ${msg} Press Enter to look again. Or press Open the Sounds to add folder, or Other file.`
+        : empty ? `Choose a sound.${errSay} ${label}: ${msg} Press Enter to look again. Or press Open the Sounds to add folder.`
         : `Choose a sound.${errSay} ${label}, page ${page + 1} of ${pages}, ${filesWord}. ${at}. ${enterSay}`,
-    enterSay: reading || looking ? '' : msg ? 'Press Enter to look again.' : enterOnly,
+    enterSay: reading || looking ? '' : empty ? 'Press Enter to look again.' : enterOnly,
   };
 }
 
@@ -635,7 +645,7 @@ function SEND(c) {
     id: 'send', key: v, ...newKicker(2), title, text,
     result: jobErr || line, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
     extras: [wz('Change name or note', 'place', { place: 'edit' }, { slot: 'sendEdit' })],
-    alt: hearBtn(c), main, facts: facts(v === 'send' ? 'send' : 'resume', c.s),
+    alt: hearBtn(c), main, facts: facts(v === 'send' ? 'send' : 'resume', c.s, undefined, c.now),
     back: backTo('files'), help: 'pick',
   };
 }
@@ -648,7 +658,7 @@ function USE(c) {
     text: `${t} is on your Orba. Every file was checked. Next, load it as your Bass sound to try it. You are asked first, with a warning.`,
     result: jobErr || `Your Bass sound now: ${c.bass}.`, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
     main: act(`Use ${t} as my Bass…`, 'addsound.load', { id: row.id }), alt: wz('Do it later', 'later', { title: t }),
-    facts: facts('load', c.s),
+    facts: facts('load', c.s, undefined, c.now),
   };
 }
 // DECIDE: keep the new Bass, or put the old one back. Both answers sit in the answer row, the same size
@@ -661,18 +671,25 @@ function DECIDE(c) {
   const waiting = c.now < at + KEEP_WAIT_MS;
   const stock = c.A.backWay === 'stock';
   const canBack = !!(ll.bassBefore && ll.backKind);
-  const busyLine = LIB_BUSY[c.V.libLoad]?.(ll) || null;
+  // C1: the buttons are hidden while the way back loads through the library: the line says when they come back.
+  const busyLine = LIB_BUSY[c.V.libLoad] ? `${LIB_BUSY[c.V.libLoad](ll)} The buttons come back when it is done.` : null;
+  // A3: a load that did not work is never kept: Keep is hidden, and the line says why.
+  const failedLoad = (c.A.mySounds || []).some(r => r.id === ll.id && (r.stateKey === 'failed' || r.stateKey === 'failedbass'));
+  const left = Math.max(1, Math.ceil((at + KEEP_WAIT_MS - c.now) / 1000));
+  const waitText = `Try the sound first. Keep shows in ${plural(left, 'second')}.`;
   const ans0 = stock ? act('Use the stock Bass now…', 'addsound.stockNow') : canBack ? act(`Put ${ll.bassBefore} back…`, 'addsound.putBack') : null;
-  // Keep waits a moment (the 3 s wait, a click burst: KEEP_WAIT_TEXT) or while a Bass sound loads: timed,
-  // so it stays in place, dimmed. Refused for any other reason it is hidden, and the line says why (G1).
-  const keepWhy = busyLine || (waiting ? KEEP_WAIT_TEXT : c.env.whyNot('addsound.keep') || null);
-  const ans1 = act(`Keep ${ll.title}…`, 'addsound.keep', null, { why: keepWhy, timed: !!busyLine || keepWhy === KEEP_WAIT_TEXT });
+  // Keep waits a moment (the 3 s wait, a click burst: KEEP_WAIT_TEXT) or while a Bass sound loads: timed.
+  // C1: hidden either way (space kept); the line says why and when it shows (G1).
+  const keepWhy = failedLoad ? KEEP_FAILED_TEXT : busyLine || (waiting ? waitText : c.env.whyNot('addsound.keep') || null);
+  const ans1 = act(`Keep ${ll.title}…`, 'addsound.keep', null, { why: keepWhy, timed: !failedLoad && (!!busyLine || waiting || keepWhy === KEEP_WAIT_TEXT) });
   const backWhy = ans0 ? c.env.whyNot(ans0.id) || null : null;
   if (ans0 && busyLine) Object.assign(ans0, { why: busyLine, timed: true });
   // DECIDE's title says "X is your Bass now": the stock text leaves out its own first sentence (said once).
+  // A3: a load that did not work is not offered to keep, so the text names only the way back.
   const text = stock ? `${stockStep5Text(ll, c.env.whyNot('addsound.putBack'), { lead: false })} Decide before you switch the Orba off.`
-    : canBack ? `Play a few notes to try it. Then keep it, or put ${ll.bassBefore} back. Decide before you switch the Orba off.`
-      : 'Play a few notes to try it. Then keep it, or pick another Bass sound on the Sounds screen. Decide before you switch the Orba off.';
+    : failedLoad ? (canBack ? `Put ${ll.bassBefore} back before you switch the Orba off.` : 'Pick another Bass sound on the Sounds screen before you switch the Orba off.')
+      : canBack ? `Play a few notes to try it. Then keep it, or put ${ll.bassBefore} back. Decide before you switch the Orba off.`
+        : 'Play a few notes to try it. Then keep it, or pick another Bass sound on the Sounds screen. Decide before you switch the Orba off.';
   // A put back of this load that failed (its own load job, or reading its copy before the confirm) (F6).
   // The load of the new sound itself may have ended with no clear answer: that is ll.unclear's line.
   const busy = !!j.phase && j.phase !== 'idle';
@@ -688,7 +705,8 @@ function DECIDE(c) {
   // F8: a load the app was closed in: the Orba was not asked, so "did not answer" would be untrue.
   else if (ll.cut) { result = 'The app was closed while it loaded. Try it, then decide.'; cls = 'warn'; }
   else if (ll.unclear) { result = LOAD_NO_ANSWER.text; cls = 'warn'; }
-  else if (waiting) result = KEEP_WAIT_TEXT;
+  else if (failedLoad) { result = KEEP_FAILED_TEXT; cls = 'warn'; }
+  else if (waiting) result = waitText;
   // The way back is refused (unplugged, read-only after the load): say why.
   else if (backWhy) { result = backWhy; cls = 'warn'; }
   else if (ll.restored) result = 'The app was closed before you decided.';
@@ -698,14 +716,18 @@ function DECIDE(c) {
     ...(mine ? newKicker(3) : plainKicker('Try your new Bass')), title: `${ll.title} is your Bass now`, text, result, resultCls: cls, resultErr: err,
     ans0, ans1, main: act('Say what to do', 'addsound.say', null, busyLine ? { why: busyLine } : {}),
     // A way back that is gone (G1) is not named: its reason is.
-    esc: 'say', escSay: ans0 && backWhy && !busyLine ? `Choose: keep ${ll.title}. ${sentence(backWhy)}`
-      : `Choose: keep ${ll.title}, or ${ans0 ? vn(ans0.label) : 'pick another Bass sound on the Sounds screen'}.`,
-    soundsWhy: 'Decide first: keep it, or put the old Bass back.', R: true, repaintAt: waiting ? at + KEEP_WAIT_MS : null,
+    esc: 'say', escSay: failedLoad ? `${sentence(KEEP_FAILED_TEXT)} ${ans0 && backWhy && !busyLine ? sentence(backWhy) : `Next: ${ans0 ? vn(ans0.label) : 'pick another Bass sound on the Sounds screen'}.`}`
+      : ans0 && backWhy && !busyLine ? `Choose: keep ${ll.title}. ${sentence(backWhy)}`
+        : `Choose: keep ${ll.title}, or ${ans0 ? vn(ans0.label) : 'pick another Bass sound on the Sounds screen'}.`,
+    soundsWhy: 'Decide first: keep it, or put the old Bass back.', R: true,
+    // The seconds left are said: the screen is painted again when the number changes, and when Keep shows.
+    repaintAt: waiting ? at + KEEP_WAIT_MS - (left - 1) * 1000 : null,
   };
 }
 function DONEKEPT(c) {
   const t = c.row.title;
-  return { id: 'donekept', key: 'donekept', ...newKicker(3, 'done'), title: `${t} is your Bass sound`, text: 'Your Orba starts with it next time too.', main: wz('Add another sound', 'another') };
+  return { id: 'donekept', key: 'donekept', ...newKicker(3, 'done'), title: `${t} is your Bass sound`, text: 'Your Orba starts with it next time too.',
+    main: wz('Back to my sounds', 'mine'), alt: wz('Add another sound', 'another') };
 }
 // The Bass the Orba reports now ('' when it named none): DONEKEPT and DONEBACK name only that one (F4).
 const reportedBass = c => String(c.dev.state?.bassName || '').trim();
@@ -716,7 +738,7 @@ function DONEBACK(c) {
   return {
     id: 'doneback', key: 'doneback', ...newKicker(3, 'done'), title,
     text: `${t} stays on your Orba. You can try it again here or from My sounds.`,
-    main: wz('Add another sound', 'another'), alt: act(`Use ${t} as my Bass…`, 'addsound.load', { id: c.row.id }),
+    main: wz('Back to my sounds', 'mine'), alt: act(`Use ${t} as my Bass…`, 'addsound.load', { id: c.row.id }),
   };
 }
 function SOUNDFAILED(c) {
@@ -742,7 +764,7 @@ function FINISH(c, fin) {
     alt: wz('Add a different sound', 'skipFinish', { id: fin.args.id }),
     // Finish sending of this sound that failed: its job error (F6).
     ...jobErrOf(c, fin.args.id),
-    facts: facts('resume', c.s), R: true, help: 'stop',
+    facts: facts('resume', c.s, undefined, c.now), R: true, help: 'stop',
   };
 }
 
@@ -770,10 +792,10 @@ export const CONNECT_UNCHECKED_TITLE = 'Artiphon Connect was not checked';
 export const CONNECT_UNCHECKED_CARD = 'This app could not check whether Artiphon Connect is open. Close Connect if it is open, then press Check again. This screen also checks every 10 seconds.';
 /** A text that ends with RESTART_TEXT, under a title that says it: the sentence is left out (said once). */
 const withoutRestart = t => String(t ?? '').replace(RESTART_TEXT, '').replace(/\s+/g, ' ').trim() || String(t ?? '');
-function CHECKLIST(X, s) {
+function CHECKLIST(X, s, env = {}) {
   const cl = s?.addSound?.checklist || {};
   const st = cl.tick?.statements?.length === TICK_STATEMENTS.length ? cl.tick.statements : TICK_STATEMENTS;
-  const w = factWords(kindOf(X.main?.id), s);
+  const w = factWords(kindOf(X.main?.id), s, nowOf(env));
   return {
     id: 'checklist', key: 'checklist', kicker: X.kicker, steps: X.steps || null, title: 'Check four things',
     text: st.map((t, i) => `${i + 1}. ${t}`).join('\n'), block: true, result: '',
@@ -807,7 +829,7 @@ export function gated(X, s = {}, env = {}) {
   if (!X?.main?.id || typeof env.whyNot !== 'function') return X;
   const why = env.whyNot(X.main.id, X.main.args);
   if (!why) return X;
-  if (why === TICK_TEXT) return CHECKLIST(X, s);
+  if (why === TICK_TEXT) return CHECKLIST(X, s, env);
   // The engine's exact texts; startsWith catches loadBatteryWhy ("Charge the Orba … Or use the stock Bass now.").
   const item = (s?.addSound?.checklist?.auto || []).find(x => !x.ok && x.id !== 'latch' && x.why && ORBAWAIT_CARD[x.id]
     && (why === x.why || why.startsWith(`${x.why} `)));
@@ -905,73 +927,133 @@ function STOP(c) {
 }
 
 // ---- 4.5 places -----------------------------------------------------------------------------------
-const soundSub = r => { const st = r.stateKey === 'partial' ? 'Cannot be finished' : r.state || ''; return st.length > 24 ? st : [st, r.noteName, r.totalBytes ? mbText(r.totalBytes) : ''].filter(Boolean).join(' · '); };
+// MINE (SPEC 4.1): the part line names the four sounds the Orba plays now, in the frame's own text colour.
+const PARTS = Object.freeze([['Drum', 'drumName'], ['Bass', 'bassName'], ['Chord', 'chordName'], ['Lead', 'leadName']]);
+/** "On your Orba now: Drum X · Bass Y (yours) · Chord Z · Lead W." Only Bass sounds are made here, so only the Bass can be "(yours)". */
+export function partLine(s = {}) {
+  const st = s?.device?.state || {};
+  const mine = new Set((s?.addSound?.mySounds || []).map(r => norm(r.title)));
+  const words = PARTS.map(([w, k]) => {
+    const n = String(st[k] ?? '').trim();
+    return `${w} ${n ? `${n}${k === 'bassName' && mine.has(norm(n)) ? ' (yours)' : ''}` : 'not read yet'}`;
+  });
+  return `On your Orba now: ${words.join(' · ')}.`;
+}
+/** A cell's line 2: "{place} · {note} · {files} files, {mb}" (a long place alone, so it is never cut). */
+const soundSub = r => {
+  const st = r.stateKey === 'partial' ? 'Cannot be finished' : r.state || '';
+  if (st.length > 24) return st;
+  const size = [r.count ? plural(r.count, 'file') : '', r.totalBytes ? mbText(r.totalBytes) : ''].filter(Boolean).join(', ');
+  return [st, r.noteName, size].filter(Boolean).join(' · ');
+};
+const WARN_KEYS = new Set(['stopped', 'partial', 'failed', 'failedbass']);
 function SOUNDS(c) {
   const rows = c.A.mySounds || [];
   const size = clamp(Number(c.A.pageSize) || 4, 1, 4);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const page = clamp(c.A.page | 0, 0, pages - 1);
   const on = rows.slice(page * size, page * size + size);
-  const focusRow = on.find(r => r.id === c.V.soundFocus) || on.find(r => r.id === c.A.selected) || on[0] || null;
+  // The cell the keyboard is on (SPEC 4.1): marked (a thick border); Enter on it opens it. Main adds a sound.
+  const focusRow = on.find(r => r.id === c.V.soundFocus) || null;
   const cells = [0, 1, 2, 3].map(i => {
     const r = on[i];
     if (!r) return null;
-    // current: the row Main opens, marked as on FILES (a thick border, aria-current), so the mark and Main's
-    // "Open X" always name the same row, also after the arrow keys moved the focus.
-    return { label: r.title, sub: soundSub(r), cls: ['stopped', 'partial', 'failed', 'failedbass'].includes(r.stateKey) ? 'warn' : '',
-      aria: `${r.title}. ${r.state}.${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
+    return { label: r.title, sub: soundSub(r), cls: WARN_KEYS.has(r.stateKey) ? 'warn' : '',
+      aria: `${r.title}. ${sentence(r.state)}${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
       focused: r === focusRow, current: r === focusRow };
   });
   const empty = !rows.length;
-  // The count line is one line: the empty list says it short, and the rest in the cell area (never cut).
-  const count = empty ? c.A.listError || '0 sounds' : `${plural(rows.length, 'sound')} · page ${page + 1} of ${pages}`;
+  const used = Number.isFinite(c.A.checklist?.spaceUsed) ? c.A.checklist.spaceUsed : spaceUsed(rows, { bassName: c.dev.state?.bassName });
   const emptyMsg = empty && !c.A.listError ? 'Sounds you make here are listed here, and sounds made in Artiphon Connect.' : '';
+  const alt = act(LIST_ORBA_LABEL, 'addsound.listOrba');
+  const altWhy = typeof c.env.whyNot === 'function' ? c.env.whyNot(alt.id) || null : null;
+  // The result line (SPEC 4.1): one sentence, the first that applies: why a press is hidden, this session's
+  // listing, the C4 notice (until Main was pressed here once), else nothing.
+  const listLine = c.A.lastList?.line || '';
+  // With no sound to open, the notice ("Press a sound in the list to open it") has nothing to point at.
+  const notice = rows.length && !c.env.mineMainSeen && !c.V.mineMainSeen ? MINE_NOTICE : '';
+  const result = c.A.listError || (altWhy ? sentence(altWhy) : '') || listLine || notice;
+  const k = rows.length;
   return {
-    id: 'sounds', key: empty ? 'sounds-empty' : 'sounds', ...plainKicker('My sounds'), title: empty && !c.A.listError ? 'No sounds yet' : 'Open one of your sounds',
+    id: 'sounds', key: empty ? 'sounds-empty' : 'sounds', ...plainKicker(`My sounds · page ${page + 1} of ${pages} · ${used > 0 ? mbText(used) : '0 MB'} of 200 MB used on your Orba`),
+    title: empty ? 'No sounds yet' : 'Your sounds',
     list: {
-      count, cells, msg: emptyMsg, msgSlot: emptyMsg ? 'listMsg' : null,
+      count: partLine(c.s), cells, msg: emptyMsg, msgSlot: emptyMsg ? 'listMsg' : null,
       folder: act('Open the folder', 'addsound.openFolder', null, { slot: 'folder', aria: 'Open the folder with your sounds' }),
       // A page spot that cannot be used is gone, never dimmed (F1).
       prev: page > 0 ? act('Previous page', 'addsound.pagePrev', null, { slot: 'prev' }) : null,
       next: page < pages - 1 ? act('Next page', 'addsound.pageNext', null, { slot: 'next' }) : null,
       page, pages, focusIdx: Math.max(0, on.indexOf(focusRow)),
     },
-    main: focusRow ? wz(`Open ${focusRow.title}`, 'openSound', { id: focusRow.id }) : null,
-    back: backTo('flow'), soundsSelf: true,
-    sayLine: empty ? (emptyMsg ? `My sounds. No sounds yet. ${emptyMsg}` : `My sounds. ${sentence(count)} Nothing to open yet.`)
-      : `My sounds, page ${page + 1} of ${pages}, ${plural(rows.length, 'sound')}. ${focusRow.title}: ${sentence(focusRow.state)} Press Enter to open it.`,
+    facts: result, factsCls: c.A.listError || altWhy ? 'warn' : '',
+    alt: altWhy ? { ...alt, why: altWhy } : alt,
+    main: wz('Add a sound', 'addSound'), mineMain: true,
+    back: act('All sounds', 'sounds.all'), soundsSelf: true,
+    sayLine: `My sounds, page ${page + 1} of ${pages}, ${plural(k, 'sound')}. ${partLine(c.s)} ${emptyMsg ? `${emptyMsg} ` : ''}${result ? `${sentence(result)} ` : ''}Press Enter to add a sound.${k && !(notice && result === notice) ? ' Press a sound to open it.' : ''}`,
+    enterSay: 'Press Enter to add a sound.',
   };
 }
 function rowInfo(row) {
-  if (row.stateKey === 'partial') return PARTIAL_TEXT;
   const sz = [row.count ? plural(row.count, 'sound file') : '', row.totalBytes ? mbText(row.totalBytes) : ''].filter(Boolean).join(', ');
   if (row.source === 'connect') return [sz, 'from Artiphon Connect'].filter(Boolean).join(' · ');
   const day = row.createdAt ? madeOn(row.createdAt).replace(/,?\s*\d{1,2}:\d{2}.*$/, '') : '';
   return [sz, day ? `made ${day}` : ''].filter(Boolean).join(' · ');
 }
+const isoDay = iso => (iso ? madeOn(iso).replace(/,?\s*\d{1,2}:\d{2}.*$/, '') : '');
+const failedWords = row => FAILED_WHY_TEXT[row?.failedWhy] || FAILED_WHY_TEXT.error;
+/**
+ * SOUND (SPEC 4.2, part 1 table): the place sentence, Main, Alt and the ans0 extra of one sound. The place is
+ * the record's (a row the last listing did not show keeps its record's Main; its sentence says so).
+ */
+export function soundPlan(sel, c) {
+  const t = sel.title, app = sel.source !== 'connect', id = { id: sel.id };
+  const place = sel.stateKey === 'notfound' ? sel.recordKey || 'onorba' : sel.stateKey;
+  const check = act(verifyLabel(t), 'addsound.verify', id);
+  const hear = app ? (c.A.hearing ? act('Stop hearing', 'addsound.hearStop', null, { icon: 'stop' }) : act('Hear it on this PC', 'addsound.hearRow', id, { icon: 'play' })) : null;
+  const checkedOn = isoDay(app ? sel.installedAt : sel.checkedAt);
+  let text = '', main = null, alt = null, result = '';
+  switch (place) {
+    case 'pc': text = sel.found ? FOUND_TEXT(t) : 'Saved on this PC. Not on your Orba.'; main = act(sendLabel(t), 'addsound.resume', id); alt = sel.found ? check : hear; break;
+    case 'stopped': text = 'Part of it is on your Orba.'; main = act(`Finish sending ${t}…`, 'addsound.resume', id); break;
+    case 'partial': text = PARTIAL_TEXT; result = 'Make it again under a new name.'; break;
+    case 'onorba': text = checkedOn ? `Every file was checked ${checkedOn}.` : 'Every file was checked.'; main = act(`Use ${t} as my Bass…`, 'addsound.load', id); alt = check; break;
+    case 'bass': text = `${t} is your Bass.`; main = check; alt = hear; break;
+    case 'failed': {
+      const on = isoDay(sel.failedAt);
+      text = `It did not work as your Bass${on ? ` on ${on}` : ''}: ${failedWords(sel)}. Do not load it again unless you are at your Orba.`;
+      main = check; alt = act(tryAgainLabel(t), 'addsound.tryAgain', id);
+      break;
+    }
+    case 'failedbass': {
+      text = `It did not work as your Bass: ${failedWords(sel)}.`;
+      // B2: Put {before} back… when the last load was this one and it may run; else the stock Bass.
+      const ll = c.ll;
+      const pb = ll && ll.id === sel.id && ll.bassBefore ? act(`Put ${ll.bassBefore} back…`, 'addsound.putBack') : null;
+      main = pb && !(typeof c.env.whyNot === 'function' && c.env.whyNot(pb.id)) ? pb : act('Use the stock Bass now…', 'addsound.stockNow');
+      alt = check;
+      break;
+    }
+    case 'connect': text = 'Made in Artiphon Connect. Not checked on your Orba.'; main = act(`${connectResumeName(t)}…`, 'addsound.resume', id); alt = check; break;
+    default: text = sentence(sel.state);
+  }
+  if (sel.stateKey === 'notfound') { text = NOT_FOUND_TEXT; alt = check; }
+  // ans0: the Recycle Bin, app sounds only; its rule hides it (with the reason on the result line).
+  const ans0 = app ? act('Move to the Recycle Bin…', 'addsound.trash', null, { cls: 'danger' }) : null;
+  return { place, text, main, alt, ans0, result };
+}
 function SOUND(c) {
   const sel = typeof c.env.selectedRow === 'function' ? c.env.selectedRow() : c.env.selectedRow || null;
   if (!sel) return SOUNDS(c);
-  const t = sel.title, k = sel.stateKey, app = sel.source !== 'connect', id = { id: sel.id };
-  let main = null, alt = null;
-  if (k === 'pc') main = act(`Send ${t} to the Orba…`, 'addsound.resume', id);
-  else if (k === 'stopped' && app) main = act(`Finish sending ${t}…`, 'addsound.resume', id);
-  else if (k === 'connect') main = act(`${connectResumeName(t)}…`, 'addsound.resume', id);
-  else if (k === 'onorba') { main = act(`Use ${t} as my Bass…`, 'addsound.load', id); if (app) alt = act(verifyLabel(t), 'addsound.verify', id); }
-  else if (k === 'bass') { if (app) main = act(verifyLabel(t), 'addsound.verify', id); }
-  // B3: a sound that did not work (also while it is the Bass): only its check is offered.
-  else if (k === 'failed' || k === 'failedbass') { if (app) alt = act(verifyLabel(t), 'addsound.verify', id); }
-  const result = '', cls = 'info';
-  const info = rowInfo(sel);
+  const p = soundPlan(sel, c);
+  const info = sel.stateKey === 'partial' ? '' : rowInfo(sel);
   return {
     // armKey: the key the arm guard follows. Another row under this screen (a page turn, a list read) is a
     // new screen for it: the guard re-arms, the title is said and the focus goes to Main.
-    id: 'sound', key: 'sound', armKey: `sound:${sel.id}`, ...plainKicker('My sounds'), title: t,
-    text: k === 'partial' ? PARTIAL_TEXT : [info ? sentence(info) : '', sentence(sel.state), sel.noteName ? `Note ${sel.noteName}.` : ''].filter(Boolean).join(' '),
-    result, resultCls: cls, ...jobErrOf(c, sel.id), main, alt,
-    extras: app ? [act('Move to the Recycle Bin…', 'addsound.trash', null, { slot: 'trash', cls: 'danger' })] : [],
-    // The checks the big press needs: Main's, or Alt's when Check is the only one (a sound that did not work).
-    facts: facts(kindOf((main || alt)?.id), c.s), back: backTo('sounds'),
+    id: 'sound', key: 'sound', armKey: `sound:${sel.id}`, ...plainKicker('My sounds'), title: sel.title,
+    text: [info ? sentence(info) : '', sel.noteName ? `Note ${sel.noteName}.` : '', p.text].filter(Boolean).join(' '),
+    result: p.result, resultCls: p.result ? 'warn' : 'info', ...jobErrOf(c, sel.id), main: p.main, alt: p.alt, ans0: p.ans0, place: p.place,
+    // The checks the big press needs: Main's, or Alt's when there is no Main.
+    facts: facts(kindOf((p.main || p.alt)?.id), c.s, undefined, c.now), back: backTo('sounds'),
   };
 }
 const WAITING_IDS = new Set(['run', 'stop', 'decide', 'checklist', 'orbawait']);
@@ -1097,6 +1179,8 @@ function finish(X, c) {
     facts: X.facts || '', factsCls: X.factsCls || '',
     extras: X.extras || [], list: X.list || null, progress: X.progress || null, helpText: X.helpText ?? null, block: !!X.block,
     editOk: X.editOk, behind: X.behind || null, guards: X.guards || null, repaintAt: X.repaintAt ?? null,
+    // SOUND (4.2): the place of the sound shown (the record's for "Not found"); the shot hook checks it.
+    place: X.place || null,
     spots, ...Object.fromEntries(['stop', 'ans0', 'ans1', 'alt', 'main', 'back', 'sounds', 'report'].map(n => [n, spots[n]])),
     help: topic, escSay: X.escSay || '', sayLine: X.sayLine || '', enterSay: X.enterSay || '', mainSay: X.mainSay || '',
   };
@@ -1121,26 +1205,46 @@ function finish(X, c) {
     spots[n] = null;
     if (n === 'back' || n === 'sounds' || n === 'report' || n === 'stop') screen[n] = null;   // the copies on the screen (screen.help is the topic)
   }
-  // A refused Alt or extra is gone too (DONEBACK's "Use X as my Bass…" with the Orba unplugged, EDIT's note
-  // buttons at the end of the range): never a control
-  // that is refused until something else is done.
-  if (spots.alt?.why) { spots.alt = null; screen.alt = null; }
+  // C1 (SPEC 3.3): the screen says why a press is hidden, once. On a list screen the cells cover the result
+  // rectangle, so the reason goes on the facts line (it replaces the checks there).
+  const sayWhy = why => {
+    const w = sentence(why);
+    if (!w || `${screen.text} ${screen.result} ${screen.facts} ${screen.list?.msg || ''}`.replace(/\s+/g, ' ').includes(w)) return;
+    if (screen.list) { screen.facts = w; screen.factsCls = 'warn'; return; }
+    screen.result = [screen.result, w].filter(Boolean).join(' ');
+    if (!screen.resultCls || screen.resultCls === 'info') screen.resultCls = 'warn';
+  };
+  // C1: while a Bass sound loads through the library (V.libLoad: DECIDE's or SOUND's way back), the screen's own
+  // presses are hidden by the view; the line says what loads and that they come back (DECIDE says it itself).
+  if (LIB_BUSY[c.V.libLoad] && X.id !== 'decide') sayWhy(`${LIB_BUSY[c.V.libLoad](c.ll || {})} The buttons come back when it is done.`);
+  // A refused Alt is gone (DONEBACK's "Use X as my Bass…" with the Orba unplugged); the line says why.
+  if (spots.alt?.why) { sayWhy(spots.alt.why); spots.alt = null; screen.alt = null; }
+  // A refused extra is gone too (EDIT's note buttons at the end of the range: the buttons themselves say it).
   screen.extras = screen.extras.filter(x => !x || x.kind === 'input' || !x.why);
   // G1: an answer refused for a reason that is not a wait that ends by itself (timed: the 3 s wait, Keep in
   // a click burst, a Bass sound loading) is gone too, e.g. with the Orba unplugged on DECIDE. The
   // line then says why and what to do: the card's result names the reason, else it is added here.
   for (const n of ANSWER_SPOTS) {
     const b = spots[n];
-    if (!b?.why || b.timed) continue;
+    if (!b?.why) continue;
+    sayWhy(b.why);
+    // C1: a timed answer (the wait, a click burst, a Bass sound loading) is hidden and comes back by itself:
+    // it stays on the screen as gone, so the view keeps its place and the where line can name it.
+    if (b.timed) { b.gone = true; continue; }
     spots[n] = null;
     screen[n] = null;
-    const why = sentence(b.why);
-    if (!`${screen.text} ${screen.result}`.includes(why)) {
-      screen.result = [screen.result, why].filter(Boolean).join(' ');
-      if (!screen.resultCls || screen.resultCls === 'info') screen.resultCls = 'warn';
-    }
   }
-  screen.focus = X.focus || (shown(spots.main) ? 'main' : shown(spots.alt) ? 'alt' : 'frame');
+  // C1: Main that cannot run now is hidden (gone), never dimmed: Enter then presses nothing, and the line
+  // says why. List cells, filters and pages that cannot be pressed now are hidden the same way.
+  if (spots.main?.why) { spots.main.gone = true; sayWhy(spots.main.why); }
+  for (const b of buttonsOf(screen)) if (b.why && !b.gone && b !== spots.main && !SPOT_NAMES.some(n => spots[n] === b)) b.gone = true;
+  const live = b => shown(b) && !b.gone;
+  // The focus never lands on a hidden button: with Main gone it is the frame (SPEC 3.3), so a held Enter
+  // or a key press never reaches another spot by itself.
+  // A screen's own choice (ORBAWAIT-orba's Main) never puts it on a hidden press either.
+  const autoFocus = live(spots.main) ? 'main' : spots.main ? 'frame' : live(spots.alt) ? 'alt' : 'frame';
+  const hiddenAsk = (X.focus === 'main' && !live(spots.main)) || (X.focus === 'alt' && !live(spots.alt));
+  screen.focus = X.focus && !hiddenAsk ? X.focus : autoFocus;
   screen.enter = enterFor(screen);
   screen.esc = X.esc !== undefined ? X.esc : spots.back ? 'back' : null;
   return screen;
@@ -1164,7 +1268,19 @@ export function screenFor(s = {}, V = {}, env = {}) {
 /** What Enter on the frame does: 'main' (Main is shown and does something) or 'where'. Never an answer. */
 export function enterFor(screen) {
   const m = screen?.spots?.main ?? screen?.main;
-  return m && (m.id || m.wz) ? 'main' : 'where';
+  return m && !m.gone && (m.id || m.wz) ? 'main' : 'where';
+}
+/**
+ * C1 (SPEC 3.3): the where line's sentence while Main is hidden: "Enter does nothing yet: <reason>" ('' when
+ * it is not). A reason the screen's text or result line says already (STOP's "Now:" step) is not said again:
+ * then it is "Enter does nothing yet." alone, so no sentence is said twice.
+ */
+export function enterNothing(screen) {
+  const m = screen?.spots?.main;
+  if (!m?.gone) return '';
+  const w = sentence(m.why);
+  const said = `${screen.text || ''} ${screen.result || ''} ${screen.list?.msg || ''} ${screen.sayLine || ''}`.replace(/\s+/g, ' ');
+  return w && !said.includes(w) ? `Enter does nothing yet: ${w}` : 'Enter does nothing yet.';
 }
 /**
  * Does the focus stay where it is when the screen changes from prev to next (both screens)? Only when
@@ -1219,6 +1335,7 @@ export function goBack(s, V = {}, env = {}, target = null) {
  */
 export function enterSentence(screen) {
   if (!screen) return '';
+  if (screen.spots?.main?.gone) return enterNothing(screen);
   if (screen.sayLine) return screen.enterSay || '';
   const m = screen.spots?.main;
   return m && m.id !== 'addsound.say' && !m.why ? `Press Enter for ${vn(m.label)}.` : '';
@@ -1233,7 +1350,7 @@ export function enterSentence(screen) {
 export function mainSentence(screen) {
   if (screen?.id === 'help') return screen.mainSay || '';
   const m = screen?.spots?.main;
-  if (!m || m.id === 'addsound.say' || m.why) return '';
+  if (!m || m.gone || m.id === 'addsound.say' || m.why) return '';
   return `Press ${vn(m.label)} at the bottom right.`;
 }
 /**
@@ -1243,19 +1360,20 @@ export function mainSentence(screen) {
 export function where(screen, s = {}, env = {}) {
   if (!screen) return '';
   const mock = screen.mock || env?.flags?.mock ? 'Simulated Orba. ' : '';
-  if (screen.sayLine) return `${mock}${screen.sayLine}`.replace(/\s+/g, ' ').trim();
+  // C1: a screen of its own words (FILES while a file is read) with Main hidden still says Enter does nothing yet.
+  if (screen.sayLine) return `${mock}${screen.sayLine} ${enterNothing(screen)}`.replace(/\s+/g, ' ').trim();
   const sp = screen.spots || {};
   const parts = [screen.kicker, screen.title, screen.text, screen.result].map(sentence).filter(Boolean);
-  const a0 = sp.ans0, a1 = sp.ans1;
-  // Both refused for one reason: said once (not again when the result line said it already).
-  const both = a0?.why && a1?.why && sentence(a0.why) !== sentence(screen.result) ? ` ${sentence(a0.why)}` : '';
+  // A hidden answer (C1: it comes back by itself) is not named; the result line says when it shows.
+  const a0 = sp.ans0?.gone ? null : sp.ans0, a1 = sp.ans1?.gone ? null : sp.ans1;
+  // Both hidden for one reason: said once (not again when the result line said it already).
+  const both = a0?.why && a1?.why && !sentence(screen.result).includes(sentence(a0.why)) ? ` ${sentence(a0.why)}` : '';
   // "Choose one" once: a text that says "choose one of the two answers" already only names them (G4).
   if (a0 && a1) parts.push(`${/\bchoose one\b/i.test(screen.text) ? 'The two answers:' : 'Choose one:'} ${vn(a0.label)}, or ${vn(a1.label)}.${both}`);
   const m = sp.main;
   const saysMain = !!m && m.id !== 'addsound.say';
-  // A reason the screen says already (STOP's "Now:" step, a gated Main's result line) is not said again.
-  const said = `${screen.text} ${screen.result}`.replace(/\s+/g, ' ');
-  if (saysMain) parts.push(m.why ? (said.includes(sentence(m.why)) ? `${vn(m.label)} cannot run yet.` : `${vn(m.label)} cannot run now: ${sentence(m.why)}`) : enterSentence(screen));
+  // C1: Main hidden: "Enter does nothing yet: <reason>" (SPEC 3.3); a reason said already is not said again.
+  if (saysMain) parts.push(m.gone ? enterNothing(screen) : enterSentence(screen));
   if (sp.alt) parts.push(`Or press ${vn(sp.alt.label)}.`);
   // One answer alone (DECIDE with no way back): named after what Enter does.
   const one = a0 && a1 ? null : a0 || a1;

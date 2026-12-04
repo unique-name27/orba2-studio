@@ -12,7 +12,8 @@ export const DEFAULT_KEYS = {
   'key.up': 'KeyK', 'key.down': 'Shift+KeyK', 'scale.next': 'KeyL', 'scale.prev': 'Shift+KeyL',
   'sound.prev': 'Comma', 'sound.next': 'Period', 'quantize.cycle': 'KeyQ', 'metronome.cycle': 'KeyM',
   'capture.saveLast2': 'KeyN', 'undo': 'KeyU', 'panic': 'KeyX',
-  'view.addsound': 'KeyA',
+  // My sounds (the Sounds screen in mode 'mine', SPEC 3.1).
+  'sounds.mine': 'KeyA',
 };
 
 export function chordOf(e) {

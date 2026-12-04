@@ -12,6 +12,7 @@ import { createInput, DEFAULT_KEYS, prettyKey } from './input.js';
 import { createUI, h, clear, PARTS_UI, setActionDisabled } from './ui.js';
 import { VIEWS } from './views/index.js';
 import { ENGINES } from './engines/index.js';
+import { startUi, withSoundsMode } from './soundsmode.js';
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
@@ -40,7 +41,8 @@ const allowedByPart = Object.fromEntries(ALLOW_TARGETS.map(t => [t, new Set()]))
 
 const store = createStore({
   device: { status: 'searching', mode: 'observe', modeReason: '', state: {}, journal: 0 },
-  ui: { view: flags.view || savedSettings.lastView || 'now' },
+  // SPEC 3.1: the Sounds page's mode ('all' | 'mine', memory only); --view=mysounds opens My sounds.
+  ui: startUi(flags.view, savedSettings.lastView),
   settings,
   library: { presets: [], songs: [], roots: [], loaded: false },
   status: { text: '', level: 'info' },
@@ -251,6 +253,17 @@ function showView(id) {
   if (!flags.screenshot) saveSettings({ lastView: v.id });
 }
 ctx.showView = showView;
+/**
+ * SPEC 3.1: My sounds ('mine') or the grid of every sound ('all') on the Sounds page. Shown on the Sounds page
+ * already, only the mode changes (the view swaps its one child; the page is not mounted again).
+ */
+function showSounds(mode) {
+  store.set({ ui: withSoundsMode(store.get().ui, mode) });
+  if (store.get().ui.view !== 'sounds' || current?.id !== 'sounds') showView('sounds');
+}
+ctx.showSounds = showSounds;
+def({ id: 'sounds.mine', label: 'My sounds', group: 'Screens', burstMs: 150, run: () => showSounds('mine') });
+def({ id: 'sounds.all', label: 'All sounds', group: 'Screens', burstMs: 150, noKey: true, run: () => showSounds('all') });
 // The screen buttons live in their own scroll box, so Panic and the mode box below them stay in
 // view at every window size and UI scale.
 const navList = h('div', { class: 'nav-list' });
@@ -321,8 +334,12 @@ function paintChrome(s) {
   recBtn.classList.toggle('on', ok && isRecordingState(ts));
   paintPlay(ts === 0);
   clear($('#dockInfo')).append(h('span', { class: 'k' }, 'Looper'), h('span', { class: 'v' }, ok ? `${transportName(ts)}${ds.loopPresent ? ' · loop saved' : ''}` : '—'));
-  // aria-disabled, never the native disabled property: a focused button must keep the focus.
-  for (const b of document.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
+  // aria-disabled, never the native disabled property: a focused button must keep the focus. C1 (SPEC 3.3): never
+  // in the My sounds frame (.wz): it hides a press it cannot run and says why, and is never dimmed.
+  syncActionButtons();
+}
+function syncActionButtons() {
+  for (const b of document.querySelectorAll('button[data-action]')) if (!b.closest('.wz')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
 }
 store.subscribe(paintChrome, ['device', 'settings']);
 // Undo and Load on the Sounds screen are off while an Add sound job runs: when a job starts or ends,
@@ -332,7 +349,7 @@ store.subscribe(s => {
   const p = s.addSound?.job?.phase;
   if (p === lastJobPhase) return;
   lastJobPhase = p;
-  for (const b of document.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
+  syncActionButtons();
 }, ['addSound']);
 
 // Key hints follow remaps at once (nav buttons, and every action button made by ui.actionButton).

@@ -195,14 +195,16 @@ export function createUI({ actions, store, statusEl, liveEl, getKeymap, speak })
     /**
      * A button bound to an action id. Shows its key (the hint follows remaps). Never blurs after
      * a click: availability is shown with aria-disabled, and clicks are ignored while it is set.
+     * aria: false (SPEC 3.3, C1): never marked aria-disabled here, for a screen that hides a press it cannot
+     * run and says why instead of dimming it (actions.run still refuses a disabled action with its reason).
      */
-    actionButton(id, { label, cls = '', args = {}, showKey = true, title } = {}) {
+    actionButton(id, { label, cls = '', args = {}, showKey = true, title, aria = true } = {}) {
       const def = actions.get(id);
       const key = getKeymap()[id];
       const b = h('button', { class: `btn ${cls}`, type: 'button', title: title || def?.label, 'data-action': id },
         h('span', {}, label ?? def?.label ?? id),
         showKey ? h('span', { class: 'kb', 'data-keyhint': '' }, prettyKey(key)) : null);
-      if (def) setActionDisabled(b, !actions.isEnabled(id));
+      if (def && aria) setActionDisabled(b, !actions.isEnabled(id));
       b.addEventListener('click', () => { if (!isAriaDisabled(b)) actions.run(id, args, { source: 'click' }); });
       return b;
     },
@@ -243,15 +245,16 @@ export function createUI({ actions, store, statusEl, liveEl, getKeymap, speak })
      * is still shown; if a repaint replaced or hid that button, to the one button for the same action,
      * else to the screen's fallback (setFocusFallback). The focus is never left on <body> while the
      * screen has a shown button. With speech on, the dialog says its title and body once when it
-     * opens; the "say where I am" key says them again.
+     * opens; the "say where I am" key says them again. danger: false for a confirm whose Yes changes nothing
+     * (a read-only listing that only holds the port): its Yes is not red. The Yes button always has data-yes.
      */
-    confirm({ title, body, confirmLabel = 'Yes, do it', cancelLabel = 'Cancel', returnFocus = null }) {
+    confirm({ title, body, confirmLabel = 'Yes, do it', cancelLabel = 'Cancel', returnFocus = null, danger = true }) {
       return new Promise(resolve => {
         const before = document.activeElement;
         const leftSideClick = lastPointer.x < window.innerWidth / 2;
         // The confirm button starts locked (aria-disabled, so it never steals or drops focus) and
         // arms after 700 ms; it locks again during click bursts.
-        const yes = h('button', { class: 'btn danger big', type: 'button', 'aria-disabled': 'true' }, confirmLabel);
+        const yes = h('button', { class: `btn ${danger ? 'danger' : 'primary'} big`, type: 'button', 'aria-disabled': 'true', 'data-yes': '' }, confirmLabel);
         const no = h('button', { class: 'btn big', type: 'button' }, cancelLabel);
         const actionsRow = h('div', { class: 'actions' }, ...(leftSideClick ? [no, yes] : [yes, no]));
         // The body is the dialog's description, so a screen reader reads the warning, not just the title.

@@ -42,13 +42,12 @@ contextBridge.exposeInMainWorld('host', {
   },
 
   // ---- Add sound (src/main/soundstore.js) ----
-  // The open dialog (wav, mp3, flac, ogg, m4a; at most 64 MB): { name, size, bytes } or null.
-  openAudio: () => ipcRenderer.invoke('audio:open'),
+  // No open dialog (D8): sound files come from the file list inside the app, or are dropped on the page.
   // The file list inside the app: one folder (toadd, downloads, documents, music, desktop), read when
   // pressed -> { key, files: [{ token, name, where, size, mtimeMs, ext, seconds }], skippedBig, truncated }.
   // A token stands for one file of the newest listing; the page never gets a path.
   listAudio: (key) => ipcRenderer.invoke('audio:list', key),
-  // One listed file by its token: { name, size, bytes }, with the same checks and messages as openAudio.
+  // One listed file by its token: { name, size, bytes }, with the checks and plain messages of soundstore.readPickedAudio.
   openListedAudio: (token) => ipcRenderer.invoke('audio:openListed', token),
   // Sounds made here, kept on the PC (userData/sounds/<id>/).
   sounds: {

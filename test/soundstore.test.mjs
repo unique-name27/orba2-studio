@@ -821,14 +821,14 @@ test('Artiphon Connect: the async check for the app; the self-test check is unch
 
 test('main.js and preload.js: the Add sound handlers are main-window only and named as the contract says', () => {
   const main = src('main.js'), pre = src('preload.js');
-  const channels = ['audio:open', 'audio:list', 'audio:openListed', 'sounds:save', 'sounds:list', 'sounds:read', 'sounds:update', 'sounds:trash', 'sounds:openFolder',
+  const channels = ['audio:list', 'audio:openListed', 'sounds:save', 'sounds:list', 'sounds:read', 'sounds:update', 'sounds:trash', 'sounds:openFolder',
     'orba:connectCheck', 'transfer:get', 'transfer:set', 'transfer:clear', 'power:keepAwake', 'app:busy'];
   for (const ch of channels) {
     assert.equal(main.split(`ipcMain.handle('${ch}', mainOnly(`).length, 2, `${ch} is handled once, mainOnly`);
     assert.equal(pre.split(`ipcRenderer.invoke('${ch}'`).length, 2, `${ch} is in preload once`);
   }
   for (const [fn, ch] of Object.entries({
-    openAudio: 'audio:open', listAudio: 'audio:list', openListedAudio: 'audio:openListed',
+    listAudio: 'audio:list', openListedAudio: 'audio:openListed',
     connectCheck: 'orba:connectCheck', keepAwake: 'power:keepAwake', setBusy: 'app:busy',
   })) {
     assert.match(pre, new RegExp(`\\n  ${fn}: \\([^)]*\\) => ipcRenderer\\.invoke\\('${ch}'`), fn);
@@ -850,9 +850,10 @@ test('main.js and preload.js: the Add sound handlers are main-window only and na
   assert.match(main, /defaultId: 1, cancelId: 1/);
   for (const ev of ["win.on('close'", "on('will-prevent-unload'", "on('before-input-event'", "on('render-process-gone', () => clearBusy())"]) assert.ok(main.includes(ev), ev);
   assert.match(main, /powerSaveBlocker\.start\('prevent-app-suspension'\)/);
-  // flags: pickAudio only in a simulated run; mockLatency 0..20, default 2
-  assert.match(main, /if \(FLAGS\.mock && typeof flag\('pick-audio'\) === 'string' && flag\('pick-audio'\)\) FLAGS\.pickAudio = flag\('pick-audio'\);/);
-  assert.match(main, /let file = FLAGS\.mock \? FLAGS\.pickAudio : null;/);
+  // D8 (My sounds SPEC 4.4, P2): no Windows file window for a sound file: audio:open, openAudio and --pick-audio are gone.
+  assert.ok(!main.includes("'audio:open'") && !pre.includes("'audio:open'"), 'no audio:open channel');
+  assert.doesNotMatch(pre, /\bopenAudio\b/);
+  assert.doesNotMatch(main, /pick-audio|pickAudio|showOpenDialog/);
   // the file list (redesign M1): five fixed folders; tokens to the page, never a path; nothing logged
   assert.match(main, /const audiofind = require\('\.\/audiofind'\);/);
   const roots = /\nconst AUDIO_ROOTS = Object\.freeze\(\{([\s\S]*?)\n\}\);/.exec(main);
@@ -865,7 +866,7 @@ test('main.js and preload.js: the Add sound handlers are main-window only and na
   assert.match(listBlock, /if \(typeof key !== 'string' \|\| !Object\.hasOwn\(AUDIO_ROOTS, key\)\) throw new Error\('That folder is not offered here\.'\);/);
   assert.match(listBlock, /if \(FLAGS\.mock\) return none;/, 'a simulated run never lists a real folder');
   assert.match(listBlock, /return \{ token, name: f\.name, where: f\.where, size: f\.size, mtimeMs: f\.mtimeMs, ext: f\.ext, seconds: f\.seconds \?\? null \};/, 'the page gets these fields and no path');
-  assert.match(listBlock, /return await soundstore\.readPickedAudio\(full\);/, 'the same checks as the Windows window');
+  assert.match(listBlock, /return await soundstore\.readPickedAudio\(full\);/, 'the checked read, with its plain messages');
   // J2: a refusal reaches the page with its code, as a value (a thrown error would arrive as words only).
   assert.match(listBlock, /if \(!full\) return \{ refused: \{ code: 'notListed', text: NOT_LISTED \} \};/);
   assert.match(listBlock, /const code = LISTED_CODES\.has\(e\?\.kind\) \? e\.kind : 'read';/);
