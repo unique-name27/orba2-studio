@@ -13,6 +13,8 @@ import { fileTestPlanError, FILE_WRITE_TEST_NAMES } from '../src/renderer/filete
 import { planUserPresetInstall, installUserPreset, checkWavCanonical, parseSampleRefs, USER_POOLS } from '../src/core/install.js';
 import { createFileWriteTests, testWav, testNames, RAMP_SIZES, INCEPTION } from '../src/renderer/filewrite.js';
 import { FileSession } from '../src/core/files.js';
+import { planUserPresetRemove, removeUserPreset, REMOVE_REFUSALS, removeStepGuard } from '../src/core/install.js';
+import { MOCK_CONTENT_VERSION, MOCK_SONGS, MOCK_AUTOSAVE_SONG, MOCK_FACTORY_LIST_FILE, mockUsedSound, applyMockFault, mockFactoryList } from '../src/core/mock.js';
 
 const mock = (files = {}) => new MockTransport({ files: { latencyMs: 0, ...files } });
 const isCmd = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
@@ -430,4 +432,413 @@ test('install report: a preset that matched early but reads back different at th
   assert.match(e.message, /different bytes; files are never overwritten/);
   assert.ok(r.onOrba.some(x => x.startsWith(PRESET_PATH) && /never select or load it/.test(x)), JSON.stringify(r.onOrba));
   assert.ok(!r.onOrba.some(x => x === `${PRESET_PATH} (verified)`));
+});
+
+// ---- P4a: removing one of the user's own sounds (spec §5.1 K7b; build SPEC 6.3) ------------------------
+// planUserPresetRemove and removeUserPreset with a remove-only FileSession on the simulated Orba with its
+// remove seeds (factory list, saved state, songs). TESTSND (above) is the user's sound. No hardware.
+const RM_POOL_DIR = `${USER_POOLS}/${POOL}`;
+const RM_PRESET_PATH = `/Presets/Bass/${PRESET}`;
+const BY_SIZE = WAVS.slice().sort((a, b) => a[1] - b[1]).map(([n]) => n);         // TESTSND2, TESTSND1, TESTSND0
+const text = b => String.fromCharCode(...b);
+const titled = title => ascii(text(presetXml()).replace('<PresetEntry name="TESTSND"', `<PresetEntry name="${title}"`));
+const rmPlan = (bytes = presetXml(), pc = SAMPLES) => planUserPresetRemove(PRESET, bytes, pc);
+function rmOrba({ preset = presetXml(), wavs = WAVS.map(([n]) => n), bass = 'Orba 2 Bass' } = {}) {
+  const t = new MockTransport({ files: { latencyMs: 0, removeSeeds: true } });
+  if (preset) t.fs.addFile('/Presets/Bass', PRESET, preset);
+  for (const n of wavs) t.fs.addFile(RM_POOL_DIR, n, SAMPLES[n]);
+  t.regs.bassName = bass;
+  return t;
+}
+async function remove(t, { plan = rmPlan(), expectedVersion = MOCK_CONTENT_VERSION, stopAfterPreset = false, onStep = null } = {}) {
+  const steps = [];
+  const step = async (label, fn, o = {}) => { steps.push({ label, guard: o.guard === true }); if (onStep) await onStep(label, t); return fn(); };
+  const s = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
+  const r = {};
+  let error = null;
+  try { await removeUserPreset(s, plan, { step, r, expectedVersion, stopAfterPreset }); } catch (e) { error = e; }
+  return { r, s, error, steps, labels: steps.map(x => x.label) };
+}
+const deletesOf = t => t.requests.filter(p => isCmd(p, SET, 0x09, 0x0003)).map(p => joinPath(slotText(p.slice(4, 132)), slotText(p.slice(132, 260))));
+const listOf = p => (isCmd(p, SET, 0x01, 0x0004) && p.length === 144 && p[7] === 0x0d ? slotText(p.slice(16, 144)) : null);
+const opensOf = (t, dir, name) => t.requests.filter(p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(4, 132)) === dir && slotText(p.slice(132, 260)) === name).length;
+function refusedNothingSent(o, key) {
+  assert.equal(o.error, null, o.error?.message);
+  assert.equal(o.r.refused, true, `refused (${key})`);
+  assert.equal(o.r.refusedWhy.key, key, o.r.refusedWhy?.text);
+  assert.ok(REMOVE_REFUSALS.includes(key));
+  assert.equal(o.r.pass, false);
+  assert.deepEqual(o.r.deleted, []);
+  assert.equal(o.s.stopped == null || o.s.stopKind !== 'timeout', true);
+  assert.equal(o.labels.some(l => l.startsWith('delete ')), false, 'no delete step');
+}
+
+test('P4a planUserPresetRemove: the settings file, its pool folder and every sound file it names with the PC bytes, smallest first; pure', () => {
+  const p = rmPlan();
+  assert.deepEqual([p.presetDir, p.preset.name, p.preset.dir, p.poolFolder, p.poolDir, p.title, p.stem], ['/Presets/Bass', PRESET, '/Presets/Bass', POOL, RM_POOL_DIR, 'TESTSND', 'TESTSND']);
+  assert.deepEqual(p.wavs.map(w => w.name), BY_SIZE);
+  assert.deepEqual(p.wavs.map(w => w.dir), [RM_POOL_DIR, RM_POOL_DIR, RM_POOL_DIR]);
+  assert.deepEqual(p.wavs.map(w => w.bytes), BY_SIZE.map(n => SAMPLES[n]));
+  assert.deepEqual(p.preset.bytes, presetXml());
+  assert.equal(p.totalBytes, presetXml().length + WAVS.reduce((n, [x]) => n + SAMPLES[x].length, 0));
+  assert.equal(rmPlan(titled('Deep Sub')).title, 'Deep Sub');
+  assert.deepEqual(planUserPresetRemove(PRESET, presetXml(), new Map(Object.entries(SAMPLES))).wavs.map(w => w.name), BY_SIZE, 'a Map works too');
+  // refused, with its key
+  const key = fn => { try { fn(); return null; } catch (e) { return e.key; } };
+  const missing = { ...SAMPLES }; delete missing[WAVS[1][0]];
+  assert.equal(key(() => rmPlan(presetXml(), missing)), 'noPcCopy');
+  assert.equal(key(() => rmPlan(presetXml(), { ...SAMPLES, [WAVS[2][0]]: new Uint8Array(0) })), 'noPcCopy');
+  assert.equal(key(() => rmPlan(ascii(text(presetXml()).replace('factory="0"', 'factory="1"')))), 'factory');
+  assert.equal(key(() => rmPlan(ascii(text(presetXml()).replace('readOnly="0"', 'readOnly = \'1\'')))), 'factory');
+  for (const [why, fn] of Object.entries({
+    lead: () => rmPlan(presetXml({ mode: 'Lead' })),
+    otherPool: () => rmPlan(presetXml({ pool: 'ArtiphonBasic' })),
+    twoFolders: () => rmPlan(presetXml({ sub: i => (i ? POOL : 'OTHER_0123456789abcdef0123456789abcdef') })),
+    oddFolder: () => rmPlan(presetXml({ sub: () => 'tmp_0123456789abcdef0123456789abcdef' })),
+    noSounds: () => rmPlan(presetXml({ wavs: [] })),
+    notXml: () => rmPlan(ascii('hello')),
+    empty: () => rmPlan(new Uint8Array(0)),
+    name: () => planUserPresetRemove('TESTSND.artipreset', presetXml(), SAMPLES),
+    tmpName: () => planUserPresetRemove(`tmp_${PRESET}`, presetXml(), SAMPLES),
+    oddWav: () => rmPlan(presetXml({ wavs: [['x.wav', 10]] }), { 'x.wav': ascii('RIFF') }),
+  })) assert.equal(key(fn), 'notMine', why);
+});
+
+test('P4a removeUserPreset: every check before the first delete; the settings file first, then the sound files smallest first, a listing after each delete; delete steps are guarded', async () => {
+  const t = rmOrba();
+  const o = await remove(t);
+  assert.equal(o.error, null, o.error?.message);
+  assert.equal(o.r.refused, false, JSON.stringify(o.r.refusedWhy));
+  assert.equal(o.r.pass, true);
+  assert.equal(o.r.presetGone, true);
+  assert.deepEqual(o.r.deleted, [RM_PRESET_PATH, ...BY_SIZE.map(n => joinPath(RM_POOL_DIR, n))]);
+  assert.deepEqual(deletesOf(t), o.r.deleted, 'exactly these DeleteFile frames, in this order');
+  assert.deepEqual(t.deletes.map(d => d.factory), [false, false, false, false]);
+  assert.deepEqual(o.r.poolAfter, [], 'the folder is empty');
+  assert.ok(t.fs.getDir(RM_POOL_DIR), 'and stays (DeleteDirectory is never sent)');
+  assert.deepEqual([o.r.left, o.r.leftBytes, o.r.leftDifferent, o.r.absent], [[], 0, [], []]);
+  // every DeleteFile is followed by a listing of its folder
+  t.requests.forEach((p, i) => { if (isCmd(p, SET, 0x09, 0x0003)) assert.equal(listOf(t.requests[i + 1]), slotText(p.slice(4, 132))); });
+  // the step order (SPEC 6.3, steps 1-13)
+  const i = l => { const k = o.labels.indexOf(l); assert.ok(k >= 0, `step "${l}" ran: ${o.labels.join(' | ')}`); return k; };
+  const order = ['read the factory list and version', 'read the Bass name', 'list /Presets/Bass', `read back before delete ${PRESET}`, 'list /Presets/Drum', 'list /Presets/Chord', 'list /Presets/Lead',
+    `list ${USER_POOLS}`, `list ${RM_POOL_DIR}`, ...BY_SIZE.map(n => `read back before delete ${n}`), 'list /Songs', `read song ${MOCK_SONGS.plain}`, `read song ${MOCK_SONGS.uses}`, `read song ${MOCK_SONGS.unreadable}`,
+    'read /PersistentState.xml', 'counters before', 'read the Bass name again', `delete ${PRESET}`, ...BY_SIZE.map(n => `delete ${n}`), `list ${RM_POOL_DIR} (after)`, 'counters after'];
+  const at = order.map(i);
+  assert.deepEqual(at, at.slice().sort((a, b) => a - b), 'in this order');
+  assert.equal(o.labels[i(`delete ${PRESET}`) - 1], 'read the Bass name again', 'the Bass is read again immediately before the first delete (A7)');
+  assert.equal(o.labels.at(-1), 'counters after');
+  // another user settings file is read (MockUsed1); the factory ones are not; the autosave song is never opened
+  const used = mockUsedSound();
+  assert.ok(o.labels.includes(`read /Presets/Bass/${used.presetName} (another sound)`));
+  assert.equal(o.labels.filter(l => / \(another sound\)$/.test(l)).length, 1, 'only the non-factory one');
+  for (const p of ['Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset', '1981_2e7c0249d3f44ff5b098ddb16506e3ec.artipreset']) assert.equal(opensOf(t, '/Presets/Bass', p), 0, p);
+  assert.equal(opensOf(t, '/Songs', MOCK_AUTOSAVE_SONG), 0);
+  assert.ok(!o.labels.includes(`read song ${MOCK_AUTOSAVE_SONG}`));
+  // guard: true on every delete and every read-back just before one; false elsewhere
+  for (const x of o.steps) assert.equal(x.guard, /^(delete |read back before delete )/.test(x.label), x.label);
+  assert.equal(o.steps.filter(x => x.guard && x.label.startsWith('delete ')).length, 4);
+  assert.deepEqual([removeStepGuard(`delete ${PRESET}`), removeStepGuard('read the Bass name again'), removeStepGuard(`list ${RM_POOL_DIR}`)], [true, false, false]);
+  // the counters are recorded (not a gate): the settings file moved 002C, the three sound files 002E
+  assert.equal(o.r.countersAfter.preset.value - o.r.countersBefore.preset.value, 1);
+  assert.equal(o.r.countersAfter.samplePool.value - o.r.countersBefore.samplePool.value, 3);
+  assert.equal(o.r.contentVersion, MOCK_CONTENT_VERSION);
+  assert.deepEqual(o.r.bassNames, ['Orba 2 Bass', 'Orba 2 Bass']);
+  // nothing else that changes the Orba
+  assert.deepEqual(mutations(t).map(([k]) => k), ['delete', 'delete', 'delete', 'delete']);
+  assert.equal(o.s.stopped, null);
+  assert.ok(t.fs.get('/Presets/Bass', used.presetName) && t.fs.get('/Presets/Bass', 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset'));
+});
+
+test('P4a removeUserPreset refuses when the Bass is this sound now (title or stem), empty or unreadable; nothing deleted (A2)', async () => {
+  for (const [bass, key, plan] of [['TESTSND', 'bassIsThis'], ['  testsnd ', 'bassIsThis'], ['Deep Sub', 'bassIsThis', rmPlan(titled('Deep Sub'))], ['TESTSND', 'bassIsThis', rmPlan(titled('Deep Sub'))],
+    ['', 'bassUnread'], ['   ', 'bassUnread']]) {
+    const t = rmOrba({ bass });
+    const o = await remove(t, plan ? { plan } : {});
+    refusedNothingSent(o, key);
+    assert.equal(deletesOf(t).length, 0, JSON.stringify(bass));
+    assert.ok(!o.labels.includes('list /Presets/Bass'), 'refused at step 2, before any listing');
+  }
+  // the Bass name answers an error: unreadable
+  const t = rmOrba();
+  t.fault(MockTransport.match(GET, 0x03, 0x001b), { mode: 'reply', reply: [0x01, 0x00, 0x02] });
+  refusedNothingSent(await remove(t), 'bassUnread');
+  // a TESTSND2-like name is another sound
+  const u = rmOrba({ bass: 'TESTSND2' });
+  assert.equal((await remove(u)).r.pass, true);
+});
+
+test('P4a removeUserPreset: the Bass becomes this sound (or unreadable) just before the first delete -> refused, nothing deleted (A7), also when only sound files were left', async () => {
+  for (const preset of [presetXml(), null]) {
+    for (const [to, key] of [['TESTSND', 'bassChanged'], ['Deep Sub', 'bassChanged'], ['', 'bassUnread']]) {
+      const t = rmOrba({ preset: preset && titled('Deep Sub') });
+      const o = await remove(t, { plan: rmPlan(titled('Deep Sub')), onStep: label => { if (label === 'read the Bass name again') t.regs.bassName = to; } });
+      refusedNothingSent(o, key);
+      assert.equal(deletesOf(t).length, 0);
+      assert.equal(o.labels.at(-1), 'read the Bass name again');
+      assert.deepEqual(o.r.bassNames, ['Orba 2 Bass', to || null]);
+      assert.deepEqual(o.r.left, [...(preset ? [RM_PRESET_PATH] : []), ...BY_SIZE.map(n => joinPath(RM_POOL_DIR, n))], 'what is still on the Orba');
+      assert.ok(t.fs.get(RM_POOL_DIR, WAVS[0][0]));
+    }
+  }
+});
+
+test('P4a removeUserPreset: another settings file that names the pool folder or a sound file refuses (A4); a factory one is never read', async () => {
+  const other = 'Other_abcdefabcdefabcdefabcdefabcdef12.artipreset';
+  for (const [dir, body] of [['/Presets/Lead', `<x subdirectory="${POOL}"/>`], ['/Presets/Bass', `<x fileName="${WAVS[1][0]}"/>`], ['/Presets/Drum', `<x subdirectory="${POOL.toLowerCase()}"/>`], ['/Presets/Chord', `<x fileName="${WAVS[0][0].toUpperCase()}"/>`]]) {
+    for (const preset of [presetXml(), null]) {
+      const t = rmOrba({ preset });
+      t.fs.addFile(dir, other, ascii(`<?xml version="1.0"?>\r\n<PresetEntry name="Other" mode="Lead">${body}</PresetEntry>\r\n`));
+      const o = await remove(t);
+      refusedNothingSent(o, 'otherUses');
+      assert.equal(o.r.refusedWhy.file, joinPath(dir, other));
+      assert.match(o.r.refusedWhy.text, /^Other uses TESTSND’s sound files\.$/);
+      assert.equal(deletesOf(t).length, 0);
+    }
+  }
+  // one that cannot be read refuses too
+  const t = rmOrba();
+  t.fs.addFile('/Presets/Lead', other, ascii('<?xml version="1.0"?><PresetEntry/>'));
+  t.fault(p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === other, { mode: 'reply', reply: [0x01, 0x00, 0x0f] });
+  const o = await remove(t);
+  refusedNothingSent(o, 'otherUnread');
+  assert.equal(o.r.refusedWhy.file, `/Presets/Lead/${other}`);
+  // a settings file that names another pool, and one not named .artipreset, are fine
+  const u = rmOrba();
+  u.fs.addFile('/Presets/Lead', other, ascii('<?xml version="1.0"?><PresetEntry subdirectory="TESTSNDX_0123456789abcdef0123456789abcdef"/>'));
+  u.fs.addFile('/Presets/Lead', 'notes.txt', ascii(POOL));
+  assert.equal((await remove(u)).r.pass, true);
+});
+
+test('P4a removeUserPreset: a song that names the settings file, the pool folder or name="<Stem>" in a PresetRef refuses; an unreadable or non-XML song refuses; the autosave song is skipped (A4)', async () => {
+  const song = 'Mine_0123456789abcdef0123456789abcdef.artisong';
+  const xml = body => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<SongEntry name="Mine">\r\n${body}\r\n</SongEntry>\r\n`);
+  for (const body of [`<PresetRef fileName="${PRESET}" name="Other" fileHash="0"/>`, `<PresetRef fileName="${PRESET.toUpperCase()}" name="x"/>`, `<Sample subdirectory="${POOL}"/>`,
+    `<PresetRef fileName="Gone_00000000000000000000000000000000.artipreset" name="TESTSND"/>`, `<PresetRef fileName="x" NAME = "testsnd"/>`]) {
+    const t = rmOrba();
+    t.fs.addFile('/Songs', song, xml(body));
+    const o = await remove(t);
+    refusedNothingSent(o, 'songUses');
+    assert.equal(o.r.refusedWhy.file, `/Songs/${song}`);
+    assert.equal(o.r.refusedWhy.text, 'Mine uses TESTSND.');
+  }
+  // the seeded song that names MockUsed1 refuses that sound, not this one
+  const used = mockUsedSound();
+  const m = rmOrba();
+  const mo = await remove(m, { plan: planUserPresetRemove(used.presetName, used.presetBytes, used.samples) });
+  refusedNothingSent(mo, 'songUses');
+  assert.equal(mo.r.refusedWhy.file, `/Songs/${MOCK_SONGS.uses}`);
+  // the name in a SongEntry, or a longer PresetRef name, is not this sound
+  const n = rmOrba();
+  n.fs.addFile('/Songs', song, xml('<SongEntry name="TESTSND"/><PresetRef fileName="x" name="TESTSND2"/>'));
+  assert.equal((await remove(n)).r.pass, true);
+  // --mock-fault=song-unreadable, and a song that is not XML
+  const t = rmOrba();
+  assert.equal(applyMockFault(t, 'song-unreadable'), true);
+  const o = await remove(t);
+  refusedNothingSent(o, 'songUnread');
+  assert.equal(o.r.refusedWhy.file, `/Songs/${MOCK_SONGS.unreadable}`);
+  for (const bytes of [ascii('not a song'), new Uint8Array([0xef, 0xbb, 0xbf, 0x3c])]) {
+    const u = rmOrba();
+    u.fs.addFile('/Songs', song, bytes);
+    refusedNothingSent(await remove(u), 'songUnread');
+  }
+  // the reserved autosave song is skipped, even if it names the sound (it cannot be read on the Orba)
+  const a = rmOrba();
+  a.fs.addFile('/Songs', MOCK_AUTOSAVE_SONG, xml(`<PresetRef fileName="${PRESET}" name="TESTSND"/>`));
+  a.fs.addFile('/Songs', 'DefaultSavedSong2.artisong', ascii('unreadable'));
+  const ao = await remove(a);
+  assert.equal(ao.r.pass, true, JSON.stringify(ao.r.refusedWhy));
+  assert.equal(opensOf(a, '/Songs', MOCK_AUTOSAVE_SONG), 0);
+});
+
+test('P4a removeUserPreset: the saved state refuses when unreadable or when a whole attribute value is the settings file or the stem', async () => {
+  const state = attrs => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<TemariState saveVersion="21" ${attrs} usbMode="0"/>\r\n`);
+  for (const attrs of [`lastBass="${PRESET}"`, 'bassName="TESTSND"', `x="${PRESET.toUpperCase()}"`, 'y=" testsnd "']) {
+    const t = rmOrba();
+    t.fs.addFile('/', 'PersistentState.xml', state(attrs));
+    const o = await remove(t);
+    refusedNothingSent(o, 'stateUses');
+    assert.equal(o.r.refusedWhy.file, '/PersistentState.xml');
+  }
+  for (const attrs of ['songName="TESTSND Song"', 'songFileName="TESTSND_old.artisong"', 'x="TESTSND2"']) {
+    const t = rmOrba();
+    t.fs.addFile('/', 'PersistentState.xml', state(attrs));
+    assert.equal((await remove(t)).r.pass, true, attrs);
+  }
+  for (const bytes of [null, ascii('TemariState'), ascii('<?xml version="1.0"?>\r\n<Other a="1"/>')]) {
+    const t = rmOrba();
+    if (bytes) t.fs.addFile('/', 'PersistentState.xml', bytes); else t.fs.remove('/', 'PersistentState.xml');
+    const o = await remove(t);
+    refusedNothingSent(o, 'stateUnread');
+    assert.equal(deletesOf(t).length, 0);
+  }
+});
+
+test('P4a removeUserPreset: an extra file or folder in the pool folder, or a file named like it, refuses', async () => {
+  const cases = [
+    t => t.fs.addFile(RM_POOL_DIR, 'Extra_0123456789abcdef0123456789abcdef.wav', ascii('RIFF')),
+    t => t.fs.addFile(RM_POOL_DIR, 'notes.txt', ascii('x')),
+    t => t.fs.mkdirp(`${RM_POOL_DIR}/Sub_0123456789abcdef0123456789abcdef`),
+    t => { const n = WAVS[1][0]; const b = t.fs.get(RM_POOL_DIR, n).data; t.fs.remove(RM_POOL_DIR, n); t.fs.addFile(RM_POOL_DIR, n.toUpperCase(), b); },
+  ];
+  for (const plant of cases) {
+    const t = rmOrba();
+    plant(t);
+    const o = await remove(t);
+    refusedNothingSent(o, 'extraFile');
+    assert.match(o.r.refusedWhy.file, new RegExp(`^${RM_POOL_DIR}/`));
+    assert.equal(deletesOf(t).length, 0);
+  }
+  const t = rmOrba({ wavs: [] });
+  t.fs.getDir(USER_POOLS).children.delete(POOL.toLowerCase());
+  t.fs.addFile(USER_POOLS, POOL, ascii('x'));
+  const o = await remove(t);
+  refusedNothingSent(o, 'extraFile');
+  assert.equal(o.r.refusedWhy.file, RM_POOL_DIR);
+});
+
+test('P4a removeUserPreset: a settings file on the Orba that differs refuses the whole remove (D5); a sound file that differs is left and named', async () => {
+  const d = Uint8Array.from(presetXml()); d[120] ^= 1;
+  for (const preset of [d, presetXml().slice(0, -2)]) {
+    const t = rmOrba({ preset });
+    const o = await remove(t);
+    refusedNothingSent(o, 'presetDiffers');
+    assert.equal(o.r.refusedWhy.file, RM_PRESET_PATH);
+    assert.equal(deletesOf(t).length, 0, 'not even the identical sound files');
+  }
+  const c = rmOrba({ preset: null });
+  c.fs.addFile('/Presets/Bass', PRESET.replace('TESTSND', 'testsnd'), presetXml());
+  refusedNothingSent(await remove(c), 'presetDiffers');
+  // D5: a different sound file stays and is named; the others go
+  const t = rmOrba();
+  const odd = Uint8Array.from(SAMPLES[WAVS[1][0]]); odd[odd.length - 1] ^= 1;
+  t.fs.addFile(RM_POOL_DIR, WAVS[1][0], odd);
+  t.fs.remove(RM_POOL_DIR, WAVS[0][0]);
+  const o = await remove(t);
+  assert.equal(o.r.pass, true, JSON.stringify(o.r.refusedWhy));
+  assert.deepEqual(o.r.leftDifferent, [{ name: WAVS[1][0], path: joinPath(RM_POOL_DIR, WAVS[1][0]), size: odd.length }]);
+  assert.deepEqual(o.r.absent, [WAVS[0][0]]);
+  assert.deepEqual(o.r.deleted, [RM_PRESET_PATH, joinPath(RM_POOL_DIR, WAVS[2][0])]);
+  assert.deepEqual(deletesOf(t), o.r.deleted);
+  assert.deepEqual([o.r.left, o.r.leftBytes], [[joinPath(RM_POOL_DIR, WAVS[1][0])], odd.length]);
+  assert.deepEqual(o.r.poolAfter, [WAVS[1][0]]);
+  assert.ok(t.fs.get(RM_POOL_DIR, WAVS[1][0]));
+});
+
+test('P4a removeUserPreset: a content version that is not the expected one, or factory guards that do not load, refuse before anything is listed', async () => {
+  for (const expectedVersion of ['b'.repeat(40), null, '', 42]) {
+    const t = rmOrba();
+    const o = await remove(t, { expectedVersion });
+    refusedNothingSent(o, 'orbaChanged');
+    assert.deepEqual(o.labels, ['read the factory list and version']);
+    assert.equal(o.r.contentVersion, MOCK_CONTENT_VERSION);
+  }
+  assert.equal((await remove(rmOrba(), { expectedVersion: ` ${MOCK_CONTENT_VERSION.toUpperCase()} ` })).r.pass, true, 'trimmed, any case');
+  for (const plant of [t => t.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, mockFactoryList([], 999)), t => t.fs.remove('/', MOCK_FACTORY_LIST_FILE.name), t => t.fs.addFile('/', 'temari_factory_content_version.txt', ascii('1.1.17'))]) {
+    const t = rmOrba();
+    plant(t);
+    const o = await remove(t);
+    refusedNothingSent(o, 'guards');
+    assert.deepEqual(o.labels, ['read the factory list and version']);
+  }
+});
+
+test('P4a removeUserPreset: the settings file is not on the Orba -> presetGone "already", step 10 skipped and logged, the Bass read again before the first sound file', async () => {
+  const t = rmOrba({ preset: null });
+  const o = await remove(t);
+  assert.equal(o.r.pass, true, JSON.stringify(o.r.refusedWhy));
+  assert.equal(o.r.presetGone, 'already');
+  assert.equal(o.r.presetNote, 'The settings file is not on your Orba. Only sound files are removed.');
+  assert.deepEqual(o.r.deleted, BY_SIZE.map(n => joinPath(RM_POOL_DIR, n)));
+  assert.deepEqual(deletesOf(t), o.r.deleted);
+  const k = o.labels.indexOf('skipped: the settings file is not on the Orba');
+  assert.ok(k > 0);
+  assert.equal(o.steps[k].guard, false);
+  assert.deepEqual(o.labels.slice(k - 1, k + 2), ['read the Bass name again', 'skipped: the settings file is not on the Orba', `delete ${BY_SIZE[0]}`]);
+  assert.ok(o.labels.includes('list /Presets/Lead'), 'step 4 always runs');
+  assert.ok(!o.labels.includes(`read back before delete ${PRESET}`));
+  // nothing of the sound on the Orba at all: nothing to delete, no Bass re-read
+  const u = rmOrba({ preset: null, wavs: [] });
+  const n = await remove(u);
+  assert.equal(n.r.pass, true);
+  assert.equal(n.r.nothingToDelete, true);
+  assert.deepEqual(n.r.absent, BY_SIZE);
+  assert.equal(deletesOf(u).length, 0);
+  assert.ok(!n.labels.includes('read the Bass name again'));
+  // no pool folder at all
+  const w = rmOrba({ preset: presetXml(), wavs: [] });
+  w.fs.getDir(USER_POOLS).children.delete(POOL.toLowerCase());
+  const wo = await remove(w);
+  assert.equal(wo.r.pass, true);
+  assert.deepEqual(wo.r.deleted, [RM_PRESET_PATH]);
+  assert.equal(wo.r.poolAfter, undefined);
+});
+
+test('P4a removeUserPreset: stopAfterPreset (first-remove mode) returns partly after the settings file; a second run finishes the sound files', async () => {
+  const t = rmOrba();
+  const o = await remove(t, { stopAfterPreset: true });
+  assert.equal(o.error, null);
+  assert.deepEqual([o.r.partly, o.r.pass, o.r.presetGone], [true, false, true]);
+  assert.deepEqual(o.r.deleted, [RM_PRESET_PATH]);
+  assert.deepEqual(deletesOf(t), [RM_PRESET_PATH]);
+  assert.deepEqual(o.r.left, BY_SIZE.map(n => joinPath(RM_POOL_DIR, n)));
+  assert.equal(o.r.leftBytes, WAVS.reduce((n, [x]) => n + SAMPLES[x].length, 0));
+  assert.equal(o.labels.at(-1), `delete ${PRESET}`);
+  const f = await remove(t);
+  assert.deepEqual([f.r.pass, f.r.presetGone], [true, 'already']);
+  assert.deepEqual(f.r.deleted, BY_SIZE.map(n => joinPath(RM_POOL_DIR, n)));
+  assert.deepEqual(deletesOf(t), [RM_PRESET_PATH, ...f.r.deleted]);
+  // stopAfterPreset with no settings file on the Orba: nothing to stop after; the sound files go
+  const u = rmOrba({ preset: null });
+  const uo = await remove(u, { stopAfterPreset: true });
+  assert.deepEqual([uo.r.partly, uo.r.pass, uo.r.deleted.length], [false, true, 3]);
+});
+
+test('P4a removeUserPreset: a lost DeleteFile reply mid-remove stops it (thrown), never resent; what is left is reported', async () => {
+  const t = rmOrba();
+  assert.equal(applyMockFault(t, 'delete-noanswer:2'), true);
+  const o = await remove(t);
+  assert.equal(o.error?.kind, 'timeout');
+  assert.equal(o.s.stopKind, 'timeout');
+  assert.deepEqual(deletesOf(t), [RM_PRESET_PATH, joinPath(RM_POOL_DIR, BY_SIZE[0])], 'two DeleteFile frames, the second never resent');
+  assert.ok(isCmd(t.requests.at(-1), SET, 0x09, 0x0003), 'nothing after it');
+  assert.deepEqual(o.r.deleted, [RM_PRESET_PATH]);
+  assert.equal(o.r.pass, false);
+  assert.equal(o.labels.at(-1), `delete ${BY_SIZE[0]}`);
+  // a lost reply on a check (the Bass name, a song, another settings file, the saved state) is a stop too, not a refusal
+  const reads = {
+    bass: t => t.fault(MockTransport.match(GET, 0x03, 0x001b), { mode: 'drop-reply' }),
+    song: t => t.fault(p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === MOCK_SONGS.uses, { mode: 'drop-reply' }),
+    other: t => t.fault(p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === mockUsedSound().presetName, { mode: 'drop-reply' }),
+    state: t => t.fault(p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === 'PersistentState.xml', { mode: 'drop-reply' }),
+  };
+  for (const [why, plant] of Object.entries(reads)) {
+    const u = rmOrba();
+    plant(u);
+    const uo = await remove(u);
+    assert.equal(uo.error?.kind, 'timeout', why);
+    assert.equal(uo.r.refused, false, why);
+    assert.equal(deletesOf(u).length, 0, why);
+  }
+});
+
+test('P4a removeUserPreset: a file that changes on the Orba between the checks and its delete is left (changedAtDelete); nothing after it is deleted', async () => {
+  const t = rmOrba();
+  const o = await remove(t, { onStep: label => {
+    if (label === `delete ${BY_SIZE[1]}`) { const b = Uint8Array.from(SAMPLES[BY_SIZE[1]]); b[50] ^= 1; t.fs.addFile(RM_POOL_DIR, BY_SIZE[1], b); }
+  } });
+  assert.equal(o.error, null);
+  assert.equal(o.r.refusedWhy?.key, 'changedAtDelete');
+  assert.equal(o.r.refusedWhy.file, joinPath(RM_POOL_DIR, BY_SIZE[1]));
+  assert.deepEqual(o.r.deleted, [RM_PRESET_PATH, joinPath(RM_POOL_DIR, BY_SIZE[0])]);
+  assert.deepEqual(deletesOf(t), o.r.deleted);
+  assert.deepEqual(o.r.left, [joinPath(RM_POOL_DIR, BY_SIZE[1]), joinPath(RM_POOL_DIR, BY_SIZE[2])]);
+  assert.equal(o.s.stopped, null);
+  // the settings file changes before its delete: nothing at all is deleted
+  const u = rmOrba();
+  const uo = await remove(u, { onStep: label => { if (label === `delete ${PRESET}`) { const b = Uint8Array.from(presetXml()); b[200] ^= 1; u.fs.addFile('/Presets/Bass', PRESET, b); } } });
+  assert.equal(uo.r.refusedWhy?.key, 'changedAtDelete');
+  assert.deepEqual(deletesOf(u), []);
+  assert.equal(uo.r.presetGone, false);
 });

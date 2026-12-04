@@ -1,0 +1,172 @@
+{
+ "about": "The DeleteFile exchanges of rungs R8 (2026-11-29) and R9 (2026-11-30) on the real Orba 2 (firmware 1.1.17, one USB-MIDI port), copied from the two run transcripts: each DeleteFile frame sent, its reply, and the listing request sent right after it. A transcript keeps at most the first 48 bytes of a frame as hex (then \"…(+n)\") and every length. Only the rungs' inert O2STEST test files. The counters (GET 03@002C preset, 03@002E sample pool; 4 bytes, little-endian on this unit) are each run's readings, with the operations between them.",
+ "source": {
+  "R8": "files-write-tiny-2026-11-29T23-38-51-240Z.json",
+  "R9": "files-write-ramp-2026-11-30T00-27-47-827Z.json"
+ },
+ "deletes": [
+  {
+   "rung": "R8",
+   "dir": "/SamplePools/User/O2STEST_c9a79f0ba0dfbf6998e20bebeb831f74",
+   "name": "O2STEST0_287e5f32a3bd3a60a3dca48359aff894.wav",
+   "sent": {
+    "t": 91,
+    "dir": "out",
+    "op": "DeleteFile",
+    "len": 260,
+    "hex": "03 09 00 03 2f 53 61 6d 70 6c 65 50 6f 6f 6c 73 2f 55 73 65 72 2f 4f 32 53 54 45 53 54 5f 63 39 61 37 39 66 30 62 61 30 64 66 62 66 36 39 39 38 …(+212)"
+   },
+   "reply": {
+    "t": 96,
+    "dir": "in",
+    "op": "DeleteFile",
+    "len": 3,
+    "hex": "01 00 00"
+   },
+   "listAfter": {
+    "t": 96,
+    "dir": "out",
+    "op": "RxBulkTransfer",
+    "len": 144,
+    "hex": "03 01 00 04 00 00 00 0d 00 00 00 00 00 00 00 00 2f 53 61 6d 70 6c 65 50 6f 6f 6c 73 2f 55 73 65 72 2f 4f 32 53 54 45 53 54 5f 63 39 61 37 39 66 …(+96)"
+   }
+  },
+  {
+   "rung": "R9",
+   "dir": "/SamplePools/User/O2STEST_6e2fcf2d8a1a06527e30302c1e70cafd",
+   "name": "O2STEST1_5911e89ccf5bce8799ef25a355f7e6fc.wav",
+   "sent": {
+    "t": 100,
+    "dir": "out",
+    "op": "DeleteFile",
+    "len": 260,
+    "hex": "03 09 00 03 2f 53 61 6d 70 6c 65 50 6f 6f 6c 73 2f 55 73 65 72 2f 4f 32 53 54 45 53 54 5f 36 65 32 66 63 66 32 64 38 61 31 61 30 36 35 32 37 65 …(+212)"
+   },
+   "reply": {
+    "t": 104,
+    "dir": "in",
+    "op": "DeleteFile",
+    "len": 3,
+    "hex": "01 00 00"
+   },
+   "listAfter": {
+    "t": 104,
+    "dir": "out",
+    "op": "RxBulkTransfer",
+    "len": 144,
+    "hex": "03 01 00 04 00 00 00 0d 00 00 00 00 00 00 00 00 2f 53 61 6d 70 6c 65 50 6f 6f 6c 73 2f 55 73 65 72 2f 4f 32 53 54 45 53 54 5f 36 65 32 66 63 66 …(+96)"
+   }
+  },
+  {
+   "rung": "R9",
+   "dir": "/SamplePools/User/O2STEST_6e2fcf2d8a1a06527e30302c1e70cafd",
+   "name": "O2STEST2_7fd699cbf048b0e0508726c632b895e7.wav",
+   "sent": {
+    "t": 425,
+    "dir": "out",
+    "op": "DeleteFile",
+    "len": 260,
+    "hex": "03 09 00 03 2f 53 61 6d 70 6c 65 50 6f 6f 6c 73 2f 55 73 65 72 2f 4f 32 53 54 45 53 54 5f 36 65 32 66 63 66 32 64 38 61 31 61 30 36 35 32 37 65 …(+212)"
+   },
+   "reply": {
+    "t": 430,
+    "dir": "in",
+    "op": "DeleteFile",
+    "len": 3,
+    "hex": "01 00 00"
+   },
+   "listAfter": {
+    "t": 430,
+    "dir": "out",
+    "op": "RxBulkTransfer",
+    "len": 144,
+    "hex": "03 01 00 04 00 00 00 0d 00 00 00 00 00 00 00 00 2f 53 61 6d 70 6c 65 50 6f 6f 6c 73 2f 55 73 65 72 2f 4f 32 53 54 45 53 54 5f 36 65 32 66 63 66 …(+96)"
+   }
+  }
+ ],
+ "counters": {
+  "R8": [
+   {
+    "at": "before",
+    "preset": "00 00 00 00",
+    "song": "00 00 00 00",
+    "samplePool": "00 00 00 00",
+    "stem": "00 00 00 00"
+   },
+   {
+    "ops": [
+     "mkdir /SamplePools/User (FileExists)",
+     "mkdir /SamplePools/User/O2STEST_c9a79f0ba0dfbf6998e20bebeb831f74 (created)",
+     "write O2STEST0_287e5f32a3bd3a60a3dca48359aff894.wav"
+    ]
+   },
+   {
+    "at": "after the write",
+    "preset": "01 00 00 00",
+    "song": "00 00 00 00",
+    "samplePool": "01 00 00 00",
+    "stem": "00 00 00 00"
+   },
+   {
+    "ops": [
+     "delete O2STEST0_287e5f32a3bd3a60a3dca48359aff894.wav"
+    ]
+   },
+   {
+    "at": "end",
+    "preset": "01 00 00 00",
+    "song": "00 00 00 00",
+    "samplePool": "02 00 00 00",
+    "stem": "00 00 00 00"
+   }
+  ],
+  "R9": [
+   {
+    "at": "before",
+    "preset": "01 00 00 00",
+    "song": "00 00 00 00",
+    "samplePool": "02 00 00 00",
+    "stem": "00 00 00 00"
+   },
+   {
+    "ops": [
+     "mkdir /SamplePools/User (FileExists)",
+     "mkdir /SamplePools/User/O2STEST_6e2fcf2d8a1a06527e30302c1e70cafd (created)",
+     "write O2STEST1_5911e89ccf5bce8799ef25a355f7e6fc.wav"
+    ]
+   },
+   {
+    "at": "after O2STEST1_5911e89ccf5bce8799ef25a355f7e6fc.wav",
+    "preset": "02 00 00 00",
+    "song": "00 00 00 00",
+    "samplePool": "03 00 00 00",
+    "stem": "00 00 00 00"
+   },
+   {
+    "ops": [
+     "delete O2STEST1_5911e89ccf5bce8799ef25a355f7e6fc.wav",
+     "write O2STEST2_7fd699cbf048b0e0508726c632b895e7.wav"
+    ]
+   },
+   {
+    "at": "after O2STEST2_7fd699cbf048b0e0508726c632b895e7.wav",
+    "preset": "02 00 00 00",
+    "song": "00 00 00 00",
+    "samplePool": "05 00 00 00",
+    "stem": "00 00 00 00"
+   },
+   {
+    "ops": [
+     "delete O2STEST2_7fd699cbf048b0e0508726c632b895e7.wav"
+    ]
+   },
+   {
+    "at": "end",
+    "preset": "02 00 00 00",
+    "song": "00 00 00 00",
+    "samplePool": "06 00 00 00",
+    "stem": "00 00 00 00"
+   }
+  ]
+ }
+}

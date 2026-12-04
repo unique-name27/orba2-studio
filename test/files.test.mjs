@@ -17,6 +17,11 @@ import { createFileTests, fileTestPlanError, R5_FILE, LIST_ORDER } from '../src/
 import { crc16 } from '../src/core/vendor/orba-protocol.js';
 import { OrbaTransport } from '../src/core/transport.js';
 import { REGISTERS, SCALE_COMMIT, TRANSPORT, SELECT_COMMIT, PAD_TABLES } from '../src/core/registers.js';
+import { removeAllowedByPolicy, parseFactoryList, factoryVersionOf, FACTORY_LIST_FILE, FACTORY_VERSION_FILE, FACTORY_LIST_RANGE } from '../src/core/files.js';
+import {
+  mockFactoryList, mockUsedSound, mockWav, applyMockFault, MOCK_CONTENT_VERSION, MOCK_FACTORY_LIST_FILE, MOCK_FACTORY_LIST_LINES, MOCK_STATE_FILE, MOCK_SONGS,
+  MOCK_AUTOSAVE_SONG, MOCK_USED_NAME, REMOVE_MOCK_FAULTS, MOCK_FAULTS,
+} from '../src/core/mock.js';
 
 const hex = a => Array.from(a, b => b.toString(16).padStart(2, '0')).join(' ');
 const ascii = s => Array.from(s, c => c.charCodeAt(0));
@@ -882,4 +887,433 @@ test('F8: a self-test on the real Orba takes the single-instance lock and is ref
   // message ids no longer all start at 0x40 (two clients would take each other's replies at once)
   const starts = new Set(Array.from({ length: 40 }, () => new OrbaTransport()._nextId));
   assert.ok(starts.size > 1 && [...starts].every(id => id >= 0 && id <= 0xfe));
+});
+
+// ---- P4a: removing one of the user's own sounds (spec §5.1 K7b; build SPEC 6.2, 6.6) -------------------------
+// deleteCheckedFile, loadRemoveGuards, removeAllowedByPolicy and the remove-only session, on the simulated Orba
+// with its remove seeds (the factory list, the saved state, the songs). No hardware.
+const H = c => c.repeat(32);                                   // a 32-hex id
+const RM_PRESET = `MyBass_${H('a')}.artipreset`;
+const RM_POOL = `/SamplePools/User/MyBass_${H('b')}`;
+const RM_WAV = `MyBass0_${H('c')}.wav`;
+const ORBA2BASS = 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset';
+const rmMock = (files = {}) => new MockTransport({ files: { latencyMs: 0, removeSeeds: true, ...files } });
+const userPreset = (extra = '') => Uint8Array.from(ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<PresetEntry name="MyBass" uuid="${H('a')}" readOnly="0"\r\n             mode="Bass" factory="0"${extra}/>\r\n`));
+const deleteFrames = t => t.requests.filter(p => isCmd(p, SET, 0x09, 0x0003));
+async function removeSession(t, opts = {}) {
+  const s = new FileSession(t, { removeOnly: true, timeoutMs: 60, ...opts });
+  await s.loadRemoveGuards();
+  return s;
+}
+function plantUser(t) {
+  const preset = t.fs.addFile(BASS, RM_PRESET, userPreset());
+  const wav = t.fs.addFile(RM_POOL, RM_WAV, mockWav(400));
+  return { preset, wav };
+}
+
+test('P4a K7b removeAllowedByPolicy: only a user Bass settings file or a sound file in one User pool folder', () => {
+  assert.equal(removeAllowedByPolicy(BASS, RM_PRESET), true);
+  assert.equal(removeAllowedByPolicy(RM_POOL, RM_WAV), true);
+  assert.equal(removeAllowedByPolicy(BASS, `${'A'.repeat(40)}_${H('1')}.artipreset`), true, 'a 40-character stem');
+  // A6: the shape alone also matches the factory Bass settings files; the factory list and flags must refuse those
+  assert.equal(removeAllowedByPolicy(BASS, B1981), true);
+  assert.equal(removeAllowedByPolicy(BASS, ORBA2BASS), true);
+  const refused = {
+    song: ['/Songs', `MyBass_${H('a')}.artisong`], songPreset: ['/Songs', RM_PRESET],
+    stem: ['/Stems', `MyBass_${H('a')}.artistem`], stemPreset: ['/Stems', RM_PRESET],
+    otherPool: ['/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav'],
+    otherPoolShaped: [`/SamplePools/ArtiphonBasic/MyBass_${H('b')}`, RM_WAV], userRoot: ['/SamplePools/User', RM_WAV],
+    deeper: [`${RM_POOL}/Sub_${H('d')}`, RM_WAV], drum: ['/Presets/Drum', RM_PRESET], chord: ['/Presets/Chord', RM_PRESET],
+    lead: ['/Presets/Lead', RM_PRESET], presetsRoot: ['/Presets', RM_PRESET], wavInBass: [BASS, RM_WAV], presetInPool: [RM_POOL, RM_PRESET],
+    folderPool: ['/SamplePools/User', `MyBass_${H('b')}`], folderInPool: [RM_POOL, `Sub_${H('d')}`], folderBass: ['/Presets', 'Bass'], root: ['/', RM_PRESET],
+    tmp: [BASS, `tmp_${H('a')}.artipreset`], TMP: [BASS, `TMP_${H('a')}.artipreset`], tmpWav: [RM_POOL, `tmp_${H('c')}.wav`],
+    tmpPool: [`/SamplePools/User/tmp_${H('b')}`, RM_WAV], autosave: [BASS, `DefaultSavedSong_${H('a')}.artipreset`],
+    autosaveLower: [BASS, `defaultsavedsong_${H('a')}.artipreset`], autosavePool: [`/SamplePools/User/DefaultSavedSong_${H('b')}`, RM_WAV],
+    dotUnderscore: [BASS, `._MyBass_${H('a')}.artipreset`], upperHex: [BASS, `MyBass_${'A'.repeat(32)}.artipreset`], shortHex: [BASS, `MyBass_${'a'.repeat(31)}.artipreset`],
+    longStem: [BASS, `${'A'.repeat(41)}_${H('1')}.artipreset`], dirCase: ['/presets/bass', RM_PRESET], poolCase: [`/samplepools/user/MyBass_${H('b')}`, RM_WAV],
+    trailing: [`${BASS}/`, RM_PRESET], dotdot: [`${RM_POOL}/..`, RM_WAV], notString: [BASS, null], noDir: [undefined, RM_PRESET],
+  };
+  for (const [why, [dir, name]] of Object.entries(refused)) assert.equal(removeAllowedByPolicy(dir, name), false, why);
+});
+
+test('P4a K7b loadRemoveGuards: the factory list and version are read in this session; 1,000-5,000 entries; 40 hex digits', async () => {
+  const t = rmMock();
+  const s = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
+  assert.deepEqual(await s.loadRemoveGuards(), { version: MOCK_CONTENT_VERSION, count: MOCK_FACTORY_LIST_LINES });
+  assert.deepEqual(t.fileLog.filter(f => f.addr === 0x0000).map(f => f.args.join('')), [`/${FACTORY_LIST_FILE.name}`, `/${FACTORY_VERSION_FILE.name}`], 'both read in this session');
+  assert.equal(s.isFactoryFile(BASS, ORBA2BASS), true);
+  assert.equal(s.isFactoryFile('/presets/BASS', ORBA2BASS.toUpperCase()), true, 'case-insensitive');
+  assert.equal(s.isFactoryFile(BASS, RM_PRESET), false);
+  for (const [cmd, g, p] of MUTATING) assert.equal(count(t, cmd, g, p), 0);
+  // a read-only session may read them too (it only reads); the guards are kept per session
+  const ro = new FileSession(t, { readOnly: true, timeoutMs: 60 });
+  assert.throws(() => ro.isFactoryFile(BASS, ORBA2BASS), /loadRemoveGuards/);
+  assert.equal((await ro.loadRemoveGuards()).count, MOCK_FACTORY_LIST_LINES);
+  assert.throws(() => new FileSession(t).isFactoryFile(BASS, ORBA2BASS), /loadRemoveGuards/, 'another session has none');
+  // the list's entry count: 999 and 5,001 are refused, 1,000 and 5,000 pass (A4); a refused list leaves no guards
+  for (const [lines, ok] of [[999, false], [1000, true], [5000, true], [5001, false], [0, false]]) {
+    const u = rmMock();
+    u.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, mockFactoryList([joinPath(BASS, ORBA2BASS)], lines));
+    const us = new FileSession(u, { removeOnly: true, timeoutMs: 60 });
+    if (ok) assert.equal((await us.loadRemoveGuards()).count, lines);
+    else {
+      await assert.rejects(us.loadRemoveGuards(), new RegExp(`has ${lines} entries; it must have ${FACTORY_LIST_RANGE.min}-${FACTORY_LIST_RANGE.max}`), String(lines));
+      await assert.rejects(us.deleteCheckedFile(BASS, RM_PRESET, userPreset(), { allowRemove: true }), /loadRemoveGuards\(\) first/);
+      assert.equal(us.stopped, null, 'a refusal, not a stop');
+    }
+  }
+  // a guard load that fails after one that passed leaves no guards either
+  const again = rmMock();
+  const as = await removeSession(again);
+  again.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, mockFactoryList([], 999));
+  await assert.rejects(as.loadRemoveGuards(), /has 999 entries/);
+  assert.throws(() => as.isFactoryFile(BASS, ORBA2BASS), /loadRemoveGuards/);
+  // a line that is not a .\Root\ path refuses the whole list
+  const bad = rmMock();
+  const text = new TextDecoder().decode(mockFactoryList([joinPath(BASS, ORBA2BASS)])).replace('.\\Root\\SamplePools\\MockFactory\\Fill\\Fill0010', 'Root\\SamplePools\\MockFactory\\Fill\\Fill0010');
+  bad.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, ascii(text));
+  await assert.rejects(new FileSession(bad, { removeOnly: true, timeoutMs: 60 }).loadRemoveGuards(), /not a \.\\Root\\ path/);
+  // the version: 40 hex digits (trimmed, any case); anything else is refused
+  for (const [v, want] of [[MOCK_CONTENT_VERSION.toUpperCase(), MOCK_CONTENT_VERSION], [`${MOCK_CONTENT_VERSION}\r\n`, MOCK_CONTENT_VERSION], ['a'.repeat(39), null], ['a'.repeat(41), null], ['g'.repeat(40), null], [' ', null]]) {
+    const u = rmMock();
+    u.fs.addFile('/', FACTORY_VERSION_FILE.name, ascii(v));
+    const us = new FileSession(u, { removeOnly: true, timeoutMs: 60 });
+    if (want) assert.equal((await us.loadRemoveGuards()).version, want);
+    else {
+      await assert.rejects(us.loadRemoveGuards(), /not 40 hex digits/, JSON.stringify(v));
+      await assert.rejects(us.deleteCheckedFile(BASS, RM_PRESET, userPreset(), { allowRemove: true }), /loadRemoveGuards\(\) first/);
+    }
+  }
+  assert.equal(factoryVersionOf(ascii('1'.repeat(40))), '1'.repeat(40));
+  assert.equal(factoryVersionOf([0, ...ascii('1'.repeat(40))]), null);
+  // a missing list: the read fails, nothing is kept
+  const gone = rmMock();
+  gone.fs.remove('/', MOCK_FACTORY_LIST_FILE.name);
+  const gs = new FileSession(gone, { removeOnly: true, timeoutMs: 60 });
+  assert.equal((await gs.loadRemoveGuards().catch(e => e)).codeName, 'FileNotFound');
+  // the parser itself: .\Root\… lines with CRLF, to lower-case '/…' paths
+  const p = parseFactoryList(ascii('.\\Root\\Presets\\Bass\\X_1.artipreset\r\n\r\n.\\Root\\temari_factory_content_version.txt\r\n'));
+  assert.deepEqual([[...p.paths], p.count], [['/presets/bass/x_1.artipreset', '/temari_factory_content_version.txt'], 2]);
+  for (const line of ['./Root/Presets/x', '.\\Root\\', 'Presets\\Bass\\x', '.\\root\\x', '.\\Root\\a/b']) assert.throws(() => parseFactoryList(ascii(`${line}\r\n`)), /not a \.\\Root\\ path/, line);
+});
+
+test('P4a K7b deleteCheckedFile refuses before anything is sent: allowRemove, a remove-only session, its guards, the policy, the factory list (any case), an open file', async () => {
+  const t = rmMock();
+  const { preset } = plantUser(t);
+  // not a remove-only session: a normal (writable), a read-only and a load session, each with its guards read
+  for (const opts of [{}, { readOnly: true }, { readOnly: true, enableLoadSound: true }]) {
+    const s = new FileSession(t, { timeoutMs: 60, ...opts });
+    await s.loadRemoveGuards();
+    const n = t.requests.length;
+    await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, preset, { allowRemove: true }), /only in a removeOnly session/, JSON.stringify(opts));
+    assert.equal(t.requests.length, n, 'nothing sent');
+  }
+  // guards not loaded
+  const fresh = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
+  const n1 = t.requests.length;
+  await assert.rejects(fresh.deleteCheckedFile(BASS, RM_PRESET, preset, { allowRemove: true }), /loadRemoveGuards\(\) first/);
+  assert.equal(t.requests.length, n1, 'nothing sent');
+  const s = await removeSession(t);
+  const n2 = t.requests.length;
+  for (const opts of [undefined, {}, { allowRemove: 'yes' }, { allowRemove: 1 }, { allowWrite: true }]) await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, preset, opts), /allowRemove/);
+  // the policy: song, stem, other pool, other part, folder, reserved
+  t.fs.addFile('/Songs', `MyBass_${H('a')}.artisong`, [1]);
+  for (const [dir, name] of [['/Songs', `MyBass_${H('a')}.artisong`], ['/Stems', `MyBass_${H('a')}.artistem`], ['/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav'],
+    ['/Presets/Lead', RM_PRESET], ['/SamplePools/User', `MyBass_${H('b')}`], [BASS, `tmp_${H('a')}.artipreset`], [BASS, `DefaultSavedSong_${H('a')}.artipreset`]]) {
+    await assert.rejects(s.deleteCheckedFile(dir, name, preset, { allowRemove: true }), /not a user Bass settings file or a sound file in a User pool/, `${dir}/${name}`);
+  }
+  // the factory list, also in another case (FAT names are case-insensitive)
+  const stock = t.fs.get(BASS, ORBA2BASS).data;
+  await assert.rejects(s.deleteCheckedFile(BASS, ORBA2BASS, stock, { allowRemove: true }), /factory list; never deleted/);
+  await assert.rejects(s.deleteCheckedFile(BASS, ORBA2BASS.replace('Orba2Bass', 'ORBA2BASS'), stock, { allowRemove: true }), /factory list; never deleted/);
+  await assert.rejects(s.deleteCheckedFile(BASS, B1981, t.fs.get(BASS, B1981).data, { allowRemove: true }), /factory list/);
+  // a list line in another case naming a user-shaped file: still factory
+  const u = rmMock();
+  u.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, mockFactoryList([`/PRESETS/BASS/MYBASS_${H('a').toUpperCase()}.ARTIPRESET`]));
+  const up = u.fs.addFile(BASS, RM_PRESET, userPreset());
+  const us = await removeSession(u);
+  const un = u.requests.length;
+  await assert.rejects(us.deleteCheckedFile(BASS, RM_PRESET, up, { allowRemove: true }), /factory list; never deleted/);
+  assert.equal(u.requests.length, un);
+  // a file may still be open (an Open or a Close got no answer)
+  s.openFile = { mode: 'read', dir: BASS, name: B1981, confirmed: false };
+  await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, preset, { allowRemove: true }), /may still be open/);
+  s.openFile = null;
+  // no expected bytes
+  for (const bytes of [undefined, null, new Uint8Array(0), Array.from(preset), 'x']) await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, bytes, { allowRemove: true }), /bytes of the PC copy/);
+  assert.equal(t.requests.length, n2, 'nothing was sent for any refusal');
+  assert.equal(deleteFrames(t).length + deleteFrames(u).length, 0);
+  assert.equal(s.stopped, null);
+  assert.ok(t.fs.get(BASS, RM_PRESET) && t.fs.get(BASS, ORBA2BASS) && u.fs.get(BASS, RM_PRESET));
+});
+
+test('P4a K7b deleteCheckedFile: not listed, size differs, bytes differ, factory="1", readOnly="1": refused before its DeleteFile', async () => {
+  const t = rmMock();
+  const { preset, wav } = plantUser(t);
+  const s = await removeSession(t);
+  await assert.rejects(s.deleteCheckedFile(BASS, `MyBass_${H('e')}.artipreset`, preset, { allowRemove: true }), /not listed on the Orba as a file/, 'not listed');
+  await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET.replace('MyBass', 'MYBASS'), preset, { allowRemove: true }), /not listed on the Orba as a file/, 'listed only in another case');
+  t.fs.mkdirp(`${RM_POOL}/MyBass1_${H('f')}.wav`);
+  await assert.rejects(s.deleteCheckedFile(RM_POOL, `MyBass1_${H('f')}.wav`, wav, { allowRemove: true }), /not listed on the Orba as a file/, 'a folder of that name');
+  await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, preset.slice(0, -1), { allowRemove: true }), /the size differs/);
+  await assert.rejects(s.deleteCheckedFile(RM_POOL, RM_WAV, Uint8Array.from([...wav, 0]), { allowRemove: true }), /the size differs/);
+  const flipped = Uint8Array.from(preset); flipped[60] ^= 1;
+  await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, flipped, { allowRemove: true }), /not byte-identical/);
+  const w2 = Uint8Array.from(wav); w2[w2.length - 1] ^= 1;
+  await assert.rejects(s.deleteCheckedFile(RM_POOL, RM_WAV, w2, { allowRemove: true }), /not byte-identical/);
+  // settings files that say factory="1" or readOnly="1" but are not in the factory list
+  const fac = `Fac_${H('1')}.artipreset`, ro = `Ro_${H('2')}.artipreset`;
+  const facBytes = t.fs.addFile(BASS, fac, ascii('<?xml version="1.0"?>\r\n<PresetEntry name="Fac" mode="Bass" readOnly="0" factory="1"/>\r\n'));
+  const roBytes = t.fs.addFile(BASS, ro, ascii('<?xml version="1.0"?>\r\n<PresetEntry name="Ro" mode="Bass" readOnly = \'1\' factory="0"/>\r\n'));
+  await assert.rejects(s.deleteCheckedFile(BASS, fac, facBytes, { allowRemove: true }), /says factory="1"/);
+  await assert.rejects(s.deleteCheckedFile(BASS, ro, roBytes, { allowRemove: true }), /says readOnly="1"/);
+  assert.equal(deleteFrames(t).length, 0, 'no DeleteFile for any of them');
+  assert.equal(s.stopped, null, 'refusals, not stops');
+  assert.ok(t.fs.get(BASS, RM_PRESET) && t.fs.get(RM_POOL, RM_WAV) && t.fs.get(BASS, fac) && t.fs.get(BASS, ro));
+  // the flags are a settings-file rule: a sound file holding those bytes is deleted
+  const odd = `MyBass2_${H('9')}.wav`;
+  const oddBytes = t.fs.addFile(RM_POOL, odd, ascii('factory="1" readOnly="1"'));
+  assert.deepEqual(await s.deleteCheckedFile(RM_POOL, odd, oddBytes, { allowRemove: true }), { deleted: true });
+});
+
+test('P4a K7b deleteCheckedFile: list, read back, ONE DeleteFile, list again; only that file goes; the counters move as R8 recorded', async () => {
+  const t = rmMock();
+  const { preset, wav } = plantUser(t);
+  const s = await removeSession(t);
+  const c0 = { ...t.counters };
+  const from = t.requests.length;
+  assert.deepEqual(await s.deleteCheckedFile(RM_POOL, RM_WAV, wav, { allowRemove: true }), { deleted: true });
+  const name = p => new TextDecoder().decode(Uint8Array.from(p.slice(16, 144))).replace(/\0+$/, '');
+  const ops = t.requests.slice(from).map(p => (isCmd(p, SET, 0x01, 0x0004) && p[7] === 0x0d && p.length === 144 ? `list ${name(p)}` : isCmd(p, SET, 0x09, 0x0000) ? 'open'
+    : isCmd(p, SET, 0x09, 0x0002) ? 'close' : isCmd(p, SET, 0x09, 0x0003) ? 'DELETE' : null)).filter(Boolean);
+  assert.deepEqual(ops, [`list ${RM_POOL}`, 'open', 'close', 'DELETE', `list ${RM_POOL}`]);
+  assert.deepEqual(t.deletes, [{ dir: RM_POOL, name: RM_WAV, factory: false }]);
+  assert.equal(t.fs.get(RM_POOL, RM_WAV), null);
+  assert.ok(t.fs.getDir(RM_POOL), 'the folder stays (DeleteDirectory is never sent)');
+  assert.deepEqual([t.counters[0x2c] - c0[0x2c], t.counters[0x2e] - c0[0x2e]], [0, 1], 'a sound file delete moves 002E only (R8, R9)');
+  assert.deepEqual(await s.deleteCheckedFile(BASS, RM_PRESET, preset, { allowRemove: true }), { deleted: true });
+  assert.equal(t.fs.get(BASS, RM_PRESET), null);
+  assert.equal(deleteFrames(t).length, 2);
+  assert.equal(s.stopped, null);
+  assert.equal(t.rejected.length, 0);
+  assert.ok(t.deletes.every(d => d.factory === false), 'no factory file was ever deleted');
+  for (const [cmd, g, p] of MUTATING.filter(([, , p]) => p !== 0x0003)) assert.equal(count(t, cmd, g, p), 0);
+});
+
+test('P4a K7b a lost DeleteFile reply is never resent: exactly one DeleteFile, and the session stops', async () => {
+  for (const how of ['fault', 'delete-noanswer', 'delete-noanswer:2']) {
+    const t = rmMock();
+    const { wav } = plantUser(t);
+    const second = `MyBass1_${H('d')}.wav`;
+    const w2 = t.fs.addFile(RM_POOL, second, mockWav(500));
+    if (how === 'fault') t.fault(MockTransport.match(SET, 0x09, 0x0003), { mode: 'drop-reply' });
+    else assert.equal(applyMockFault(t, how), true);
+    const s = await removeSession(t, { rxResends: 5 });
+    const late = how === 'delete-noanswer:2';
+    if (late) assert.deepEqual(await s.deleteCheckedFile(RM_POOL, RM_WAV, wav, { allowRemove: true }), { deleted: true }, 'the first one answers');
+    const err = await s.deleteCheckedFile(RM_POOL, late ? second : RM_WAV, late ? w2 : wav, { allowRemove: true }).catch(e => e);
+    assert.equal(err.kind, 'timeout', how);
+    assert.match(err.message, /DeleteFile: no reply/);
+    assert.equal(deleteFrames(t).length, late ? 2 : 1, `${how}: never resent`);
+    assert.equal(s.counts.resends, 0);
+    assert.ok(isCmd(t.requests.at(-1), SET, 0x09, 0x0003), 'nothing after it, not even the listing');
+    assert.equal(s.stopKind, 'timeout');
+    assert.ok(s.stopped);
+    const n = t.requests.length;
+    await assert.rejects(s.listDirectory(RM_POOL), /stopped/);
+    await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, userPreset(), { allowRemove: true }), /stopped/);
+    assert.equal(t.requests.length, n);
+    assert.equal(t.fs.get(RM_POOL, late ? second : RM_WAV), null, 'the Orba acted on it; only its answer was lost');
+  }
+  assert.deepEqual([...REMOVE_MOCK_FAULTS], ['song-unreadable', 'delete-noanswer']);
+  assert.deepEqual([...MOCK_FAULTS], ['load-noanswer', 'load-error'], 'the command line still knows only the two load faults');
+  for (const bad of ['delete-noanswer:0', 'delete-noanswer:x', 'delete-noanswer:', 'delete-noanswer:100', 'song-unreadable:1']) assert.equal(applyMockFault(rmMock(), bad), false, bad);
+});
+
+test('P4a K7b a delete that did not take (the file is still listed after an OK answer) stops the session', async () => {
+  const t = rmMock();
+  const { wav } = plantUser(t);
+  t.fault(MockTransport.match(SET, 0x09, 0x0003), { mode: 'reply', reply: [0x01, 0x00, 0x00] });   // answers OK, does nothing
+  const s = await removeSession(t);
+  const err = await s.deleteCheckedFile(RM_POOL, RM_WAV, wav, { allowRemove: true }).catch(e => e);
+  assert.equal(err.kind, 'device');
+  assert.match(err.message, /the delete did not take/);
+  assert.ok(s.stopped);
+  assert.ok(t.fs.get(RM_POOL, RM_WAV));
+  assert.equal(deleteFrames(t).length, 1);
+  // an error answer is a device error, once
+  const u = rmMock();
+  const p = plantUser(u);
+  u.fault(MockTransport.match(SET, 0x09, 0x0003), { mode: 'reply', reply: [0x01, 0x00, 0x14] });
+  const us = await removeSession(u);
+  const e2 = await us.deleteCheckedFile(RM_POOL, RM_WAV, p.wav, { allowRemove: true }).catch(e => e);
+  assert.deepEqual([e2.kind, e2.codeName], ['device', 'UnableToDelete']);
+  assert.equal(deleteFrames(u).length, 1);
+  assert.ok(us.stopped);
+});
+
+test('P4a K7b a remove-only session sends no write, mkdir, ProcessRx, write chunk, assign or select, and refuses K7\'s deleteFile', async () => {
+  const RO = { removeOnly: true };
+  const chunk = rxMessages(0x0c, chunkImages(pattern(100))[0])[0];
+  // the encoder: every other mutating command is refused in a remove-only session
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0001, fileFields(BASS, NEWP), RO), /OpenForWrite in a remove-only session/);
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0008, pathField('/Songs/X'), RO), /CreateDirectory in a remove-only session/);
+  assert.throws(() => encodeCommand(SET, 0x01, 0x0005, [], RO), /ProcessRxBulkTransfer in a remove-only session/);
+  assert.throws(() => encodeCommand(SET, 0x01, 0x0004, chunk, RO), /remove-only session: a file RX image must be an 8-byte read request/);
+  assert.throws(() => encodeCommand(SET, 0x01, 0x0004, [0x01, 0xf1, 1, 2, 3], { ...RO, rxType: 0x0c }), /remove-only session: a request goes in one/);
+  const assign = [...field(ORBA2BASS), 0];
+  assert.ok(encodeCommand(SET, 0x03, 0x0027, assign, { gates: { loadSound: true } }));
+  assert.throws(() => encodeCommand(SET, 0x03, 0x0027, assign, { ...RO, gates: { loadSound: true } }), /AssignBassPreset in a remove-only session/);
+  assert.throws(() => encodeCommand(SET, 0x03, 0x0022, [0], { ...RO, gates: { loadSound: true } }), /SelectBassSlot in a remove-only session/);
+  // a DeleteFile only for the file deleteCheckedFile is sending, and only of the policy's shapes
+  const del = fileFields(RM_POOL, RM_WAV);
+  assert.ok(encodeCommand(SET, 0x09, 0x0003, del), 'a normal session encodes it (K7 checks it in deleteFile)');
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0003, del, RO), /only through deleteCheckedFile/);
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0003, del, { ...RO, checkedDelete: { dir: RM_POOL, name: `MyBass1_${H('c')}.wav` } }), /only through deleteCheckedFile/);
+  assert.ok(encodeCommand(SET, 0x09, 0x0003, del, { ...RO, checkedDelete: { dir: RM_POOL, name: RM_WAV } }));
+  const songName = `MyBass_${H('a')}.artisong`;
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0003, fileFields('/Songs', songName), { ...RO, checkedDelete: { dir: '/Songs', name: songName } }), /not a user Bass settings file/);
+  // reads and listings still go
+  assert.ok(encodeCommand(SET, 0x01, 0x0004, rxMessages(0x0c, readRequest(502, 0))[0], RO));
+  assert.ok(encodeCommand(SET, 0x01, 0x0004, rxMessages(0x0d, [...readRequest(0, 0), ...pathField(BASS)])[0], RO));
+  assert.ok(encodeCommand(SET, 0x09, 0x0000, fileFields(BASS, B1981), RO));
+  // a remove-only session is never also read-only or a load session
+  const t = rmMock();
+  assert.throws(() => new FileSession(t, { removeOnly: true, readOnly: true }), /removeOnly session cannot also/);
+  assert.throws(() => new FileSession(t, { removeOnly: true, enableLoadSound: true }), /removeOnly session cannot also/);
+  // through a session: nothing that changes the Orba goes out
+  const { wav } = plantUser(t);
+  const s = await removeSession(t);
+  await assert.rejects(s.writeFile(BASS, NEWP, pattern(10), { allowWrite: true }), /OpenForWrite in a remove-only session/);
+  await assert.rejects(s.mkdir('/Songs/X', { allowWrite: true }), /CreateDirectory in a remove-only session/);
+  await assert.rejects(s._send(SET, 0x01, 0x0005), /remove-only session/);
+  await assert.rejects(s._send(SET, 0x01, 0x0004, chunk), /remove-only session/);
+  await assert.rejects(s.loadBassPreset(ORBA2BASS, t.fs.get(BASS, ORBA2BASS).data, { allowLoad: true }), /enableLoadSound/);
+  // K7's deleteFile: refused, also for a file the session somehow calls its own (the two paths never mix)
+  await assert.rejects(s.deleteFile(RM_POOL, RM_WAV, { allowWrite: true }), /not written by this session/);
+  s._own.set(joinPath(BASS, RM_PRESET).toLowerCase(), { dir: BASS, name: RM_PRESET, state: 'closed' });
+  await assert.rejects(s.deleteFile(BASS, RM_PRESET, { allowWrite: true }), /only through deleteCheckedFile/);
+  s._own.set(joinPath(BASS, RM_PRESET).toLowerCase(), { dir: BASS, name: RM_PRESET, state: 'closed' });
+  assert.equal((await s.cleanupOwnFiles()).every(d => d.deleted === false), true, 'the K7 cleanup cannot delete either');
+  await assert.rejects(s._send(SET, 0x09, 0x0003, fileFields(RM_POOL, RM_WAV)), /only through deleteCheckedFile/);
+  for (const [cmd, g, p] of MUTATING) assert.equal(count(t, cmd, g, p), 0, `${cmd}/${g}/${p}`);
+  assert.equal(count(t, SET, 0x03, 0x0027) + count(t, SET, 0x03, 0x0022), 0);
+  assert.ok(t.fs.get(BASS, RM_PRESET) && t.fs.get(RM_POOL, RM_WAV));
+  assert.equal(s.stopped, null);
+  // the one checked delete still works in that session
+  s._own.clear();
+  assert.deepEqual(await s.deleteCheckedFile(RM_POOL, RM_WAV, wav, { allowRemove: true }), { deleted: true });
+  // and only for its one DeleteFile: afterwards the same file's DeleteFile is refused again, also after a refused one
+  t.fs.addFile(RM_POOL, RM_WAV, wav);
+  const n = deleteFrames(t).length;
+  await assert.rejects(s._send(SET, 0x09, 0x0003, fileFields(RM_POOL, RM_WAV)), /only through deleteCheckedFile/);
+  await assert.rejects(s.deleteCheckedFile(RM_POOL, RM_WAV, Uint8Array.from([...wav, 1]), { allowRemove: true }), /the size differs/);
+  await assert.rejects(s._send(SET, 0x09, 0x0003, fileFields(RM_POOL, RM_WAV)), /only through deleteCheckedFile/);
+  assert.equal(deleteFrames(t).length, n);
+  assert.ok(t.fs.get(RM_POOL, RM_WAV));
+});
+
+test('P4a K7b the DeleteFile frame and its reply equal R8\'s and R9\'s (test/fixtures/hw-r8r9-delete.json)', async () => {
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/hw-r8r9-delete.json', import.meta.url), 'utf8'));
+  assert.deepEqual(fx.deletes.map(d => d.rung), ['R8', 'R9', 'R9']);
+  assert.doesNotMatch(JSON.stringify(fx), /[A-Za-z]:[\\/]|Users[\\/]|AppData/i, 'no user path');
+  const shown = (frame, len) => `${hex(frame.slice(0, 48))}${len > 48 ? ` …(+${len - 48})` : ''}`;
+  for (const d of fx.deletes) {
+    assert.match(d.dir, /^\/SamplePools\/User\/O2STEST_[0-9a-f]{32}$/);
+    assert.match(d.name, /^O2STEST\d_[0-9a-f]{32}\.wav$/);
+    const full = [0x03, 0x09, 0x00, 0x03, ...slot(d.dir), ...slot(d.name)];
+    assert.equal(d.sent.len, full.length);
+    assert.equal(d.sent.hex, shown(full, full.length), 'the fixture is the 48-byte view of exactly this frame');
+    // the checked path, on the simulated Orba
+    const t = rmMock();
+    const bytes = t.fs.addFile(d.dir, d.name, mockWav(10));
+    const s = await removeSession(t);
+    const from = t.requests.length;
+    await s.deleteCheckedFile(d.dir, d.name, bytes, { allowRemove: true });
+    const sent = t.requests.slice(from);
+    const k = sent.findIndex(p => isCmd(p, SET, 0x09, 0x0003));
+    assert.deepEqual(sent[k], full, `${d.rung} ${d.name}`);
+    assert.equal(shown(sent[k], sent[k].length), d.sent.hex);
+    assert.equal(s.transcript.filter(e => e.op === 'DeleteFile' && e.dir === 'in').map(e => e.hex).join(), d.reply.hex, 'the Orba answered 01 00 00, as it did then');
+    assert.equal(d.reply.len, 3);
+    assert.equal(shown(sent[k + 1], sent[k + 1].length), d.listAfter.hex, 'then the listing of the folder, as R8/R9 sent it');
+    assert.equal(sent[k + 1].length, d.listAfter.len);
+    // K7's own path (what R8/R9 ran) sends the same bytes
+    const u = new MockTransport({ files: { latencyMs: 0 } });
+    const w = new FileSession(u, { timeoutMs: 60 });
+    assert.equal(await w.mkdir(d.dir, { allowWrite: true }), 'created');
+    assert.ok((await w.writeFile(d.dir, d.name, mockWav(10), { allowWrite: true })).ok);
+    await w.deleteFile(d.dir, d.name, { allowWrite: true });
+    assert.deepEqual(deleteFrames(u), [full]);
+  }
+});
+
+test('P4a (SPEC 6.6) the simulated Orba\'s counters move as R8 and R9 recorded (a new pool folder: 002C; each WAV write and delete: 002E)', async () => {
+  const fx = JSON.parse(readFileSync(new URL('./fixtures/hw-r8r9-delete.json', import.meta.url), 'utf8'));
+  const le = h => h.split(' ').reduce((v, b, i) => v + parseInt(b, 16) * 256 ** i, 0);
+  const steps = rung => fx.counters[rung].filter(x => x.at).map(x => [le(x.preset), le(x.samplePool)]);
+  const deltas = list => list.slice(1).map((x, i) => [x[0] - list[i][0], x[1] - list[i][1]]);
+  assert.deepEqual(deltas(steps('R8')), [[1, 1], [0, 1]]);
+  assert.deepEqual(deltas(steps('R9')), [[1, 1], [0, 2], [0, 1]]);
+  for (const rung of ['R8', 'R9']) {
+    const t = new MockTransport({ files: { latencyMs: 0 } });
+    const s = new FileSession(t, { timeoutMs: 60 });
+    const read = async () => { const c = await s.getCounters(); return [c.preset.value, c.samplePool.value]; };
+    const dir = fx.deletes.find(d => d.rung === rung).dir, names = fx.deletes.filter(d => d.rung === rung).map(d => d.name);
+    const seen = [await read()];
+    assert.equal(await s.mkdir('/SamplePools/User', { allowWrite: true, existsOk: true }), 'exists');
+    assert.equal(await s.mkdir(dir, { allowWrite: true }), 'created');
+    for (const [i, name] of names.entries()) {
+      if (i) await s.deleteFile(dir, names[i - 1], { allowWrite: true });
+      await s.writeFile(dir, name, mockWav(10 + i), { allowWrite: true });
+      seen.push(await read());
+    }
+    await s.deleteFile(dir, names.at(-1), { allowWrite: true });
+    seen.push(await read());
+    assert.deepEqual(deltas(seen), deltas(steps(rung)), rung);
+  }
+});
+
+test('P4a (SPEC 6.6) the remove seeds: a 1,693-line factory list naming every seeded factory file, the factory flags, the saved state, three songs and the autosave song; off by default', async () => {
+  const plain = new MockFs();
+  assert.equal(plain.get('/', MOCK_FACTORY_LIST_FILE.name), null, 'off by default: the seeded Orba of every other test is unchanged');
+  assert.equal(plain.get('/Songs', MOCK_SONGS.uses), null);
+  const fs = new MockFs({ removeSeeds: true });
+  const listBytes = fs.get('/', MOCK_FACTORY_LIST_FILE.name).data;
+  const list = parseFactoryList(listBytes);
+  assert.equal(list.count, 1693);
+  assert.equal(new TextDecoder().decode(listBytes).split('\r\n').length - 1, 1693, 'CRLF lines');
+  const all = [];
+  const walk = p => { for (const e of fs.list(p)) { const q = joinPath(p, e.name); if (e.dir) walk(q); else all.push([p, e.name]); } };
+  walk('/');
+  const factory = all.filter(([d, n]) => fs.get(d, n).factory);
+  assert.deepEqual(factory.filter(([d, n]) => !list.paths.has(joinPath(d, n).toLowerCase())), [], 'every factory-flagged file is in the list');
+  assert.deepEqual(all.filter(([d, n]) => list.paths.has(joinPath(d, n).toLowerCase()) && !fs.get(d, n).factory), [], 'and every listed file is flagged');
+  const presets = factory.filter(([d]) => d.startsWith('/Presets/'));
+  assert.equal(presets.length, 7);
+  for (const [d, n] of presets) {
+    assert.match(new TextDecoder().decode(fs.get(d, n).data), /factory="1" readOnly="1"/, n);
+    const forced = plain.get(d, n).listCrc !== crc16arc(plain.get(d, n).data);
+    assert.equal(fs.get(d, n).listCrc, forced ? plain.get(d, n).listCrc : crc16arc(fs.get(d, n).data), 'the CRCs the real unit listed, as in the plain seed');
+    assert.equal(fs.get(d, n).data.length, plain.get(d, n).data.length);
+  }
+  const used = mockUsedSound();
+  assert.equal(used.title, MOCK_USED_NAME);
+  assert.deepEqual(fs.get(BASS, used.presetName).data, used.presetBytes);
+  for (const [name, bytes] of used.samples) assert.deepEqual(fs.get(`/SamplePools/User/${used.poolFolder}`, name).data, bytes);
+  assert.equal(fs.get(BASS, used.presetName).factory, false);
+  const song = n => new TextDecoder().decode(fs.get('/Songs', n).data);
+  assert.match(song(MOCK_SONGS.uses), new RegExp(`<PresetRef fileName="${used.presetName}" name="${MOCK_USED_NAME}"`));
+  for (const n of [MOCK_SONGS.plain, MOCK_SONGS.unreadable, MOCK_AUTOSAVE_SONG]) assert.doesNotMatch(song(n), new RegExp(MOCK_USED_NAME));
+  assert.match(new TextDecoder().decode(fs.get('/', MOCK_STATE_FILE.name).data), /^<\?xml[\s\S]*<TemariState [^>]*songFileName="DefaultSavedSong.artisong"/);
+  // --mock-fault=song-unreadable: that one song cannot be opened, every time; the others read
+  const t = rmMock();
+  assert.equal(applyMockFault(t, 'song-unreadable'), true);
+  assert.ok((await new FileSession(t, { readOnly: true, timeoutMs: 60 }).readFile('/Songs', MOCK_SONGS.plain)).length > 0);
+  for (let i = 0; i < 2; i++) assert.equal((await new FileSession(t, { readOnly: true, timeoutMs: 60 }).readFile('/Songs', MOCK_SONGS.unreadable).catch(e => e)).codeName, 'FileNotFound');
+  assert.ok((await new FileSession(t, { readOnly: true, timeoutMs: 60 }).readFile('/Songs', MOCK_SONGS.uses)).length > 0);
+  // DeleteFile works on any file, factory ones included: the guard is the app's, not the Orba's (the log says which)
+  const raw = rmMock();
+  assert.deepEqual(await raw.request([SET, 0x09, 0x00, 0x03, ...slot(BASS), ...slot(ORBA2BASS)]), [0x01, 0x00, 0x00]);
+  assert.deepEqual(raw.deletes, [{ dir: BASS, name: ORBA2BASS, factory: true }]);
 });

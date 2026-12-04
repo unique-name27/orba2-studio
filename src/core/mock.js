@@ -4,7 +4,7 @@
 // (docs/SOUND-TRANSFER-SPEC.md §2), so src/core/files.js runs end to end in unit tests.
 import { Emitter, onPartChannel } from './transport.js';
 import { REGISTERS, PART_KEYS, SCALE_COMMIT } from './registers.js';
-import { crc16arc, le32, readLe32, ATTR } from './files.js';
+import { crc16arc, le32, readLe32, ATTR, joinPath } from './files.js';
 
 /**
  * The device's listing entries, written out here on purpose instead of using files.js's
@@ -47,9 +47,9 @@ const GROUP1_SET_OK = new Set([...REGISTERS.filter(r => r.domain === 0x01 && r.w
 const COUNTER_AREA = { 0x002c: '/Presets', 0x002d: '/Songs', 0x002e: '/SamplePools', 0x0032: '/Stems' };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Deterministic text of an exact size (CRLF lines, like the real presets). */
-export function mockText(title, size) {
-  let s = `<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<PresetEntry name="${title}" mock="1"/>\r\n`;
+/** Deterministic text of an exact size (CRLF lines, like the real presets). attrs: more PresetEntry attributes. */
+export function mockText(title, size, attrs = '') {
+  let s = `<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<PresetEntry name="${title}" mock="1"${attrs}/>\r\n`;
   for (let i = 0; s.length < size; i++) s += `<!-- ${title} line ${String(i).padStart(4, '0')} -->\r\n`;
   return Uint8Array.from(s.slice(0, size), c => c.charCodeAt(0));
 }
@@ -86,11 +86,66 @@ export function mockWav(samples = 10) {
 export const MOCK_CONTENT_VERSION = 'f00dfeedf00dfeedf00dfeedf00dfeedf00dfeed';
 export const MOCK_VERSION_FILE = Object.freeze({ dir: '/', name: 'temari_factory_content_version.txt' });
 
-/** Folder tree: { dir: true, name, children: Map(lower-case name -> node) } / { dir: false, name, data, attr, listCrc }. */
+// ---- the remove seeds (build SPEC 6.6; MockFs { removeSeeds: true }, MockTransport files.removeSeeds) -------------
+// What removing a sound reads on the Orba (spec K7b): the factory list, the saved state, songs (one names a
+// user sound), the reserved autosave song, and that user sound itself. Stand-ins written here, not copies of
+// any real Orba's files. Off by default, so the seeded Orba every other test knows stays as it was.
+export const MOCK_FACTORY_LIST_FILE = Object.freeze({ dir: '/', name: 'temari_factory_content_file_list.txt' });
+export const MOCK_FACTORY_LIST_LINES = 1693;   // as many lines as the real list (1,693)
+export const MOCK_STATE_FILE = Object.freeze({ dir: '/', name: 'PersistentState.xml' });
+const hexId = (head, k) => `${head}${String(k).padStart(32 - head.length, '0')}`;
+const USED_HEAD = '4d6f636b55736564';                    // "MockUsed" in hex
+const SONG_HEAD = '4d6f636b536f6e67';                    // "MockSong" in hex
+/** The three songs of the remove seeds: a plain one, one that names MockUsed1, and the one --mock-fault=song-unreadable spoils. */
+export const MOCK_SONGS = Object.freeze({
+  plain: `MockSong1_${hexId(SONG_HEAD, 1)}.artisong`,
+  uses: `MockSong2_${hexId(SONG_HEAD, 2)}.artisong`,
+  unreadable: `MockSong3_${hexId(SONG_HEAD, 3)}.artisong`,
+});
+export const MOCK_AUTOSAVE_SONG = 'DefaultSavedSong.artisong';
+/** The user sound MOCK_SONGS.uses names: a small Bass user sound on the simulated Orba (2 sound files). */
+export const MOCK_USED_NAME = 'MockUsed1';
+const ascii = s => Uint8Array.from(s, c => c.charCodeAt(0));
+/** -> { part, presetName, presetBytes, samples: Map(fileName -> bytes), poolFolder, title }: the same bytes every run. */
+export function mockUsedSound() {
+  const t = MOCK_USED_NAME;
+  const presetName = `${t}_${hexId(USED_HEAD, 1)}.artipreset`, poolFolder = `${t}_${hexId(USED_HEAD, 2)}`;
+  const files = [[`${t}0_${hexId(USED_HEAD, 3)}.wav`, mockWav(300)], [`${t}1_${hexId(USED_HEAD, 4)}.wav`, mockWav(150)]];
+  const ss = files.map(([n], i) => `      <SampledSound sampleIndex="${i}" pitch="${55 * 2 ** i}" loopStart="0" loopEnd="0" name="${t}${i}"\r\n                    fileName="${n}" pool="User"\r\n                    subdirectory="${poolFolder}"/>`).join('\r\n');
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<PresetEntry name="${t}" description="" tagList="#custom" uuid="${hexId(USED_HEAD, 1)}" readOnly="0"\r\n             mode="Bass" artist="" factory="0">\r\n  <SoundPreset name="${t}">\r\n    <Samples>\r\n${ss}\r\n    </Samples>\r\n  </SoundPreset>\r\n  <Compatibility audioEngineMajor="1" audioEngineMinor="4" samplePlayback="1"/>\r\n</PresetEntry>\r\n`;
+  return { part: 'bass', presetName, presetBytes: Uint8Array.from(ascii(xml)), samples: new Map(files), poolFolder, title: t };
+}
+const songXml = (title, refs) => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<SongEntry name="${title}" tempo="100.0" tagList="#mock" uuid="0">\r\n${refs.map(([file, name]) => `  <PresetRef fileName="${file}" name="${name}" fileHash="0"/>\r\n`).join('')}</SongEntry>\r\n`);
+// The seeded factory settings files: [dir, name, title, size, listing CRC or null]. CRCs as the real unit listed
+// them (spec J2, §4 R2/R3/R5): Orba2Drums 0xF6EB, Orba2Bass 64520, StringSection 0xDBAE (April device copy),
+// LeadPiano 0xBD2C, 1981 Bass 5631, 1981 Drum 436. 1981 Bass is 1,500 bytes: three read windows (502 + 502 + 496).
+const FACTORY_PRESETS = Object.freeze([
+  ['/Presets/Drum', 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset', 'Orba 2 Drum', 900, 0xf6eb],
+  ['/Presets/Drum', '1981_2cb39746ce774deaa35e855b007cc884.artipreset', '1981 Drum', 640, 436],
+  ['/Presets/Bass', 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset', 'Orba 2 Bass', 700, 64520],
+  ['/Presets/Bass', '1981_2e7c0249d3f44ff5b098ddb16506e3ec.artipreset', '1981 Bass', 1500, 5631],
+  ['/Presets/Chord', 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset', 'String Section', 820, 0xdbae],
+  ['/Presets/Lead', 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset', 'Orba 2 Lead', 760, 0xbd2c],
+  ['/Presets/Lead', '1981_7f571b780e7a4ff582d92f457d15ff0c.artipreset', '1981 Lead', 610, null],
+].map(Object.freeze));
+const presetSeed = ([, , title, size, crc], attrs = '') => (crc == null ? mockText(title, size, attrs) : withCrc(mockText(title, size, attrs), crc));
+/**
+ * The simulated factory list (/temari_factory_content_file_list.txt): `.\Root\…` lines with CRLF, as the real
+ * one, MOCK_FACTORY_LIST_LINES of them: every factory file of the simulated Orba, then filler paths.
+ * own: the full paths of the seeded factory files.
+ */
+export function mockFactoryList(own, lines = MOCK_FACTORY_LIST_LINES) {
+  const out = ['/.factorySamplesLoaded', ...own].map(p => `.\\Root${p.replace(/\//g, '\\')}`);
+  for (let i = 0; out.length < lines; i++) out.push(`.\\Root\\SamplePools\\MockFactory\\Fill\\Fill${String(i).padStart(4, '0')}_${hexId('', i)}.wav`);
+  return ascii(out.slice(0, lines).map(l => `${l}\r\n`).join(''));
+}
+
+/** Folder tree: { dir: true, name, children: Map(lower-case name -> node) } / { dir: false, name, data, attr, listCrc, factory }. */
 export class MockFs {
-  constructor({ seed = true } = {}) {
+  constructor({ seed = true, removeSeeds = false } = {}) {
     this.root = { dir: true, name: '', children: new Map() };
     if (seed) this._seed();
+    if (seed && removeSeeds) this._seedRemove();
   }
   _segs(path) {
     if (typeof path !== 'string' || !path.startsWith('/')) return null;
@@ -113,10 +168,10 @@ export class MockFs {
     }
     return n;
   }
-  /** listCrc: the CRC the listing shows (default: the real CRC-16/ARC). */
-  addFile(dir, name, bytes, { listCrc, attr = 0 } = {}) {
+  /** listCrc: the CRC the listing shows (default: the real CRC-16/ARC). factory: a file the seeds call factory content. */
+  addFile(dir, name, bytes, { listCrc, attr = 0, factory = false } = {}) {
     const data = Uint8Array.from(bytes);
-    this.mkdirp(dir).children.set(name.toLowerCase(), { dir: false, name, data, attr, listCrc: listCrc ?? crc16arc(data) });
+    this.mkdirp(dir).children.set(name.toLowerCase(), { dir: false, name, data, attr, listCrc: listCrc ?? crc16arc(data), factory: factory === true });
     return data;
   }
   remove(dir, name) { return this.getDir(dir)?.children.delete(String(name).toLowerCase()) || false; }
@@ -128,21 +183,38 @@ export class MockFs {
   encodeListing(path) { const l = this.list(path); return l ? deviceListingBytes(l) : null; }
   _seed() {
     for (const p of ['/Presets/Drum', '/Presets/Bass', '/Presets/Chord', '/Presets/Lead', '/SamplePools/User', '/Songs', '/Stems']) this.mkdirp(p);
-    // CRCs as the real unit listed them (spec J2, §4 R2/R3/R5): Orba2Drums 0xF6EB, Orba2Bass 64520,
-    // StringSection 0xDBAE (April device copy), LeadPiano 0xBD2C, 1981 Bass 5631, 1981 Drum 436.
-    this.addFile('/Presets/Drum', 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset', withCrc(mockText('Orba 2 Drum', 900), 0xf6eb));
-    this.addFile('/Presets/Drum', '1981_2cb39746ce774deaa35e855b007cc884.artipreset', withCrc(mockText('1981 Drum', 640), 436));
-    this.addFile('/Presets/Bass', 'Orba2Bass_1cc6a7f4a4534af3821dd8d240b9e2d5.artipreset', withCrc(mockText('Orba 2 Bass', 700), 64520));
-    // 1,500 bytes: three read windows (502 + 502 + 496), a multi-chunk file in every direction.
-    this.addFile('/Presets/Bass', '1981_2e7c0249d3f44ff5b098ddb16506e3ec.artipreset', withCrc(mockText('1981 Bass', 1500), 5631));
-    this.addFile('/Presets/Chord', 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset', withCrc(mockText('String Section', 820), 0xdbae));
-    this.addFile('/Presets/Lead', 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset', withCrc(mockText('Orba 2 Lead', 760), 0xbd2c));
-    this.addFile('/Presets/Lead', '1981_7f571b780e7a4ff582d92f457d15ff0c.artipreset', mockText('1981 Lead', 610));
+    // The factory settings files (FACTORY_PRESETS): the CRCs the real unit listed; 1981 Bass is a multi-window file.
+    for (const p of FACTORY_PRESETS) this.addFile(p[0], p[1], presetSeed(p));
     this.addFile('/Songs', '1981_c97ef3cee4104a5795dd2f54f939da82.artisong', mockText('1981 Song', 1100), { attr: ATTR.ARCHIVE });
     this.addFile('/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav', mockWav(120));
     this.addFile('/', 'Orba2_factory_content_version.txt', Uint8Array.from('1.0.5\r\n', c => c.charCodeAt(0)));
     // The real Orba (firmware 1.1.17) holds the 40-character version text with no line end.
     this.addFile(MOCK_VERSION_FILE.dir, MOCK_VERSION_FILE.name, Uint8Array.from(MOCK_CONTENT_VERSION, c => c.charCodeAt(0)));
+  }
+  /**
+   * The remove seeds (SPEC 6.6): the factory settings files say factory="1" readOnly="1" as the real ones do
+   * (same names, sizes and listing CRCs) and every seeded factory file carries the factory flag; the factory
+   * list names them all; PersistentState.xml; three songs (one names MockUsed1) and the reserved autosave
+   * song; and MockUsed1 itself (a user sound: no factory flag).
+   */
+  _seedRemove() {
+    for (const p of FACTORY_PRESETS) this.addFile(p[0], p[1], presetSeed(p, ' factory="1" readOnly="1"'), { factory: true });
+    const keep = (dir, name) => { const n = this.get(dir, name); if (n) n.factory = true; return joinPath(dir, name); };
+    const own = [
+      keep(MOCK_FACTORY_LIST_FILE.dir, MOCK_FACTORY_LIST_FILE.name), keep(MOCK_VERSION_FILE.dir, MOCK_VERSION_FILE.name),
+      keep('/', 'Orba2_factory_content_version.txt'), ...FACTORY_PRESETS.map(p => joinPath(p[0], p[1])),
+      keep('/Songs', '1981_c97ef3cee4104a5795dd2f54f939da82.artisong'), keep('/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav'),
+    ];
+    this.addFile(MOCK_FACTORY_LIST_FILE.dir, MOCK_FACTORY_LIST_FILE.name, mockFactoryList(own), { factory: true });
+    this.addFile(MOCK_STATE_FILE.dir, MOCK_STATE_FILE.name, ascii('<?xml version="1.0" encoding="UTF-8"?>\r\n<TemariState saveVersion="21" curVolume="100" songName="Orba 2 Song"\r\n             songFileName="DefaultSavedSong.artisong" usbMode="0"/>\r\n'));
+    const stock = [[FACTORY_PRESETS[0][1], 'Orba2Drums'], [FACTORY_PRESETS[2][1], 'Orba2Bass'], [FACTORY_PRESETS[4][1], 'StringSection'], [FACTORY_PRESETS[5][1], 'LeadPiano']];
+    const used = mockUsedSound();
+    this.addFile('/Songs', MOCK_SONGS.plain, songXml('Mock Song 1', stock), { attr: ATTR.ARCHIVE });
+    this.addFile('/Songs', MOCK_SONGS.uses, songXml('Mock Song 2', [stock[0], [used.presetName, MOCK_USED_NAME], stock[2], stock[3]]), { attr: ATTR.ARCHIVE });
+    this.addFile('/Songs', MOCK_SONGS.unreadable, songXml('Mock Song 3', stock), { attr: ATTR.ARCHIVE });
+    this.addFile('/Songs', MOCK_AUTOSAVE_SONG, songXml('Orba 2 Song', stock), { attr: ATTR.ARCHIVE });
+    this.addFile('/Presets/Bass', used.presetName, used.presetBytes);
+    for (const [name, bytes] of used.samples) this.addFile(`/SamplePools/User/${used.poolFolder}`, name, bytes);
   }
 }
 
@@ -176,7 +248,8 @@ export class MockTransport extends Emitter {
     this.fileLog = [];  // group-9 operations: { op, addr, args, code }
     this.faults = [];   // injected faults, see fault()
     this.fopts = { bulkBufSize: 512, maxMessage: 504, txSlice: 200, rxBusyPolls: 1, txBusyPolls: 1, firstReplyPad: 8, writtenListCrc: 0x4040, engineVersion: null, latencyMs: 2, ...files };
-    this.fs = new MockFs({ seed: files.seed !== false });
+    this.fs = new MockFs({ seed: files.seed !== false, removeSeeds: files.removeSeeds === true });
+    this.deletes = [];  // every DeleteFile the simulated Orba acted on: { dir, name, factory } (factory: the seeds' flag)
     this.bulk = { rx: new Uint8Array(this.fopts.bulkBufSize), rxType: null, rxLen: 0, rxResult: 0, rxBusy: 0, tx: new Uint8Array(0), txPos: 0, txResult: 0, txBusy: 0, lsSource: null, processRx: 0, processTx: 0 };
     this.openFile = null;   // { mode: 'read'|'write', dir, name, node | chunks, size, existed }
     this.counters = { 0x002c: 8, 0x002d: 3, 0x002e: 40, 0x0032: 0 };
@@ -377,6 +450,7 @@ export class MockTransport extends Emitter {
       if (!node) return done(E.FileNotFound, a);
       if (node.dir) return done(E.UnableToDelete, a);
       if (this.openFile && this.openFile.dir.toLowerCase() === a[0].toLowerCase() && this.openFile.name.toLowerCase() === a[1].toLowerCase()) return done(E.FileIsOpen, a);
+      this.deletes.push({ dir: a[0], name: a[1], factory: node.factory === true });   // any file, from any session (SPEC 6.6)
       fsys.remove(a[0], a[1]);
       this._bump(a[0]);
       return done(0, a);
@@ -389,7 +463,10 @@ export class MockTransport extends Emitter {
       if (!fsys.getDir(parent)) return done(E.DirectoryNotFound, [path]);
       if (fsys.get(parent, name)) return done(E.FileExists, [path]);
       fsys.mkdirp(path);
-      this._bump(path);
+      // A new pool folder moved 002C (presets), not 002E, on the real Orba: R8 and R9 each made one and the
+      // preset counter went up by 1 while the sample pool counter moved only with each WAV write and delete.
+      if (path.startsWith('/SamplePools/')) this.counters[0x002c] = (this.counters[0x002c] + 1) & 0xffff;
+      else this._bump(path);
       return done(0, [path]);
     }
     if (op === 0x02 && addr === 0x0006) {                          // GetFileCRC
@@ -458,9 +535,29 @@ export class MockTransport extends Emitter {
  * Orba answers with an error and does nothing. One load each; never on a real Orba.
  */
 export const MOCK_FAULTS = Object.freeze(['load-noanswer', 'load-error']);
+/**
+ * The remove faults (SPEC 6.6), for the remove seeds: 'song-unreadable' (MOCK_SONGS.unreadable cannot be opened:
+ * every OpenForRead of it answers FileNotFound) and 'delete-noanswer[:k]' (the Orba acts on the k-th DeleteFile,
+ * default the first, but its answer is lost). Kept apart from MOCK_FAULTS: main.js passes only those two names
+ * on, so nothing on a command line reaches these yet.
+ */
+export const REMOVE_MOCK_FAULTS = Object.freeze(['song-unreadable', 'delete-noanswer']);
+const slotIs = (p, at, text) => { const b = p.slice(at, at + 128); const k = b.indexOf(0); return String.fromCharCode(...b.slice(0, k < 0 ? b.length : k)) === text; };
 export function applyMockFault(t, name) {
   const assign = MockTransport.match(0x03, 0x03, 0x0027);
   if (name === 'load-noanswer') { t.fault(assign, { mode: 'drop-reply', times: 1 }); return true; }
   if (name === 'load-error') { t.fault(assign, { mode: 'reply', reply: [0x01, 0x00, E.UnableToCreate], times: 1 }); return true; }
+  if (name === 'song-unreadable') {
+    const open = MockTransport.match(0x03, 0x09, 0x0000);
+    t.fault(p => open(p) && p.length === 260 && slotIs(p, 4, '/Songs') && slotIs(p, 132, MOCK_SONGS.unreadable), { mode: 'reply', reply: ACK(E.FileNotFound), times: Infinity });
+    return true;
+  }
+  const m = /^delete-noanswer(?::([1-9]\d?))?$/.exec(typeof name === 'string' ? name : '');
+  if (m) {
+    const k = m[1] ? Number(m[1]) : 1, del = MockTransport.match(0x03, 0x09, 0x0003);
+    let n = 0;
+    t.fault(p => del(p) && ++n === k, { mode: 'drop-reply', times: 1 });
+    return true;
+  }
   return false;
 }
