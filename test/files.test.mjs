@@ -1505,3 +1505,82 @@ test('P4a-H10 (round 2) parseFactoryList counts a line only as a file path: an e
   // the simulated list (as the real one) passes
   assert.equal((await new FileSession(rmMock(), { removeOnly: true, timeoutMs: 60 }).loadRemoveGuards()).count, MOCK_FACTORY_LIST_LINES);
 });
+
+// ---- P4a hardening, round 3 (2026-12-04): the flags with any value (R5); the factory list's end and its Bass files (R6) ----
+test('P4a-R5 (round 3) deleteCheckedFile refuses a settings file whose factory= or readOnly= says anything but "0" ("true", "01", "&#49;", "", unquoted, "yes", " 0"), before its DeleteFile; "0" in either quote is deleted', async () => {
+  const t = rmMock();
+  plantUser(t);
+  const s = await removeSession(t);
+  const ids = '0123456789abcdef';
+  let i = 0;
+  const plant = attrs => {
+    const name = `Flag${i}_${H(ids[i % 16])}.artipreset`;
+    i++;
+    return [name, t.fs.addFile(BASS, name, ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<PresetEntry name="Flag" mode="Bass" ${attrs}/>\r\n`))];
+  };
+  for (const [attrs, reason, msg] of [
+    ['readOnly="0" factory="true"', 'factoryFlag', /says factory="true"; only factory="0" is removed, so it is never deleted \(spec K7b\)$/],
+    ['readOnly="0" factory="01"', 'factoryFlag', /says factory="01";/],
+    ['readOnly="0" factory="&#49;"', 'factoryFlag', /says factory="&#49;";/],
+    ['readOnly="0" factory=""', 'factoryFlag', /says factory="";/],
+    ['readOnly="0" factory=1', 'factoryFlag', /says factory=\(no quoted value\);/],
+    ['readOnly="0" FACTORY="0" factory="yes"', 'factoryFlag', /says factory="yes";/],
+    ['factory="0" readOnly="yes"', 'readOnlyFlag', /says readOnly="yes"; only readOnly="0" is removed/],
+    ['factory="0" readonly=\'true\'', 'readOnlyFlag', /says readOnly="true";/],
+    ['factory="0" readOnly = " 0"', 'readOnlyFlag', /says readOnly=" 0";/],
+    ['factory="0" readOnly="0"><SoundPreset factory="2"/></PresetEntry', 'factoryFlag', /says factory="2";/],
+    // the checkers' second review (N2-flag-subguards): an unquoted readOnly, and an upper-case FACTORY that says "1"
+    ['factory="0" readOnly=1', 'readOnlyFlag', /says readOnly=\(no quoted value\);/],
+    ['FACTORY="1" readOnly="0"', 'factoryFlag', /says factory="1";/],
+  ]) {
+    const [name, bytes] = plant(attrs);
+    const e = await s.deleteCheckedFile(BASS, name, bytes, { allowRemove: true }).then(() => null, x => x);
+    assert.equal(e?.kind, 'refused', attrs);
+    assert.equal(e.reason, reason, attrs);
+    assert.match(e.message, msg, attrs);
+    assert.ok(!DELETE_CHANGED_REASONS.includes(e.reason));
+    assert.ok(t.fs.get(BASS, name), attrs);
+  }
+  assert.equal(deleteFrames(t).length, 0, 'no DeleteFile for any of them');
+  assert.equal(s.stopped, null, 'refusals, not stops');
+  // "0", in either quote, with white space and line breaks around '=', any case of the name: deleted
+  for (const attrs of ['factory="0" readOnly="0"', 'factory = \'0\'\r\n             readOnly=\t"0"', 'FACTORY="0" ReadOnly="0"', '']) {
+    const [name, bytes] = plant(attrs);
+    assert.deepEqual(await s.deleteCheckedFile(BASS, name, bytes, { allowRemove: true }), { deleted: true }, JSON.stringify(attrs));
+  }
+  assert.equal(deleteFrames(t).length, 4);
+});
+
+test('P4a-R6 (round 3) the factory list must end with a line break and name a Bass settings file (/Presets/Bass/*.artipreset); the simulated list (as the real one) does', async () => {
+  const one = '.\\Root\\Presets\\Bass\\X_1.artipreset';
+  assert.equal(parseFactoryList(ascii(`${one}\r\n`)).count, 1);
+  assert.equal(parseFactoryList(ascii(`${one}\n`)).count, 1);
+  assert.equal(parseFactoryList(ascii('')).count, 0, 'no text: no line (loadRemoveGuards refuses the count)');
+  for (const text of [one, `${one}\r\n${one.slice(0, 20)}`, `${one}\r`]) assert.throws(() => parseFactoryList(ascii(text)), /does not end with a line break, so it may be cut short/, JSON.stringify(text));
+  // the simulated list cut short (its last CRLF lost): refused, no guards kept, deleteCheckedFile refuses
+  const full = mockFactoryList([joinPath(BASS, ORBA2BASS)]);
+  const t = rmMock();
+  t.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, full.slice(0, full.length - 2));
+  const s = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
+  await assert.rejects(s.loadRemoveGuards(), /does not end with a line break/);
+  await assert.rejects(s.deleteCheckedFile(BASS, RM_PRESET, userPreset(), { allowRemove: true }), /loadRemoveGuards\(\) first/);
+  // a list that names no Bass settings file: none at all, or only other files (a Bass file that is not a settings
+  // file, one in a deeper folder, a settings file of another part or of a folder named like Bass)
+  for (const own of [[], ['/Presets/Bass/Notes.txt', '/Presets/Bass/Sub/X_1.artipreset', '/Presets/Lead/X_1.artipreset', '/Presets/BassX/X_1.artipreset', '/Bass/X_1.artipreset']]) {
+    const u = rmMock();
+    u.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, mockFactoryList(own));
+    const us = new FileSession(u, { removeOnly: true, timeoutMs: 60 });
+    await assert.rejects(us.loadRemoveGuards(), /names no Bass settings file \(\/Presets\/Bass\/\*\.artipreset\)/, JSON.stringify(own));
+    assert.throws(() => us.isFactoryFile(BASS, ORBA2BASS), /loadRemoveGuards/);
+    await assert.rejects(us.deleteCheckedFile(BASS, RM_PRESET, userPreset(), { allowRemove: true }), /loadRemoveGuards\(\) first/);
+  }
+  // one is enough, in any case
+  const v = rmMock();
+  v.fs.addFile('/', MOCK_FACTORY_LIST_FILE.name, mockFactoryList(['/PRESETS/BASS/X_1.ARTIPRESET']));
+  assert.equal((await new FileSession(v, { removeOnly: true, timeoutMs: 60 }).loadRemoveGuards()).count, MOCK_FACTORY_LIST_LINES);
+  // the simulated list ends with CRLF and names the factory Bass settings files, as the real one (1,693 lines, 41 of them)
+  const listBytes = rmMock().fs.get('/', MOCK_FACTORY_LIST_FILE.name).data;
+  assert.deepEqual([listBytes.at(-2), listBytes.at(-1)], [0x0d, 0x0a]);
+  assert.ok([...parseFactoryList(listBytes).paths].some(p => p === `${BASS}/${ORBA2BASS}`.toLowerCase()));
+  assert.equal((await new FileSession(rmMock(), { removeOnly: true, timeoutMs: 60 }).loadRemoveGuards()).count, MOCK_FACTORY_LIST_LINES);
+});

@@ -396,8 +396,10 @@ const REMOVE_ID = '[A-Za-z0-9]{1,40}_[0-9a-f]{32}';
 const REMOVE_PRESET_RE = new RegExp(`^${REMOVE_ID}\\.artipreset$`);
 const REMOVE_POOL_RE = new RegExp(`^/SamplePools/User/${REMOVE_ID}$`);
 const REMOVE_SAMPLE_RE = new RegExp(`^${REMOVE_ID}\\.wav$`);
-const FACTORY_FLAG_RE = /\bfactory\s*=\s*["']\s*1\s*["']/i;
-const READONLY_FLAG_RE = /\breadOnly\s*=\s*["']\s*1\s*["']/i;
+// Every factory= / readOnly= of a settings file, with its quoted value (group 1 or 2; neither: no quoted value).
+// Round 3 (R5): any value but "0" refuses, not only "1".
+const FACTORY_FLAG_RE = /\bfactory\s*=\s*(?:"([^"]*)"|'([^']*)')?/gi;
+const READONLY_FLAG_RE = /\breadOnly\s*=\s*(?:"([^"]*)"|'([^']*)')?/gi;
 
 /**
  * K7b: the only two shapes deleteCheckedFile may delete: a user Bass settings file in /Presets/Bass, or a
@@ -416,10 +418,13 @@ export function removeAllowedByPolicy(dir, name) {
 /**
  * The factory list's text: one `.\Root\…` path per line (CRLF). -> { paths: Set of lower-case '/…' paths, count }.
  * Any other line, or no line at all, is refused: a list that cannot be read in full protects nothing.
+ * Round 3 (R6): a list whose text does not end with a line break is refused: it may have been cut short (the real
+ * list ends with CRLF). An empty text has no line at all (count 0; loadRemoveGuards refuses it).
  */
 export function parseFactoryList(bytes) {
   const root = '.\\Root\\';
   const text = decodeUtf8(bytes instanceof Uint8Array ? bytes : Uint8Array.from(bytes ?? [])).replace(/^\uFEFF/, '');
+  if (text && !text.endsWith('\n')) throw refuse('the factory list does not end with a line break, so it may be cut short (spec K7b)');
   const paths = new Set();
   let count = 0;
   for (const raw of text.split('\n')) {
@@ -1096,6 +1101,8 @@ export class FileSession {
    * the version is 40 hex digits; until it has passed, deleteCheckedFile refuses. -> { version, count }.
    * The entries counted are the DIFFERENT paths (case-insensitive), not the lines (hardening H10): a list of
    * 1,000 copies of one line names one file and protects nothing else.
+   * Round 3 (R6): the list must also name at least one Bass settings file (/Presets/Bass/*.artipreset; the real one
+   * names the 41 factory ones): a list that names none protects none of them.
    */
   loadRemoveGuards() {
     return this._exclusive(async () => {
@@ -1105,6 +1112,7 @@ export class FileSession {
       const { paths } = parseFactoryList(listBytes);
       const count = paths.size;   // distinct paths (H10), not the line count
       if (count < FACTORY_LIST_RANGE.min || count > FACTORY_LIST_RANGE.max) throw refuse(`the factory list has ${count} entries; it must have ${FACTORY_LIST_RANGE.min}-${FACTORY_LIST_RANGE.max} (spec K7b, A4)`);
+      if (![...paths].some(p => /^\/presets\/bass\/[^/]+\.artipreset$/.test(p))) throw refuse('the factory list names no Bass settings file (/Presets/Bass/*.artipreset), so it is not the Orba\'s list (spec K7b)');
       const version = factoryVersionOf(versionBytes);
       if (!version) throw refuse('the content version is not 40 hex digits (spec K7b)');
       REMOVE_GUARDS.set(this, { factory: paths, version, count });
@@ -1123,7 +1131,8 @@ export class FileSession {
    * K7b: delete ONE file of the user's own sound, which this session did not write, after checking, in this
    * order: allowRemove, a removeOnly session, the guards of this session, the policy shape, not in the factory
    * list, no file open; then a listing shows the name, a read-back is byte-identical to `expectedBytes` (the
-   * PC copy's bytes, not a hash), and a settings file has no factory="1" or readOnly="1". Then ONE DeleteFile,
+   * PC copy's bytes, not a hash), and a settings file's every factory= and readOnly= says "0" (round 3, R5: any
+   * other value refuses, not only "1"; reasons factoryFlag, readOnlyFlag). Then ONE DeleteFile,
    * never resent (no answer: kind 'timeout' and the session stops), and a listing that must no longer show
    * the name (else kind 'device', "the delete did not take"). -> { deleted: true }.
    * Every refusal carries err.reason (H6): DELETE_CHANGED_REASONS when the file on the Orba is not the one the
@@ -1151,8 +1160,12 @@ export class FileSession {
       if (!sameBytes(back, want)) throw refuseWhy('bytesDiffer', `${path} on the Orba is not byte-identical to the PC copy; nothing deleted (spec K7b)`);
       if (/\.artipreset$/i.test(name)) {
         const text = decodeUtf8(back);
-        if (FACTORY_FLAG_RE.test(text)) throw refuseWhy('factoryFlag', `${path} says factory="1"; never deleted (spec K7b)`);
-        if (READONLY_FLAG_RE.test(text)) throw refuseWhy('readOnlyFlag', `${path} says readOnly="1"; never deleted (spec K7b)`);
+        // Round 3 (R5): every factory= and readOnly= must say exactly "0", as written: "1", "true", "01", "yes",
+        // "&#49;", an empty or an unquoted value all refuse (the user's own settings files say "0").
+        for (const [re, key, reason] of [[FACTORY_FLAG_RE, 'factory', 'factoryFlag'], [READONLY_FLAG_RE, 'readOnly', 'readOnlyFlag']]) {
+          const bad = [...text.matchAll(re)].find(m => (m[1] ?? m[2]) !== '0');
+          if (bad) throw refuseWhy(reason, `${path} says ${key}=${(bad[1] ?? bad[2]) != null ? `"${bad[1] ?? bad[2]}"` : '(no quoted value)'}; only ${key}="0" is removed, so it is never deleted (spec K7b)`);
+        }
       }
       const fields = fileFields(dir, name);
       // Armed for this one frame only (H12): _set -> _send encodes it before its first await, and that encode takes
