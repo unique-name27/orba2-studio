@@ -19,6 +19,7 @@ import { bassNamesSound, BASS_NAME_BYTES } from '../src/core/install.js';
 import { bassNameCheck } from '../src/core/install.js';
 import { bassIsAnother } from '../src/core/install.js';
 import { fileURLToPath } from 'node:url';
+import { DELETE_CHANGED_REASONS } from '../src/core/files.js';
 
 const mock = (files = {}) => new MockTransport({ files: { latencyMs: 0, ...files } });
 const isCmd = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
@@ -447,6 +448,15 @@ const BY_SIZE = WAVS.slice().sort((a, b) => a[1] - b[1]).map(([n]) => n);       
 const text = b => String.fromCharCode(...b);
 const titled = title => ascii(text(presetXml()).replace('<PresetEntry name="TESTSND"', `<PresetEntry name="${title}"`));
 const rmPlan = (bytes = presetXml(), pc = SAMPLES) => planUserPresetRemove(PRESET, bytes, pc);
+// P4a hardening round 4 (2026-12-06):
+// S4: a settings file whose PresetEntry, SoundPreset and SampleSet names are all 'Deep Sub' (the stem is still TESTSND),
+// so 'TESTSND' is the stem's name only (in titled('Deep Sub') the SoundPreset name is TESTSND too)
+const deepAll = () => ascii(text(presetXml()).replace('<PresetEntry name="TESTSND"', '<PresetEntry name="Deep Sub"').replace('<SoundPreset name="TESTSND"', '<SoundPreset name="Deep Sub"')
+  .replace('<Samples>', '<SampleSet name="Deep Sub">').replace('</Samples>', '</SampleSet>'));
+// S1, S3: a sound record made by hand (as a stored record may be), for names a plan now refuses as notPlain
+const soundOf = (title, soundNames = ['TESTSND']) => ({ title, stem: 'TESTSND', soundNames });
+const keyOf = fn => { try { fn(); return null; } catch (e) { return e.key ?? `no key: ${e.message}`; } };
+const bassRaw = s => ({ raw: [...ascii(s), ...new Array(Math.max(0, 63 - s.length)).fill(0)], text: s.trim() });
 function rmOrba({ preset = presetXml(), wavs = WAVS.map(([n]) => n), bass = 'Orba 2 Bass' } = {}) {
   const t = new MockTransport({ files: { latencyMs: 0, removeSeeds: true } });
   if (preset) t.fs.addFile('/Presets/Bass', PRESET, preset);
@@ -558,7 +568,10 @@ test('P4a removeUserPreset: every check before the first delete; the settings fi
 
 test('P4a removeUserPreset refuses when the Bass is this sound now (title or stem), empty or unreadable; nothing deleted (A2)', async () => {
   for (const [bass, key, plan] of [['TESTSND', 'bassIsThis'], ['  testsnd ', 'bassIsThis'], ['Deep Sub', 'bassIsThis', rmPlan(titled('Deep Sub'))], ['TESTSND', 'bassIsThis', rmPlan(titled('Deep Sub'))],
-    ['', 'bassUnread'], ['   ', 'bassUnread']]) {
+    ['', 'bassUnread'], ['   ', 'bassUnread'],
+    // round 4 (S4): the stem alone ('Deep Sub' is the PresetEntry, SoundPreset and SampleSet name), and a Bass name
+    // that begins with the stem
+    ['TESTSND', 'bassIsThis', rmPlan(deepAll())], [' testsnd', 'bassIsThis', rmPlan(deepAll())], ['TESTSND 2', 'bassUnsure', rmPlan(deepAll())]]) {
     // P4a hardening H2: the settings file on the Orba is the plan's own, so step 3 would pass; only step 2 can refuse
     const t = rmOrba({ bass, preset: (plan ?? rmPlan()).preset.bytes });
     const o = await remove(t, plan ? { plan } : {});
@@ -575,6 +588,12 @@ test('P4a removeUserPreset refuses when the Bass is this sound now (title or ste
   const u = rmOrba({ bass: 'TESTSND2' });
   refusedNothingSent(await remove(u), 'bassUnsure');
   assert.equal((await remove(rmOrba({ bass: 'TEST SND2' }))).r.pass, true);
+  // round 4 (S4): with that plan the stem is compared on its own: as a start of the Bass name and the Bass name as a
+  // start of it; Orba 2 Bass is another sound
+  const da = rmPlan(deepAll());
+  assert.deepEqual([da.title, da.stem, da.soundNames], ['Deep Sub', 'TESTSND', ['Deep Sub']]);
+  assert.deepEqual(['TESTSND 2', 'TESTS', 'Orba 2 Bass', 'TESTSND'].map(s => bassNameCheck(bassRaw(s), da)), ['unsure', 'unsure', 'other', 'this']);
+  assert.equal((await remove(rmOrba({ preset: deepAll() }), { plan: da })).r.pass, true, 'Orba 2 Bass: removed');
 });
 
 test('P4a removeUserPreset: the Bass becomes this sound (or unreadable) just before the first delete -> refused, nothing deleted (A7), also when only sound files were left', async () => {
@@ -590,6 +609,13 @@ test('P4a removeUserPreset: the Bass becomes this sound (or unreadable) just bef
       assert.ok(t.fs.get(RM_POOL_DIR, WAVS[0][0]));
     }
   }
+  // round 4 (S4): the Bass becomes the stem alone (the plan's other names are all 'Deep Sub') just before the first delete
+  for (const preset of [deepAll(), null]) {
+    const t = rmOrba({ preset });
+    const o = await remove(t, { plan: rmPlan(deepAll()), onStep: label => { if (label === 'read the Bass name again') t.regs.bassName = 'TESTSND'; } });
+    refusedNothingSent(o, 'bassChanged');
+    assert.deepEqual([o.labels.at(-1), deletesOf(t)], ['read the Bass name again', []]);
+  }
 });
 
 test('P4a removeUserPreset: another settings file that names the pool folder or a sound file refuses (A4); a factory one is never read', async () => {
@@ -602,6 +628,7 @@ test('P4a removeUserPreset: another settings file that names the pool folder or 
       refusedNothingSent(o, 'otherUses');
       assert.equal(o.r.refusedWhy.file, joinPath(dir, other));
       assert.match(o.r.refusedWhy.text, /^Other uses TESTSND’s sound files\.$/);
+      assert.equal(o.r.refusedWhy.reason, undefined, 'round 4: found by the name search, not by the bare id (S6)');
       assert.equal(deletesOf(t).length, 0);
     }
   }
@@ -612,11 +639,18 @@ test('P4a removeUserPreset: another settings file that names the pool folder or 
   const o = await remove(t);
   refusedNothingSent(o, 'otherUnread');
   assert.equal(o.r.refusedWhy.file, `/Presets/Lead/${other}`);
-  // a settings file that names another pool, and one not named .artipreset, are fine
+  // a settings file that names another pool, and one not named .artipreset, are fine (round 4, S6: the other pool has
+  // another 32-hex id; one with this pool folder's id names this sound by its id, below)
   const u = rmOrba();
-  u.fs.addFile('/Presets/Lead', other, ascii('<?xml version="1.0"?><PresetEntry subdirectory="TESTSNDX_0123456789abcdef0123456789abcdef"/>'));
+  u.fs.addFile('/Presets/Lead', other, ascii('<?xml version="1.0"?><PresetEntry subdirectory="TESTSNDX_abcdefabcdefabcdefabcdefabcdefab"/>'));
   u.fs.addFile('/Presets/Lead', 'notes.txt', ascii(POOL));
   assert.equal((await remove(u)).r.pass, true);
+  // round 4 (S6): another pool folder name that carries this pool folder's 32-hex id (was: removed)
+  const ux = rmOrba();
+  ux.fs.addFile('/Presets/Lead', other, ascii('<?xml version="1.0"?><PresetEntry subdirectory="TESTSNDX_0123456789abcdef0123456789abcdef"/>'));
+  const uxo = await remove(ux);
+  refusedNothingSent(uxo, 'otherUses');
+  assert.deepEqual([uxo.r.refusedWhy.file, uxo.r.refusedWhy.reason], [`/Presets/Lead/${other}`, 'bareId']);
 });
 
 test('P4a removeUserPreset: a song that names the settings file, the pool folder or name="<Stem>" in a PresetRef refuses; an unreadable or non-XML song refuses; the autosave song is skipped (A4)', async () => {
@@ -630,6 +664,7 @@ test('P4a removeUserPreset: a song that names the settings file, the pool folder
     refusedNothingSent(o, 'songUses');
     assert.equal(o.r.refusedWhy.file, `/Songs/${song}`);
     assert.equal(o.r.refusedWhy.text, 'Mine uses TESTSND.');
+    assert.equal(o.r.refusedWhy.reason, undefined, 'round 4: found by the name search, not by the bare id (S6)');
   }
   // the seeded song that names MockUsed1 refuses that sound, not this one
   const used = mockUsedSound();
@@ -968,6 +1003,7 @@ test('P4a-H7 the saved state refuses when any value or text holds the settings f
     const o = await remove(t);
     refusedNothingSent(o, 'stateUses');
     assert.equal(o.r.refusedWhy.file, '/PersistentState.xml', body);
+    assert.equal(o.r.refusedWhy.reason, undefined, `${body}: round 4, found by the name search, not by the bare id (S6)`);
   }
   // the bare stem only as a whole value: inside a longer value it is another name (round 2: a whole text such as
   // <X>TESTSND</X> is a whole value too and refuses; see the P4a-H7 (round 2) test)
@@ -1001,6 +1037,13 @@ test('P4a-H8 a song that names the title in a PresetRef refuses; songs and the s
   const ts = rmOrba({ preset: titled('Deep Sub') });
   ts.fs.addFile('/Songs', song, xml(`<PresetRef fileName="x" name="TESTSND"/>`));
   refusedNothingSent(await remove(ts, { plan: rmPlan(titled('Deep Sub')) }), 'songUses');
+  // round 4 (S4): also when the stem is the only name of the sound that is TESTSND (PresetEntry, SoundPreset and
+  // SampleSet all 'Deep Sub')
+  for (const body of [`<PresetRef fileName="x" name="TESTSND"/>`, `<PresetRef fileName='x' name=\r\n  ' testsnd '/>`]) {
+    const tsa = rmOrba({ preset: deepAll() });
+    tsa.fs.addFile('/Songs', song, xml(body));
+    refusedNothingSent(await remove(tsa, { plan: rmPlan(deepAll()) }), 'songUses');
+  }
   // a longer name, or the title only as a song's own name, is not this sound
   for (const body of ['<PresetRef fileName="x" name="Deep Sub 2"/>', '<SongEntry name="Deep Sub"/>']) {
     const t = rmOrba({ preset: titled('Deep Sub') });
@@ -1017,12 +1060,17 @@ test('P4a-H8 a song that names the title in a PresetRef refuses; songs and the s
 });
 
 test('P4a-H9 the Bass name is compared normalised on both sides (spaces, case, XML entities in the title), and a name that fills the 63-byte register matches when the title starts with it', async () => {
-  for (const [title, bass] of [[' Deep Sub ', 'Deep Sub'], ['Deep  Sub', 'deep sub'], ['Deep\tSub', 'DEEP SUB'], ['Rock &amp; Roll', 'Rock & Roll'], ['Deep Sub', ' Deep   Sub ']]) {
+  for (const [title, bass] of [[' Deep Sub ', 'Deep Sub'], ['Deep  Sub', 'deep sub'], ['Deep\tSub', 'DEEP SUB'], ['Deep Sub', ' Deep   Sub ']]) {
     const t = rmOrba({ bass, preset: titled(title) });
     const o = await remove(t, { plan: rmPlan(titled(title)) });
     refusedNothingSent(o, 'bassIsThis');
     assert.ok(!o.labels.includes('list /Presets/Bass'), `${JSON.stringify(title)} / ${JSON.stringify(bass)}: refused at step 2`);
   }
+  // round 4 (S1): a title with an entity ('Rock &amp; Roll', an '&' in a name) is not a plain settings file: the plan
+  // refuses it (notPlain) before anything is sent (was: refused bassIsThis at step 2); the check itself still says
+  // 'this' for a record that holds such a title (S3)
+  assert.equal(keyOf(() => rmPlan(titled('Rock &amp; Roll'))), 'notPlain');
+  assert.equal(bassNameCheck(bassRaw('Rock & Roll'), soundOf('Rock &amp; Roll')), 'this');
   // step 9 too
   const n = rmOrba({ preset: titled(' Deep Sub ') });
   const no = await remove(n, { plan: rmPlan(titled(' Deep Sub ')), onStep: label => { if (label === 'read the Bass name again') n.regs.bassName = 'deep   SUB'; } });
@@ -1072,9 +1120,12 @@ test('P4a-H11 planUserPresetRemove reads the settings file\'s name and mode with
     emptyName: withEntry('<PresetEntry name="TESTSND"', '<PresetEntry name=""'),
     blankName: withEntry('<PresetEntry name="TESTSND"', '<PresetEntry name=" \t "'),
     otherCase: withEntry('<PresetEntry name="TESTSND"', '<PresetEntry Name="TESTSND"'),
+  })) assert.equal(key(() => rmPlan(bytes)), 'notMine', why);
+  // round 4 (S1): a name or mode given twice is not a plain settings file: notPlain (was notMine), still refused
+  for (const [why, bytes] of Object.entries({
     twoNames: withEntry('<PresetEntry name="TESTSND"', '<PresetEntry name="TESTSND" name="Other"'),
     twoModes: withEntry('mode="Bass"', 'mode="Bass" mode="Lead"'),
-  })) assert.equal(key(() => rmPlan(bytes)), 'notMine', why);
+  })) assert.equal(key(() => rmPlan(bytes)), 'notPlain', why);
   // and a plan without a name never reaches the Orba: nothing falls back to the stem
   assert.throws(() => rmPlan(withEntry('<PresetEntry name="TESTSND"', '<PresetEntry')), /gives its sound no name/);
   // (H1) the pool folder must be <Stem>_<32hex> by its own check, not only through the sound files' paths
@@ -1101,27 +1152,18 @@ test('P4a-H13 a folder inside a part\'s settings folder or in /Songs cannot be c
 });
 
 // ---- P4a hardening, round 2 (2026-12-04): the checkers' must (names that are not plain ASCII) and their nits ------
-test('P4a-H9 (round 2) names that are not plain ASCII fail closed: Caf&#233; is this sound when the Orba gives its name as UTF-8, Latin-1 or undecoded; any other Bass name, or Bass bytes that are not ASCII, is bassUnsure (round 3, R10: unless provably another sound)', async () => {
+test('P4a-H9 (round 2) names that are not plain ASCII fail closed: Caf&#233; is this sound when the Orba gives its name as UTF-8, Latin-1 or undecoded; any other Bass name, or Bass bytes that are not ASCII, is bassUnsure (round 4, S1 and S3: a plan refuses such a title, notPlain; such a Bass name is always unsure)', async () => {
   const cafe = titled('Caf&#233;');
-  assert.equal(rmPlan(cafe).title, 'Caf&#233;');
+  // round 4 (S1): a title with an entity is not a plain settings file: the plan refuses it, nothing is sent (was: it
+  // planned, title 'Caf&#233;'); the removes of this title below were refused bassIsThis / bassUnsure or passed, and are
+  // all notPlain now; their Bass answers stay as bassNameCheck rows on a record that holds the title (S3)
+  assert.equal(keyOf(() => rmPlan(cafe)), 'notPlain');
+  const cafeRecord = soundOf('Caf&#233;');
   // the Orba gives the Bass name as its register bytes, one character per byte: 43 61 66 C3 A9 is Café in UTF-8
-  for (const bass of ['CafÃ©', ' CAFÃ© ', 'café', 'Caf&#233;']) {
-    const t = rmOrba({ bass, preset: cafe });
-    const o = await remove(t, { plan: rmPlan(cafe) });
-    refusedNothingSent(o, 'bassIsThis');
-    assert.ok(!o.labels.includes('list /Presets/Bass'), `${JSON.stringify(bass)}: refused at step 2`);
-  }
+  assert.deepEqual(['CafÃ©', ' CAFÃ© ', 'café', 'Caf&#233;'].map(s => bassNameCheck(bassRaw(s), cafeRecord)), ['this', 'this', 'this', 'this']);
   // any other answer cannot be compared for sure (the Orba may give é as '?', leave it out, or this is another
-  // sound): refused, and the text says why. Round 3 (R10): only names that begin like the ASCII part "Caf" or that
-  // "Caf" begins with; 'Orba 2 Bass' is provably another sound and is removed (see the P4a-R10 test)
-  for (const bass of ['Caf?', 'Caf', 'Cafe']) {
-    const t = rmOrba({ bass, preset: cafe });
-    const o = await remove(t, { plan: rmPlan(cafe) });
-    refusedNothingSent(o, 'bassUnsure');
-    assert.ok(!o.labels.includes('list /Presets/Bass'), bass);
-    assert.equal(o.r.refusedWhy.text, 'Caf&#233;’s name has a letter the app cannot compare with the Bass name your Orba shows, so nothing was removed.');
-  }
-  assert.equal((await remove(rmOrba({ bass: 'Orba 2 Bass', preset: cafe }), { plan: rmPlan(cafe) })).r.pass, true, 'round 3 (R10): Orba 2 Bass is another sound');
+  // sound): unsure; round 4 (S3): 'Orba 2 Bass' too (round 3, R10: was 'other' and removed)
+  assert.deepEqual(['Caf?', 'Caf', 'Cafe', 'Orba 2 Bass'].map(s => bassNameCheck(bassRaw(s), cafeRecord)), ['unsure', 'unsure', 'unsure', 'unsure']);
   // a plain title, and a Bass name whose bytes are not plain ASCII: the app cannot tell whether it is this sound when
   // it begins with a name of the sound (round 3, R9 and R10)
   for (const bass of ['TESTSNDÃ©', 'TESTSND Über']) {
@@ -1130,33 +1172,33 @@ test('P4a-H9 (round 2) names that are not plain ASCII fail closed: Caf&#233; is 
     refusedNothingSent(o, 'bassUnsure');
     assert.equal(o.r.refusedWhy.text, 'The app cannot tell for sure that TESTSND is not the Bass now, so nothing was removed. First pick another Bass.');
   }
-  // round 3 (R10): such a name compared in every byte form and provably another sound is another sound
-  for (const bass of ['Über Bass', 'CafÃ©', 'TESTÃ©SND']) assert.equal((await remove(rmOrba({ bass }))).r.pass, true, bass);
+  // round 4 (S3): a Bass name that is not plain ASCII is unsure whatever it says (round 3, R10: these were removed)
+  for (const bass of ['Über Bass', 'CafÃ©', 'TESTÃ©SND']) refusedNothingSent(await remove(rmOrba({ bass })), 'bassUnsure');
   // step 9 the same way: the Bass becomes such a name just before the first delete
   const n = rmOrba();
   const no = await remove(n, { onStep: label => { if (label === 'read the Bass name again') n.regs.bassName = 'TESTSNDÃ©'; } });
   refusedNothingSent(no, 'bassUnsure');
   assert.equal(no.labels.at(-1), 'read the Bass name again');
   // step 9 is the same bassNameCheck, shown here: Café's UTF-8 bytes are this sound, a name that begins like "Caf" or
-  // that "Caf" begins with is unsure (round 2; round 3, R10: any other name is another sound)
+  // that "Caf" begins with is unsure (round 2); round 4 (S3): any other name is unsure too for this title
   const bassOf = s => ({ raw: [...ascii(s), ...new Array(Math.max(0, 63 - s.length)).fill(0)], text: s.trim() });
   const cafeSound = { title: 'Caf&#233;', stem: 'TESTSND' };
-  // round 3 (R10): 'Orba 2 Bass' is provably another sound ('other', was 'unsure')
   assert.deepEqual(['CafÃ©', 'café', 'Caf&#233;', 'Caf?', 'Caf', 'Orba 2 Bass', 'TESTSND'].map(s => bassNameCheck(bassOf(s), cafeSound)),
-    ['this', 'this', 'this', 'unsure', 'unsure', 'other', 'this']);
+    ['this', 'this', 'this', 'unsure', 'unsure', 'unsure', 'this']);
   const plain = { title: 'TESTSND', stem: 'TESTSND' };
-  // round 3 (R10): 'Über Bass' and 'Orba' + 0x80 are provably another sound ('other', were 'unsure'); a name that
-  // begins with TESTSND stays 'unsure', by its text or by its bytes alone
-  assert.deepEqual(['Über Bass', 'Orba 2 Bass', 'TESTSND', 'TESTS', 'TESTSND Über'].map(s => bassNameCheck(bassOf(s), plain)), ['other', 'other', 'this', 'unsure', 'unsure']);
-  assert.equal(bassNameCheck({ raw: [0x4f, 0x72, 0x62, 0x61, 0x80, 0], text: 'Orba' }, plain), 'other', 'the bytes count, not only the text');
+  // round 4 (S3): 'Über Bass' and 'Orba' + 0x80 are unsure again (round 3, R10: were 'other'); a name that begins with
+  // TESTSND stays 'unsure', by its text or by its bytes alone; a plain other name is 'other'
+  assert.deepEqual(['Über Bass', 'Orba 2 Bass', 'TESTSND', 'TESTS', 'TESTSND Über'].map(s => bassNameCheck(bassOf(s), plain)), ['unsure', 'other', 'this', 'unsure', 'unsure']);
+  assert.equal(bassNameCheck({ raw: [0x4f, 0x72, 0x62, 0x61, 0x80, 0], text: 'Orba' }, plain), 'unsure', 'the bytes count, not only the text');
   assert.equal(bassNameCheck({ raw: [...ascii('TESTSND'), 0x80, 0], text: 'Orba' }, plain), 'unsure', 'the bytes count, not only the text');
-  assert.equal(bassNameCheck({ text: 'Über Bass' }, plain), 'other', 'and the text when there are no bytes');
+  assert.equal(bassNameCheck({ text: 'Über Bass' }, plain), 'unsure', 'and the text when there are no bytes');
   assert.equal(bassNameCheck({ text: 'TESTSND Über' }, plain), 'unsure', 'and the text when there are no bytes');
-  assert.deepEqual(['Über Bass', 'Orba 2 Bass', 'TESTSND Über'].map(s => bassNamesSound(bassOf(s), plain)), [false, false, true], 'yes or no fails closed');
+  assert.deepEqual(['Über Bass', 'Orba 2 Bass', 'TESTSND Über'].map(s => bassNamesSound(bassOf(s), plain)), [true, false, true], 'yes or no fails closed');
   assert.deepEqual([bassNameCheck({ raw: [], text: '' }, cafeSound), bassNamesSound({ raw: [], text: '' }, cafeSound)], ['empty', true], 'round 3 (R1): no name is a yes');
   // the title as the settings file holds it (entities kept) is a form too: an Orba that gives the name undecoded
-  const rr = rmOrba({ bass: 'Rock &amp; Roll', preset: titled('Rock &amp; Roll') });
-  refusedNothingSent(await remove(rr, { plan: rmPlan(titled('Rock &amp; Roll')) }), 'bassIsThis');
+  // (round 4, S1: such a title is notPlain for a plan; a record that holds it compares it so)
+  assert.equal(keyOf(() => rmPlan(titled('Rock &amp; Roll'))), 'notPlain');
+  assert.equal(bassNameCheck(bassRaw('Rock &amp; Roll'), soundOf('Rock &amp; Roll')), 'this');
 });
 
 test('P4a-H7 (round 2) the saved state: a whole value or a whole text that is the title, the stem or the settings file (normalised, entities decoded) refuses', async () => {
@@ -1180,6 +1222,15 @@ test('P4a-H7 (round 2) the saved state: a whole value or a whole text that is th
   const x = rmOrba();
   x.fs.addFile('/', 'PersistentState.xml', state('<X>TESTSND</X>'));
   refusedNothingSent(await remove(x), 'stateUses');
+  // round 4 (S4): the stem as a whole value or text also when it is the only name of the sound that is TESTSND
+  // (PresetEntry, SoundPreset and SampleSet all 'Deep Sub')
+  for (const body of ['<X a="TESTSND"/>', '<X> TESTSND </X>', '<X a="Presets/Bass/testsnd"/>']) {
+    const t = rmOrba({ preset: deepAll() });
+    t.fs.addFile('/', 'PersistentState.xml', state(body));
+    const o = await remove(t, { plan: rmPlan(deepAll()) });
+    refusedNothingSent(o, 'stateUses');
+    assert.equal(o.r.refusedWhy.file, '/PersistentState.xml', body);
+  }
 });
 
 test('P4a-H8 (round 2) a PresetRef with a ">" inside an attribute value still has its name read (and one with a quote left open, up to its first ">")', async () => {
@@ -1205,27 +1256,33 @@ test('P4a-H11 (round 2) planUserPresetRemove also reads the settings file with t
   const extraWav = 'TESTSND3_33333333333333333333333333333333.wav';
   const pc = { ...SAMPLES, [extraWav]: testWav(400, 9) };
   const lead = text(presetXml({ mode: 'Lead' }));
-  for (const [why, bytes, msg] of [
-    ['a PresetEntry in a comment', withText([`${decl}\r\n`, `${decl}\r\n<!-- <PresetEntry name="Decoy" mode="Bass"> -->\r\n`]), /not a plain preset file/],
-    ['a DOCTYPE with an entity', withText([`${decl}\r\n`, `${decl}\r\n<!DOCTYPE p [<!ENTITY t "TESTSND">]>\r\n`], ['<PresetEntry name="TESTSND"', '<PresetEntry name="&t;"']), /not a plain preset file/],
+  // round 4 (S1): a comment, a DOCTYPE and an attribute given twice make the file not plain: notPlain (was notMine,
+  // "not a plain preset file" from the strict reader), still refused before anything is sent
+  for (const [why, bytes, msg, key = 'notMine'] of [
+    ['a PresetEntry in a comment', withText([`${decl}\r\n`, `${decl}\r\n<!-- <PresetEntry name="Decoy" mode="Bass"> -->\r\n`]), /is not a plain settings file: it has a <!/, 'notPlain'],
+    ['a DOCTYPE with an entity', withText([`${decl}\r\n`, `${decl}\r\n<!DOCTYPE p [<!ENTITY t "TESTSND">]>\r\n`], ['<PresetEntry name="TESTSND"', '<PresetEntry name="&t;"']), /is not a plain settings file: it has a <!/, 'notPlain'],
     ['a second PresetEntry after the root', withText(['</PresetEntry>\r\n', '</PresetEntry>\r\n<PresetEntry name="Other" mode="Bass"/>\r\n']), /not a plain preset file/],
-    ['a fileName given twice', withText([`fileName="${WAVS[0][0]}"`, `fileName="${extraWav}" fileName="${WAVS[0][0]}"`]), /not a plain preset file/],
+    ['a fileName given twice', withText([`fileName="${WAVS[0][0]}"`, `fileName="${extraWav}" fileName="${WAVS[0][0]}"`]), /is not a plain settings file: it has a tag that gives its filename twice/, 'notPlain'],
     ['another root element', withText(['\r\n\r\n<PresetEntry', '\r\n\r\n<Wrap>\r\n<PresetEntry'], ['</PresetEntry>\r\n', '</PresetEntry>\r\n</Wrap>\r\n']), /root element is <Wrap>, not <PresetEntry>/],
     ['a PresetEntry in the XML declaration', withText([decl, `<?xml version="1.0" x="<PresetEntry name='Decoy' mode='Bass'>" encoding="UTF-8"?>`]), /PresetEntry name is not the one read/],
     ['a Bass PresetEntry in the declaration of a Lead file', ascii(lead.replace(decl, `<?xml version="1.0" x="<PresetEntry name='TESTSND' mode='Bass'>" encoding="UTF-8"?>`)), /PresetEntry mode is not the one read/],
     ['a SampledSound in the XML declaration', withText([decl, `<?xml version="1.0" x='<SampledSound sampleIndex="3" fileName="${extraWav}" pool="User" subdirectory="${POOL}"/>' encoding="UTF-8"?>`]), /sound files do not read the same/],
   ]) {
     const e = err(() => rmPlan(bytes, pc));
-    assert.equal(e?.key, 'notMine', why);
+    assert.equal(e?.key, key, why);
     assert.match(e.message, msg, why);
   }
-  // a name or mode given twice is refused by its own check first (the strict reader would refuse it too)
+  // a name or mode given twice (round 4, S1: refused first as not plain, notPlain; the plan's own check and the strict
+  // reader would refuse it too)
   assert.match(err(() => rmPlan(withText(['<PresetEntry name="TESTSND"', '<PresetEntry name="TESTSND" name="Other"']))).message, /gives its name twice/);
   assert.match(err(() => rmPlan(withText(['mode="Bass"', 'mode="Bass" mode="Lead"']))).message, /gives its mode twice/);
-  // the flags: as UTF-8 text (a no-break space, C2 A0, before the quote) and with entities decoded
-  for (const [why, bytes] of [['UTF-8 space', withText(['factory="0"', 'factory=Â "1"'])], ['entity', withText(['readOnly="0"', 'readOnly="&#49;"'])], ['hex entity', withText(['factory="0"', 'factory="&#x31;"'])]]) {
+  assert.deepEqual([keyOf(() => rmPlan(withText(['<PresetEntry name="TESTSND"', '<PresetEntry name="TESTSND" name="Other"']))), keyOf(() => rmPlan(withText(['mode="Bass"', 'mode="Bass" mode="Lead"'])))], ['notPlain', 'notPlain']);
+  // the flags with entities decoded; round 4 (S1): as UTF-8 text (a no-break space, C2 A0, before the quote) the file
+  // is not plain: notPlain (was 'factory'), still refused
+  for (const [why, bytes] of [['entity', withText(['readOnly="0"', 'readOnly="&#49;"'])], ['hex entity', withText(['factory="0"', 'factory="&#x31;"'])]]) {
     assert.equal(err(() => rmPlan(bytes))?.key, 'factory', why);
   }
+  assert.equal(err(() => rmPlan(withText(['factory="0"', 'factory=\u00C2\u00A0"1"'])))?.key, 'notPlain', 'UTF-8 space');
   // the files the app writes still plan (also with the line breaks around '=' the strict reader allows)
   assert.equal(rmPlan().wavs.length, 3);
   assert.equal(rmPlan(withText(['<PresetEntry name="TESTSND"', '<PresetEntry name =\r\n  "TESTSND"'])).title, 'TESTSND');
@@ -1301,8 +1358,11 @@ test('P4a-R2 (round 3) the SoundPreset name is a name of the sound: PresetEntry 
   assert.equal(uo.labels.at(-1), 'read the Bass name again');
   assert.equal(deletesOf(u).length, 0);
   // the SoundPreset name in every form (as written, decoded, its UTF-8 bytes), and as a start of the Bass name (R9)
-  const cp = rmPlan(ab('Caf&#233; Sub'));
-  assert.deepEqual(['Café Sub', 'CafÃ© Sub', 'Caf&#233; Sub', 'Caf', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), cp)), ['this', 'this', 'this', 'unsure', 'other']);
+  // (round 4, S1: a SoundPreset name with an entity is notPlain for a plan; a record that holds it is compared so, and
+  // S3: 'Orba 2 Bass' is unsure for it, was 'other')
+  assert.equal(keyOf(() => rmPlan(ab('Caf&#233; Sub'))), 'notPlain');
+  const cp = { title: 'Alpha Bass', stem: 'TESTSND', soundNames: ['Caf&#233; Sub'] };
+  assert.deepEqual(['Café Sub', 'CafÃ© Sub', 'Caf&#233; Sub', 'Caf', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), cp)), ['this', 'this', 'this', 'unsure', 'unsure']);
   assert.deepEqual(['Beta', 'Beta Sub 2', 'Alpha Bass', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), p)), ['unsure', 'unsure', 'this', 'other']);
   // a song that names it in a PresetRef, and a saved state that holds it as a whole value
   const song = 'Mine_0123456789abcdef0123456789abcdef.artisong';
@@ -1391,6 +1451,7 @@ test('P4a-R4 (round 3) other settings files, songs and the saved state are searc
     const o = await remove(t);
     refusedNothingSent(o, 'otherUses');
     assert.equal(o.r.refusedWhy.file, `/Presets/Lead/${other}`, body);
+    assert.equal(o.r.refusedWhy.reason, undefined, `${body}: round 4, found by the name and id search, not by the bare id (S6)`);
   }
   // step 4: another settings file that is not XML (UTF-16 with and without its BOM, here naming the pool folder,
   // which a reading one character per byte would not find; plain text) cannot be checked
@@ -1413,6 +1474,7 @@ test('P4a-R4 (round 3) other settings files, songs and the saved state are searc
     const o = await remove(t);
     refusedNothingSent(o, 'songUses');
     assert.equal(o.r.refusedWhy.file, `/Songs/${song}`, body);
+    assert.equal(o.r.refusedWhy.reason, undefined, `${body}: round 4, found by the name and id search, not by the bare id (S6)`);
   }
   // step 7: the saved state
   const state = body => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<TemariState saveVersion="21" usbMode="0">\r\n  ${body}\r\n</TemariState>\r\n`);
@@ -1422,6 +1484,7 @@ test('P4a-R4 (round 3) other settings files, songs and the saved state are searc
     const o = await remove(t);
     refusedNothingSent(o, 'stateUses');
     assert.equal(o.r.refusedWhy.file, '/PersistentState.xml', body);
+    assert.equal(o.r.refusedWhy.reason, undefined, `${body}: round 4, found by the name and id search, not by the bare id (S6)`);
   }
   // another id is another sound everywhere
   const x = rmOrba();
@@ -1480,15 +1543,17 @@ test('P4a-R7 (round 3) the remove plan reads each SampledSound as the firmware w
   assert.notEqual(text(odd), x);
   const p = rmPlan(odd);
   assert.deepEqual([p.poolFolder, p.wavs.map(w => w.name)], [POOL, BY_SIZE]);
+  // round 4 (S1): an attribute given twice (also in another case) makes the file not plain: notPlain (was notMine with
+  // "a sound file entry gives its <k> twice"), still refused before anything is sent
   for (const k of ['fileName', 'pool', 'subdirectory']) {
     const e = errOf(() => rmPlan(ascii(x.replace(new RegExp(`${k}="([^"]*)"`), `${k}="$1" ${k}='$1'`))));
-    assert.equal(e?.key, 'notMine', k);
-    assert.match(e.message, new RegExp(`a sound file entry gives its ${k} twice`), k);
+    assert.equal(e?.key, 'notPlain', k);
+    assert.match(e.message, new RegExp(`is not a plain settings file: it has a tag that gives its ${k.toLowerCase()} twice`), k);
     // also when the second one differs only in case (a reader that ignores case sees the name twice)
     const k2 = k === 'pool' ? 'POOL' : k[0].toUpperCase() + k.slice(1);
     const e2 = errOf(() => rmPlan(ascii(x.replace(new RegExp(`${k}="([^"]*)"`), `${k}="$1" ${k2}="x"`))));
-    assert.equal(e2?.key, 'notMine', k2);
-    assert.match(e2.message, new RegExp(`a sound file entry gives its ${k} twice`), k2);
+    assert.equal(e2?.key, 'notPlain', k2);
+    assert.match(e2.message, new RegExp(`is not a plain settings file: it has a tag that gives its ${k.toLowerCase()} twice \\(in any case\\)`), k2);
   }
   // a sound file entry whose tag is written in another case: a reader that ignores the tag's case sees a sound file
   // this plan does not
@@ -1534,6 +1599,9 @@ test('P4a-R9 (round 3) a Bass name that begins with a name of the sound and goes
   const sound = rmPlan();
   assert.deepEqual(['TESTSND2', 'TESTSND (edited)', 'testsnd*', `${PRESET.slice(0, 16)}`, 'TESTSN', 'TEST SND', 'XTESTSND', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), sound)),
     ['unsure', 'unsure', 'unsure', 'unsure', 'unsure', 'other', 'other', 'other']);
+  // round 4 (S8, the checkers' R9-test-own-catch): the same names as a text alone (no register bytes), so this test
+  // fails by itself when the starts-with rule is taken out
+  assert.deepEqual(['TESTSND2', 'TESTSND (edited)', 'testsnd*', 'TESTSN', 'Orba 2 Bass'].map(s => bassNameCheck({ text: s }, sound)), ['unsure', 'unsure', 'unsure', 'unsure', 'other']);
   const deep = rmPlan(titled('Deep Sub'));
   assert.deepEqual(['Deep Sub 2', 'Deep Subway', 'Deep', 'Deep Su', 'Deeper Sub'].map(s => bassNameCheck(bassOf3(s), deep)), ['unsure', 'unsure', 'unsure', 'unsure', 'other']);
   for (const bass of ['TESTSND2', 'TESTSND (edited)']) {
@@ -1551,85 +1619,83 @@ test('P4a-R9 (round 3) a Bass name that begins with a name of the sound and goes
   assert.equal((await remove(rmOrba({ bass: 'Orba 2 Bass' }))).r.pass, true);
 });
 
-test('P4a-R10 (round 3) a title that is not plain ASCII is removable when the Bass is provably another sound: compared by its ASCII part (3 or more characters before its first such letter); Café vs Orba 2 Bass is other, vs Caf/Cafe/Café unsure or this; Éclair has no ASCII part: unsure; the Bass bytes read one per byte and as UTF-8; a control character is unsure', async () => {
+test('P4a-R10 (round 3; round 4, S1 and S3) a title that is not plain ASCII: round 3 compared it by its ASCII part; round 4 refuses it in the plan (notPlain) and the check says unsure for every name that is not this sound; the Bass bytes read one per byte; a Bass name that is not printable ASCII (UTF-8 bytes, a control character, a tab) is unsure', async () => {
   const cafe = titled('Caf&#233;');
-  const cp = rmPlan(cafe);
-  const t = rmOrba({ preset: cafe });
-  const o = await remove(t, { plan: cp });
-  assert.equal(o.r.pass, true, JSON.stringify(o.r.refusedWhy));
-  assert.equal(deletesOf(t).length, 4);
-  assert.deepEqual(['Orba 2 Bass', 'Cab', 'Ca f'].map(s => bassNameCheck(bassOf3(s), cp)), ['other', 'other', 'other']);
+  // round 4 (S1): notPlain, nothing sent (round 3: it planned and was removed with the Bass 'Orba 2 Bass')
+  assert.equal(keyOf(() => rmPlan(cafe)), 'notPlain');
+  const cp = soundOf('Caf&#233;');
+  // round 4 (S3): unsure, was 'other' (round 3, R10: provably another sound by the ASCII part)
+  assert.deepEqual(['Orba 2 Bass', 'Cab', 'Ca f'].map(s => bassNameCheck(bassOf3(s), cp)), ['unsure', 'unsure', 'unsure']);
   assert.deepEqual(['Caf', 'Cafe', 'Caf?', 'Ca', 'Café 2', 'CafÃ© (edited)'].map(s => bassNameCheck(bassOf3(s), cp)), ['unsure', 'unsure', 'unsure', 'unsure', 'unsure', 'unsure']);
   assert.deepEqual(['Café', 'CafÃ©', 'Caf&#233;', 'TESTSND'].map(s => bassNameCheck(bassOf3(s), cp)), ['this', 'this', 'this', 'this']);
-  // no ASCII part ('Éclair'), or one shorter than 3 characters ('Ab&#233;'): nothing is provable, unsure; 3 is enough
-  const ec = rmPlan(titled('&#201;clair'));
+  // no ASCII part ('Éclair'), or one shorter than 3 characters ('Ab&#233;'): unsure; round 4 (S3): 'Abc&#233;' too
+  // (was 'other'), and such a plan is notPlain (round 3: refused bassUnsure at step 2)
+  const ec = soundOf('&#201;clair');
   assert.deepEqual(['Orba 2 Bass', 'X', 'Éclair'].map(s => bassNameCheck(bassOf3(s), ec)), ['unsure', 'unsure', 'this']);
-  const e = rmOrba({ preset: titled('&#201;clair') });
-  const eo = await remove(e, { plan: ec });
-  refusedNothingSent(eo, 'bassUnsure');
-  assert.equal(eo.r.refusedWhy.text, '&#201;clair’s name has a letter the app cannot compare with the Bass name your Orba shows, so nothing was removed.');
-  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), rmPlan(titled('Ab&#233;'))), 'unsure');
-  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), rmPlan(titled('Abc&#233;'))), 'other');
-  // a SoundPreset name that is not plain ASCII counts by its ASCII part as well
-  const sp = rmPlan(withPreset(['<SoundPreset name="TESTSND"', '<SoundPreset name="Sub&#233;"']));
-  assert.deepEqual(['Sub', 'Subway', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), sp)), ['unsure', 'unsure', 'other']);
-  // a Bass name whose bytes are not plain ASCII is compared in every byte form: unsure unless provably another sound
+  assert.equal(keyOf(() => rmPlan(titled('&#201;clair'))), 'notPlain');
+  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), soundOf('Ab&#233;')), 'unsure');
+  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), soundOf('Abc&#233;')), 'unsure');
+  // a SoundPreset name that is not plain ASCII: notPlain for a plan; round 4 (S3): 'Orba 2 Bass' unsure (was 'other')
+  assert.equal(keyOf(() => rmPlan(withPreset(['<SoundPreset name="TESTSND"', '<SoundPreset name="Sub&#233;"']))), 'notPlain');
+  const sp = soundOf('TESTSND', ['Sub&#233;']);
+  assert.deepEqual(['Sub', 'Subway', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), sp)), ['unsure', 'unsure', 'unsure']);
+  // round 4 (S3): a Bass name whose bytes are not plain ASCII is unsure (round 3: 'Über Bass', 'TESTÃ©SND' and 'TESÃ'
+  // were 'other')
   const plain = rmPlan();
-  assert.deepEqual(['Über Bass', 'TESTÃ©SND', 'TESTSNDÃ©', 'TESTSNDé', 'TESÃ'].map(s => bassNameCheck(bassOf3(s), plain)), ['other', 'other', 'unsure', 'unsure', 'other']);
+  assert.deepEqual(['Über Bass', 'TESTÃ©SND', 'TESTSNDÃ©', 'TESTSNDé', 'TESÃ'].map(s => bassNameCheck(bassOf3(s), plain)), ['unsure', 'unsure', 'unsure', 'unsure', 'unsure']);
   assert.equal(bassNameCheck({ raw: [...ascii('TESTSND'), 0xe9, 0], text: 'Orba' }, plain), 'unsure', 'its bytes, not only its text');
-  // ... and its bytes read as UTF-8 as well: a BOM before the name, a no-break space, or the Kelvin sign (which
-  // lower-cases to a plain k) read one per byte look like another sound, as UTF-8 they are this sound's name
+  // ... and as UTF-8: a BOM before the name, a no-break space, the Kelvin sign: unsure (round 4, S3: also where the
+  // rest is another sound; round 3 said 'other' for those)
   const utf8Bytes = s => String.fromCharCode(...new TextEncoder().encode(s));   // one character per byte, as the register holds them
   const utf8Bass = s => ({ raw: [...ascii(utf8Bytes(s)), 0], text: utf8Bytes(s).trim() });
-  assert.deepEqual([utf8Bass('\uFEFFTESTSND'), utf8Bass('\uFEFFOrba 2 Bass')].map(b => bassNameCheck(b, plain)), ['unsure', 'other']);
+  assert.deepEqual([utf8Bass('\uFEFFTESTSND'), utf8Bass('\uFEFFOrba 2 Bass')].map(b => bassNameCheck(b, plain)), ['unsure', 'unsure']);
   const deepSub = rmPlan(titled('Deep Sub'));
-  assert.deepEqual([utf8Bass('Deep\u00A0Sub'), utf8Bass('Deep\u00A0Sub 2'), utf8Bass('Dee\u00A0Sub')].map(b => bassNameCheck(b, deepSub)), ['unsure', 'unsure', 'other']);
+  assert.deepEqual([utf8Bass('Deep\u00A0Sub'), utf8Bass('Deep\u00A0Sub 2'), utf8Bass('Dee\u00A0Sub')].map(b => bassNameCheck(b, deepSub)), ['unsure', 'unsure', 'unsure']);
   const kick = rmPlan(titled('Kick Bass'));
-  assert.deepEqual([utf8Bass('\u212Aick Bass'), utf8Bass('\u212Aid Bass')].map(b => bassNameCheck(b, kick)), ['unsure', 'other']);
+  assert.deepEqual([utf8Bass('\u212Aick Bass'), utf8Bass('\u212Aid Bass')].map(b => bassNameCheck(b, kick)), ['unsure', 'unsure']);
   assert.equal(bassNameCheck({ text: '\u00EF\u00BB\u00BFTESTSND' }, plain), 'unsure', 'a text without bytes is read as its bytes');
   // the text counts on its own too: a text that is not one byte per character (no bytes to read), and a text that
   // says more than the bytes given with it
   assert.equal(bassNameCheck({ text: 'TESTSND \u212A' }, plain), 'unsure', 'the text, not only bytes');
   assert.equal(bassNameCheck({ raw: [...ascii('Orba'), 0], text: 'TESTSND 2' }, plain), 'unsure', 'the text, not only the bytes');
-  // at step 2 on the simulated Orba (its Bass name register holds the bytes as given)
+  // at step 2 on the simulated Orba (its Bass name register holds the bytes as given); round 4 (S3): a BOM before
+  // 'Orba 2 Bass' is unsure too (round 3: removed)
   refusedNothingSent(await remove(rmOrba({ bass: utf8Bytes('\uFEFFTESTSND') })), 'bassUnsure');
   refusedNothingSent(await remove(rmOrba({ bass: utf8Bytes('\u212Aick Bass'), preset: titled('Kick Bass') }), { plan: kick }), 'bassUnsure');
-  assert.equal((await remove(rmOrba({ bass: utf8Bytes('\uFEFFOrba 2 Bass') }))).r.pass, true);
-  // a control character in the Bass name (not printable, not a tab or line break, below 0x80): unsure, by its text or
-  // by its bytes; a tab compares as a space
+  refusedNothingSent(await remove(rmOrba({ bass: utf8Bytes('\uFEFFOrba 2 Bass') })), 'bassUnsure');
+  // a control character in the Bass name: unsure, by its text or by its bytes; round 4 (S3): a tab too (was 'other':
+  // a tab compared as a space)
   assert.deepEqual(['Orba\x012 Bass', 'Orba 2 Bass\x7f', '\x1bOrba'].map(s => bassNameCheck(bassOf3(s), plain)), ['unsure', 'unsure', 'unsure']);
   assert.equal(bassNameCheck({ raw: [...ascii('Orba'), 0x08, 0], text: 'Orba' }, plain), 'unsure', 'by its bytes');
   assert.equal(bassNameCheck({ text: 'Orba\x02' }, plain), 'unsure', 'by its text');
   assert.equal(bassNameCheck({ text: '\u212A\x02Orba' }, plain), 'unsure', 'by its text, also when it is not one byte per character');
-  assert.equal(bassNameCheck(bassOf3('Orba\t2 Bass'), plain), 'other');
+  assert.equal(bassNameCheck(bassOf3('Orba\t2 Bass'), plain), 'unsure');
   refusedNothingSent(await remove(rmOrba({ bass: 'Orba\x012 Bass' })), 'bassUnsure');
 });
 
 // ---- P4a hardening, round 3: the checkers' review of round 3 (musts R10-NFC, P1, P2 and the cheap nits) -------------
-test('P4a-R10 (round 3, checkers R10-NFC and R10-ctl-title) a combining mark right after the ASCII part ends it one character earlier: Cafe&#769; Bass and its raw UTF-8 bytes 65 CC 81 against Café Bass as UTF-8 or Latin-1 bytes are unsure, also at step 2; a tab, CR or LF in a title ends the ASCII part', async () => {
+test('P4a-R10 (round 3, checkers R10-NFC and R10-ctl-title; round 4, S1 and S3) Cafe&#769; Bass and its raw UTF-8 bytes 65 CC 81, and a tab, CR or LF written in a title: the plan refuses them (notPlain); a record that holds such a title is unsure against Café Bass as UTF-8 or Latin-1 bytes and against every other name but its own', async () => {
   const cafeU8 = 'Caf\u{C3}\u{A9} Bass';      // Café Bass, composed, its UTF-8 bytes one per byte (43 61 66 C3 A9 20 ...)
   const cafeL1 = 'Caf\u{E9} Bass';            // the same as Latin-1 bytes (43 61 66 E9 20 ...)
   for (const [why, title] of [['written as an entity', 'Cafe&#769; Bass'], ['written as raw UTF-8 bytes', 'Cafe\u{CC}\u{81} Bass']]) {
-    const bytes = titled(title);
-    const p = rmPlan(bytes);
-    assert.equal(p.title, title, why);
-    assert.deepEqual([cafeU8, cafeL1, 'Cafe Bass', 'Caf', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), p)), ['unsure', 'unsure', 'unsure', 'unsure', 'other'], why);
-    for (const bass of [cafeU8, cafeL1]) {
-      const o = await remove(rmOrba({ bass, preset: bytes }), { plan: p });
-      refusedNothingSent(o, 'bassUnsure');
-      assert.ok(!o.labels.includes('list /Presets/Bass'), `${why}, ${JSON.stringify(bass)}: refused at step 2`);
-    }
-    assert.equal((await remove(rmOrba({ bass: 'Orba 2 Bass', preset: bytes }), { plan: p })).r.pass, true, `${why}: Orba 2 Bass is another sound`);
+    // round 4 (S1): notPlain (round 3: planned; refused bassUnsure for Café Bass, removed for Orba 2 Bass)
+    assert.equal(keyOf(() => rmPlan(titled(title))), 'notPlain', why);
+    // round 4 (S3): 'Orba 2 Bass' unsure (was 'other')
+    assert.deepEqual([cafeU8, cafeL1, 'Cafe Bass', 'Caf', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), soundOf(title))), ['unsure', 'unsure', 'unsure', 'unsure', 'unsure'], why);
   }
-  // the mark takes the third plain letter with it: two are left, too short to tell anything apart
-  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), rmPlan(titled('Abc&#769;'))), 'unsure');
-  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), rmPlan(titled('Abcd&#769;'))), 'other');
-  // a tab, CR or LF in a title (written &#9; &#10; &#13;) ends the ASCII part: the Orba may show it as '?' or leave it out
+  // round 4 (S3): unsure for both (round 3: 'Abcd&#769;' was 'other')
+  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), soundOf('Abc&#769;')), 'unsure');
+  assert.equal(bassNameCheck(bassOf3('Orba 2 Bass'), soundOf('Abcd&#769;')), 'unsure');
+  // a tab, CR or LF in a title (written &#9; &#10; &#13;): notPlain for a plan; round 4 (S3): 'Orba 2 Bass' unsure for
+  // a record that holds it (was 'other'), and the name itself still 'this'
   for (const c of ['&#9;', '&#10;', '&#13;']) {
-    const p = rmPlan(titled(`Big${c}Bass`));
-    assert.deepEqual(['BigBass', 'Big?Bass', 'Big Bass', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), p)), ['unsure', 'unsure', 'this', 'other'], c);
+    assert.equal(keyOf(() => rmPlan(titled(`Big${c}Bass`))), 'notPlain', c);
+    assert.deepEqual(['BigBass', 'Big?Bass', 'Big Bass', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), soundOf(`Big${c}Bass`))), ['unsure', 'unsure', 'this', 'unsure'], c);
   }
-  refusedNothingSent(await remove(rmOrba({ bass: 'BigBass', preset: titled('Big&#9;Bass') }), { plan: rmPlan(titled('Big&#9;Bass')) }), 'bassUnsure');
+  // a raw tab in a title is plain (S1) and plans; the check is unsure for any name but its own (S3: not printable)
+  const tab = rmPlan(titled('Big\tBass'));
+  assert.deepEqual(['BigBass', 'Big Bass', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), tab)), ['unsure', 'this', 'unsure']);
+  refusedNothingSent(await remove(rmOrba({ preset: titled('Big\tBass') }), { plan: tab }), 'bassUnsure');
 });
 
 test('P4a-R1 (round 3, checkers P2) bassNameCheck is unsure and bassIsAnother is false for a sound that is not a whole plan: null, not an object, no name, or a record without its title, stem or soundNames', () => {
@@ -1674,6 +1740,7 @@ test('P4a-R4 (round 3, checkers P1) steps 4, 6 and 7: references with leading ze
       const o = await go(wrap(ref(v)));
       refusedNothingSent(o, uses);
       assert.equal(o.r.refusedWhy.file, joinPath(dir, name), `${where} ${v}`);
+      assert.equal(o.r.refusedWhy.reason, undefined, `${where} ${v}: round 4, found by the name and id search, not by the bare id (S6)`);
     }
     // what another reader joins or decodes is searched too: a comment that splits the name (noComments), an overlong
     // UTF-8 '_' (C1 9F, JUCE's reading) and a byte that is not UTF-8 between two halves (the reading that leaves it out)
@@ -1682,6 +1749,7 @@ test('P4a-R4 (round 3, checkers P1) steps 4, 6 and 7: references with leading ze
       const o = await go(bytes);
       refusedNothingSent(o, uses);
       assert.equal(o.r.refusedWhy.file, joinPath(dir, name), `${where}: ${why}`);
+      assert.equal(o.r.refusedWhy.reason, undefined, `${where}: ${why}: round 4, found by the name and id search, not by the bare id (S6)`);
     }
     // (b) what the search cannot read for sure
     for (const [why, bytes, reason] of [
@@ -1757,15 +1825,27 @@ test('P4a-R2 (round 3, checkers R2-SampleSet, N4 and redteam N1) the SampleSet n
   assert.match(decoy.message, /SampleSet or SoundPreset names do not read the same with the strict reader/);
   // a name or mode in another case: a reader that ignores the case of attribute names would read that one
   for (const [why, bytes] of [
-    ['PresetEntry Name= next to name=', withPreset(['<PresetEntry name="TESTSND"', '<PresetEntry Name="Orba 2 Bass" name="TESTSND"'])],
-    ['PresetEntry MODE= next to mode=', withPreset(['mode="Bass"', 'mode="Bass" MODE="Lead"'])],
-    ['SoundPreset NAME= next to name=', withPreset(['<SoundPreset name="TESTSND"', '<SoundPreset NAME="Orba 2 Bass" name="TESTSND"'])],
     ['SoundPreset Name= alone', withPreset(['<SoundPreset name="TESTSND"', '<SoundPreset Name="Orba 2 Bass"'])],
-    ['SampleSet Name= next to name=', withPreset(['<Samples>', '<SampleSet Name="Orba 2 Bass" name="TESTSND">'], ['</Samples>', '</SampleSet>'])],
+    // round 4 (added): the PresetEntry name or mode alone in another case (the rows next to name= are notPlain below)
+    ['PresetEntry Name= alone', withPreset(['<PresetEntry name="TESTSND"', '<PresetEntry Name="TESTSND"'])],
+    ['PresetEntry MODE= alone', withPreset(['mode="Bass"', 'MODE="Bass"'])],
+    ['SampleSet NAME= alone', withPreset(['<Samples>', '<SampleSet NAME="Orba 2 Bass">'], ['</Samples>', '</SampleSet>'])],
   ]) {
     const e = errOf(() => rmPlan(bytes));
     assert.equal(e?.key, 'notMine', why);
     assert.match(e.message, /in another case/, why);
+  }
+  // round 4 (S1): a name or mode next to the same attribute in another case is an attribute given twice: notPlain (was
+  // notMine, "in another case"), still refused before anything is sent
+  for (const [why, bytes] of [
+    ['PresetEntry Name= next to name=', withPreset(['<PresetEntry name="TESTSND"', '<PresetEntry Name="Orba 2 Bass" name="TESTSND"'])],
+    ['PresetEntry MODE= next to mode=', withPreset(['mode="Bass"', 'mode="Bass" MODE="Lead"'])],
+    ['SoundPreset NAME= next to name=', withPreset(['<SoundPreset name="TESTSND"', '<SoundPreset NAME="Orba 2 Bass" name="TESTSND"'])],
+    ['SampleSet Name= next to name=', withPreset(['<Samples>', '<SampleSet Name="Orba 2 Bass" name="TESTSND">'], ['</Samples>', '</SampleSet>'])],
+  ]) {
+    const e = errOf(() => rmPlan(bytes));
+    assert.equal(e?.key, 'notPlain', why);
+    assert.match(e.message, /is not a plain settings file: it has a tag that gives its (name|mode) twice \(in any case\)/, why);
   }
 });
 
@@ -1777,15 +1857,18 @@ test('P4a-R10 (round 3, checkers N3) a Bass name with no letter or digit in one 
     assert.equal(bassIsAnother(b, plain), false, JSON.stringify(raw));
   }
   assert.equal(bassNameCheck({ text: '\u{AD}' }, plain), 'unsure', 'a text alone (a soft hyphen)');
-  // a name with letters next to such bytes is compared as before
-  assert.equal(bassNameCheck({ raw: [...ascii('Orba'), 0x80, 0], text: 'Orba\x80' }, plain), 'other');
+  // a name with letters next to such bytes: round 4 (S3) unsure (was 'other': compared as before)
+  assert.equal(bassNameCheck({ raw: [...ascii('Orba'), 0x80, 0], text: 'Orba\x80' }, plain), 'unsure');
+  // round 4 (added): plain bytes with no letter or digit, and a text with letters over such bytes
+  assert.equal(bassNameCheck(bassOf3('- * -'), plain), 'unsure', 'no letter or digit in plain bytes');
+  assert.equal(bassNameCheck({ raw: [...ascii('- -'), 0], text: 'Orba 2 Bass' }, plain), 'unsure', 'the bytes have none, the text has');
   assert.equal(bassNameCheck(bassOf3('808 Bass'), plain), 'other', 'digits count');
   refusedNothingSent(await remove(rmOrba({ bass: '\u{FF}'.repeat(BASS_NAME_BYTES) })), 'bassUnsure');
 });
 
 // ---- P4a hardening, round 3: the checkers' second review (musts R10-JUCE / M3, M1, M2; nits N1-forms, N2-PI, N3-bass-bytes,
 // redteam N1-uncounted-real-delete) ----------------------------------------------------------------------------------
-test('P4a-R10 (round 3, checkers R10-JUCE and M3) a title held as bytes is read as JUCE reads it and with the bytes that are not UTF-8 left out: Cafe E0 8C 81 Bass, Cafe F0 80 8C 81 Bass, Cafe 80 CC 81 Bass (and A0 CC 81, 80 E0 8C 81, FF CC 81) against Café Bass as Latin-1 or UTF-8 bytes are unsure, also at step 2; Orba 2 Bass stays other', async () => {
+test('P4a-R10 (round 3, checkers R10-JUCE and M3; round 4, S1 and S3) a title held as bytes that are not plain (Cafe E0 8C 81 Bass, Cafe F0 80 8C 81 Bass, Cafe 80 CC 81 Bass, A0 CC 81, 80 E0 8C 81, FF CC 81): the plan refuses it (notPlain); a record that holds it is unsure against Café Bass as Latin-1 or UTF-8 bytes and against Orba 2 Bass', async () => {
   const cafeL1 = 'Caf\u{E9} Bass', cafeU8 = 'Caf\u{C3}\u{A9} Bass';
   for (const [why, mark] of [
     ['E0 8C 81: an overlong U+0301 only JUCE reads as the mark', '\u{E0}\u{8C}\u{81}'],
@@ -1796,19 +1879,10 @@ test('P4a-R10 (round 3, checkers R10-JUCE and M3) a title held as bytes is read 
     ['FF CC 81: a byte that starts no sequence', '\u{FF}\u{CC}\u{81}'],
   ]) {
     const title = `Cafe${mark} Bass`;
-    const bytes = titled(title);
-    const p = rmPlan(bytes);
-    assert.equal(p.title, title, why);
-    assert.deepEqual([cafeL1, cafeU8, 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), p)), ['unsure', 'unsure', 'other'], why);
-    for (const bass of [cafeL1, cafeU8]) {
-      const o = await remove(rmOrba({ bass, preset: bytes }), { plan: p });
-      refusedNothingSent(o, 'bassUnsure');
-      assert.ok(!o.labels.includes('list /Presets/Bass'), `${why}, ${JSON.stringify(bass)}: refused at step 2`);
-    }
-    const t = rmOrba({ bass: 'Orba 2 Bass', preset: bytes });
-    const ok = await remove(t, { plan: p });
-    assert.equal(ok.r.pass, true, `${why}: ${JSON.stringify(ok.r.refusedWhy)}`);
-    assert.equal(deletesOf(t).length, 4, why);
+    // round 4 (S1): notPlain, nothing sent (round 3: planned; refused bassUnsure for Café Bass, removed for Orba 2 Bass)
+    assert.equal(keyOf(() => rmPlan(titled(title))), 'notPlain', why);
+    // round 4 (S3): 'Orba 2 Bass' unsure (was 'other')
+    assert.deepEqual([cafeL1, cafeU8, 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), soundOf(title))), ['unsure', 'unsure', 'unsure'], why);
   }
 });
 
@@ -1877,6 +1951,7 @@ test('P4a-R4 (round 3, checkers M2 and N2-PI) a "<!--" JUCE does not read as a c
     const split = await go(wrap(`<x a="<!--"/><x>${stem}<!-- -->${rest}</x>`));
     refusedNothingSent(split, uses);
     assert.equal(split.r.refusedWhy.file, joinPath(dir, name), `${where}: split`);
+    assert.equal(split.r.refusedWhy.reason, undefined, `${where}: split: round 4, found by the name and id search, not by the bare id (S6)`);
     // still read: a real comment with an & between attributes, between elements and right after a '<' (JUCE reads a
     // tag name after it), a "<!--" in a value, another sound's folder
     const fine = await go(wrap(`<x a="1" <!-- a & b --> b="2"/><!-- c & d --><<!-- e & f -->x d="1"/><x c="<!-- a &amp; b -->"/>${ref('TESTSND_ffffffffffffffffffffffffffffffff')}`));
@@ -1894,45 +1969,39 @@ test('P4a-R4 (round 3, checkers M2 and N2-PI) a "<!--" JUCE does not read as a c
   assert.match(uo.r.refusedWhy.reason, /processing instruction/);
 });
 
-test('P4a-R2 (round 3, checkers N1-forms) a title held as UTF-8 bytes is also compared as those bytes decoded: Caf C3 A9 Bass is "Caf&#233; Bass" in a song PresetRef and in the saved state (JUCE writes a letter that is not ASCII as a reference)', async () => {
+test('P4a-R2 (round 3, checkers N1-forms; round 4, S1) a title held as UTF-8 bytes is also compared as those bytes decoded: Caf C3 A9 Bass is "Café Bass" (JUCE writes a letter that is not ASCII as a reference, Caf&#233; Bass); round 4: the plan refuses such a title (notPlain), a record that holds it compares so', async () => {
   const bytes = titled('Caf\u{C3}\u{A9} Bass');
-  const p = rmPlan(bytes);
-  assert.equal(p.title, 'Caf\u{C3}\u{A9} Bass');
-  const song = 'Mine_0123456789abcdef0123456789abcdef.artisong';
-  const st = rmOrba({ preset: bytes });
-  st.fs.addFile('/Songs', song, ascii('<?xml version="1.0" encoding="UTF-8"?>\r\n<SongEntry name="Mine">\r\n<PresetRef fileName="x" name="Caf&#233; Bass"/>\r\n</SongEntry>\r\n'));
-  refusedNothingSent(await remove(st, { plan: p }), 'songUses');
-  const ss = rmOrba({ preset: bytes });
-  ss.fs.addFile('/', 'PersistentState.xml', ascii('<?xml version="1.0" encoding="UTF-8"?>\r\n<TemariState saveVersion="21" usbMode="0">\r\n  <X a="Caf&#233; Bass"/>\r\n</TemariState>\r\n'));
-  refusedNothingSent(await remove(ss, { plan: p }), 'stateUses');
+  // round 4 (S1): notPlain, nothing sent (round 3: planned; a song PresetRef "Caf&#233; Bass" refused songUses, the
+  // saved state "Caf&#233; Bass" stateUses, a song "Caf&#233; Bass 2" was removed)
+  assert.equal(keyOf(() => rmPlan(bytes)), 'notPlain');
+  const rec = soundOf('Caf\u{C3}\u{A9} Bass');
+  // the forms of such a record (soundForms, used by the Bass check, the songs and the saved state): its bytes decoded
+  assert.deepEqual(['Café Bass', 'Caf\u{C3}\u{A9} Bass', 'Café Bass 2'].map(s => bassNameCheck(bassOf3(s), rec)), ['this', 'this', 'unsure']);
   // a SoundPreset name held as bytes the same way
-  const sp = withPreset(['<SoundPreset name="TESTSND"', '<SoundPreset name="Sub\u{C3}\u{A9}"']);
-  const sg = rmOrba({ preset: sp });
-  sg.fs.addFile('/Songs', song, ascii('<?xml version="1.0" encoding="UTF-8"?>\r\n<SongEntry name="Mine">\r\n<PresetRef fileName="x" name="Sub&#xE9;"/>\r\n</SongEntry>\r\n'));
-  refusedNothingSent(await remove(sg, { plan: rmPlan(sp) }), 'songUses');
-  // another name still reads
-  const ok = rmOrba({ preset: bytes });
-  ok.fs.addFile('/Songs', song, ascii('<?xml version="1.0" encoding="UTF-8"?>\r\n<SongEntry name="Mine">\r\n<PresetRef fileName="x" name="Caf&#233; Bass 2"/>\r\n</SongEntry>\r\n'));
-  assert.equal((await remove(ok, { plan: p })).r.pass, true);
+  assert.equal(keyOf(() => rmPlan(withPreset(['<SoundPreset name="TESTSND"', '<SoundPreset name="Sub\u{C3}\u{A9}"']))), 'notPlain');
+  assert.deepEqual(['Subé', 'Sub\u{C3}\u{A9}', 'Orba 2 Bass'].map(s => bassNameCheck(bassOf3(s), soundOf('TESTSND', ['Sub\u{C3}\u{A9}']))), ['this', 'this', 'unsure']);
 });
 
-test('P4a-R10 (round 3, checkers N3-bass-bytes) a Bass name read with the bytes that are not UTF-8 left out (a C1 byte such as 85, a cut sequence) that is or starts with a name of the sound is unsure, also at step 2; a shorter one is not', async () => {
+test('P4a-R10 (round 3, checkers N3-bass-bytes) a Bass name read with the bytes that are not UTF-8 left out (a C1 byte such as 85, a cut sequence) that is or starts with a name of the sound is unsure, also at step 2 (round 4, S3: any Bass byte that is not plain is unsure, whatever it spells)', async () => {
   const plain = rmPlan();
   const raw = bytes => ({ raw: [...bytes, 0], text: String.fromCharCode(...bytes) });
   assert.deepEqual([[...ascii('TEST'), 0x85, ...ascii('SND')], [...ascii('TES'), 0x85, ...ascii('TSND 2')], [...ascii('TESTS'), 0xe2, 0x82, ...ascii('ND')]].map(b => bassNameCheck(raw(b), plain)), ['unsure', 'unsure', 'unsure']);
-  assert.deepEqual([[...ascii('Orba'), 0x85, ...ascii(' 2 Bass')], [...ascii('TES'), 0xc3], [...ascii('TE'), 0x85, ...ascii('S')]].map(b => bassNameCheck(raw(b), plain)), ['other', 'other', 'other']);
+  // round 4 (S3): bytes that are not plain are unsure whatever they spell (round 3: these three were 'other')
+  assert.deepEqual([[...ascii('Orba'), 0x85, ...ascii(' 2 Bass')], [...ascii('TES'), 0xc3], [...ascii('TE'), 0x85, ...ascii('S')]].map(b => bassNameCheck(raw(b), plain)), ['unsure', 'unsure', 'unsure']);
   refusedNothingSent(await remove(rmOrba({ bass: 'TEST\u{85}SND' })), 'bassUnsure');
-  assert.equal((await remove(rmOrba({ bass: 'Orba\u{85} 2 Bass' }))).r.pass, true);
+  // round 4 (S3): refused bassUnsure (round 3: removed)
+  refusedNothingSent(await remove(rmOrba({ bass: 'Orba\u{85} 2 Bass' })), 'bassUnsure');
   // The dropped reading counts only when it is or starts with a name: a Bass name that is a START of a name of the
   // sound is still found by the earlier readings only (its bytes read one per byte, its bytes read as UTF-8), so they
   // stay needed next to it. Bytes that are a start of the name under a text that is not; a UTF-8 Kelvin sign K.
   assert.equal(bassNameCheck({ raw: [...ascii('TESTS'), 0], text: 'Orba' }, plain), 'unsure');
   const utf8Bytes = s => String.fromCharCode(...new TextEncoder().encode(s));
   const utf8Bass = s => ({ raw: [...ascii(utf8Bytes(s)), 0], text: utf8Bytes(s).trim() });
-  assert.deepEqual([utf8Bass('Kick'), utf8Bass('Kid')].map(b => bassNameCheck(b, rmPlan(titled('Kick Bass')))), ['unsure', 'other']);
+  // round 4 (S3): the Kelvin sign's UTF-8 bytes are not plain, so both are unsure (round 3: Kid was 'other')
+  assert.deepEqual([utf8Bass('Kick'), utf8Bass('Kid')].map(b => bassNameCheck(b, rmPlan(titled('Kick Bass')))), ['unsure', 'unsure']);
 });
 
-test('P4a-R3 (round 3, checkers redteam N1) a file deleteCheckedFile deleted in a step that did not prove it is recorded in r.deletedUncounted, not in r.deleted nor r.left: a stepper that runs the delete twice (internal, notListed: not changedAtDelete), one that gives back its own answer, one that throws after it', async () => {
+test('P4a-R3 (round 3, checkers redteam N1) a file deleteCheckedFile deleted in a step that did not prove it is recorded in r.deletedUncounted, not in r.deleted nor r.left: a stepper that runs the delete twice (round 4, S5: internal, oneShot, the second call sends nothing; round 3: notListed), one that gives back its own answer, one that throws after it', async () => {
   const go = async (t, onDelete) => {
     const s = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
     const r = {};
@@ -1942,11 +2011,14 @@ test('P4a-R3 (round 3, checkers redteam N1) a file deleteCheckedFile deleted in 
     return { r, s, error };
   };
   const wavPaths = BY_SIZE.map(n => joinPath(RM_POOL_DIR, n));
-  // the delete runs twice: the first deletes the settings file, the second finds it gone (notListed)
+  // the delete is called twice: the first deletes the settings file, the second is refused before it sends anything
   const a = rmOrba();
   const ao = await go(a, async (label, fn) => { await fn(); return fn(); });
   assert.equal(ao.error, null, ao.error?.message);
-  assert.deepEqual([ao.r.refused, ao.r.refusedWhy?.key, ao.r.refusedWhy?.reason, ao.r.refusedWhy?.file, ao.r.pass], [true, 'internal', 'notListed', RM_PRESET_PATH, false]);
+  // round 4 (S5): the second call is refused by the one-shot step before it sends anything (reason 'oneShot'; round 3:
+  // it ran, and deleteCheckedFile refused it as 'notListed')
+  assert.deepEqual([ao.r.refused, ao.r.refusedWhy?.key, ao.r.refusedWhy?.reason, ao.r.refusedWhy?.file, ao.r.pass], [true, 'internal', 'oneShot', RM_PRESET_PATH, false]);
+  assert.deepEqual([a.requests.filter(p => listOf(p) === '/Presets/Bass').length, opensOf(a, '/Presets/Bass', PRESET)], [4, 2], 'the second call sent nothing: no listing, no read-back');
   assert.deepEqual([ao.r.deleted, ao.r.deletedUncounted, deletesOf(a)], [[], [RM_PRESET_PATH], [RM_PRESET_PATH]]);
   assert.deepEqual(ao.r.left, wavPaths, 'the settings file is gone: not left');
   assert.equal(ao.r.presetGone, false);
@@ -1961,7 +2033,21 @@ test('P4a-R3 (round 3, checkers redteam N1) a file deleteCheckedFile deleted in 
   const co = await go(c, async (label, fn) => { await fn(); throw boom; });
   assert.equal(co.error, boom);
   assert.deepEqual([co.r.deleted, co.r.deletedUncounted, deletesOf(c)], [[], [RM_PRESET_PATH], [RM_PRESET_PATH]]);
-  assert.ok(!co.r.left.includes(RM_PRESET_PATH), 'never left (a throw, as any stop, does not list what is left)');
+  // round 4 (S8, the checkers' WEAK-LEFT-ASSERT): a throw, as any stop, lists nothing as left (r.left stays as it was
+  // set at the start); round 3 asserted only that the settings file was not in it, which could not fail
+  assert.deepEqual(co.r.left, []);
+  // round 4: since S5 a second call can no longer bring deleteCheckedFile's 'notListed' after a delete went out (case a),
+  // so here the step runs the delete and then throws a refusal of its own with a reason deleteCheckedFile gives for a
+  // file that changed on the Orba: after a delete went out in the step that is 'internal', never changedAtDelete, and
+  // the file is recorded (found by round 3's N1u-ChangedEvenIfOut run again in round 4)
+  for (const reason of DELETE_CHANGED_REASONS) {
+    const g = rmOrba();
+    const made = Object.assign(new Error('refused: made up by the stepper'), { kind: 'refused', reason });
+    const go2 = await go(g, async (label, fn) => { await fn(); throw made; });
+    assert.equal(go2.error, null, go2.error?.message);
+    assert.deepEqual([go2.r.refusedWhy?.key, go2.r.refusedWhy?.reason, go2.r.refusedWhy?.file, go2.r.deleted, go2.r.deletedUncounted, deletesOf(g)], ['internal', reason, RM_PRESET_PATH, [], [RM_PRESET_PATH], [RM_PRESET_PATH]], reason);
+    assert.deepEqual(go2.r.left, wavPaths, reason);
+  }
   // a sound file deleted that way after the settings file was proved: the settings file in deleted, the sound file in
   // deletedUncounted, the other two left
   const d = rmOrba();
@@ -1976,4 +2062,551 @@ test('P4a-R3 (round 3, checkers redteam N1) a file deleteCheckedFile deleted in 
   const f = rmOrba();
   const fo = await go(f, (label, fn) => fn());
   assert.deepEqual([fo.r.pass, fo.r.deletedUncounted, fo.r.left], [true, [], []]);
+});
+
+// ---- P4a hardening round 4 (2026-12-06): only plain settings files, one-shot steps, bare ids, case twins -----------
+// Each test below fails on a copy of the code with its round-4 item taken back out (mut-p4ah4 in the build notes).
+async function removeWith(t, step, { plan = rmPlan() } = {}) {
+  const s = new FileSession(t, { removeOnly: true, timeoutMs: 60 });
+  const r = {};
+  let error = null;
+  try { await removeUserPreset(s, plan, { step, r, expectedVersion: MOCK_CONTENT_VERSION }); } catch (e) { error = e; }
+  return { r, s, error };
+}
+const bassReads = t => count(t, GET, 0x03, 0x001b);
+const caught = fn => { try { fn(); return null; } catch (e) { return e; } };
+
+test('P4a-S1 (hardening round 4) planUserPresetRemove refuses a settings file that is not plain (notPlain), read on its raw bytes before anything else: a byte outside 0x20-0x7E but tab, LF and CR (the checkers\' hidden-name files, a BOM, UTF-16, a NUL, 0x7F), a "<!", a "<?" after the declaration, an attribute given twice in any case, a name with an "&"; nothing is sent', async () => {
+  const base = text(presetXml());
+  const withText = (from, to) => { assert.ok(base.includes(from), from); return ascii(base.replace(from, to)); };
+  const notPlain = {
+    // the checkers' round-3 files (r3-open.json): K7b-settings-file-juce-delimiters, M1-own-file-JUCE-structure (its three
+    // variants), the two titles of R10-anchor-entity-after-bytes
+    'K7b hidden name': withText('<PresetEntry name="TESTSND"', '<PresetEntry x="\xC0\xA2 name=\xC0\xA2Hidden Bass\xC0\xA2 y=\xC0\xA2" name="TESTSND"'),
+    'M1 a name hidden in a value': withText('<PresetEntry name="TESTSND" description="test"', '<PresetEntry description="x\xC0\xA2 name=\xC0\xA2Orba 2 Bass\xC0\xA2 y=\xC0\xA2" name="TESTSND"'),
+    'M1 an overlong ?>< in the declaration': withText('encoding="UTF-8"?>', 'encoding="UTF-8"\xC0\xBF\xC0\xBE\xC0\xBCPresetEntry name="Orba 2 Bass"?>'),
+    'M1 a factory="1" hidden in a value': withText('description="test"', 'description="x \xC1\xA6actory=\xC0\xA21\xC0\xA2"'),
+    'R10 title Ca&#102;e CC 81 Bass&#x263A;': titled('Ca&#102;e\xCC\x81 Bass&#x263A;'),
+    'R10 title Cafe C0 A6 #769; Bass': titled('Cafe\xC0\xA6#769; Bass'),
+    'a title as UTF-8 bytes': titled('Caf\xC3\xA9 Bass'),
+    'a BOM': Uint8Array.from([0xef, 0xbb, 0xbf, ...presetXml()]),
+    'UTF-16': Uint8Array.from([0xff, 0xfe, ...[...base].flatMap(c => [c.charCodeAt(0), 0])]),
+    'a NUL': withText('description="test"', 'description="te\0st"'),
+    'a NUL at the end': Uint8Array.from([...presetXml(), 0]),
+    'a 0x7F byte': withText('description="test"', 'description="te\x7Fst"'),
+    'a 0x80 byte': withText('description="test"', 'description="te\x80st"'),
+    'a form feed': withText('description="test"', 'description="te\x0Cst"'),
+    'a comment': withText('\r\n\r\n<PresetEntry', '\r\n<!-- a comment -->\r\n<PresetEntry'),
+    'a CDATA section': withText('    <Samples>', '    <![CDATA[x]]>\r\n    <Samples>'),
+    'a DOCTYPE': withText('\r\n\r\n<PresetEntry', '\r\n<!DOCTYPE PresetEntry>\r\n<PresetEntry'),
+    'a "<!" in a value': withText('description="test"', 'description="a <! b"'),
+    'a second <?...?>': withText('\r\n\r\n<PresetEntry', '\r\n<?other x?>\r\n<PresetEntry'),
+    'a <?...?> at the end': ascii(`${base}<?x?>`),
+    'a declaration not at byte 0': ascii(` ${base}`),
+    'an attribute given twice': withText('description="test"', 'description="test" description="test"'),
+    'an attribute given twice in another tag': withText('audioEngineMinor="4"', 'audioEngineMinor="4" audioEngineMinor="4"'),
+    'Name= next to name=': withText('<PresetEntry name="TESTSND"', '<PresetEntry name="TESTSND" Name="Orba 2 Bass"'),
+    'readOnly= and READONLY=, either quote': withText('readOnly="0"', 'readOnly="0" READONLY=\'0\''),
+    'a name with &amp;': titled('Rock &amp; Roll'),
+    'a name with &#65;': titled('&#65;BC'),
+    'a SoundPreset name with &amp;': withText('<SoundPreset name="TESTSND"', '<SoundPreset name="A&amp;B"'),
+    'a NAME= with an & on another tag': withText('<Compatibility ', '<Compatibility NAME="a&amp;b" '),
+    'a sound file name with an &': withText('name="TESTSND1"', 'name="TESTSND&amp;1"'),
+  };
+  const good = rmPlan();
+  for (const [why, bytes] of Object.entries(notPlain)) {
+    const e = caught(() => rmPlan(bytes));
+    assert.equal(e?.key, 'notPlain', `${why}: ${e?.message}`);
+    assert.match(e.message, new RegExp(`^refused: ${PRESET.replace('.', '\\.')} is not a plain settings file: it has `), why);
+    // a plan made by hand with these bytes is refused at step 0 (it cannot be made again), before anything is sent
+    const t = rmOrba();
+    const o = await remove(t, { plan: { ...good, preset: { ...good.preset, bytes, size: bytes.length } } });
+    assert.deepEqual([o.error, o.r.refusedWhy?.key, o.labels, t.requests.length], [null, 'notMine', [], 0], why);
+    assert.match(o.r.refusedWhy.detail, /is not a plain settings file/, why);
+  }
+  // what each sub-rule says
+  const msg = bytes => caught(() => rmPlan(bytes)).message.replace(/^.* it has /, '');
+  assert.equal(msg(notPlain['a BOM']), 'the byte 0xef at 0, which is not plain text');
+  assert.equal(msg(notPlain['a comment']), 'a <! (a comment, a CDATA section or a DOCTYPE)');
+  assert.equal(msg(notPlain['a second <?...?>']), 'a <? that is not the XML declaration at its start');
+  assert.equal(msg(notPlain['a declaration not at byte 0']), 'a <? that is not the XML declaration at its start');
+  assert.equal(msg(notPlain['Name= next to name=']), 'a tag that gives its name twice (in any case)');
+  assert.equal(msg(notPlain['readOnly= and READONLY=, either quote']), 'a tag that gives its readonly twice (in any case)');
+  assert.equal(msg(notPlain['a name with &amp;']), 'a name with an & in it');
+  // before anything else reads the file: what another check would refuse is notPlain first
+  assert.equal(keyOf(() => rmPlan(ascii(text(presetXml({ mode: 'Lead' })).replace('description="test"', 'description="t\xE9st"')))), 'notPlain');
+  assert.equal(keyOf(() => rmPlan(ascii(base.replace('factory="0"', 'factory="1"').replace('\r\n\r\n<PresetEntry', '\r\n<!-- -->\r\n<PresetEntry')))), 'notPlain');
+  assert.equal(keyOf(() => rmPlan(ascii(base.replace('<PresetEntry', '<!-- --><Other')))), 'notPlain');
+  // these are plain and still plan (and remove): an entity in a value that is not a name, tabs and CRLF, LF line breaks
+  // (the strict reader, artipreset.js, still wants nothing or one CRLF after the root element, and the plan's
+  // PresetEntry reader still ends that tag at its first '>', so a '>' in a PresetEntry value is notMine: both fail closed;
+  // the checkers' review of round 4: before or after its name and mode, as the PresetEntry the plan reads must be the
+  // strict reader's root with the same attributes, P4a-S6 checkers test below)
+  for (const [why, bytes] of Object.entries({
+    'a description with &quot; and &amp;': withText('description="test"', 'description="a &quot;test&quot; &amp; more"'),
+    'a > in a SoundPreset value': withText('<SoundPreset name="TESTSND"', '<SoundPreset name="TESTSND" note="a > b"'),
+    'tabs and CRLF': ascii(base.replace(/\r\n {13}/g, '\r\n\t\t\t').replace(/\r\n {4}/g, '\r\n\t')),
+    'LF line breaks': ascii(base.replace(/\r\n/g, '\n').replace(/\n$/, '\r\n')),
+    'a tab in the declaration': withText('<?xml version', '<?xml\tversion'),
+  })) {
+    const p = rmPlan(bytes);
+    assert.deepEqual([p.title, p.wavs.map(w => w.name)], ['TESTSND', BY_SIZE], why);
+    const o = await remove(rmOrba({ preset: bytes }), { plan: p });
+    assert.equal(o.r.pass, true, `${why}: ${o.r.refusedWhy?.key} ${o.r.refusedWhy?.detail ?? ''}`);
+  }
+});
+
+test('P4a-S2 (hardening round 4) a settings file that is not plain reaching deleteCheckedFile (a plan forced past S1: its bytes swapped on the Orba and in the call) is refused there (notPlain), before its DeleteFile; the remove stops as internal and nothing is deleted', async () => {
+  const base = text(presetXml());
+  for (const [why, odd] of [
+    ['a byte that is not plain', ascii(base.replace('description="test"', 'description="t\xE9st"'))],
+    ['a UTF-8 letter', ascii(base.replace('description="test"', 'description="t\xC3\xA9st"'))],
+    ['a comment', ascii(base.replace('\r\n\r\n<PresetEntry', '\r\n<!--c-->\r\n<PresetEntry'))],
+    ['a DOCTYPE', ascii(base.replace('\r\n\r\n<PresetEntry', '\r\n<!DOCTYPE x>\r\n<PresetEntry'))],
+  ]) {
+    assert.equal(keyOf(() => rmPlan(odd)), 'notPlain', why);
+    const t = rmOrba();
+    const o = await removeH(t, { onStep: (label, s) => {
+      if (label !== `delete ${PRESET}`) return;
+      t.fs.addFile('/Presets/Bass', PRESET, odd);
+      const real = s.deleteCheckedFile.bind(s);
+      s.deleteCheckedFile = (dir, name, bytes, opts) => real(dir, name, name === PRESET ? odd : bytes, opts);
+    } });
+    assert.equal(o.error, null, o.error?.message);
+    assert.deepEqual([o.r.refused, o.r.refusedWhy?.key, o.r.refusedWhy?.reason, o.r.refusedWhy?.file, o.r.deleted, o.r.deletedUncounted, deletesOf(t), o.r.pass], [true, 'internal', 'notPlain', RM_PRESET_PATH, [], [], [], false], why);
+    assert.match(o.r.refusedWhy.detail, /is not a plain settings file \(a byte that is not plain text, or a <!\): the app never deletes it \(spec K7b\)$/, why);
+    assert.ok(t.fs.get('/Presets/Bass', PRESET), why);
+  }
+  assert.ok(!DELETE_CHANGED_REASONS.includes('notPlain'), 'a program error, not "the file changed on the Orba"');
+});
+
+test('P4a-S3 (hardening round 4) bassNameCheck says "other" only for plain names on both sides: a Bass text or register byte outside 0x20-0x7E, or a name of the sound (title, stem, a SoundPreset or SampleSet name, as written or decoded) outside it or with an "&", is unsure; "this", "empty" and the round-3 rules for plain names stay; bassIsAnother is false when soundNames is empty (N4)', () => {
+  const p = rmPlan();
+  const B = s => ({ raw: [...ascii(s), 0], text: s });
+  // plain on both sides: the round-3 rules (equal: this; a start either way: unsure; else other)
+  assert.deepEqual(['Orba 2 Bass', 'TESTSND', ' testsnd ', 'TESTSND 2', 'TESTS', 'Deep Sub'].map(s => bassNameCheck(B(s), p)), ['other', 'this', 'this', 'unsure', 'unsure', 'other']);
+  assert.equal(bassNameCheck({ raw: [0], text: '' }, p), 'empty');
+  // the register bytes are a reading too: plain bytes 'TESTSND 2' under the text 'Orba'
+  assert.equal(bassNameCheck({ raw: [...ascii('TESTSND 2'), 0], text: 'Orba' }, p), 'unsure');
+  // a Bass name that is not plain: in its text, or in its bytes only
+  for (const bass of [B('Orba 2 Bass\u00e9'), B('Orba\t2 Bass'), B('Orba 2 Bass\x7f'), { raw: [...ascii('Orba 2 Bass'), 0x85, 0], text: 'Orba 2 Bass' },
+    { raw: [...ascii('Orba 2 Bass\u00e9'), 0], text: 'Orba 2 Bass' }, { raw: [0xc3, 0xa9, ...ascii('Orba'), 0], text: 'Orba' }, { raw: [...ascii('Orba 2'), 0x0a, ...ascii('Bass'), 0], text: 'Orba 2 Bass' }])
+    assert.equal(bassNameCheck(bass, p), 'unsure', JSON.stringify(bass));
+  // a text given without its bytes (as a caller may): the text alone decides
+  for (const bass of [{ text: 'Orba 2 Bassé' }, { text: 'Orba\t2 Bass' }, { text: 'Orba 2\nBass' }, { text: 'Orba \x85 Bass' }])
+    assert.equal(bassNameCheck(bass, p), 'unsure', JSON.stringify(bass));
+  assert.equal(bassNameCheck({ text: 'Orba 2 Bass' }, p), 'other');
+  // a name of the sound that is not plain or has an '&' (a stored or hand-made record; a plan refuses them: S1)
+  const other = B('Orba 2 Bass');
+  for (const sound of [soundOf('Caf\u00e9 Bass'), soundOf('Rock &amp; Roll'), soundOf('Rock & Roll'), soundOf('Caf&#233; Bass'), soundOf('Deep\tSub'), soundOf('Deep\u00a0Sub'),
+    soundOf('Deep Sub', ['TESTSND', 'Sub\u00e9']), soundOf('Deep Sub', ['A &amp; B']), { title: 'Deep Sub', stem: 'TESTS\u00c9', soundNames: ['Deep Sub'] }])
+    assert.equal(bassNameCheck(other, sound), 'unsure', JSON.stringify(sound));
+  // plain names stay 'other'
+  assert.deepEqual([soundOf('Deep Sub'), soundOf('Rock and Roll'), soundOf('A "quoted" name'), soundOf('Deep Sub', ['TESTSND', 'Sub'])].map(x => bassNameCheck(other, x)), ['other', 'other', 'other', 'other']);
+  // 'this' and 'empty' come first, whatever the names hold
+  assert.equal(bassNameCheck(B('Caf\u00e9 Bass'), soundOf('Caf\u00e9 Bass')), 'this');
+  assert.equal(bassNameCheck(B('Rock & Roll'), soundOf('Rock &amp; Roll')), 'this');
+  assert.equal(bassNameCheck({ raw: [0], text: '' }, soundOf('Caf\u00e9')), 'empty');
+  // bassIsAnother: only 'other' says yes; a record whose soundNames is empty or not an array never does (N4)
+  assert.equal(bassIsAnother(other, soundOf('Deep Sub')), true);
+  assert.equal(bassIsAnother(other, soundOf('Deep Sub', [])), false);
+  assert.equal(bassIsAnother(other, { title: 'Deep Sub', stem: 'TESTSND', soundNames: 'TESTSND' }), false);
+  assert.equal(bassIsAnother(other, soundOf('Caf\u00e9 Bass')), false);
+  assert.equal(bassNamesSound(other, soundOf('Caf\u00e9 Bass')), true);
+});
+
+test('P4a-S5 (hardening round 4) a Bass name read counts only when its step gives back what getBassName answered in it: a kept answer at step 9 (the read not run), no answer, a copy or a made-up answer stop the remove as internal (noResult) before anything more is sent', async () => {
+  // step 9 given step 2's answer without running the read, while the Orba's Bass became this sound
+  const a = rmOrba();
+  let kept = null, at9 = -1;
+  const ao = await removeWith(a, async (label, fn) => {
+    if (label === 'read the Bass name') { kept = await fn(); return kept; }
+    if (label === 'read the Bass name again') { a.regs.bassName = 'TESTSND'; at9 = a.requests.length; return kept; }
+    return fn();
+  });
+  assert.equal(ao.error, null, ao.error?.message);
+  assert.deepEqual([ao.r.refused, ao.r.refusedWhy?.key, ao.r.refusedWhy?.reason, ao.r.pass], [true, 'internal', 'noResult', false]);
+  assert.equal(ao.r.refusedWhy.text, 'The app stopped the remove: something in it was not as expected. Nothing more was removed.');
+  assert.deepEqual([bassReads(a), a.requests.length, deletesOf(a), ao.r.deleted, ao.r.deletedUncounted, ao.r.bassNames], [1, at9, [], [], [], ['Orba 2 Bass']], 'the Bass read once (step 2); nothing sent from step 9 on');
+  // step 2 given nothing, the read never run: internal (noResult), not bassUnread, nothing sent from there on
+  const b = rmOrba();
+  let at2 = -1;
+  const bo = await removeWith(b, async (label, fn) => { if (label === 'read the Bass name') { at2 = b.requests.length; return undefined; } return fn(); });
+  assert.deepEqual([bo.error, bo.r.refusedWhy?.key, bo.r.refusedWhy?.reason, bassReads(b), b.requests.length], [null, 'internal', 'noResult', 0, at2]);
+  // a copy of the answer (the read ran), and a made-up answer naming another sound (the read ran; the Bass is this sound)
+  const c = rmOrba();
+  const co = await removeWith(c, async (label, fn) => { const v = await fn(); return label.startsWith('read the Bass name') ? { ...v } : v; });
+  assert.deepEqual([co.r.refusedWhy?.key, co.r.refusedWhy?.reason, bassReads(c), deletesOf(c)], ['internal', 'noResult', 1, []]);
+  const d = rmOrba({ bass: 'TESTSND' });
+  const dO = await removeWith(d, async (label, fn) => (label === 'read the Bass name' ? (await fn(), { raw: [...ascii('Orba 2 Bass'), 0], text: 'Orba 2 Bass' }) : fn()));
+  assert.deepEqual([dO.r.refusedWhy?.key, dO.r.refusedWhy?.reason, bassReads(d), deletesOf(d)], ['internal', 'noResult', 1, []]);
+  // the stepper that runs each step once and gives back its answer: the reads count
+  const e = rmOrba();
+  const eo = await removeWith(e, (label, fn) => fn());
+  assert.deepEqual([eo.r.pass, bassReads(e), eo.r.bassNames], [true, 2, ['Orba 2 Bass', 'Orba 2 Bass']]);
+});
+
+test('P4a-S5 (hardening round 4) every fn handed to the stepper is one-shot: a delete kept and run from a timer after its step, a second call, a call after its step threw, a call from a later step: refused before anything is sent (kind internal, not refused); the remove stops as internal (oneShot, or noResult when the step gave back no proof)', async () => {
+  // the stepper keeps the delete's fn, gives back a made-up answer, and runs the fn from a timer later
+  const a = rmOrba();
+  let keptDelete = null;
+  const ao = await removeWith(a, async (label, fn) => { if (label === `delete ${PRESET}`) { keptDelete = fn; return { deleted: true }; } return fn(); });
+  assert.equal(ao.error, null, ao.error?.message);
+  assert.deepEqual([ao.r.refusedWhy?.key, ao.r.refusedWhy?.reason, ao.r.deleted, ao.r.deletedUncounted], ['internal', 'noResult', [], []]);
+  const sent = a.requests.length;
+  const late = await new Promise(res => setTimeout(() => res(caught(() => keptDelete())), 20));
+  assert.deepEqual([late?.kind, late?.reason], ['internal', 'oneShot']);
+  assert.match(late.message, /^internal: the work of the step "delete TESTSND_fedcba9876543210fedcba9876543210\.artipreset" was called a second time or after its step ended; nothing was sent$/);
+  await new Promise(res => setTimeout(res, 20));
+  assert.deepEqual([a.requests.length, deletesOf(a)], [sent, []], 'no DeleteFile frame is ever sent');
+  assert.ok(a.fs.get('/Presets/Bass', PRESET), 'the settings file is still there');
+  // the delete's fn run but not waited for, the step giving back nothing: the call is waited for, so the delete it
+  // made is recorded (deletedUncounted), and the remove stops there (noResult)
+  const b = rmOrba();
+  const bo = await removeWith(b, (label, fn) => { if (label === `delete ${PRESET}`) { fn(); return undefined; } return fn(); });
+  assert.deepEqual([bo.r.refusedWhy?.key, bo.r.refusedWhy?.reason, bo.r.deleted, bo.r.deletedUncounted, deletesOf(b)], ['internal', 'noResult', [], [RM_PRESET_PATH], [RM_PRESET_PATH]]);
+  // a second call swallowed by the stepper, which gives back the first answer: the second call sent nothing, and the
+  // remove stops (oneShot); the first delete is recorded as not proved
+  const c = rmOrba();
+  let second = null;
+  const co = await removeWith(c, async (label, fn) => { const v = await fn(); if (label === `delete ${PRESET}`) { try { await fn(); } catch (x) { second = x; } } return v; });
+  assert.deepEqual([second?.kind, second?.reason], ['internal', 'oneShot']);
+  assert.deepEqual([co.error, co.r.refusedWhy?.key, co.r.refusedWhy?.reason, co.r.refusedWhy?.file, co.r.deleted, co.r.deletedUncounted, deletesOf(c)], [null, 'internal', 'oneShot', RM_PRESET_PATH, [], [RM_PRESET_PATH], [RM_PRESET_PATH]]);
+  assert.deepEqual([c.requests.filter(p => listOf(p) === '/Presets/Bass').length, opensOf(c, '/Presets/Bass', PRESET)], [4, 2]);
+  // a listing step that calls its fn twice: the second call throws in the stepper; the remove stops (oneShot), with
+  // nothing sent after the first listing
+  const d = rmOrba();
+  let atList = -1;
+  const dO = await removeWith(d, async (label, fn) => { if (label === 'list /Presets/Bass') { const v = await fn(); atList = d.requests.length; fn(); return v; } return fn(); });
+  assert.deepEqual([dO.error, dO.r.refused, dO.r.refusedWhy?.key, dO.r.refusedWhy?.reason, d.requests.length, opensOf(d, '/Presets/Bass', PRESET)], [null, true, 'internal', 'oneShot', atList, 0]);
+  assert.match(dO.r.refusedWhy.detail, /the step "list \/Presets\/Bass" was called a second time/);
+  // the Bass read twice in its step: oneShot, not bassUnread (the error is not a read that failed)
+  const e = rmOrba();
+  const eo = await removeWith(e, async (label, fn) => { if (label === 'read the Bass name') { await fn(); return fn(); } return fn(); });
+  assert.deepEqual([eo.error, eo.r.refusedWhy?.key, eo.r.refusedWhy?.reason, bassReads(e), eo.r.bassNames], [null, 'internal', 'oneShot', 1, undefined]);
+  // a fn kept from a step that threw, called later: sends nothing
+  const f = rmOrba();
+  let keptGuards = null;
+  const fo = await removeWith(f, async (label, fn) => { if (label === 'read the factory list and version') { keptGuards = fn; throw new Error('the stepper broke'); } return fn(); });
+  assert.equal(fo.r.refusedWhy?.key, 'guards');
+  const sentF = f.requests.length;
+  const lateF = caught(() => keptGuards());
+  assert.deepEqual([lateF?.kind, lateF?.reason, f.requests.length], ['internal', 'oneShot', sentF]);
+  // the fn of step 3 called again from step 4: refused there; the remove stops at the end of step 4 (oneShot). The
+  // checkers' review of round 4 (S5-ONCE-IGNORES-BROKEN): step 4's own fn, called after that, is refused too, so
+  // /Presets is never listed (the round-4 first pass let it list /Presets; made stricter)
+  const g = rmOrba();
+  let keptList = null, stray = null;
+  const gO = await removeWith(g, async (label, fn) => {
+    if (label === 'list /Presets/Bass' && !keptList) { keptList = fn; return fn(); }
+    if (label === 'list /Presets') { stray = caught(() => keptList()); }
+    return fn();
+  });
+  assert.deepEqual([stray?.kind, stray?.reason], ['internal', 'oneShot']);
+  assert.deepEqual([gO.error, gO.r.refusedWhy?.key, gO.r.refusedWhy?.reason], [null, 'internal', 'oneShot']);
+  assert.deepEqual(g.requests.map(listOf).filter(Boolean), ['/Presets/Bass'], 'nothing listed after step 3\'s listing');
+});
+
+test('P4a-S6 (hardening round 4) steps 4, 6 and 7 also look for the bare 32-hex ids (as read and decoded, any case): the settings file\'s (its file name\'s, its PresetEntry uuid, also UUID=) and the pool folder\'s (reason bareId); a uuid that is not 32 hex digits is notMine', async () => {
+  const UUID = 'abcdef0123456789abcdef0123456789';            // the PresetEntry uuid, not the file name's id
+  const FILE_HEX = 'fedcba9876543210fedcba9876543210', POOL_HEX = '0123456789abcdef0123456789abcdef';
+  const xml = presetXml({ uuid: UUID });
+  const p = rmPlan(xml);
+  assert.equal(p.uuid, UUID);
+  assert.equal(rmPlan().uuid, FILE_HEX);
+  assert.equal(rmPlan(presetXml({ uuid: UUID.toUpperCase() })).uuid, UUID, 'kept in lower case');
+  const upper = ascii(text(xml).replace(' uuid="', ' UUID="'));
+  assert.equal(rmPlan(upper).uuid, UUID, 'UUID= read too');
+  assert.equal(rmPlan(ascii(text(xml).replace(` uuid="${UUID}"`, ''))).uuid, null, 'no uuid');
+  for (const bad of ['xyz', UUID.slice(1), `${UUID}0`, '', `${UUID.slice(2)}-0`, `g${UUID.slice(1)}`]) {
+    const e = caught(() => rmPlan(presetXml({ uuid: bad })));
+    assert.equal(e?.key, 'notMine', bad);
+    assert.match(e.message, /PresetEntry uuid ".*" is not 32 hex digits/, bad);
+  }
+  const forms = h => [h, h.toUpperCase(), `&#${h.charCodeAt(0)};${h.slice(1)}`, `${h.slice(0, 16)}&#x${h.charCodeAt(16).toString(16)};${h.slice(17)}`];
+  const go = async (plant, preset = xml, plan = p) => { const t = rmOrba({ preset }); plant(t); return remove(t, { plan }); };
+  // step 4: another settings file
+  const other = 'Other_abcdefabcdefabcdefabcdefabcdef12.artipreset';
+  const pxml = body => ascii(`<?xml version="1.0"?>\r\n<PresetEntry name="Other" mode="Lead">${body}</PresetEntry>\r\n`);
+  for (const h of [FILE_HEX, UUID, POOL_HEX]) for (const v of forms(h)) {
+    const o = await go(t => t.fs.addFile('/Presets/Lead', other, pxml(`<x a="Old_${v}"/>`)));
+    refusedNothingSent(o, 'otherUses');
+    assert.deepEqual([o.r.refusedWhy.file, o.r.refusedWhy.reason], [`/Presets/Lead/${other}`, 'bareId'], v);
+  }
+  // step 6: a song naming only a bare id
+  const song = 'Mine_99999999999999999999999999999999.artisong';
+  const sxml = body => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<SongEntry name="Mine">\r\n${body}\r\n</SongEntry>\r\n`);
+  for (const h of [FILE_HEX, UUID, POOL_HEX]) for (const v of forms(h)) {
+    const o = await go(t => t.fs.addFile('/Songs', song, sxml(`<PresetRef name="Other" uuid="${v}"/>`)));
+    refusedNothingSent(o, 'songUses');
+    assert.deepEqual([o.r.refusedWhy.file, o.r.refusedWhy.reason], [`/Songs/${song}`, 'bareId'], v);
+  }
+  // step 7: the saved state
+  const state = body => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<TemariState saveVersion="21" usbMode="0">\r\n  ${body}\r\n</TemariState>\r\n`);
+  for (const h of [FILE_HEX, UUID, POOL_HEX]) for (const body of [`<X a="${h.toUpperCase()}"/>`, `<X>${h}</X>`, `<X a="Presets/Bass/Old_${h}"/>`]) {
+    const o = await go(t => t.fs.addFile('/', 'PersistentState.xml', state(body)));
+    refusedNothingSent(o, 'stateUses');
+    assert.deepEqual([o.r.refusedWhy.file, o.r.refusedWhy.reason], ['/PersistentState.xml', 'bareId'], body);
+  }
+  // a bare id is looked for in every reading too (as steps 4, 6 and 7 look for the names): split by a comment, with an
+  // overlong UTF-8 '5' (C0 B5, JUCE's reading), with a lone 80 byte inside it (the reading that leaves it out), a digit
+  // written as a reference with leading zeros. (Found by the round-3 mutations run again in round 4: those rows of the
+  // P4a-R4 checkers P1 test split the name at its '_', where the bare id still stands whole.)
+  const inside = h => {
+    const k = h.indexOf('5');
+    return [[`${h.slice(0, 10)}<!---->${h.slice(10)}`, 'a comment inside the id'], [`${h.slice(0, k)}\u{C0}\u{B5}${h.slice(k + 1)}`, 'an overlong 5 (C0 B5)'],
+      [`${h.slice(0, 10)}\u{80}${h.slice(10)}`, 'a lone 80 byte inside the id'], [`${h.slice(0, 10)}&#0000${h.charCodeAt(10)};${h.slice(11)}`, 'a reference with leading zeros']];
+  };
+  const where = [
+    ['/Presets/Lead', other, 'otherUses', v => pxml(`<x>Old_${v}</x>`)],
+    ['/Songs', song, 'songUses', v => sxml(`<Note>Old_${v}</Note>`)],
+    ['/', 'PersistentState.xml', 'stateUses', v => state(`<X>Old_${v}</X>`)],
+  ];
+  for (const [dir, name, uses, wrap] of where) for (const h of [FILE_HEX, UUID, POOL_HEX]) for (const [v, why] of inside(h)) {
+    const o = await go(t => t.fs.addFile(dir, name, wrap(v)));
+    refusedNothingSent(o, uses);
+    assert.deepEqual([o.r.refusedWhy.file, o.r.refusedWhy.reason], [joinPath(dir, name), 'bareId'], `${dir} ${h}: ${why}`);
+  }
+  // the uuid given as UUID= is looked for too
+  const ou = await go(t => t.fs.addFile('/Songs', song, sxml(`<PresetRef name="Other" uuid="${UUID}"/>`)), upper, rmPlan(upper));
+  assert.deepEqual([ou.r.refusedWhy?.key, ou.r.refusedWhy?.reason], ['songUses', 'bareId']);
+  // another id, or one cut short: not this sound, the remove goes through
+  for (const v of ['abcdef0123456789abcdef012345678f', FILE_HEX.slice(0, 31), `${POOL_HEX.slice(0, 16)}-${POOL_HEX.slice(16)}`]) {
+    const o = await go(t => t.fs.addFile('/Songs', song, sxml(`<PresetRef name="Other" uuid="${v}"/>`)));
+    assert.equal(o.r.pass, true, `${v}: ${o.r.refusedWhy?.key}`);
+  }
+});
+
+test('P4a-S7 (hardening round 4) a listing that holds the settings file\'s name (steps 3 and 4), the pool folder\'s or a sound file\'s name (step 5) more than once, in any case, refuses: presetDiffers / extraFile (reason caseTwin); nothing is deleted', async () => {
+  const wav = WAVS[1][0];
+  // add entries to the listing of one folder, at the n-th step with that label
+  const twin = (dir, extra, nth = 1) => {
+    let n = 0;
+    return (label, s) => {
+      if (label !== `list ${dir}` || ++n !== nth) return;
+      const real = s.listDirectory.bind(s);
+      let done = false;
+      s.listDirectory = async x => { const v = await real(x); if (x !== dir || done) return v; done = true; return [...v, ...extra(v)]; };
+    };
+  };
+  const like = (v, name, as) => ({ ...v.find(e => e.name === name), name: as });
+  for (const [why, onStep, key, file] of [
+    ['step 3: the settings file in another case', twin('/Presets/Bass', v => [like(v, PRESET, PRESET.replace('TESTSND', 'testsnd'))]), 'presetDiffers', RM_PRESET_PATH],
+    ['step 3: the settings file twice', twin('/Presets/Bass', v => [like(v, PRESET, PRESET)]), 'presetDiffers', RM_PRESET_PATH],
+    ['step 4: the settings file in another case', twin('/Presets/Bass', v => [like(v, PRESET, PRESET.toUpperCase())], 2), 'presetDiffers', RM_PRESET_PATH],
+    ['step 4: the settings file twice', twin('/Presets/Bass', v => [like(v, PRESET, PRESET)], 2), 'presetDiffers', RM_PRESET_PATH],
+    ['step 5: the pool folder in another case', twin(USER_POOLS, v => [like(v, POOL, POOL.toUpperCase())]), 'extraFile', RM_POOL_DIR],
+    ['step 5: the pool folder twice', twin(USER_POOLS, v => [like(v, POOL, POOL)]), 'extraFile', RM_POOL_DIR],
+    ['step 5: a sound file in another case', twin(RM_POOL_DIR, v => [like(v, wav, wav.toUpperCase())]), 'extraFile', joinPath(RM_POOL_DIR, wav)],
+    ['step 5: a sound file twice', twin(RM_POOL_DIR, v => [like(v, wav, wav)]), 'extraFile', joinPath(RM_POOL_DIR, wav)],
+  ]) {
+    const t = rmOrba();
+    const o = await removeH(t, { onStep });
+    refusedNothingSent(o, key);
+    assert.deepEqual([o.r.refusedWhy.reason, o.r.refusedWhy.file, deletesOf(t)], ['caseTwin', file, []], why);
+  }
+  // one entry in another case and none in the plan's case: the round-3 refusal stays (no reason)
+  const t = rmOrba();
+  const o = await removeH(t, { onStep: (label, s) => {
+    if (label !== 'list /Presets/Bass') return;
+    const real = s.listDirectory.bind(s);
+    s.listDirectory = async x => (await real(x)).map(e => (x === '/Presets/Bass' && e.name === PRESET ? { ...e, name: PRESET.toUpperCase() } : e));
+  } });
+  refusedNothingSent(o, 'presetDiffers');
+  assert.equal(o.r.refusedWhy.reason, undefined);
+  // the plain listing: the remove goes through
+  assert.equal((await removeH(rmOrba())).r.pass, true);
+});
+
+// ---- P4a hardening round 4, the checkers' review (2026-12-06): the root PresetEntry, step 4's skip, the one-shot flag,
+// the Bass answer as it came, blank SoundPreset names, linear reads. Each test below fails on a copy of the code with
+// its item taken back out (mut-p4ah4 in the build notes, rows S6r-*, S7-SkipAnyCase, S7-SkipWhenAbsent, S5-*, N4-*,
+// Lin-*).
+test('P4a-S6 (hardening round 4, checkers S6-uuid-after-gt and S6-UUID-FROM-DECOY) the PresetEntry the plan reads must be the strict reader\'s root with the same attributes: a ">" in one of its values (also after its name and mode) or a PresetEntry tag in the XML declaration is notMine, nothing sent; the uuid is the root\'s, also in the real attribute order, and a song or the saved state naming only it refuses (bareId)', async () => {
+  const U = 'abcdef0123456789abcdef0123456789';
+  const base = text(presetXml({ uuid: U }));
+  const ENTRY_RE = /<PresetEntry [\s\S]*?factory="0">/;
+  const withEntry = tag => { assert.match(base, ENTRY_RE); return ascii(base.replace(ENTRY_RE, tag)); };
+  // the real DeepSubE1's attribute order: name, description, tagList, uuid, readOnly, mode, artist, factory
+  const realOrder = withEntry(`<PresetEntry name="TESTSND" description="User sound"\r\n             tagList="#custom" uuid="${U}" readOnly="0"\r\n             mode="Bass" artist="Artiphon" factory="0">`);
+  const p = rmPlan(realOrder);
+  assert.deepEqual([p.title, p.uuid, p.wavs.map(w => w.name)], ['TESTSND', U, BY_SIZE]);
+  const song = 'Mine_99999999999999999999999999999999.artisong';
+  const go = async plant => { const t = rmOrba({ preset: realOrder }); plant(t); return remove(t, { plan: p }); };
+  const os = await go(t => t.fs.addFile('/Songs', song, ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<SongEntry name="Mine">\r\n<PresetRef name="Other" uuid="${U}"/>\r\n</SongEntry>\r\n`)));
+  refusedNothingSent(os, 'songUses');
+  assert.deepEqual([os.r.refusedWhy.file, os.r.refusedWhy.reason], [`/Songs/${song}`, 'bareId']);
+  const ost = await go(t => t.fs.addFile('/', 'PersistentState.xml', ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<TemariState saveVersion="21" usbMode="0">\r\n  <X a="${U}"/>\r\n</TemariState>\r\n`)));
+  refusedNothingSent(ost, 'stateUses');
+  assert.equal(ost.r.refusedWhy.reason, 'bareId');
+  assert.equal((await go(() => {})).r.pass, true, 'nothing names it: removed');
+  // the checkers' files: a '>' in a value after the name and the mode (S6-uuid-after-gt: description; S6-UUID-FROM-DECOY
+  // (b): tagList), and a PresetEntry with the same name and mode in the XML declaration (S6-UUID-FROM-DECOY (a)). Each
+  // is notMine (plan.uuid would have been null and the song above not found); a plan made by hand with these bytes is
+  // refused at step 0, before anything is sent.
+  const good = rmPlan();
+  for (const [why, bytes] of [
+    ['a > in the description after name and mode', withEntry(`<PresetEntry name="TESTSND" mode="Bass" description="sub > kick" tagList="#custom" uuid="${U}" readOnly="0" artist="Artiphon" factory="0">`)],
+    ['a > in the tagList after name and mode', withEntry(`<PresetEntry name="TESTSND" mode="Bass" tagList="a>b" uuid="${U}" readOnly="0" artist="Artiphon" factory="0">`)],
+    ['a > right after the mode, in the uuid\'s place', withEntry(`<PresetEntry name="TESTSND" mode="Bass" x=">" uuid="${U}" readOnly="0" artist="Artiphon" factory="0">`)],
+    ['a PresetEntry with the same name and mode in the XML declaration', ascii(base.replace('<?xml version="1.0" encoding="UTF-8"?>', `<?xml version="1.0" x="<PresetEntry name='TESTSND' mode='Bass'>" encoding="UTF-8"?>`))],
+    ['the same, its attributes in the root\'s order and quotes', ascii(base.replace('<?xml version="1.0" encoding="UTF-8"?>', `<?xml version="1.0" x='<PresetEntry name="TESTSND" description="test" tagList="#custom" readOnly="0" mode="Bass" artist="Artiphon" factory="0">' encoding="UTF-8"?>`))],
+  ]) {
+    const e = caught(() => rmPlan(bytes));
+    assert.equal(e?.key, 'notMine', `${why}: ${e?.message}`);
+    assert.match(e.message, /PresetEntry does not read the same with the strict reader \(a > in one of its values, or a PresetEntry tag before the root\)$/, why);
+    const t = rmOrba({ preset: bytes });
+    const o = await remove(t, { plan: { ...good, preset: { ...good.preset, bytes, size: bytes.length }, uuid: null } });
+    assert.deepEqual([o.error, o.r.refusedWhy?.key, o.labels, t.requests.length], [null, 'notMine', [], 0], why);
+  }
+  // a '>' in a value before the mode stays notMine as before (the mode is not read), and a uuid as written must be 32
+  // hex digits, also when given as UUID= or with an entity the strict reader would decode
+  assert.match(caught(() => rmPlan(withEntry(`<PresetEntry name="TESTSND" description="sub > kick" tagList="#custom" uuid="${U}" readOnly="0" mode="Bass" artist="Artiphon" factory="0">`))).message, /is for "undefined", not the Bass/);
+  for (const [why, bytes] of [['UUID="xyz"', ascii(base.replace(`uuid="${U}"`, 'UUID="xyz"'))], ['an entity in the uuid', ascii(base.replace(`uuid="${U}"`, `uuid="&#97;${U.slice(1)}"`))], ['UUID= with an entity', ascii(base.replace(`uuid="${U}"`, `UUID="&#x61;${U.slice(1)}"`))]]) {
+    const e = caught(() => rmPlan(bytes));
+    assert.equal(e?.key, 'notMine', why);
+    assert.match(e.message, /PresetEntry uuid ".*" is not 32 hex digits/, why);
+  }
+});
+
+test('P4a-S7 (hardening round 4, checkers S7-EQ-SKIPANYCASE-NOT-EQUIVALENT and STEP4-EXACT-SKIP-WHEN-ABSENT) step 4 skips the settings file only by its exact name and only when step 3 found it: a step-4 listing of /Presets/Bass that holds the name only in another case, or the exact name when step 3 did not see it, is read as another settings file and refuses (otherUses); nothing is deleted', async () => {
+  // the listing of /Presets/Bass at its n-th step, changed once
+  const listingAt = (nth, change) => {
+    let n = 0;
+    return (label, s) => {
+      if (label !== 'list /Presets/Bass' || ++n !== nth) return;
+      const real = s.listDirectory.bind(s);
+      let done = false;
+      s.listDirectory = async x => { const v = await real(x); if (x !== '/Presets/Bass' || done) return v; done = true; return change(v); };
+    };
+  };
+  const hide = v => v.filter(e => e.name !== PRESET);
+  const upper = v => v.map(e => (e.name === PRESET ? { ...e, name: PRESET.toUpperCase() } : e));
+  const both = (a, b) => (label, s) => { a(label, s); b(label, s); };
+  for (const [why, onStep, file] of [
+    ['step 4 sees the settings file only in another case (step 3 found it)', listingAt(2, upper), `/Presets/Bass/${PRESET.toUpperCase()}`],
+    ['step 3 does not see it, step 4 sees it in another case', both(listingAt(1, hide), listingAt(2, upper)), `/Presets/Bass/${PRESET.toUpperCase()}`],
+    ['step 3 does not see it, step 4 sees it by its exact name', listingAt(1, hide), RM_PRESET_PATH],
+  ]) {
+    const t = rmOrba();
+    const o = await removeH(t, { onStep });
+    refusedNothingSent(o, 'otherUses');
+    assert.deepEqual([o.r.refusedWhy.file, deletesOf(t)], [file, []], why);
+    assert.ok(t.fs.get('/Presets/Bass', PRESET) && t.fs.get(RM_POOL_DIR, WAVS[0][0]), why);
+  }
+  // the control: step 3 and step 4 both do not see it (gone already): only the sound files are removed
+  const t = rmOrba();
+  const o = await removeH(t, { onStep: both(listingAt(1, hide), listingAt(2, hide)) });
+  assert.deepEqual([o.r.pass, o.r.presetGone, deletesOf(t)], [true, 'already', BY_SIZE.map(n => joinPath(RM_POOL_DIR, n))]);
+});
+
+test('P4a-S5 (hardening round 4, checkers S5-ONCE-IGNORES-BROKEN and S5-one-shot-windows) once a step\'s work was called when it may not be, no fn runs any more: a stale call made inside a later step refuses that step\'s own fn too (no DeleteFile), and one made between two steps stops the remove before the next step reaches the stepper', async () => {
+  // (a) step 9's fn kept and called inside step 10 before step 10's own fn
+  const a = rmOrba();
+  let kept9 = null, stale = null;
+  const ao = await removeWith(a, async (label, fn) => {
+    if (label === 'read the Bass name again') { kept9 = fn; return fn(); }
+    if (label === `delete ${PRESET}`) { try { await kept9(); } catch (x) { stale = x; } return fn(); }
+    return fn();
+  });
+  assert.deepEqual([stale?.kind, stale?.reason], ['internal', 'oneShot']);
+  assert.deepEqual([ao.error, ao.r.refusedWhy?.key, ao.r.refusedWhy?.reason, ao.r.refusedWhy?.file, ao.r.deleted, ao.r.deletedUncounted, deletesOf(a)], [null, 'internal', 'oneShot', RM_PRESET_PATH, [], [], []]);
+  assert.equal(bassReads(a), 2, 'the stale call read nothing');
+  assert.ok(a.fs.get('/Presets/Bass', PRESET), 'the settings file is still there');
+  assert.deepEqual(ao.r.left, [RM_PRESET_PATH, ...BY_SIZE.map(n => joinPath(RM_POOL_DIR, n))]);
+  // (b) a call between two steps: the remove calls isFactoryFile between step 8 (counters) and step 9 (the Bass again);
+  // a stale call made there stops the remove before step 9 reaches the stepper
+  const b = rmOrba();
+  const s = new FileSession(b, { removeOnly: true, timeoutMs: 60 });
+  const labels = [];
+  let keptCounters = null, between = null;
+  const isFactory = s.isFactoryFile.bind(s);
+  s.isFactoryFile = (dir, name) => { if (dir === RM_POOL_DIR && keptCounters && !between) between = caught(() => keptCounters()) ?? 'no error'; return isFactory(dir, name); };
+  const r = {};
+  let error = null;
+  try {
+    await removeUserPreset(s, rmPlan(), { r, expectedVersion: MOCK_CONTENT_VERSION, step: async (label, fn) => { labels.push(label); if (label === 'counters before') keptCounters = fn; return fn(); } });
+  } catch (e) { error = e; }
+  assert.deepEqual([between?.kind, between?.reason], ['internal', 'oneShot']);
+  assert.deepEqual([error, r.refusedWhy?.key, r.refusedWhy?.reason, deletesOf(b), bassReads(b)], [null, 'internal', 'oneShot', [], 1]);
+  assert.equal(labels.at(-1), 'counters before', 'step 9 never reached the stepper');
+});
+
+test('P4a-S5 (hardening round 4, checkers S5-bass-proof-identity-only) the Bass name counts as getBassName gave it in its step: a stepper that gives back the same answer with its text and bytes, or its bytes alone, changed changes nothing (steps 2 and 9)', async () => {
+  const rewrite = v => { v.text = 'Orba 2 Bass'; v.raw = [...ascii('Orba 2 Bass'), 0]; return v; };
+  // step 2: the Bass is this sound; the stepper changes the answer to another sound's name
+  const a = rmOrba({ bass: 'TESTSND' });
+  const ao = await removeWith(a, async (label, fn) => (label === 'read the Bass name' ? rewrite(await fn()) : fn()));
+  assert.deepEqual([ao.error, ao.r.refusedWhy?.key, ao.r.bassNames, deletesOf(a)], [null, 'bassIsThis', ['TESTSND'], []]);
+  // the bytes changed in place (the same raw object) and the text with them
+  const b = rmOrba({ bass: 'TESTSND' });
+  let inPlace = false;
+  const bo = await removeWith(b, async (label, fn) => {
+    const v = await fn();
+    if (label === 'read the Bass name') { ascii('Orba 2 Bass').forEach((c, i) => { v.raw[i] = c; }); v.text = 'Orba 2 Bass'; inPlace = v.raw[0] === 0x4f; }
+    return v;
+  });
+  assert.ok(inPlace, 'the bytes were changed in place');
+  assert.deepEqual([bo.r.refusedWhy?.key, bo.r.bassNames, deletesOf(b)], ['bassIsThis', ['TESTSND'], []]);
+  // the bytes alone decide: a tab before the name (the text, trimmed, is plain; the bytes are not, so unsure). A
+  // stepper that overwrites the tab in place after the step changes nothing; with a space there the sound is removed.
+  // (Found by the mutation run of the checkers' review: in the row above the text alone says this sound.)
+  const tabbed = rmOrba({ bass: '\tOrba 2 Bass' });
+  let tabGone = false;
+  const tbo = await removeWith(tabbed, async (label, fn) => {
+    const v = await fn();
+    if (label === 'read the Bass name') { v.raw[0] = 0x20; tabGone = v.raw[0] === 0x20; }
+    return v;
+  });
+  assert.ok(tabGone, 'the tab was overwritten in place');
+  assert.deepEqual([tbo.error, tbo.r.refusedWhy?.key, tbo.r.bassNames, deletesOf(tabbed)], [null, 'bassUnsure', ['Orba 2 Bass'], []]);
+  refusedNothingSent(await remove(rmOrba({ bass: '\tOrba 2 Bass' })), 'bassUnsure');
+  assert.equal((await remove(rmOrba({ bass: ' Orba 2 Bass' }))).r.pass, true, 'a space there: another sound');
+  // step 9: the Bass became this sound just before it; the stepper rewrites the answer
+  const c = rmOrba();
+  const co = await removeWith(c, async (label, fn) => {
+    if (label !== 'read the Bass name again') return fn();
+    c.regs.bassName = 'TESTSND';
+    return rewrite(await fn());
+  });
+  assert.deepEqual([co.error, co.r.refusedWhy?.key, co.r.bassNames, deletesOf(c)], [null, 'bassChanged', ['Orba 2 Bass', 'TESTSND'], []]);
+});
+
+test('P4a-N4 (hardening round 4, checkers N4-blank-soundNames) bassIsAnother is false when no SoundPreset name is a name: blank entries are no name', () => {
+  const other = { raw: [...ascii('Beta Sub'), 0], text: 'Beta Sub' };
+  for (const names of [[''], [' '], ['', '  '], ['\t']]) {
+    assert.equal(bassIsAnother(other, { title: 'Alpha Bass', stem: 'TESTSND', soundNames: names }), false, JSON.stringify(names));
+  }
+  assert.equal(bassIsAnother(other, { title: 'Alpha Bass', stem: 'TESTSND', soundNames: ['', 'Gamma Set'] }), true, 'one real name is enough');
+  assert.equal(bassIsAnother(other, soundOf('Deep Sub', ['TESTSND'])), true);
+});
+
+test('P4a-S1 (hardening round 4, checkers PLAINWHY-QUADRATIC) planUserPresetRemove reads a settings file of up to 256 KiB in linear time: many "<" that never close, many "<PresetEntry" or "<SampledSound" with no ">" are refused at once (notMine); a "<SampledSound" that is not one whole tag is notMine', () => {
+  const fill = (pat, head, n) => { let s = head; while (s.length < n) s += pat; return ascii(s.slice(0, n)); };
+  const decl = '<?xml version="1.0" encoding="UTF-8"?>\r\n';
+  for (const [why, bytes, msg] of [
+    ['128 KiB of "<"', fill('<', '', 128 * 1024), /is not XML/],
+    ['256 KiB of "<PresetEntry "', fill('<PresetEntry ', decl, 256 * 1024 - 64), /has no PresetEntry/],
+    ['256 KiB of "<SampledSound "', fill('<SampledSound ', `${decl}<PresetEntry name="TESTSND" mode="Bass">`, 256 * 1024 - 64), /a sound file entry is not one whole tag/],
+  ]) {
+    const t0 = performance.now();
+    const e = caught(() => rmPlan(bytes));
+    const ms = performance.now() - t0;
+    assert.equal(e?.key, 'notMine', `${why}: ${e?.message}`);
+    assert.match(e.message, msg, why);
+    assert.ok(ms < 2500, `${why}: ${ms.toFixed(0)} ms`);
+  }
+  // a '<SampledSound' that does not close before the next '<' (in the body), or never closes (in the XML declaration,
+  // which the strict reader skips), is notMine
+  const base = text(presetXml());
+  for (const [why, bytes] of [
+    ['a "<" inside a sound file entry', ascii(base.replace('<SampledSound sampleIndex="1"', '<SampledSound < sampleIndex="1"'))],
+    ['a sound file entry in the declaration that never closes', ascii(base.replace('<?xml version="1.0" encoding="UTF-8"?>', `<?xml version="1.0" encoding="UTF-8" x='<SampledSound a=1'?>`))],
+  ]) {
+    const e = caught(() => rmPlan(bytes));
+    assert.equal(e?.key, 'notMine', `${why}: ${e?.message}`);
+    assert.match(e.message, /a sound file entry is not one whole tag$/, why);
+  }
+  // the files the app writes still plan
+  assert.equal(rmPlan().wavs.length, 3);
 });

@@ -400,6 +400,9 @@ const REMOVE_SAMPLE_RE = new RegExp(`^${REMOVE_ID}\\.wav$`);
 // Round 3 (R5): any value but "0" refuses, not only "1".
 const FACTORY_FLAG_RE = /\bfactory\s*=\s*(?:"([^"]*)"|'([^']*)')?/gi;
 const READONLY_FLAG_RE = /\breadOnly\s*=\s*(?:"([^"]*)"|'([^']*)')?/gi;
+// Hardening round 4 (S2): the bytes a plain settings file may hold (install.js planUserPresetRemove, S1): printable
+// ASCII, tab, LF, CR. Used only by deleteCheckedFile.
+const PLAIN_PRESET_BYTE = c => (c >= 0x20 && c <= 0x7e) || c === 0x09 || c === 0x0a || c === 0x0d;
 
 /**
  * K7b: the only two shapes deleteCheckedFile may delete: a user Bass settings file in /Presets/Bass, or a
@@ -1160,6 +1163,10 @@ export class FileSession {
       if (!sameBytes(back, want)) throw refuseWhy('bytesDiffer', `${path} on the Orba is not byte-identical to the PC copy; nothing deleted (spec K7b)`);
       if (/\.artipreset$/i.test(name)) {
         const text = decodeUtf8(back);
+        // Hardening round 4 (S2): only a plain settings file is deleted: a byte that is not printable ASCII, a tab or a
+        // line break, or a '<!' (a comment, CDATA, a DOCTYPE), refuses (notPlain: a program error, the plan refuses such
+        // a file first), before the flags are read and before any DeleteFile.
+        if (!back.every(PLAIN_PRESET_BYTE) || text.includes('<!')) throw refuseWhy('notPlain', `${path} is not a plain settings file (a byte that is not plain text, or a <!): the app never deletes it (spec K7b)`);
         // Round 3 (R5): every factory= and readOnly= must say exactly "0", as written: "1", "true", "01", "yes",
         // "&#49;", an empty or an unquoted value all refuse (the user's own settings files say "0").
         for (const [re, key, reason] of [[FACTORY_FLAG_RE, 'factory', 'factoryFlag'], [READONLY_FLAG_RE, 'readOnly', 'readOnlyFlag']]) {

@@ -1551,6 +1551,48 @@ test('P4a-R5 (round 3) deleteCheckedFile refuses a settings file whose factory= 
   assert.equal(deleteFrames(t).length, 4);
 });
 
+test('P4a-S2 (hardening round 4) deleteCheckedFile refuses a settings file that is not plain (a byte outside 0x20-0x7E but tab, LF and CR; a "<!"): notPlain, after the byte compare and before its DeleteFile; not a "changed on the Orba" reason; a plain one with tabs and LF only is deleted', async () => {
+  const t = rmMock();
+  plantUser(t);
+  const s = await removeSession(t);
+  const ids = '0123456789abcdef';
+  let i = 0;
+  const plant = bytes => { const name = `Odd${i}_${H(ids[i % 16])}.artipreset`; i++; t.fs.addFile(BASS, name, bytes); return name; };
+  const base = '<?xml version="1.0" encoding="UTF-8"?>\r\n<PresetEntry name="Odd" mode="Bass" factory="0" readOnly="0"/>\r\n';
+  for (const [why, bytes] of [
+    ['a UTF-8 letter in the name', ascii(base.replace('name="Odd"', 'name="Caf\xC3\xA9"'))],
+    ['a name hidden behind overlong quote bytes', ascii(base.replace('name="Odd"', 'x="\xC0\xA2 name=\xC0\xA2Hidden\xC0\xA2" name="Odd"'))],
+    ['a BOM', Uint8Array.from([0xef, 0xbb, 0xbf, ...ascii(base)])],
+    ['a NUL', ascii(`${base}\0`)],
+    ['a 0x7F', ascii(base.replace('Odd', 'O\x7Fdd'))],
+    ['a 0xFF', ascii(base.replace('Odd', 'O\xFFdd'))],
+    ['a comment', ascii(base.replace('<PresetEntry', '<!-- x --><PresetEntry'))],
+    ['a CDATA section', ascii(base.replace('/>\r\n', '><![CDATA[x]]></PresetEntry>\r\n'))],
+    ['a DOCTYPE', ascii(base.replace('<PresetEntry', '<!DOCTYPE PresetEntry><PresetEntry'))],
+  ]) {
+    const name = plant(bytes);
+    const e = await s.deleteCheckedFile(BASS, name, Uint8Array.from(bytes), { allowRemove: true }).then(() => null, x => x);
+    assert.equal(e?.kind, 'refused', why);
+    assert.equal(e.reason, 'notPlain', why);
+    assert.equal(e.message, `refused: ${BASS}/${name} is not a plain settings file (a byte that is not plain text, or a <!): the app never deletes it (spec K7b)`, why);
+    assert.ok(!DELETE_CHANGED_REASONS.includes(e.reason));
+    assert.ok(t.fs.get(BASS, name), why);
+  }
+  assert.equal(deleteFrames(t).length, 0, 'no DeleteFile for any of them');
+  assert.equal(s.stopped, null, 'refusals, not stops');
+  // the byte compare comes first: another PC copy is bytesDiffer (the file changed), not notPlain
+  const odd = ascii(base.replace('Odd', 'O\xFFdd'));
+  const oddName = plant(odd);
+  const e2 = await s.deleteCheckedFile(BASS, oddName, Uint8Array.from(ascii(base.replace('Odd', 'Oxdd'))), { allowRemove: true }).then(() => null, x => x);
+  assert.equal(e2?.reason, 'bytesDiffer');
+  // plain: tabs and LF only, an entity in a value that is not a name, a ">" in a value: deleted
+  for (const bytes of [ascii(base.replace(/\r\n/g, '\n').replace(' mode=', '\tmode=')), ascii(base.replace('name="Odd"', 'name="Odd" description="a &quot;b&quot; &amp; c > d"'))]) {
+    const name = plant(bytes);
+    assert.deepEqual(await s.deleteCheckedFile(BASS, name, Uint8Array.from(bytes), { allowRemove: true }), { deleted: true }, JSON.stringify(String.fromCharCode(...bytes)));
+  }
+  assert.equal(deleteFrames(t).length, 2);
+});
+
 test('P4a-R6 (round 3) the factory list must end with a line break and name a Bass settings file (/Presets/Bass/*.artipreset); the simulated list (as the real one) does', async () => {
   const one = '.\\Root\\Presets\\Bass\\X_1.artipreset';
   assert.equal(parseFactoryList(ascii(`${one}\r\n`)).count, 1);

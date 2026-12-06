@@ -323,9 +323,22 @@ const FLAG_RE = /\b(factory|readOnly)\s*=\s*["']\s*1\s*["']/i;
 /** Every key removeUserPreset's refusedWhy (and planUserPresetRemove's thrown e.key) can carry: the REFUSED table. */
 export const REMOVE_REFUSALS = Object.freeze(['notMine', 'factory', 'noPcCopy', 'guards', 'orbaChanged', 'bassUnread', 'bassIsThis', 'bassChanged',
   'presetDiffers', 'otherUnread', 'otherUses', 'extraFile', 'songUnread', 'songUses', 'stateUnread', 'stateUses', 'changedAtDelete', 'internal',
-  'bassUnsure']);
+  'bassUnsure', 'notPlain']);
 /** The steps the stepper checks for Artiphon Connect first (A9, K10): every delete and every read-back just before one. */
 export const removeStepGuard = label => /^(delete |read back before delete )/.test(String(label));
+/**
+ * Hardening round 4 (2026-12-06, S5): the errors a one-shot step fn throws when the stepper calls it a second time or
+ * after its step returned or threw (kind 'internal', reason 'oneShot'; never 'refused', so no caller reads one as a
+ * refusal of deleteCheckedFile). Nothing is sent by such a call.
+ */
+const ONE_SHOT = new WeakSet();
+const oneShotError = label => {
+  const e = new Error(`internal: the work of the step "${label}" was called a second time or after its step ended; nothing was sent`);
+  e.kind = 'internal'; e.reason = 'oneShot';
+  ONE_SHOT.add(e);
+  return e;
+};
+const INTERNAL_TEXT = 'The app stopped the remove: something in it was not as expected. Nothing more was removed.';
 const stemOfFile = name => String(name).replace(/(_[0-9a-f]{32})?\.[^.]*$/i, '');
 const isXml = text => /^\uFEFF?\s*<\?xml\b/.test(text);
 const keyed = (e, key) => { e.key = key; return e; };
@@ -531,81 +544,45 @@ const soundForms = ({ title, stem, soundNames }) => [...new Set([normName(title)
 const xmlNameIs = (v, forms) => { const x = normName(unXml(v)); return !!x && forms.includes(x); };
 /** The Bass name register's reply carries 63 name bytes (the 2026-12-02 transcripts: a 67-byte reply); getBassName cuts at the first NUL. */
 export const BASS_NAME_BYTES = 63;
-/** Round 3 (R10): the shortest plain start of a name that is not plain ASCII the Bass name is compared with; a shorter one tells nothing apart. */
-const ASCII_PART_MIN = 3;
 /**
- * Round 3 (R9, R10): what a Bass name is compared with, each normalised: every name of the sound (the title as the
- * file holds it, decoded, and as its UTF-8 bytes; the stem; each SoundPreset and SampleSet name in the same three
- * forms). A name that is plain ASCII is used whole. A name with a character outside plain printable ASCII is used only
- * up to that character, its "ASCII part". The argument: whatever the Orba does with such a character (UTF-8 or Latin-1
- * bytes, '?', the letter left out, the name cut short or marked with a suffix), the characters before it need no
- * encoding, so what it shows either starts with the ASCII part or is a start of it. A name that does neither, and is
- * not equal to it, is not this name, however it was encoded. -> the normalised names and ASCII parts, or null when an
- * ASCII part is shorter than ASCII_PART_MIN ('Éclair' has none): then nothing is provable and the answer is 'unsure'.
- * Two limits of that argument, closed by the checkers' round-3 review:
- *   - a combining mark (R10-NFC): in 'Cafe&#769;' (e and U+0301) the last plain letter is the base of the mark, and an
- *     Orba that composes the name (NFC, or Latin-1 bytes) shows 'Café', which does not start with 'cafe'. When the
- *     first character outside plain ASCII is a mark (\p{M}), the ASCII part ends one character earlier ('caf'). That is
- *     the only way normalisation changes plain ASCII: every canonical decomposition that starts with a plain ASCII
- *     character has a mark after it, and NFC or NFKC of a plain run followed by anything that is not a mark keeps the
- *     run (checked over every code point, 2026-12-05). A name read one character per byte (the title as the file holds
- *     its bytes, the UTF-8-bytes form) is also read as UTF-8 for this, so the mark of 65 CC 81 is seen too;
- *   - a tab or line break (R10-ctl-title): the Orba may show it as '?' or leave it out, so it ends the ASCII part like
- *     any other character outside printable ASCII.
- * The checkers' second review (musts R10-JUCE and M3): a name held one character per byte is read in every way
- * steps 4, 6 and 7 read a file's bytes too (readingsOf), not only as UTF-8: as JUCE's lenient reader reads it (the
- * Orba's reader: 'Cafe' E0 8C 81 and 'Cafe' F0 80 8C 81, overlong forms of U+0301, are Cafe + the mark there) and with
- * the bytes that are not UTF-8 left out ('Cafe' 80 CC 81 and 'Cafe' A0 CC 81 join e and the mark). And a reader may
- * leave out what it cannot show before it composes: a control or format character (\p{Cc}, \p{Cf}: JUCE reads a lone
- * 80 as U+0000) between the ASCII part and a mark does not keep the mark from its base ('Cafe' 80 E0 8C 81).
+ * Round 3 (R9): what a Bass name is compared with, each normalised: the names of the sound as the settings file holds
+ * them: its title, its stem and each SoundPreset and SampleSet name (plan.soundNames).
+ * Hardening round 4 (2026-12-06, S3): bassNameCheck compares with these only when every one of them is plain printable
+ * ASCII with no '&' (and the Bass name is plain too), so each name is used whole, as it is. The ASCII parts, the
+ * combining-mark rule and the byte views of round 3 (R10) are gone with the names that needed them: such a name is
+ * 'unsure' now. -> the normalised names, each once
  */
-const COMBINING_RE = /^[\p{Cc}\p{Cf}]*\p{M}/u;
-const bassAnchors = ({ title, stem, soundNames } = {}) => {
-  const sources = [title, unXml(title), utf8AsBytes(unXml(title)), stem, ...(Array.isArray(soundNames) ? soundNames : []).flatMap(x => [x, unXml(x), utf8AsBytes(unXml(x))])];
-  // each source as it is and, when it is one character per byte, read as UTF-8, as JUCE reads it and with the bytes
-  // that are not UTF-8 left out
-  const views = s => ([...s].every(c => c.charCodeAt(0) <= 0xff) ? [s, new TextDecoder('utf-8').decode(Uint8Array.from(s, c => c.charCodeAt(0))), ...readingsOf(s).slice(1)] : [s]);
-  const out = new Set();
-  for (const src of sources) {
-    for (const s of views(String(src ?? ''))) {
-      if (!normName(s)) continue;
-      let k = s.search(/[^\x20-\x7e]/);
-      if (k > 0 && COMBINING_RE.test(s.slice(k))) k -= 1;          // the last plain character is the base of a mark
-      const part = normName(k < 0 ? s : s.slice(0, k));
-      if (k >= 0 && part.length < ASCII_PART_MIN) return null;
-      out.add(part);
-    }
-  }
-  return [...out];
-};
+const bassAnchors = ({ title, stem, soundNames } = {}) => [...new Set([title, stem, ...(Array.isArray(soundNames) ? soundNames : [])].map(normName))].filter(Boolean);
+/** Hardening round 4 (S3): printable ASCII only (no tab, no line break): the only text 'other' may be said for. */
+const PLAIN_TEXT_RE = /^[\x20-\x7e]*$/;
+/** A name of the sound that can be compared for sure (S3): printable ASCII and no '&', as written and with its entities decoded. */
+const plainSoundName = x => [String(x ?? ''), unXml(x)].every(v => PLAIN_TEXT_RE.test(v) && !v.includes('&'));
 /**
- * Is the Bass name the Orba gave (getBassName's { raw, text }) this sound (A2, hardening H9 and rounds 2 and 3)?
- *   'this':   equal, normalised (normName) on both sides, to a form of the title, of a SoundPreset name or to the
- *             stem (soundForms); or a name that filled the register (62 or more bytes before its NUL, so the Orba may
- *             have cut it) that a form starts with;
- *   'unsure': the app cannot show that it is another sound (round 3, R9 and R10): the Bass name, in any of its forms
- *             (below), equals, starts with or is a start of one of the sound's names or ASCII parts (bassAnchors): the
- *             Orba may cut a name shorter than its register (the longest Bass name seen on hardware has 9 characters),
- *             or mark an edited sound with a suffix (R9: this can refuse a sound whose name only begins like the Bass
- *             name; picking another Bass clears it); or a name of the sound that is not plain ASCII has an ASCII part
- *             shorter than 3 characters (R10); or the Bass name holds a control character (below 0x20 but not a tab
- *             or line break, or 0x7f): the ASCII-part argument covers how the Orba shows the sound's own letters,
- *             not a byte it adds, so nothing is provable (round 3);
- *             Round 3, the checkers' review: also when `sound` is not an object or gives no name at all (P2: nothing to
- *             compare with proves nothing), and when no reading of the Bass name (its text, its bytes one per byte, its
- *             bytes as UTF-8) has a letter or a digit (N3: 63 bytes FF of a register never written, a lone soft hyphen
- *             AD, C1 control bytes 80-9F: the app has not read a name);
- *   'other':  another sound, shown as above (R10: also for a title that is not plain ASCII, and for a Bass name
- *             whose bytes are not plain ASCII, compared in every form);   'empty': no name at all, in the text or in
- *             the register bytes before their first NUL (round 3, R1: a text with no bytes behind it is no name; the
- *             caller refuses: bassUnread).
- * The Bass name is compared in every form it may be meant in (round 3, R10): the text getBassName gives (its bytes
- * read one per byte, Latin-1), and its bytes read as UTF-8 (a no-break space, a BOM or a letter such as the Kelvin
- * sign K reads differently there, and toLowerCase can turn such a letter into plain ASCII). A form that is not plain
- * ASCII has its plain characters up to its first other character, so it is a start of, or starts with, a plain-ASCII
- * anchor only through those characters: the rule above holds for each form.
+ * Is the Bass name the Orba gave (getBassName's { raw, text }) this sound (A2, hardening H9, rounds 2, 3 and 4)?
+ *   'this':   equal, normalised (normName) on both sides, to a form of the title, of a SoundPreset or SampleSet name or
+ *             to the stem (soundForms); or a name that filled the register (62 or more bytes before its NUL, so the
+ *             Orba may have cut it) that a form starts with;
+ *   'unsure': the app cannot show that it is another sound:
+ *             - `sound` is not an object, or gives no name at all (round 3, the checkers' P2: nothing to compare with
+ *               proves nothing);
+ *             - hardening round 4 (S3): the Bass name's text or its register bytes (before their first NUL) hold
+ *               anything outside printable ASCII 0x20-0x7E (a tab, a line break, a control byte, any byte from 0x80
+ *               up), or a name of the sound (its title, its stem, each SoundPreset and SampleSet name, as written and
+ *               with its entities decoded) holds anything outside 0x20-0x7E or an '&'. How the Orba shows such a name
+ *               is not known, so no rule proves "another sound" for it. (A remove plan's names are always plain: S1,
+ *               planUserPresetRemove refuses the rest as 'notPlain'. A stored record or a hand-made sound may not be.);
+ *             - a reading of the Bass name (its text, its bytes one per byte) has no letter and no digit (round 3, the
+ *               checkers' N3: the app has not read a name);
+ *             - the Bass name, as its text or as its bytes, equals, starts with or is a start of a name of the sound
+ *               (bassAnchors): the Orba may cut a name shorter than its register (the longest Bass name seen on
+ *               hardware has 9 characters), or mark an edited sound with a suffix (round 3, R9: this can refuse a
+ *               sound whose name only begins like the Bass name; picking another Bass clears it). A cut name with a
+ *               suffix added ('Deep Su*' for the title 'Deep Sub Bass') is neither and so 'other': a known limit,
+ *               accepted by the planner (R9-cut-plus-suffix, round 4);
+ *   'other':  plain names on both sides, and none of the above: another sound;
+ *   'empty':  no name at all, in the text or in the register bytes before their first NUL (round 3, R1: a text with
+ *             no bytes behind it is no name; the caller refuses: bassUnread).
  */
-const BASS_CONTROL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
 export function bassNameCheck(bass, sound) {
   const text = String(bass?.text ?? '');
   const n = normName(text);
@@ -623,21 +600,15 @@ export function bassNameCheck(bass, sound) {
   if (!forms.length) return 'unsure';
   if (forms.includes(n)) return 'this';
   if (used >= BASS_NAME_BYTES - 1 && forms.some(f => f.startsWith(n))) return 'this';
-  const anchors = bassAnchors(sound);
-  if (!anchors) return 'unsure';
-  // The bytes behind the name: the register bytes, or (no bytes given) the text when it is one byte per character.
-  const asBytes = bytes ?? ([...text].every(c => c.charCodeAt(0) <= 0xff) ? [...text].map(c => c.charCodeAt(0)) : null);
-  if (BASS_CONTROL_RE.test(text) || (asBytes && BASS_CONTROL_RE.test(latin1(Uint8Array.from(asBytes))))) return 'unsure';
-  const readings = [text, ...(asBytes ? [latin1(Uint8Array.from(asBytes)), new TextDecoder('utf-8').decode(Uint8Array.from(asBytes))] : [])];
+  // Hardening round 4 (S3): 'other' only for plain names on both sides; anything else is 'unsure'.
+  if (!PLAIN_TEXT_RE.test(text) || (bytes && !bytes.every(c => c >= 0x20 && c <= 0x7e))) return 'unsure';
+  if (![sound.title, sound.stem, ...(Array.isArray(sound.soundNames) ? sound.soundNames : [])].every(plainSoundName)) return 'unsure';
+  const readings = [text, ...(bytes ? [latin1(Uint8Array.from(bytes))] : [])];
   // Round 3 (the checkers' N3): every reading must have a letter or a digit, else it is not a name the app has read.
   if (!readings.every(x => /[\p{L}\p{N}]/u.test(x))) return 'unsure';
+  const anchors = bassAnchors(sound);
   const shown = [n, ...readings.slice(1).map(normName)];
   if (shown.some(b => b && anchors.some(a => b === a || b.startsWith(a) || a.startsWith(b)))) return 'unsure';
-  // Round 3 (the checkers' second review, N3-bass-bytes): a reader may leave out the bytes that are not UTF-8 (a C1
-  // byte such as 85 alone, a cut sequence): the name read so must not be, or start with, one of the sound's names
-  // (equal or longer only: a shorter dropped reading is a cut the Orba did not make, and 'TES' C3 stays another sound).
-  const dropped = asBytes ? normName(readingsOf(latin1(Uint8Array.from(asBytes)))[2]) : '';
-  if (dropped && anchors.some(a => dropped === a || dropped.startsWith(a))) return 'unsure';
   return 'other';
 }
 /**
@@ -653,11 +624,15 @@ export function bassNamesSound(bass, sound) { const c = bassNameCheck(bass, soun
  * Round 3 (the checkers' P2): `sound` must be a whole remove plan's names, as planUserPresetRemove makes them: a title
  * that is a name once decoded, a stem, and soundNames (an array). A record without them (a stored record cut short,
  * { title, stem } without soundNames, null) never proves "another sound": false. Only such a plan can prove it.
+ * Hardening round 4 (N4): soundNames must also hold at least one name (every real settings file and DeepSubE1 has a
+ * SoundPreset name): a record whose names were lost ({ ..., soundNames: [] }) proves nothing either. The checkers'
+ * review (N4-blank-soundNames): a blank entry is no name ({ ..., soundNames: [''] } proves nothing).
  */
 export function bassIsAnother(bass, sound) {
   if (!normName(unXml(sound?.title))) return false;
   if (!normName(sound?.stem)) return false;
   if (!Array.isArray(sound?.soundNames)) return false;
+  if (!sound.soundNames.some(x => normName(unXml(x)))) return false;
   return bassNameCheck(bass, sound) === 'other';
 }
 /**
@@ -686,6 +661,43 @@ const nameIn = (text, names) => {
 };
 
 /**
+ * Hardening round 4 (2026-12-06, S1): the remove path handles only a plain settings file. It is checked on the file's
+ * raw bytes before anything else reads them (planRemove), and anything else is refused 'notPlain'. Plain means:
+ *   - every byte is printable ASCII (0x20-0x7E), a tab, a line feed or a carriage return (no BOM, no NUL, no 0x7F,
+ *     nothing at or above 0x80, so no overlong form a lenient UTF-8 reader such as JUCE's reads as '"', '<' or '&');
+ *   - no '<!' (a comment, a CDATA section, a DOCTYPE);
+ *   - no '<?' after the XML declaration ('<?xml' and white space at the very start, up to its first '?>');
+ *   - no tag gives the same attribute twice (names compared in any case: name= and Name= are the same name);
+ *   - no attribute named name (in any case) has an '&' in its value (so a name is read the same with or without
+ *     entity decoding).
+ * Every '<' starts a tag for the last two rules (read quote by quote, as removeSampleRefs reads one, up to its first '>'
+ * or '<' outside quotes: the checkers' review of round 4, PLAINWHY-QUADRATIC, so no '<' reads on past the next one and
+ * the walk stays linear; a '<' inside a quoted value still starts a tag of its own). The real DeepSubE1
+ * and all 177 settings files of the 2026-11-29 device backup are plain (scan of 2026-12-06). For such a file every
+ * reader the earlier rounds modelled (Latin-1, UTF-8, JUCE's lenient reader, with or without entities, with or without
+ * comments) sees the same document, so the names, the flags and the sound files the plan reads are the ones the Orba
+ * reads. -> why the file is not plain, or null
+ */
+const PLAIN_TAG_RE = /<((?:[^<>"']|"[^"]*"|'[^']*')*)/y;
+const plainWhy = bytes => {
+  const bad = bytes.findIndex(c => !((c >= 0x20 && c <= 0x7e) || c === 0x09 || c === 0x0a || c === 0x0d));
+  if (bad >= 0) return `the byte 0x${bytes[bad].toString(16).padStart(2, '0')} at ${bad}, which is not plain text`;
+  const x = latin1(bytes);
+  if (x.includes('<!')) return 'a <! (a comment, a CDATA section or a DOCTYPE)';
+  const decl = /^<\?xml[ \t\r\n]/.test(x) ? x.indexOf('?>') : -1;
+  if ((decl >= 0 ? x.slice(decl + 2) : x).includes('<?')) return 'a <? that is not the XML declaration at its start';
+  for (let i = x.indexOf('<'); i >= 0; i = x.indexOf('<', i + 1)) {
+    PLAIN_TAG_RE.lastIndex = i;
+    const a = attrList(PLAIN_TAG_RE.exec(x)[1]);
+    const ks = a.map(([k]) => k.toLowerCase());
+    const twice = ks.find((k, j) => ks.indexOf(k) !== j);
+    if (twice) return `a tag that gives its ${twice} twice (in any case)`;
+    if (a.some(([k, v]) => k.toLowerCase() === 'name' && v.includes('&'))) return 'a name with an & in it';
+  }
+  return null;
+};
+
+/**
  * Lay out the remove of a user Bass sound (pure; nothing is sent): its settings file, its pool folder (from
  * the settings file's SampledSound references) and every sound file it names, with the PC copy's bytes,
  * smallest first. Refused (e.key) when a named sound file has no PC copy ('noPcCopy'), the settings file is
@@ -694,6 +706,11 @@ const nameIn = (text, names) => {
  * Round 3: the sound files are read with either quote and spaces around '=', a fileName, pool or subdirectory given
  * twice is notMine (R7); any element whose factory or readOnly is not "0" is 'factory' (R5); the plan carries the
  * SoundPreset names (soundNames, R2), which the Bass, the songs and the saved state are compared with too.
+ * Hardening round 4 (2026-12-06): a settings file that is not plain (plainWhy, S1) is 'notPlain', checked on its raw
+ * bytes before anything else; a PresetEntry uuid that is not 32 hex digits is notMine, and the plan carries it
+ * (uuid, lower case, or null) for steps 4, 6 and 7 (S6). The checkers' review of round 4: the PresetEntry tag the plan
+ * reads must be the strict reader's root with the same attributes (a '>' in one of its values, or a PresetEntry tag
+ * in the XML declaration, is notMine), and the uuid is the root's.
  * pcFiles: Map or object, fileName -> bytes.
  */
 export function planUserPresetRemove(presetName, presetBytes, pcFiles) {
@@ -710,9 +727,17 @@ function planRemove(presetName, presetBytes, pcFiles) {
   if (!removeAllowedByPolicy(presetDir, presetName)) throw notMine(`${joinPath(presetDir, presetName)} is not a user Bass settings file (spec K7b)`);
   const pb = presetBytes instanceof Uint8Array ? presetBytes : Uint8Array.from(presetBytes ?? []);
   if (!pb.length || pb.length > 256 * 1024) throw notMine(`the settings file is ${pb.length} bytes`);
+  // Hardening round 4 (S1): only a plain settings file is removed; checked on the raw bytes before anything reads them.
+  const notPlain = plainWhy(pb);
+  if (notPlain) throw keyed(fail(`${presetName} is not a plain settings file: it has ${notPlain}`), 'notPlain');
   const xml = latin1(pb);
   if (!isXml(xml)) throw notMine('the settings file is not XML');
-  const entry = /<PresetEntry\b([^>]*)>/.exec(xml);
+  // The first '<PresetEntry' and the text up to the first '>' after it (as /<PresetEntry\b([^>]*)>/ reads it). The
+  // checkers' review of round 4 (PLAINWHY-QUADRATIC, the same for this reading): found with indexOf, since that regex
+  // tries again at every later '<PresetEntry' when no '>' follows, which takes quadratic time; when no '>' follows the
+  // first one, none follows any later one either, so the answer is the same.
+  const entryAt = /<PresetEntry\b/.exec(xml), entryEnd = entryAt ? xml.indexOf('>', entryAt.index) : -1;
+  const entry = entryEnd < 0 ? null : [xml.slice(entryAt.index, entryEnd + 1), xml.slice(entryAt.index + entryAt[0].length, entryEnd)];
   if (!entry) throw notMine('the settings file has no PresetEntry');
   // H11: read as the firmware writes it (whitespace and line breaks around '=', either quote); a name or mode
   // given twice is refused (which one the Orba shows is not known).
@@ -726,12 +751,25 @@ function planRemove(presetName, presetBytes, pcFiles) {
   if (mode !== PART_MODES.bass) throw notMine(`the settings file is for "${mode}", not the Bass`);
   // H11: no name, no remove: the Bass check (A2) compares the Orba's Bass name with this title.
   if (title == null || !normName(unXml(title))) throw notMine('the settings file gives its sound no name (PresetEntry name), so the app cannot tell when it is the Bass');
+  // Hardening round 4 (S6): the PresetEntry uuid (any case of the name; S1 lets it stand only once), when there, is
+  // 32 hex digits as written (no entity), as in the real DeepSubE1 and all 177 settings files of the 2026-11-29 device
+  // backup; steps 4, 6 and 7 look for it bare. The plan takes it from the strict reader's root (below).
+  const uuidAsRead = ea.find(([k]) => k.toLowerCase() === 'uuid')?.[1];
+  if (uuidAsRead != null && !/^[0-9a-f]{32}$/i.test(uuidAsRead)) throw notMine(`the settings file's PresetEntry uuid "${uuidAsRead}" is not 32 hex digits`);
   // The flags as Latin-1 text, as UTF-8 text (a no-break space before the quote) and with XML entities decoded
   // (factory="&#49;"): any of them refuses (round 2).
   if ([xml, new TextDecoder().decode(pb), unXml(xml)].some(x => FLAG_RE.test(x))) throw keyed(fail(`${presetName} says factory="1" or readOnly="1": a factory sound is never removed (spec K7b)`), 'factory');
   const refs = removeSampleRefs(xml, notMine);
   if (!refs.length) throw notMine('the settings file names no sound files');
   const tree = strictRead(xml, { title, mode, refs }, notMine);
+  // Hardening round 4, the checkers' review (S6-uuid-after-gt, S6-UUID-FROM-DECOY): the PresetEntry tag read above (the
+  // first '<PresetEntry' in the text, up to its first '>') must be the strict reader's root, with exactly its attributes:
+  // the same names in the same order, the same values once decoded. A '>' inside one of its values (JUCE writes &gt;)
+  // ends that reading early, and a PresetEntry tag before the root (in the XML declaration, which every reader skips)
+  // is read instead of the root: either way the two differ, and the file is notMine. So the name, the mode and the
+  // uuid the plan uses are always the root's.
+  if (JSON.stringify(ea.map(([k, v]) => [k, unXml(v)])) !== JSON.stringify(tree.attrs)) throw notMine('the settings file\'s PresetEntry does not read the same with the strict reader (a > in one of its values, or a PresetEntry tag before the root)');
+  const uuid = tree.attrs.find(([k]) => k.toLowerCase() === 'uuid')?.[1] ?? null;
   // Round 3 (R5): every element of the strict tree: a factory or readOnly attribute (any case) whose decoded value is
   // not exactly "0" ("1", "true", "01", "yes", "&#49;") refuses; a user's own settings file says "0" (the real
   // DeepSubE1 does; the 177 settings files of the 2026-11-29 device backup are all factory ones and say "1").
@@ -759,7 +797,7 @@ function planRemove(presetName, presetBytes, pcFiles) {
     return { name: r.fileName, dir: poolDir, bytes, size: bytes.length };
   }).sort((a, b) => a.size - b.size);                                // smallest first
   const preset = { name: presetName, dir: presetDir, bytes: pb, size: pb.length };
-  return { presetDir, preset, poolFolder, poolDir, wavs, title, stem: m[1], soundNames, totalBytes: wavs.reduce((n, w) => n + w.size, 0) + preset.size };
+  return { presetDir, preset, poolFolder, poolDir, wavs, title, stem: m[1], soundNames, totalBytes: wavs.reduce((n, w) => n + w.size, 0) + preset.size, uuid: uuid == null ? null : uuid.toLowerCase() };
 }
 
 /**
@@ -774,7 +812,14 @@ function planRemove(presetName, presetBytes, pcFiles) {
 function removeSampleRefs(xml, notMine) {
   const tags = re => (String(xml).match(re) ?? []).length;
   if (tags(/<SampledSound\b/gi) !== tags(/<SampledSound\b/g)) throw notMine('the settings file is not a plain preset file: a sound file entry is written <SampledSound> in another case');
-  return [...String(xml).matchAll(/<SampledSound\b((?:[^>"']|"[^"]*"|'[^']*')*)>/g)].map(m => {
+  // The checkers' review of round 4 (PLAINWHY-QUADRATIC, the same for this reading): a tag is read up to its first '>'
+  // outside quotes and never past a '<' outside quotes (else a file of many '<SampledSound' that never close takes
+  // quadratic time), and every '<SampledSound' must be read as one whole tag that way: one that does not close before
+  // the next '<', or never closes, is notMine (fails closed; before, it was left out and the strict reader refused it,
+  // unless it stood in the XML declaration).
+  const found = [...String(xml).matchAll(/<SampledSound\b((?:[^<>"']|"[^"]*"|'[^']*')*)>/g)];
+  if (found.length !== tags(/<SampledSound\b/g)) throw notMine('the settings file is not a plain preset file: a sound file entry is not one whole tag');
+  return found.map(m => {
     const a = attrList(m[1]);
     const one = k => { if (a.filter(([n]) => n.toLowerCase() === k.toLowerCase()).length > 1) throw notMine(`the settings file is not a plain preset file: a sound file entry gives its ${k} twice`); return a.find(([n]) => n === k)?.[1]; };
     return { fileName: one('fileName'), pool: one('pool'), subdirectory: one('subdirectory') };
@@ -866,7 +911,8 @@ function planAgain(plan) {
  *     name the title or stem starts with (A2, H9); round 2: also refused ('bassUnsure') when the names cannot be
  *     compared for sure: a character that is not plain ASCII in the title or the Bass name, or a shorter name the
  *     title or stem starts with (bassNameCheck); round 3: also a SoundPreset name (R2) and a Bass name that starts
- *     with a name of the sound (R9); a name that is not plain ASCII is compared by its ASCII part (R10);
+ *     with a name of the sound (R9); round 4 (S3): a Bass name or a name of the sound that is not printable ASCII
+ *     (or a name with an '&') is always 'unsure': only plain names can be 'other';
  *   3 /Presets/Bass: the settings file, if there, must be byte-identical or the whole remove is refused (D5);
  *     if it is not there, presetGone 'already' and only sound files are removed;
  *   4 every other non-factory settings file of the four parts must not name the pool folder or a sound file (A4);
@@ -899,6 +945,19 @@ function planAgain(plan) {
  * taken out (juceNoComments, M2; the '&' check of xmlUnsure uses only that one), step 6 reads a PresetRef tag as JUCE
  * does (white space after '<', comments in the tag, M1), and a processing instruction after the declaration refuses
  * (N2-PI).
+ * Hardening round 4 (2026-12-06):
+ *   S5 every fn handed to the stepper is one-shot: a second call, or a call after its step returned or threw, throws
+ *      (kind 'internal', reason 'oneShot') and sends nothing; the remove then stops as 'internal' (reason 'oneShot').
+ *      A call still running when its step returns is waited for. A Bass name read (steps 2 and 9) counts only when
+ *      its step gave back the very answer getBassName gave in it; otherwise 'internal' (reason 'noResult'), before
+ *      anything more is sent;
+ *   S6 steps 4, 6 and 7 also look for the bare 32-hex ids, in any case: the settings file's (its file name's, and its
+ *      PresetEntry uuid when it has one) and the pool folder's (reason 'bareId');
+ *   S7 a listing that holds the settings file's name (in /Presets/Bass, steps 3 and 4) or a sound file's or the pool
+ *      folder's name (step 5) more than once, in any case, refuses: presetDiffers / extraFile (reason 'caseTwin');
+ *      step 4 skips only the settings file's exact name, and only when step 3 found it (the checkers' review).
+ *   (the checkers' review) S5: once a call was refused, no fn runs any more, also the running step's own; the Bass
+ *      name counts as getBassName gave it in its step (a copy taken there), whatever the step does with it after.
  * r: { presetGone (true | 'already' | false), deleted[], deletedUncounted[], leftDifferent[], absent[], left[], leftBytes,
  * refused, refusedWhy { key, text, file? }, partly, pass, ... }. The checkers' second review (redteam N1): a file that
  * deleteCheckedFile deleted ({ deleted: true } in that call) but whose step did not prove it (R3) is in
@@ -906,7 +965,17 @@ function planAgain(plan) {
  * A delete that deleteCheckedFile refuses because the file changed on the Orba gives 'changedAtDelete'; any other
  * refusal there is a program error, 'internal'; an error that is not a refusal is thrown unchanged (H6).
  */
-export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r = {}, expectedVersion = null, stopAfterPreset = false } = {}) {
+export async function removeUserPreset(s, plan, opts = {}) {
+  const ctx = {};
+  try { return await removeSteps(s, plan, opts ?? {}, ctx); }
+  catch (e) {
+    // Hardening round 4 (S5): a step's work called again or after its step ended (in a step whose error is not
+    // caught below) stops the remove as a program error, 'internal' (oneShot); a stop is thrown as always.
+    if (!ONE_SHOT.has(e) || !ctx.refuseWith || ctx.hard() || s?.stopped) throw e;
+    return ctx.refuseWith('internal', INTERNAL_TEXT, { reason: 'oneShot', detail: e.message });
+  }
+}
+async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expectedVersion = null, stopAfterPreset = false } = {}, ctx = {}) {
   Object.assign(r, { presetGone: false, deleted: [], deletedUncounted: [], leftDifferent: [], absent: [], left: [], leftBytes: null, refused: false, refusedWhy: null, partly: false, pass: false });
   // 0. The plan is not trusted (H5): made again from its own files, it must be the same plan; from here on the
   // fresh copy is used, so nothing the caller changes in its plan object later reaches the Orba.
@@ -922,10 +991,38 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
   // without '.artipreset' (so the full name is found too; it carries 32 hex digits, so nothing else matches it by
   // chance), and the pool folder (step 4: the sound files too).
   const idLow = plan.preset.name.toLowerCase().replace(/\.artipreset$/, ''), poolLow = plan.poolFolder.toLowerCase();
-  const run = (label, fn) => step(label, fn, { guard: removeStepGuard(label) });
+  // Hardening round 4 (S6): the bare 32-hex ids, lower case: the settings file's (its file name's, and its PresetEntry
+  // uuid when it has one) and the pool folder's. Another file may name the sound by its id alone (Connect keys files by
+  // their uuid; an older stem kept after a rename).
+  const bareIds = [...new Set([PRESET_RE.exec(plan.preset.name)[2], plan.uuid, plan.poolFolder.slice(-32)].filter(Boolean).map(x => x.toLowerCase()))];
+  // Hardening round 4 (S5): every fn handed to the stepper is one-shot (once). A second call, or a call after its step
+  // returned or threw, throws (oneShotError) and sends nothing; after such a call the remove stops at its next step,
+  // before that step sends anything, and a step in which it happened ends in that error. A call still running when the
+  // step returns is waited for, so nothing of a step is in flight when the remove goes on.
+  // The checkers' review (S5-ONCE-IGNORES-BROKEN, S5-one-shot-windows): once a call was refused, every later call of any
+  // step's fn is refused too, also the fn of the step that is running (a stale call made inside a step before its own
+  // fn): nothing more is sent. "After its step returned" means after run() saw the step settle: a call the stepper
+  // queued (Promise.resolve().then(fn)) that runs before that is waited for and counts in its step.
+  let oneShotBroken = false;
+  const run = async (label, fn) => {
+    if (oneShotBroken) throw oneShotError(label);
+    let state = 'ready', inner = null;
+    const once = () => {
+      if (state !== 'ready' || oneShotBroken) { oneShotBroken = true; throw oneShotError(label); }
+      state = 'called';
+      const v = fn();
+      inner = Promise.resolve(v).then(() => {}, () => {});
+      return v;
+    };
+    let value;
+    try { value = await step(label, once, { guard: removeStepGuard(label) }); }
+    finally { state = 'settled'; if (inner) await inner; }
+    if (oneShotBroken) throw oneShotError(label);
+    return value;
+  };
   const hard = () => !!(s.openFile || s.stopKind === 'timeout' || s.stopKind === 'watchdog');
-  // A check that cannot be made refuses; a stop is thrown.
-  const attempt = async (label, fn) => { try { return { value: await run(label, fn) }; } catch (e) { if (hard()) throw e; return { error: e }; } };
+  // A check that cannot be made refuses; a stop is thrown; so is a step's work called twice (S5: a program error).
+  const attempt = async (label, fn) => { try { return { value: await run(label, fn) }; } catch (e) { if (hard() || ONE_SHOT.has(e)) throw e; return { error: e }; } };
   let presetThere = false, toDelete = [], poolSeen = false;
   // r.left: what is still on the Orba; a file deleteCheckedFile deleted that its step did not prove (r.deletedUncounted,
   // the checkers' second review, redteam N1) is not left there.
@@ -938,11 +1035,25 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
     r.leftBytes = files.reduce((n, f) => n + f.size, 0);
   };
   const refuseWith = (key, text, extra = {}) => { r.refused = true; r.refusedWhy = { key, text, ...extra }; leftNow(); return r; };
+  Object.assign(ctx, { refuseWith, hard });
   const bassRefusal = async (label, key) => {
-    const b = await attempt(label, () => s.getBassName());
-    const name = b.error ? '' : String(b.value?.text ?? '').trim();
+    // Hardening round 4 (S5): the Bass name counts only when its step gave back the very answer getBassName gave in it
+    // (as R3 for a delete). A kept or made-up answer, or one given without running the read, proves nothing: the
+    // remove stops as a program error, 'internal' (noResult), before anything more is sent.
+    // The checkers' review (S5-bass-proof-identity-only): what counts is getBassName's answer as it was when it came
+    // (its text and a copy of its bytes, taken in the step's own work), never the returned object's fields later (a
+    // stepper that gives back the same object with its text or bytes changed changes nothing).
+    let ran = false, real, seen = null;
+    const b = await attempt(label, async () => {
+      real = await s.getBassName();
+      seen = { text: real?.text, raw: real?.raw != null && typeof real.raw.length === 'number' ? Array.from(real.raw) : null };
+      ran = true;
+      return real;
+    });
+    if (!b.error && !(ran && b.value === real)) return refuseWith('internal', INTERNAL_TEXT, { reason: 'noResult' });
+    const name = b.error ? '' : String(seen?.text ?? '').trim();
     (r.bassNames ||= []).push(name || null);
-    const is = name ? bassNameCheck(b.value, plan) : 'empty';
+    const is = name ? bassNameCheck(seen, plan) : 'empty';
     if (is === 'empty') return refuseWith('bassUnread', 'The app could not read which sound is the Bass, so nothing was removed.');
     if (is === 'this') {
       return key === 'bassIsThis' ? refuseWith(key, `${t} is the Bass now. First pick another Bass.`)
@@ -970,6 +1081,10 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
 
   // 3. The settings file: identical, or the whole remove is refused (D5); not there: only sound files go.
   const bass = await run(`list ${plan.presetDir}`, () => s.listDirectory(plan.presetDir));
+  // Hardening round 4 (S7): the settings file's name more than once (in any case: a store that keeps case apart may
+  // hold both): which one the Orba reads is not known, so the whole remove is refused.
+  const presetLowName = plan.preset.name.toLowerCase();
+  if (bass.filter(e => e.name.toLowerCase() === presetLowName).length > 1) return refuseWith('presetDiffers', `${t}’s settings file on your Orba is not the one on this PC, so nothing was removed.`, { file: presetPath, reason: 'caseTwin' });
   const pe = bass.find(e => e.name.toLowerCase() === plan.preset.name.toLowerCase());
   if (pe) {
     if (pe.dir || pe.name !== plan.preset.name) return refuseWith('presetDiffers', `${t}’s settings file on your Orba is not the one on this PC, so nothing was removed.`, { file: presetPath });
@@ -990,11 +1105,17 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
   }
   for (const dir of PRESET_DIRS) {
     const entries = await run(`list ${dir}`, () => s.listDirectory(dir));
+    // Hardening round 4 (S7): the same in this listing of /Presets/Bass (the Orba may have changed since step 3).
+    if (dir === plan.presetDir && entries.filter(e => e.name.toLowerCase() === presetLowName).length > 1) return refuseWith('presetDiffers', `${t}’s settings file on your Orba is not the one on this PC, so nothing was removed.`, { file: presetPath, reason: 'caseTwin' });
     for (const e of entries) {
       // H13: a folder inside a part's folder may hold settings files this check cannot see: refused.
       if (e.dir) return refuseWith('otherUnread', `Your Orba has a folder ${e.name} with its sounds that the app cannot check, so it cannot tell if something there uses ${t}’s sound files. Nothing was removed.`, { file: joinPath(dir, e.name) });
       if (!/\.artipreset$/i.test(e.name)) continue;
-      if (dir === plan.presetDir && e.name.toLowerCase() === plan.preset.name.toLowerCase()) continue;
+      // Hardening round 4 (S7): only the exact name is skipped; one named like it in another case is read as another
+      // settings file. The checkers' review (STEP4-EXACT-SKIP-WHEN-ABSENT, ALREADY-STEP4-SKIP): and only when step 3
+      // found it there and byte-identical (step 10's deleteCheckedFile checks its bytes again before any sound file
+      // goes); when step 3 did not, a file of that name seen now is read as another settings file.
+      if (presetThere && dir === plan.presetDir && e.name === plan.preset.name) continue;
       if (s.isFactoryFile(dir, e.name)) continue;
       const file = joinPath(dir, e.name), other = stemOfFile(e.name);
       const got = await attempt(`read ${file} (another sound)`, () => s.readFile(dir, e.name));
@@ -1007,15 +1128,23 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
       // encoding, a reference unXml does not decode) may name the sound in a way not looked for here: refused.
       if (xmlUnsure(text)) return refuseWith('otherUnread', `${other} is not a settings file the app can read, so it cannot tell if it uses ${t}’s sound files. Nothing was removed.`, { file, reason: xmlUnsure(text) });
       if (nameIn(text, [poolLow, idLow, ...plan.wavs.map(w => w.name.toLowerCase())])) return refuseWith('otherUses', `${other} uses ${t}’s sound files.`, { file });
+      // Hardening round 4 (S6): the bare ids too.
+      if (nameIn(text, bareIds)) return refuseWith('otherUses', `${other} uses ${t}’s sound files.`, { file, reason: 'bareId' });
     }
   }
 
   // 5. The pool folder: only this sound's files; identical ones go, a different one is left and named (D5).
   const pools = await run(`list ${USER_POOLS}`, () => s.listDirectory(USER_POOLS));
   const pf = pools.find(e => e.name.toLowerCase() === plan.poolFolder.toLowerCase());
+  // Hardening round 4 (S7): the pool folder's name more than once (in any case): which one the Orba reads is not known.
+  if (pools.filter(e => e.name.toLowerCase() === plan.poolFolder.toLowerCase()).length > 1) return refuseWith('extraFile', `Your Orba holds more than one folder named like ${t}’s folder, so nothing was removed.`, { file: plan.poolDir, reason: 'caseTwin' });
   if (pf && !pf.dir) return refuseWith('extraFile', `Your Orba holds a file named like ${t}’s folder, so nothing was removed.`, { file: plan.poolDir });
   if (pf) {
     const pool = await run(`list ${plan.poolDir}`, () => s.listDirectory(plan.poolDir));
+    // Hardening round 4 (S7): a sound file's name more than once, in any case (also exactly the same name twice in one
+    // listing); checked before the extra file, so a twin in another case says so (caseTwin).
+    const twin = plan.wavs.find(w => pool.filter(e => e.name.toLowerCase() === w.name.toLowerCase()).length > 1);
+    if (twin) return refuseWith('extraFile', `${t}’s folder on your Orba holds ${twin.name} more than once, so nothing was removed.`, { file: joinPath(plan.poolDir, twin.name), reason: 'caseTwin' });
     const extra = pool.find(e => e.dir || !plan.wavs.some(w => w.name === e.name));
     if (extra) return refuseWith('extraFile', `${t}’s folder on your Orba holds ${extra.name}, which is not one of its sound files, so nothing was removed.`, { file: joinPath(plan.poolDir, extra.name) });
     for (const w of plan.wavs) {
@@ -1047,6 +1176,8 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
     // Round 3 (the checkers' P1): XML the search cannot read for sure (xmlUnsure): refused.
     if (xmlUnsure(text)) return refuseWith('songUnread', `${song} could not be read, so the app cannot tell if it uses ${t}. Nothing was removed.`, { file, reason: xmlUnsure(text) });
     if (nameIn(text, [idLow, poolLow]) || commentReadings(text).flatMap(presetRefNames).some(v => xmlNameIs(v, refForms))) return refuseWith('songUses', `${song} uses ${t}.`, { file });
+    // Hardening round 4 (S6): the bare ids too.
+    if (nameIn(text, bareIds)) return refuseWith('songUses', `${song} uses ${t}.`, { file, reason: 'bareId' });
   }
 
   // 7. The saved state: read and parsed; no whole value is the settings file, the stem or the title, and (H7) the
@@ -1077,6 +1208,8 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
   if (values.some(v => /[\\/]/.test(unXml(v)) && wholeForms.has(lastPart(v)))) return refuseWith('stateUses', `Your Orba’s saved state names ${t}, so nothing was removed.`, { file: statePath });
   // H7, round 3 (R4): the settings file's id (so its name too) or the pool folder name anywhere, as read or decoded.
   if (nameIn(stText, [idLow, poolLow])) return refuseWith('stateUses', `Your Orba’s saved state names ${t}, so nothing was removed.`, { file: statePath });
+  // Hardening round 4 (S6): the bare ids too.
+  if (nameIn(stText, bareIds)) return refuseWith('stateUses', `Your Orba’s saved state names ${t}, so nothing was removed.`, { file: statePath, reason: 'bareId' });
 
   // 8. The counters, for the record (never a gate).
   r.countersBefore = await run('counters before', () => s.getCounters());
@@ -1095,6 +1228,9 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
       // that says the file changed on the Orba (deleteCheckedFile's err.reason) is changedAtDelete; any other
       // refusal is a program error of this app: 'internal'. Either way the remove stops there. The checkers' second
       // review: after a delete went out in this step (out), a refusal is 'internal' (the step ran the delete again).
+      // Hardening round 4 (S5): the delete's work called a second time (or the remove stopped by such a call before):
+      // 'internal' (oneShot); that call sent nothing.
+      if (ONE_SHOT.has(e) && !s.stopped && !hard()) { uncounted(); refuseWith('internal', INTERNAL_TEXT, { file, reason: 'oneShot', detail: e.message }); return true; }
       uncounted();
       if (e?.kind !== 'refused' || s.stopped) throw e;
       if (!out && DELETE_CHANGED_REASONS.includes(e.reason)) { refuseWith('changedAtDelete', `${f.name} changed on your Orba just before it was to be removed, so it was left there.`, { file }); return true; }
@@ -1127,7 +1263,7 @@ export async function removeUserPreset(s, plan, { step = (label, fn) => fn(), r 
       r.deleted.push(presetPath);
       // 11. First-remove mode: stop after the settings file.
       if (stopAfterPreset) { r.partly = true; leftNow(); return r; }
-    } else await step('skipped: the settings file is not on the Orba', () => 'skipped', { guard: false });
+    } else await run('skipped: the settings file is not on the Orba', () => 'skipped');   // guard: false (removeStepGuard)
     // 12. The sound files, smallest first; each delete lists after.
     for (const w of toDelete) {
       if (await del(w)) return r;
