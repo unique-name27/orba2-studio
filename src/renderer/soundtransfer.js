@@ -28,8 +28,15 @@
 //    any write, assign or select, when it differs from expectedVersion, cannot be read, or expectedVersion
 //    is null: a refusal (kind 'version'), no latch. The listing (listOnOrba) only records it.
 //  - listOnOrba only lists folders (names and the listing's CRCs, never file bytes), read-only.
+//  - P4b1 (SPEC 6.4): removing one of the user's own sounds. planRemove makes the remove plan fresh from the PC
+//    copy (planUserPresetRemove) and ALWAYS passes the template gate too; checkRemoveOnOrba is the read-only
+//    pre-check (removeUserPreset with checkOnly, in the look session, under VERIFY_HOLD_REASON and a verify
+//    marker); removeAndVerify is the remove (removeUserPreset in one fresh remove-only session per run, under
+//    HOLD_REASONS.remove and a remove marker). Every delete and every read-back before one is guarded by the
+//    Connect check (A9). After the run nothing more is sent: no recovery deletes, no last look. The result
+//    is removeOutcomeOf's, with the files named only by removeFileWords. listSoundOnOrba lists one sound.
 import { FileSession, joinPath, crc16arc, GET, SET } from '../core/files.js';
-import { USER_POOLS, BASS_PRESETS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState } from '../core/install.js';
+import { USER_POOLS, BASS_PRESETS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState, planUserPresetRemove, removeUserPreset, removeStepGuard, REMOVE_REFUSALS, unXml, SONGS_DIR, STATE_FILE } from '../core/install.js';
 import { checkPresetAgainstTemplate } from '../core/soundbuild.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../core/device.js';
 
@@ -39,11 +46,15 @@ export const CONSENT_MAX_MS = 120000;     // a confirmation is good for 2 minute
 export const CHECK_WAIT_MS = 10000;       // §4 universal recovery: stop sending and wait 10 s before checking
 export const BYTES_PER_MS = 9.5;          // about 19 KB/s writing, half that with every file read back (§3.4)
 export const PROGRESS_MS = 1000;          // progress at most once a second (plus every phase or file change)
-export const HOLD_REASONS = Object.freeze({ install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba', list: 'Listing what is on the Orba' });
+export const HOLD_REASONS = Object.freeze({ install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba', list: 'Listing what is on the Orba', remove: 'Removing a sound' });
 export const VERIFY_HOLD_REASON = 'Checking a sound on the Orba';   // verifyOnOrba (kept out of HOLD_REASONS on purpose)
 export const LEFTOVER_STOP = 'The app was closed or reloaded while a sound was being sent.';
 export const LEFTOVER_VERIFY = 'The app was closed while a sound was being checked on the Orba.';
 export const LEFTOVER_LOAD = 'The app was closed while a sound was being loaded on the Orba.';
+/** P4b1: a remove marker left by a run that never finished ({t}: its title, or its stem). */
+export const LEFTOVER_REMOVE = 'Removing {t} stopped.';
+/** P4b1: the latch's why when the engine stopped a remove between files (the app was closing). */
+export const REMOVE_CANCEL_WHY = 'the app was closing';
 export const UNPLUG_FIRST = "Unplug the Orba's USB cable, plug it back in, then press Check the Orba.";
 /** B1: the Orba's factory content version, 40 hex digits (read first in every held session but Check the Orba). */
 export const VERSION_FILE = Object.freeze({ dir: '/', name: 'temari_factory_content_version.txt' });
@@ -51,9 +62,122 @@ export const VERSION_STEP = 'read the Orba content version';
 /** The listing's CRC for a file the Orba has not checked (§2.9): no CRC to compare. */
 const UNVERIFIED_CRC = 0x4040;
 
-const CONSENT_KEYS = Object.freeze({ install: ['kind', 'presetName', 'totalBytes', 'at'], load: ['kind', 'presetName', 'at'], verify: ['kind', 'presetName', 'at'], check: ['kind', 'at'], list: ['kind', 'at'] });
-const CONSENT_FOR = Object.freeze({ install: 'put this sound on the Orba', load: 'load this sound', verify: 'check this sound on the Orba', check: 'check the Orba', list: 'list what is on the Orba' });
-const RUN_KINDS = new Set(['install', 'load', 'verify']);   // the runs that leave a marker on the PC (never check or list)
+const CONSENT_KEYS = Object.freeze({ install: ['kind', 'presetName', 'totalBytes', 'at'], load: ['kind', 'presetName', 'at'], verify: ['kind', 'presetName', 'at'], check: ['kind', 'at'], list: ['kind', 'at'],
+  remove: ['kind', 'presetName', 'fileCount', 'at'], removeCheck: ['kind', 'presetName', 'at'] });
+const CONSENT_FOR = Object.freeze({ install: 'put this sound on the Orba', load: 'load this sound', verify: 'check this sound on the Orba', check: 'check the Orba', list: 'list what is on the Orba',
+  remove: 'remove this sound from the Orba', removeCheck: 'check this sound before it is removed' });
+const RUN_KINDS = new Set(['install', 'load', 'verify', 'remove']);   // the runs that leave a marker on the PC (never check or list)
+
+// ---- P4b1: the remove's words and its result -------------------------------------------------------------------------
+/** A title as the user reads it: no control characters, trimmed, at most 64 characters. */
+const cleanTitle = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').trim().slice(0, 64);
+/** LEFTOVER_REMOVE for a title (an empty one reads "a sound"). */
+export const leftoverRemoveText = t => LEFTOVER_REMOVE.replace('{t}', () => cleanTitle(t) || 'a sound');
+/** The remove's title for every word the user reads: the plan's title with its XML references decoded (never shown escaped). */
+export const removeTitleOf = plan => cleanTitle(unXml(plan?.title));
+/** File i of a sound's n files in delete order (0: the settings file), in plain words; a file name is never shown. */
+export const removeFileWords = (i, n) => (i === 0 ? 'the settings file' : `sound file ${i} of ${n - 1}`);
+/** Every outcome removeOutcomeOf gives. */
+export const REMOVE_OUTCOMES = Object.freeze(['removed', 'partly', 'nothing', 'checked', 'heldBack', 'refused', 'stopped']);
+/** The one refusal key this file adds to install.js's REMOVE_REFUSALS: the only files left are ones that differ. */
+export const REMOVE_TRANSFER_KEYS = Object.freeze(['onlyDifferent']);
+/** A remove step's words on the run screen (both remove runs; never a file name or a path). */
+export const REMOVE_STEP_TEXT = label => {
+  const l = String(label ?? '');
+  if (l === 'read the factory list and version') return 'Reading your Orba’s list of its own files';
+  if (l.startsWith('read the Bass name')) return 'Reading which sound is your Bass';
+  if (l === `list ${BASS_PRESETS}`) return 'Listing the Bass sounds';
+  if (l.startsWith(`list ${USER_POOLS}`) && l.endsWith(' (after)')) return 'Listing what is left';
+  if (l.startsWith(`list ${USER_POOLS}`)) return 'Listing the sound files';
+  if (l.startsWith(`list ${SONGS_DIR}`) || l.startsWith('read song ')) return 'Checking your songs';
+  if (l === `read ${joinPath(STATE_FILE.dir, STATE_FILE.name)}`) return 'Checking your Orba’s saved settings';
+  if (l.endsWith(' (another sound)') || l.startsWith('list ')) return 'Checking your other sounds';
+  return 'Checking the Orba';
+};
+const arr = v => (Array.isArray(v) ? v.slice() : []);
+/** A name from the Orba as a screen may show it: no 32-hex id, no control characters. */
+const noHexName = v => cleanTitle(String(v ?? '').replace(/_?[0-9a-f]{32}/gi, '')) || null;
+/**
+ * P4b1 (1.10): one remove run's result, pure. input: { mode: 'check'|'remove', plan, title, out: { result, why, threw,
+ * errorKind, error, released, deleteFrames }, saved, planRefusal, crashed: { why, deleteFrames }, presetName }.
+ * The first matching row gives the outcome (stopped before refused; a DeleteFile that went out is deleteFrames only).
+ * A refusal's text and detail are never in the result (the transfer logs them).
+ */
+export function removeOutcomeOf({ mode = 'remove', plan = null, title = null, out = null, saved = null, planRefusal = null, crashed = null, presetName = null } = {}) {
+  const r = crashed ? {} : (out?.result && typeof out.result === 'object' ? out.result : {});
+  const why = crashed ? (crashed.why || 'the transfer stopped unexpectedly') : (out?.why ?? null);
+  const threw = !crashed && out?.threw === true;
+  // A crash whose DeleteFile count is not known counts as one that went out (the worst case, as crashedOf with no session).
+  const frames = crashed ? (Number.isFinite(crashed.deleteFrames) && crashed.deleteFrames >= 0 ? crashed.deleteFrames : 1) : Number(out?.deleteFrames) || 0;
+  const deleteSent = frames > 0;
+  const n = plan ? plan.wavs.length + 1 : 0;
+  const presetPath = plan ? joinPath(plan.presetDir, plan.preset.name) : null;
+  const pathOf = name => (!plan ? null : name === plan.preset.name ? presetPath : (w => (w ? joinPath(w.dir, w.name) : null))(plan.wavs.find(w => w.name === name)));
+  const allPaths = plan ? [presetPath, ...plan.wavs.map(w => joinPath(w.dir, w.name))] : [];
+  const sizeOf = new Map(plan ? [[presetPath, plan.preset.size], ...plan.wavs.map(w => [joinPath(w.dir, w.name), w.size])] : []);
+  const deleted = arr(r.deleted), uncounted = arr(r.deletedUncounted);
+  const diffs = arr(r.leftDifferent).filter(d => d && typeof d.path === 'string');
+  const diffSize = new Map(diffs.map(d => [d.path, d.size]));
+  const words = p => { const k = allPaths.indexOf(p); return k < 0 ? 'a file' : removeFileWords(k, n); };
+  // A DeleteFile went out whose end is not known: one more frame than files known gone.
+  let inFlight = null;
+  if (plan && frames > deleted.length + uncounted.length && typeof r.lastDeleteName === 'string') {
+    const p = pathOf(r.lastDeleteName);
+    if (p && !deleted.includes(p) && !uncounted.includes(p)) inFlight = p;
+  }
+  // What is left: the checks' own answer, unless the run threw or stopped (then it is worked out from the plan).
+  let left, leftBytes, leftFrom;
+  if (planRefusal || !plan) { left = []; leftBytes = null; leftFrom = 'unknown'; }
+  else if (!threw && !why) { left = arr(r.left); leftBytes = r.leftBytes ?? null; leftFrom = 'checks'; }
+  else {
+    const absent = new Set([...arr(r.absent).map(pathOf), ...(r.presetGone === 'already' ? [presetPath] : [])]);
+    left = allPaths.filter(p => !deleted.includes(p) && !uncounted.includes(p) && !absent.has(p));
+    leftBytes = left.reduce((k, p) => k + (diffSize.get(p) ?? sizeOf.get(p) ?? 0), 0);
+    leftFrom = 'plan';
+  }
+  // The outcome (1.10): the first row that matches.
+  let outcome, key = null, reason = null;
+  if (planRefusal) { outcome = 'refused'; key = planRefusal.key ?? 'notMine'; reason = planRefusal.reason ?? null; }
+  else if (why) { outcome = 'stopped'; key = r.refusedWhy?.key ?? null; reason = r.refusedWhy?.reason ?? null; }
+  else if (threw) { outcome = 'refused'; key = 'internal'; reason = 'thrown'; }
+  else if (r.refused) { outcome = 'refused'; key = r.refusedWhy?.key ?? 'internal'; reason = r.refusedWhy?.reason ?? null; }
+  else if (r.heldBack) outcome = 'heldBack';
+  else if (r.pass && r.nothingToDelete && arr(r.leftDifferent).length) { outcome = 'refused'; key = 'onlyDifferent'; }
+  else if (r.pass && r.nothingToDelete) outcome = 'nothing';
+  else if (mode === 'check' && r.pass) outcome = 'checked';
+  else if (r.partly) outcome = 'partly';
+  else if (r.pass && r.checkedOnly !== true) outcome = 'removed';
+  else { outcome = 'refused'; key = 'internal'; reason = 'noOutcome'; }
+  const mustList = mode !== 'check' && (outcome === 'stopped' || (key === 'internal' && (deleteSent || uncounted.length > 0 || reason === 'noResult' || reason === 'afterRun')));
+  // Advice for bassUnsure: the last Bass name read is not plain, or it is like a name of this sound.
+  let hint = null;
+  if (key === 'bassUnsure') {
+    const b = arr(r.bassNames).reverse().find(x => typeof x === 'string' && x) ?? '';
+    hint = !/^[\x20-\x7e]+$/.test(b) || !/[A-Za-z0-9]/.test(b) ? 'bassNotPlain' : 'bassLike';
+  }
+  // The thing a refusal names, from the refusal's file only (never a 32-hex id).
+  const file = typeof r.refusedWhy?.file === 'string' ? r.refusedWhy.file : null;
+  const base = file ? file.slice(file.lastIndexOf('/') + 1) : '';
+  const subject = !file ? null
+    : ['songUses', 'songUnread', 'otherUses', 'otherUnread'].includes(key) ? noHexName(base.replace(/\.[^.]*$/, ''))
+    : key === 'extraFile' ? noHexName(base)
+    : key === 'changedAtDelete' ? (allPaths.includes(file) ? words(file) : null) : null;
+  const leftFiles = left.slice().sort((a, b) => allPaths.indexOf(a) - allPaths.indexOf(b))
+    .map(p => ({ path: p, words: words(p), size: diffSize.get(p) ?? sizeOf.get(p) ?? null, different: diffSize.has(p) }));
+  const wouldDelete = mode === 'check' ? arr(r.wouldDelete) : [];
+  return {
+    ok: ['removed', 'partly', 'nothing', 'checked', 'heldBack'].includes(outcome), mode, outcome, key, reason, hint, subject, held: !planRefusal,
+    title: title ?? (plan ? removeTitleOf(plan) : null), presetName: plan?.preset?.name ?? (typeof presetName === 'string' ? presetName : null),
+    fileCount: plan ? n : null, totalBytes: plan ? plan.totalBytes : null,
+    presetThere: planRefusal || !plan ? false : mode === 'check' ? wouldDelete[0] === presetPath : r.presetGone !== 'already',
+    presetGone: r.presetGone ?? false,
+    wouldDelete, wouldDeleteBytes: mode === 'check' ? (Number(r.wouldDeleteBytes) || 0) : 0,
+    deleted, uncounted, inFlight, left, leftFrom, leftBytes, leftFiles,
+    leftDifferent: diffs.map(d => ({ name: d.name, path: d.path, size: d.size, words: words(d.path) })), absent: arr(r.absent),
+    deleteSent, deleteFrames: frames, mustList, stopped: why ?? null, cancelled: r.stepStop?.kind === 'cancel',
+    contentVersion: r.contentVersion ?? null, releaseMode: modeOf(out?.released), transcript: saved?.transcript ?? null,
+  };
+}
 
 const refuse = msg => { const e = new Error(`refused: ${msg}`); e.kind = 'refused'; return e; };
 const asked = (msg, kind) => { const e = new Error(msg); e.kind = kind; return e; };
@@ -89,7 +213,7 @@ export function listTargetOf(row) {
  * CRC are what is compared.
  */
 export function listResultOf(t, bassList, poolList, folderList) {
-  if (t.why) return { id: t.id, presetName: t.presetName, result: null, why: t.why };
+  if (t.why) return { id: t.id, presetName: t.presetName, result: null, why: t.why, there: null };
   // P1 check item 6: the settings file is a file in /Presets/Bass, and the sound folder a folder in
   // /SamplePools/User; an entry of the same name of the other kind is not this sound's.
   const preset = bassList.find(x => !x.dir && same(x.name, t.presetName));
@@ -100,9 +224,12 @@ export function listResultOf(t, bassList, poolList, folderList) {
   const crcDiffers = !!preset && preset.crc !== UNVERIFIED_CRC && preset.crc !== t.presetCrc;
   const n = t.wavs.length + 1;
   const result = found === 0 && !extra.length ? 'none' : extra.length || crcDiffers ? 'odd' : found === n ? 'all' : 'some';
-  return { id: t.id, presetName: t.presetName, poolFolder: t.poolFolder, result, found, of: n, extra: extra.length, crcDiffers, folderThere };
+  // P4b1: what of the sound is there, so a listing can place a row in a remove form (the sound files by their PC names).
+  const there = { preset: !!preset, wavs: t.wavs.filter(w => names.some(x => same(x, w))), extra: extra.slice() };
+  return { id: t.id, presetName: t.presetName, poolFolder: t.poolFolder, result, found, of: n, extra: extra.length, crcDiffers, folderThere, there };
 }
 const stemOf = plan => PRESET_RE.exec(plan.preset.name)?.[1] ?? '';
+const stemOfName = n => PRESET_RE.exec(String(n ?? ''))?.[1] ?? '';   // P4b1: a remove marker with no title
 const yieldToUi = () => new Promise(res => setTimeout(res, 0));
 const cmdIs = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
 const isBulkOut = p => cmdIs(p, SET, 0x01, 0x0004);   // RxBulkTransfer: bytes going to the Orba
@@ -182,6 +309,9 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
   const writableSession = transport => new FileSession(transport, { ...sessionOptions, readOnly: false, enableLoadSound: false, enableGetFileCrc: false });
   const loadSession = transport => new FileSession(transport, { ...sessionOptions, readOnly: true, enableLoadSound: true, enableGetFileCrc: false });
   const lookSession = transport => new FileSession(transport, { ...sessionOptions, readOnly: true, enableLoadSound: false, enableGetFileCrc: false });
+  // P4b1 (SS1): the remove-only session, made fresh inside each remove's hold; the keys after the spread, so the
+  // options cannot turn the guard off (files.js refuses removeOnly with readOnly or enableLoadSound).
+  const removeSession = transport => new FileSession(transport, { ...sessionOptions, removeOnly: true, readOnly: false, enableLoadSound: false, enableGetFileCrc: false });
 
   const stamp = () => new Date(now()).toISOString().replace(/[:.]/g, '-');
 
@@ -219,6 +349,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     if (!(age >= 0 && age <= CONSENT_MAX_MS)) throw fail('the confirmation is not from the last 2 minutes');
     if ('presetName' in want && c.presetName !== want.presetName) throw fail('the confirmation was for a different sound');
     if ('totalBytes' in want && c.totalBytes !== want.totalBytes) throw fail('the confirmation was for a different size');
+    if ('fileCount' in want && c.fileCount !== want.fileCount) throw fail('the confirmation was for a different number of files');
     usedAt.add(c.at);
   }
 
@@ -234,7 +365,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
 
   // ---- progress -------------------------------------------------------------------------------------
   /** Progress for onStep: at most once per PROGRESS_MS, plus at every phase or file change. Never throws. */
-  function tracker(onStep, n, total) {
+  function tracker(onStep, n, total, { countPhases = null } = {}) {
     const call = typeof onStep === 'function' ? onStep : () => {};
     const t0 = now();
     let phase = null, i = 0, label = '', done = 0, last = -Infinity;
@@ -254,7 +385,8 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         phase = p; i = k; label = text;
         emit(changed);
       },
-      bytes(count) { if (count > 0) { done += count; emit(false); } },
+      // P4b1 (FLOW 12): with countPhases, only the bytes of those phases move the bar.
+      bytes(count) { if (count > 0 && (!Array.isArray(countPhases) || countPhases.includes(phase))) { done += count; emit(false); } },
       end(ok) { if (ok) done = total; phase = 'done'; label = ok ? 'Done' : 'Stopped'; emit(true); },
     };
   }
@@ -273,6 +405,25 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
       if (label.startsWith('mkdir ')) return { phase: 'check', i: null, text: 'Getting the Orba ready', guard: true };
       if (label.startsWith('load ')) return { phase: 'load', i: n, text: 'Loading the sound', guard: true };
       return { phase: 'check', i: null, text: 'Checking the Orba', guard: false };
+    };
+  }
+  /**
+   * P4b1 (1.5): both remove runs' step label -> { phase, i, text, guard }. files: the delete order (the settings file,
+   * then the sound files smallest first); i is the file's number in it, and 0 for every step not about one file
+   * (never null, so no file is named during the song checks). guard: removeStepGuard (every delete and every
+   * read-back before one). mode ('check' | 'remove'): the words are the same in both runs.
+   */
+  function removeDescriber(files, mode) {
+    const n = files.length;
+    return label => {
+      const l = String(label);
+      const guard = removeStepGuard(l);
+      let m = /^read back before delete (\S+)$/.exec(l);
+      if (m) { const k = files.indexOf(m[1]) + 1; return { phase: 'precheck', i: k, text: `Checking file ${k} of ${n}`, guard }; }
+      m = /^delete (\S+)$/.exec(l);
+      if (m) { const k = files.indexOf(m[1]) + 1; return { phase: 'delete', i: k, text: `Removing file ${k} of ${n}`, guard }; }
+      if (l.startsWith('skipped: ')) return { phase: 'delete', i: 0, text: 'The settings file is not on your Orba. Only sound files are removed.', guard };
+      return { phase: 'check', i: 0, text: REMOVE_STEP_TEXT(l), guard };
     };
   }
   /**
@@ -297,28 +448,48 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     try { return await host.connectCheck(); }
     catch (e) { return `The Artiphon Connect check did not work (${e?.message || e}).`; }
   }
-  const stepper = (name, r, { describe, progress, isCancelled }) => async (label, fn) => {
+  // P4b1 (1.4, checker notes E1, E2): the guards (a Stop, then the Connect check when the describer or the caller's
+  // opts.guard asks) throw before fn, kind 'cancel' / 'connect' (never 'refused'), and r.stepStop records the first
+  // such stop. fn is called exactly once, inside the step; its own value is returned and its own error rethrown,
+  // never wrapped, copied, cached or swallowed. r.deletesBegun / r.lastDeleteName name the file a delete step was
+  // about to work on (never proof that a DeleteFile went out: that is the session's DeleteFile count only).
+  // The checkers' review of P4b1 (N3, N6): the step's record and its log lines are bookkeeping, never what the step
+  // gives back or throws: a log (or a clock) that throws cannot replace fn's own value or error, and a stop is
+  // recorded in r.stepStop before its log line.
+  const quietLog = text => { try { log(text); } catch { /* a log never decides a step */ } };
+  const stepper = (name, r, { describe, progress, isCancelled }) => async (label, fn, opts) => {
     await yieldToUi();                                   // lets the window paint and take a Stop, even at mock latency 0
-    if (typeof isCancelled === 'function' && isCancelled()) { log(`${name}: stopped before "${label}": you asked to stop`); throw asked('Stopped: you asked to stop.', 'cancel'); }
+    if (typeof isCancelled === 'function' && isCancelled()) {
+      if (!r.stepStop) r.stepStop = { kind: 'cancel', label };
+      quietLog(`${name}: stopped before "${label}": you asked to stop`);
+      throw asked('Stopped: you asked to stop.', 'cancel');
+    }
     const d = describe(label);
-    if (d.guard) {
+    if (d.guard === true || opts?.guard === true) {
       const c = await connectBlocked();
       // A check that could not run (tasklist failed or timed out) stops the run the same way, but is never
       // called "Connect was opened": Connect may well be closed (the user must not hunt for it).
-      if (c != null) { log(`${name}: stopped before "${label}": ${c}`); throw asked(`Stopped: ${connectNotChecked(c) ? CONNECT_STOP.unchecked : CONNECT_STOP.open}.`, 'connect'); }
+      if (c != null) {
+        const msg = `Stopped: ${connectNotChecked(c) ? CONNECT_STOP.unchecked : CONNECT_STOP.open}.`;
+        if (!r.stepStop) r.stepStop = { kind: 'connect', label, message: msg };
+        quietLog(`${name}: stopped before "${label}": ${c}`);
+        throw asked(msg, 'connect');
+      }
     }
     progress.at(d.phase, d.i, d.text);
+    if (/^delete /.test(String(label))) { r.deletesBegun = (r.deletesBegun || 0) + 1; r.lastDeleteName = String(label).slice(7); }
     const t0 = now();
-    try {
-      const value = await fn();
-      r.steps.push({ label, ok: true, ms: now() - t0 });
-      log(`${name}: ${label}: ok (${now() - t0} ms)`);
-      return value;
-    } catch (e) {
-      r.steps.push({ label, ok: false, ms: now() - t0, error: e.message, kind: e.kind ?? null });
-      log(`${name}: ${label}: FAILED: ${e.message}`);
-      throw e;
-    }
+    const keep = (ok, e) => {
+      try {
+        const ms = now() - t0;
+        r.steps.push(ok ? { label, ok: true, ms } : { label, ok: false, ms, error: e?.message, kind: e?.kind ?? null });
+        log(ok ? `${name}: ${label}: ok (${ms} ms)` : `${name}: ${label}: FAILED: ${e?.message}`);
+      } catch { /* bookkeeping only: fn's own settle decides the step */ }
+    };
+    let value;
+    try { value = await fn(); } catch (e) { keep(false, e); throw e; }
+    keep(true);
+    return value;
   };
   // A last look, read-only, unless the Orba stopped answering or a file may still be open (filewrite.js lastLook).
   async function lastLook(name, s, transport, c, body) {
@@ -352,33 +523,39 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
    * read-only because the Orba did not answer its reads (it may be crashing on the new sound) stopped
    * too: why is set and answeredAfter is false.
    */
-  async function held(kind, plan, { onStep = () => {}, holdOptions = {} } = {}, work) {
-    const name = `app-${kind}`;
+  async function held(kind, plan, { onStep = () => {}, holdOptions = {}, describeAs = null, runName = null, title = null } = {}, work) {
+    const name = runName || `app-${kind}`;
+    const t = title ?? plan?.title;
     const latchFor = why => (kind === 'check' ? `Checking the Orba stopped early: ${why}.`
       : kind === 'list' ? `Listing what is on your Orba stopped early: ${why}.`
-      : kind === 'verify' ? `Checking ${plan.title} on the Orba stopped early: ${why}.`
-      : `${kind === 'install' ? 'Sending' : 'Loading'} ${plan.title} stopped early: ${why}.`);
+      : kind === 'verify' ? `Checking ${t} on the Orba stopped early: ${why}.`
+      : kind === 'remove' ? `Removing ${t} stopped early: ${why}.`
+      : kind === 'install' ? `Sending ${t} stopped early: ${why}.`
+      : kind === 'load' ? `Loading ${t} stopped early: ${why}.`
+      : `The run on your Orba stopped early: ${why}.`);
     const blocked = await connectBlocked();
     if (blocked != null) throw refuse(`${blocked} Nothing was sent.`);
     const h = await hold(kind === 'verify' ? VERIFY_HOLD_REASON : HOLD_REASONS[kind], holdOptions);
-    const files = plan ? [...plan.wavs.map(w => w.name), plan.preset.name] : [];
-    const total = kind === 'install' ? 2 * plan.totalBytes : kind === 'load' ? plan.totalBytes + plan.preset.size : kind === 'verify' ? plan.totalBytes : 0;
-    const progress = tracker(onStep, files.length, total);
+    // P4b1: the remove runs number the files in delete order (the settings file first), and only their read-backs move the bar.
+    const files = describeAs === 'remove' ? [plan.preset.name, ...plan.wavs.map(w => w.name)] : plan ? [...plan.wavs.map(w => w.name), plan.preset.name] : [];
+    const total = kind === 'remove' ? 2 * plan.totalBytes : kind === 'install' ? 2 * plan.totalBytes : kind === 'load' ? plan.totalBytes + plan.preset.size : kind === 'verify' ? plan.totalBytes : 0;
+    const progress = tracker(onStep, files.length, total, describeAs === 'remove' ? { countPhases: ['precheck', 'delete'] } : {});
     const tally = { bytes: 0 };
     let res = null, unexpected = null, marked = false, released;
     try {
       if (typeof h?.transport?.request !== 'function' || typeof h?.release !== 'function') throw refuse('the Orba hold gave no transport; nothing was sent');
       if (RUN_KINDS.has(kind)) {
-        try { await host.transferState.set({ kind, presetName: plan.preset.name, startedAt: new Date(now()).toISOString() }); marked = true; }
+        try { await host.transferState.set({ kind, presetName: plan.preset.name, startedAt: new Date(now()).toISOString(), ...(kind === 'remove' ? { title: cleanTitle(t) } : {}) }); marked = true; }
         catch (e) { throw refuse(`the app could not note that a transfer is starting (${e.message}); nothing was sent`); }
       }
       try {
-        res = await work(meter(h.transport, progress, tally), { name, progress, describe: describer(files, kind) });
+        res = await work(meter(h.transport, progress, tally), { name, progress, describe: describeAs === 'remove' ? removeDescriber(files, kind === 'remove' ? 'remove' : 'check') : describer(files, kind) });
       } catch (e) {
-        // Not expected (work catches its own errors): treat it as the worst case.
+        // Not expected (work catches its own errors): treat it as the worst case. P4b1 (the checkers' review): the
+        // result first and the log quiet, so a log that throws cannot leave the latch unset or the release without its stop.
         unexpected = e;
-        log(`${name}: internal error: ${e?.stack || e}`);
         res = { why: 'the transfer stopped unexpectedly', fileMayBeOpen: true, settleMs: recoveryWaitMs };
+        try { log(`${name}: internal error: ${e?.stack || e}`); } catch { /* the stop stands */ }
       }
       if (res.why) latch = latchFor(res.why);
     } finally {
@@ -433,8 +610,223 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     throw e;
   }
 
-  return {
+  // ---- P4b1: the remove runs' own settle, why and results -------------------------------------------------------------
+  /**
+   * 1.9: after every remove result and throw, the first half of recover() only: wait 10 s when a file may be open (also
+   * in a session that did not stop) or the Orba said it was busy; then, only for a stopped session with a file open, the
+   * one extra Close. Never recover(), its cleanup deletes or a last look: nothing else is sent after a remove.
+   */
+  async function settleAfterStop(s, name, progress) {
+    const c = {};
+    if (s.openFile || (s.stopped && s.stopKind === 'watchdog')) {
+      progress.at('recover', 0, 'Waiting 10 seconds for the Orba');
+      c.waitedMs = recoveryWaitMs;
+      await sleep(recoveryWaitMs);
+    }
+    if (s.openFile && s.stopped) {
+      try { c.closeAfterAbort = await s.closeAfterAbort(); }
+      catch (e) { c.closeAfterAbortError = e?.message || String(e); }
+      log(`${name}: after the stop: ${c.closeAfterAbortError ? `the extra Close failed: ${c.closeAfterAbortError}` : `extra Close ${JSON.stringify(c.closeAfterAbort)}`}`);
+    }
+    return c;
+  }
+  /** The refusal keys of a check whose read the Orba answered with an error (SPEC 6.8 item 8). */
+  const UNREAD_KEYS = Object.freeze(['guards', 'bassUnread', 'otherUnread', 'songUnread', 'stateUnread']);
+  /** 1.9: the latch's why for a remove run, read at the stop (before the settle); null when it did not stop. */
+  function whyOf(s, r, { threw, errorKind, error, deleteFrames }) {
+    if (r.stepStop?.kind === 'connect') return connectStopWhy(r.stepStop.message);
+    if (r.stepStop?.kind === 'cancel') return REMOVE_CANCEL_WHY;
+    // SPEC 6.8 item 8: a check whose read gets an error answer (FileNotFound on an Open, say) refuses with that step's
+    // key, though the error answer stopped the FileSession (stopKind 'device'). Only that case is no stop: the run did
+    // not throw, it refused with one of those five keys, the session stopped on an error answer and nothing more, and
+    // no DeleteFile went out. A file open, a lost reply, a busy Orba, a reply that is not one (kind 'protocol'), any
+    // other key, or any stop once a DeleteFile went out, is a stop as stopWhy says.
+    const readRefusal = !threw && r.refused === true && deleteFrames === 0 && s.stopKind === 'device' && UNREAD_KEYS.includes(r.refusedWhy?.key);
+    const w = readRefusal ? hardStopWhy(s) : stopWhy(s);
+    if (w) return w;
+    if (threw && errorKind === 'connect') return connectStopWhy(error);
+    if (threw && errorKind === 'cancel') return REMOVE_CANCEL_WHY;
+    if (threw && deleteFrames > 0) return 'the remove stopped part way';
+    return null;
+  }
+  /** A throw of a remove run before anything was sent (begin, the confirmation, Connect, the hold, the transport, the marker). */
+  const sentNothing = e => { const x = e instanceof Error ? e : new Error(String(e)); x.sentNothing = true; return x; };
+  /** 1.9: a throw after the hold (saveRun, removeOutcomeOf or a log): a result all the same, every array empty. */
+  function afterRunOf(mode, p, out, e) {
+    const why = out?.why ?? null, frames = Number(out?.deleteFrames) || 0;
+    try { log(`${mode === 'check' ? 'remove check' : 'remove'} ${p.plan.preset.name}: after the run: ${e?.message || e}`); } catch { /* the log may be what threw */ }
+    return {
+      ok: false, mode, outcome: why ? 'stopped' : 'refused', key: 'internal', reason: 'afterRun', hint: null, subject: null, held: true,
+      title: p.title, presetName: p.plan.preset.name, fileCount: p.plan.wavs.length + 1, totalBytes: p.plan.totalBytes,
+      presetThere: false, presetGone: false, wouldDelete: [], wouldDeleteBytes: 0, deleted: [], uncounted: [], inFlight: null,
+      left: [], leftFrom: 'unknown', leftBytes: null, leftFiles: [], leftDifferent: [], absent: [],
+      deleteSent: frames > 0, deleteFrames: frames, mustList: mode !== 'check' && (!!why || frames > 0), stopped: why,
+      cancelled: false, contentVersion: null, releaseMode: null, transcript: null,
+    };
+  }
+  /**
+   * The remove result's one log line: its refusal's text and detail are logged here, never put in the result (T2).
+   * The checkers' review of P4b1 (AFTERRUN-DROPS-DELETED): it never throws, so a log that throws cannot turn a result
+   * already made into 'afterRun' (only saveRun or removeOutcomeOf throwing does that).
+   */
+  function logOutcome(res, r) {
+    try {
+      const why = r?.refusedWhy;
+      log(`${res.mode === 'check' ? 'remove check' : 'remove'} ${res.presetName}: ${res.outcome}${res.key ? ` ${res.key}` : ''}${res.reason ? ` (${res.reason})` : ''}${why?.text ? `: ${why.text}` : ''}${why?.detail ? ` ${why.detail}` : ''}${res.stopped ? `; stopped: ${res.stopped}` : ''}`);
+    } catch { /* the result stands */ }
+  }
+  /** 1.9: held's work threw (it is built not to): the worst case, a stop; with no session at all one DeleteFile counts as sent. */
+  async function crashedOf(mode, p, s) {
+    const why = 'the transfer stopped unexpectedly';
+    try {
+      const frames = s ? (s.counts.byOp.DeleteFile?.out ?? 0) : 1;
+      if (!latch) { latch = mode === 'check' ? `Checking ${p.title} on the Orba stopped early: ${why}.` : `Removing ${p.title} stopped early: ${why}.`; stopInfo = { kind: mode === 'check' ? 'verify' : 'remove', endedAt: now(), fileMayBeOpen: true, reconnected: false }; }
+      const saved = s ? await saveRun(mode === 'check' ? 'app-removecheck' : 'app-remove', s, { crashed: true }, why).catch(() => null) : null;
+      const res = removeOutcomeOf({ mode, plan: p.plan, title: p.title, crashed: { why, deleteFrames: frames }, saved });
+      logOutcome(res, null);
+      return res;
+    } catch (e) { return afterRunOf(mode, p, { why, deleteFrames: s ? (s.counts?.byOp?.DeleteFile?.out ?? 0) : 1 }, e); }
+  }
+
+  /**
+   * P4b1 (1.7): the remove plan, made fresh from the PC copy, and ALWAYS the template gate: { plan, title } or
+   * { key, reason, detail }. The key is planUserPresetRemove's own (notMine, factory, noPcCopy, notPlain); a gate
+   * refusal or a stem that differs is notMine (reason 'gate'). Each refusal is logged; detail never reaches a screen.
+   * The checkers' review of P4b1: the plan and the gate get copies of the caller's bytes (the settings file and every
+   * sound file; N1, PLAN-BYTES-ALIASED), so a caller that changes its arrays in place later changes nothing the gate
+   * passed; and both remove runs call this function itself, never the returned object's planRemove (N2, API-NOT-FROZEN).
+   */
+  function planRemove(sound) {
+    const no = (key, reason, detail = null) => {
+      try { log(`plan ${typeof sound?.presetName === 'string' ? sound.presetName : '(no name)'}: ${key} (${reason})${detail ? `: ${detail}` : ''}`); } catch { /* never throws */ }
+      return { key, reason, detail };
+    };
+    if (!sound || typeof sound !== 'object') return no('notMine', 'noSound');
+    let plan, gate;
+    try {
+      // Anything that is not a Uint8Array is copied by planUserPresetRemove itself (Uint8Array.from).
+      const own = b => (b instanceof Uint8Array ? Uint8Array.from(b) : b);
+      const src = sound.samples;
+      const samples = src instanceof Map ? new Map([...src].map(([k, v]) => [k, own(v)]))
+        : src && typeof src === 'object' ? Object.fromEntries(Object.entries(src).map(([k, v]) => [k, own(v)])) : src;
+      plan = planUserPresetRemove(sound.presetName, own(sound.presetBytes), samples);
+    } catch (e) { return no(REMOVE_REFUSALS.includes(e?.key) ? e.key : 'notMine', 'plan', e?.message ?? String(e)); }
+    try { gate = checkPresetAgainstTemplate(plan.preset.bytes, { presetName: plan.preset.name }); }
+    catch (e) { return no('notMine', 'gate', `rule ${e?.rule ?? '?'}: ${e?.message}`); }
+    if (gate?.stem !== plan.stem) return no('notMine', 'gate', 'stem');
+    return { plan, title: removeTitleOf(plan) };
+  }
+
+  const api = {
     planSound,
+
+    /** P4b1 (1.7): planRemove above (the engine's plan cache calls it here; the remove runs call it directly). */
+    planRemove,
+
+    /**
+     * P4b1 (1.8): the read-only pre-check of a remove (SPEC 6.7 step 2): removeUserPreset's checks 1-9 with checkOnly,
+     * in the read-only look session, under VERIFY_HOLD_REASON and a verify marker. Nothing is written or deleted.
+     * consent: { kind: 'removeCheck', presetName, at }. Resolves removeOutcomeOf's result ('checked', 'nothing',
+     * 'refused', 'stopped'); throws only before anything was sent (e.sentNothing).
+     */
+    async checkRemoveOnOrba(sound, consent, { expectedVersion = null, onStep } = {}) {
+      try { begin('removeCheck'); } catch (e) { throw sentNothing(e); }
+      try {
+        let p;
+        try {
+          p = planRemove(sound);
+          if (!p.plan) return removeOutcomeOf({ mode: 'check', planRefusal: p, presetName: sound?.presetName });
+          takeConsent(consent, { kind: 'removeCheck', presetName: p.plan.preset.name });
+        } catch (e) { throw sentNothing(e); }
+        let started = false, s = null, out;
+        try {
+          out = await held('verify', p.plan, { onStep, describeAs: 'remove', runName: 'app-removecheck', title: p.title }, async (tx, { name, progress, describe }) => {
+            started = true;
+            s = lookSession(tx);
+            const r = { sound: p.title, presetName: p.plan.preset.name, steps: [] };
+            const step = stepper(name, r, { describe, progress });
+            let error = null, errorKind = null, threw = false;
+            try { await removeUserPreset(s, p.plan, { step, r, expectedVersion, checkOnly: true }); }
+            catch (e) { threw = true; error = e?.message || String(e); errorKind = e?.kind ?? null; }
+            const openAtStop = !!s.openFile;
+            const deleteFrames = s.counts.byOp.DeleteFile?.out ?? 0;
+            const why = whyOf(s, r, { threw, errorKind, error, deleteFrames });
+            const settle = await settleAfterStop(s, name, progress);
+            return { session: s, result: r, error, errorKind, why, threw, settle, deleteFrames, fileMayBeOpen: openAtStop || !!s.openFile, settleMs: s.stopKind === 'timeout' || openAtStop || s.openFile ? recoveryWaitMs : 0 };
+          });
+        } catch (e) {
+          if (!started) throw sentNothing(e);
+          return await crashedOf('check', p, s);
+        }
+        try {
+          const saved = await saveRun('app-removecheck', out.session, out.result, out.error);
+          const res = removeOutcomeOf({ mode: 'check', plan: p.plan, title: p.title, out, saved });
+          logOutcome(res, out.result);
+          return res;
+        } catch (e) { return afterRunOf('check', p, out, e); }
+      } finally { busy = false; }
+    },
+
+    /**
+     * P4b1 (1.9): remove the sound from the Orba (SPEC 6.4): removeUserPreset in one fresh remove-only session, under
+     * HOLD_REASONS.remove and a remove marker; every delete and every read-back before one is guarded by the Connect
+     * check. consent: { kind: 'remove', presetName, fileCount, at }. stopAfterPreset: first-remove mode (only the
+     * settings file goes); holdIfPresetGone: in first-remove mode, a settings file that is not there holds the run back.
+     * isCancelled: checked before every step (a stop between files). Resolves removeOutcomeOf's result; throws only
+     * before anything was sent (e.sentNothing). After the hold nothing throws. The checkers' review of P4b1
+     * (BOOL-OPTS-SILENT): stopAfterPreset and holdIfPresetGone are true or false and isCancelled a function; anything
+     * else throws (sentNothing) before begin and the confirmation, never a quiet full remove.
+     */
+    async removeAndVerify(sound, consent, { expectedVersion = null, stopAfterPreset = false, holdIfPresetGone = false, isCancelled = () => false, onStep } = {}) {
+      if (typeof stopAfterPreset !== 'boolean' || typeof holdIfPresetGone !== 'boolean' || typeof isCancelled !== 'function') throw sentNothing(new Error('internal: stopAfterPreset and holdIfPresetGone must be true or false, and isCancelled a function; nothing was sent'));
+      try { begin('remove'); } catch (e) { throw sentNothing(e); }
+      try {
+        let p, fileCount;
+        try {
+          p = planRemove(sound);
+          if (!p.plan) return removeOutcomeOf({ mode: 'remove', planRefusal: p, presetName: sound?.presetName });
+          fileCount = p.plan.wavs.length + 1;
+          takeConsent(consent, { kind: 'remove', presetName: p.plan.preset.name, fileCount });
+        } catch (e) { throw sentNothing(e); }
+        let started = false, s = null, out;
+        try {
+          out = await held('remove', p.plan, { onStep, describeAs: 'remove', runName: 'app-remove', title: p.title }, async (tx, { name, progress, describe }) => {
+            started = true;
+            s = removeSession(tx);
+            const r = { sound: p.title, presetName: p.plan.preset.name, fileCount, steps: [] };
+            const step = stepper(name, r, { describe, progress, isCancelled });
+            let error = null, errorKind = null, threw = false;
+            try { await removeUserPreset(s, p.plan, { step, r, expectedVersion, stopAfterPreset: stopAfterPreset === true, holdIfPresetGone: holdIfPresetGone === true }); }
+            catch (e) { threw = true; error = e?.message || String(e); errorKind = e?.kind ?? null; }
+            const openAtStop = !!s.openFile;
+            const deleteFrames = s.counts.byOp.DeleteFile?.out ?? 0;
+            const why = whyOf(s, r, { threw, errorKind, error, deleteFrames });
+            const settle = await settleAfterStop(s, name, progress);
+            return { session: s, result: r, error, errorKind, why, threw, settle, deleteFrames, fileMayBeOpen: openAtStop || !!s.openFile, settleMs: s.stopKind === 'timeout' || openAtStop || s.openFile ? recoveryWaitMs : 0 };
+          });
+        } catch (e) {
+          if (!started) throw sentNothing(e);
+          return await crashedOf('remove', p, s);
+        }
+        try {
+          const saved = await saveRun('app-remove', out.session, out.result, out.error);
+          const res = removeOutcomeOf({ mode: 'remove', plan: p.plan, title: p.title, out, saved });
+          logOutcome(res, out.result);
+          return res;
+        } catch (e) { return afterRunOf('remove', p, out, e); }
+      } finally { busy = false; }
+    },
+
+    /**
+     * P4b1 (1.11): list one sound (listOnOrba with one row: the same run, its consent { kind: 'list', at }, its hold
+     * reason, no marker, its latch): { ...listing, row, there: { preset, wavs, extra } | null, versionOk }. versionOk:
+     * the listing read expectedVersion. Names only, never file bytes; nothing is written. Throws as listOnOrba does.
+     */
+    async listSoundOnOrba(row, { consent, expectedVersion = null, onStep } = {}) {
+      const res = await api.listOnOrba([row], { consent, onStep });
+      const x = res.rows?.[0] ?? null;
+      return { ...res, row: x, there: x?.there ?? null, versionOk: typeof expectedVersion === 'string' && !!expectedVersion && res.version === expectedVersion };
+    },
 
     /**
      * Put the sound on the Orba: WAVs smallest first, the preset last, every file read back (install.js).
@@ -720,7 +1112,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
      * { kind ('install'|'load'|'verify'|'check', or for a run left from before this start its marker's
      * kind, 'unknown' if unreadable), endedAt (ms), fileMayBeOpen, reconnected }, or null.
      */
-    get stopInfo() { return stopInfo ? Object.freeze({ ...stopInfo }) : null; },
+    get stopInfo() { return stopInfo ? Object.freeze({ ...stopInfo }) : null; },   // P4b1: kind 'remove' too
 
     /** Read the PC marker once at start: a run that never finished (reload, crash, close) sets the latch. */
     init() {
@@ -732,7 +1124,8 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
           const kind = RUN_KINDS.has(m?.kind) ? m.kind : 'unknown';
           // A check of a sound only reads, but a read can leave a file open too: the same recovery.
           // A load is worded as a load (its assign may have gone out); an install or an unreadable marker as a send.
-          latch = kind === 'verify' ? LEFTOVER_VERIFY : kind === 'load' ? LEFTOVER_LOAD : LEFTOVER_STOP;
+          // P4b1 (1.12): a remove has its own words, with its title (or the stem of its settings file).
+          latch = kind === 'verify' ? LEFTOVER_VERIFY : kind === 'load' ? LEFTOVER_LOAD : kind === 'remove' ? leftoverRemoveText(typeof m.title === 'string' && m.title ? m.title : stemOfName(m.presetName)) : LEFTOVER_STOP;
           stopInfo = { kind, endedAt: now(), fileMayBeOpen: true, reconnected: false };
           log(`init: a transfer did not finish: ${JSON.stringify(m)}`);
         }
@@ -742,4 +1135,5 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
       return initRun;
     },
   };
+  return api;
 }

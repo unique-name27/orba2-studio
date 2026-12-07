@@ -20,6 +20,7 @@ import { bassNameCheck } from '../src/core/install.js';
 import { bassIsAnother } from '../src/core/install.js';
 import { fileURLToPath } from 'node:url';
 import { DELETE_CHANGED_REASONS } from '../src/core/files.js';
+import { unXml } from '../src/core/install.js';
 
 const mock = (files = {}) => new MockTransport({ files: { latencyMs: 0, ...files } });
 const isCmd = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
@@ -2609,4 +2610,238 @@ test('P4a-S1 (hardening round 4, checkers PLAINWHY-QUADRATIC) planUserPresetRemo
   }
   // the files the app writes still plan
   assert.equal(rmPlan().wavs.length, 3);
+});
+
+// ---- P4b1 (2026-12-06): the read-only pre-check (checkOnly), holdIfPresetGone and the unXml export ---------------------
+// removeUserPreset's checkOnly runs checks 1-9 in a read-only session and returns before any delete (SPEC 6.7 step 2);
+// holdIfPresetGone holds a first-remove run back when the settings file is not on the Orba. Test names start "P4b1-"
+// (not "P4a"), so the earlier mutation sets keep their counts.
+const DELETE_FRAME = MockTransport.match(SET, 0x09, 0x0003);
+const deleteFrames = t => t.requests.filter(DELETE_FRAME).length;
+async function removeP4b1(t, { plan = rmPlan(), expectedVersion = MOCK_CONTENT_VERSION, session = null, readOnly = false, ...opts } = {}) {
+  const steps = [];
+  const step = async (label, fn, o = {}) => { steps.push({ label, guard: o.guard === true }); return fn(); };
+  const s = session ?? new FileSession(t, readOnly ? { readOnly: true, timeoutMs: 60 } : { removeOnly: true, timeoutMs: 60 });
+  const r = {};
+  let error = null;
+  try { await removeUserPreset(s, plan, { step, r, expectedVersion, ...opts }); } catch (e) { error = e; }
+  return { r, s, error, steps, labels: steps.map(x => x.label) };
+}
+const checkOnlyRun = (t, o = {}) => removeP4b1(t, { readOnly: true, checkOnly: true, ...o });
+const ALL_PATHS = [RM_PRESET_PATH, ...BY_SIZE.map(n => joinPath(RM_POOL_DIR, n))];
+const ALL_BYTES = presetXml().length + WAVS.reduce((k, [n]) => k + SAMPLES[n].length, 0);
+
+test('P4b1-I1 checkOnly: checks 1-9 in a read-only session, then it returns what would be deleted in delete order; no delete step, no DeleteFile', async () => {
+  const t = rmOrba();
+  const o = await checkOnlyRun(t);
+  assert.equal(o.error, null, o.error?.message);
+  assert.equal(o.r.refused, false, JSON.stringify(o.r.refusedWhy));
+  assert.deepEqual([o.r.pass, o.r.checkedOnly, o.r.heldBack, o.r.partly], [true, true, false, false]);
+  assert.deepEqual(o.r.wouldDelete, ALL_PATHS, 'the settings file, then the sound files smallest first');
+  assert.equal(o.r.wouldDeleteBytes, ALL_BYTES);
+  assert.deepEqual([o.r.left, o.r.leftBytes, o.r.deleted, o.r.presetGone], [ALL_PATHS, ALL_BYTES, [], false], 'everything is still there');
+  assert.equal(o.labels.some(l => l.startsWith('delete ')), false, 'no delete step');
+  assert.equal(o.labels.at(-1), 'read the Bass name again', 'it ends right after step 9');
+  for (const l of ['read the factory list and version', 'read the Bass name', `read back before delete ${PRESET}`, ...BY_SIZE.map(n => `read back before delete ${n}`), `read song ${MOCK_SONGS.uses}`, 'read /PersistentState.xml', 'counters before']) assert.ok(o.labels.includes(l), l);
+  assert.ok(!o.labels.includes('counters after') && !o.labels.includes(`list ${RM_POOL_DIR} (after)`), 'step 13 is not one of checks 1-9');
+  assert.equal(deleteFrames(t), 0, 'no SET 09/0003');
+  assert.deepEqual(t.deletes, []);
+  assert.deepEqual(mutations(t), [], 'nothing that changes the Orba');
+  assert.equal(o.s.readOnly, true);
+  assert.equal(o.s.stopped, null);
+  for (const p of ALL_PATHS) assert.ok(t.fs.get(p.slice(0, p.lastIndexOf('/')), p.slice(p.lastIndexOf('/') + 1)), p);
+});
+
+test('P4b1-I2 checkOnly with delete-noanswer armed: the fault is never met (no DeleteFile went out), the session never stops', async () => {
+  const t = rmOrba();
+  assert.equal(applyMockFault(t, 'delete-noanswer'), true);
+  const o = await checkOnlyRun(t);
+  assert.equal(o.error, null, o.error?.message);
+  assert.deepEqual([o.r.pass, o.r.checkedOnly], [true, true]);
+  assert.deepEqual(o.r.wouldDelete, ALL_PATHS);
+  assert.equal(o.labels.some(l => l.startsWith('delete ')), false);
+  assert.equal(deleteFrames(t), 0);
+  assert.deepEqual(t.deletes, []);
+  assert.equal(o.s.stopped, null);
+  assert.notEqual(o.s.stopKind, 'timeout');
+  assert.equal(o.s.counts.timeouts, 0);
+  assert.equal(t.faults.length, 1);
+  assert.equal(t.faults[0].times, 1, 'the armed fault is still unused');
+});
+
+test('P4b1-I3 checkOnly: a spy session proves no delete method is ever called (deleteCheckedFile, deleteFile, recovery, cleanup, the extra Close)', async () => {
+  const SPY = ['deleteCheckedFile', 'deleteFile', 'deleteUnfinishedAfterRecovery', 'cleanupOwnFiles', 'closeAfterAbort'];
+  for (const preset of [presetXml(), null]) {
+    const t = rmOrba({ preset });
+    const real = new FileSession(t, { readOnly: true, timeoutMs: 60 });
+    const calls = [];
+    const spy = new Proxy(real, {
+      get(target, prop) {
+        if (SPY.includes(prop)) return () => { calls.push(prop); throw new Error(`spy: ${String(prop)} was called`); };
+        const v = Reflect.get(target, prop, target);
+        return typeof v === 'function' ? v.bind(target) : v;
+      },
+    });
+    const o = await checkOnlyRun(t, { session: spy });
+    assert.equal(o.error, null, o.error?.message);
+    assert.deepEqual(calls, [], 'no delete method was called');
+    assert.equal(o.r.pass, true, JSON.stringify(o.r.refusedWhy));
+    assert.equal(o.r.checkedOnly, true);
+    assert.deepEqual(o.r.wouldDelete, preset ? ALL_PATHS : ALL_PATHS.slice(1));
+    assert.equal(o.r.presetGone, preset ? false : 'already');
+    assert.equal(deleteFrames(t), 0);
+  }
+});
+
+test('P4b1-I4 checkOnly: the session guard comes first: a remove-only or writable session, or checkOnly not true or false, throws before anything is sent', async () => {
+  const t = rmOrba();
+  const cases = [
+    ['removeOnly', new FileSession(t, { removeOnly: true, timeoutMs: 60 }), true],
+    ['writable', new FileSession(t, { timeoutMs: 60 }), true],
+    ['readOnly and removeOnly', { readOnly: true, removeOnly: true }, true],
+    ['no session', null, true],
+    ["checkOnly: 'yes'", new FileSession(t, { readOnly: true, timeoutMs: 60 }), 'yes'],
+    ['checkOnly: 1', new FileSession(t, { readOnly: true, timeoutMs: 60 }), 1],
+    ['checkOnly: null', new FileSession(t, { readOnly: true, timeoutMs: 60 }), null],
+  ];
+  for (const [why, s, checkOnly] of cases) {
+    const before = t.requests.length;
+    const r = {};
+    let error = null;
+    try { await removeUserPreset(s, rmPlan(), { step: (l, fn) => fn(), r, expectedVersion: MOCK_CONTENT_VERSION, checkOnly }); } catch (e) { error = e; }
+    assert.ok(error, `${why}: throws`);
+    assert.match(error.message, /^internal: checkOnly (must be true or false|needs a read-only session that is not removeOnly)$/, why);
+    assert.equal(error.kind, undefined, `${why}: a plain Error (a program error)`);
+    assert.equal(t.requests.length, before, `${why}: nothing sent`);
+    assert.deepEqual(Object.keys(r), [], `${why}: before anything else (r untouched)`);
+  }
+  assert.equal(deleteFrames(t), 0);
+  // checkOnly: false (the default) on a remove-only session is the remove as before
+  const o = await removeP4b1(rmOrba(), { checkOnly: false });
+  assert.equal(o.r.pass, true);
+  assert.equal(o.r.checkedOnly, false);
+});
+
+test('P4b1-I5 no drift: every P4a refusal fixture refuses with the same key in checkOnly as in the remove-only run, with no DeleteFile', async () => {
+  const other = 'Other_abcdefabcdefabcdefabcdefabcdef12.artipreset';
+  const used = mockUsedSound();
+  const state = attrs => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n<TemariState saveVersion="21" ${attrs} usbMode="0"/>\r\n`);
+  const FIXTURES = [
+    ['bassIsThis', () => ({ t: rmOrba({ bass: 'TESTSND' }) })],
+    ['bassUnread', () => ({ t: rmOrba({ bass: '' }) })],
+    ['bassUnsure', () => ({ t: rmOrba({ bass: 'TESTSND2' }) })],     // the R9 suffix
+    ['presetDiffers', () => ({ t: rmOrba({ preset: ascii(text(presetXml()).replace('description="test"', 'description="tess"')) }) })],
+    ['extraFile', () => { const t = rmOrba(); t.fs.addFile(RM_POOL_DIR, 'Extra_00000000000000000000000000000abc.wav', ascii('RIFF')); return { t }; }],
+    ['otherUses', () => { const t = rmOrba(); t.fs.addFile('/Presets/Lead', other, ascii(`<?xml version="1.0"?>\r\n<PresetEntry name="Other" mode="Lead"><x subdirectory="${POOL}"/></PresetEntry>\r\n`)); return { t }; }],
+    ['otherUnread', () => {
+      const t = rmOrba();
+      t.fs.addFile('/Presets/Lead', other, ascii('<?xml version="1.0"?><PresetEntry/>'));
+      t.fault(p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === other, { mode: 'reply', reply: [0x01, 0x00, 0x0f] });
+      return { t };
+    }],
+    ['songUses', () => ({ t: rmOrba(), plan: planUserPresetRemove(used.presetName, used.presetBytes, used.samples) })],   // MockUsed1
+    ['songUnread', () => { const t = rmOrba(); applyMockFault(t, 'song-unreadable'); return { t }; }],
+    ['stateUses', () => { const t = rmOrba(); t.fs.addFile('/', 'PersistentState.xml', state('bassName="TESTSND"')); return { t }; }],
+    ['stateUnread', () => { const t = rmOrba(); t.fs.addFile('/', 'PersistentState.xml', ascii('not the saved state')); return { t }; }],
+    ['orbaChanged', () => ({ t: rmOrba(), expectedVersion: 'a'.repeat(40) })],
+    ['guards', () => { const t = rmOrba(); assert.ok(t.fs.remove(MOCK_FACTORY_LIST_FILE.dir, MOCK_FACTORY_LIST_FILE.name)); return { t }; }],
+  ];
+  for (const [key, make] of FIXTURES) {
+    const a = make();
+    const run = await removeP4b1(a.t, { ...(a.plan ? { plan: a.plan } : {}), ...(a.expectedVersion ? { expectedVersion: a.expectedVersion } : {}) });
+    refusedNothingSent(run, key);
+    const b = make();
+    const chk = await checkOnlyRun(b.t, { ...(b.plan ? { plan: b.plan } : {}), ...(b.expectedVersion ? { expectedVersion: b.expectedVersion } : {}) });
+    assert.equal(chk.error, null, `${key}: ${chk.error?.message}`);
+    assert.equal(chk.r.refused, true, `${key}: refused in checkOnly`);
+    assert.equal(chk.r.refusedWhy.key, run.r.refusedWhy.key, `${key}: the same key`);
+    assert.equal(chk.r.refusedWhy.key, key);
+    assert.equal(chk.r.refusedWhy.file ?? null, run.r.refusedWhy.file ?? null, `${key}: the same file`);
+    assert.deepEqual([chk.r.pass, chk.r.checkedOnly], [false, false], key);
+    assert.equal(deleteFrames(b.t), 0, `${key}: no DeleteFile`);
+    assert.deepEqual(b.t.deletes, [], key);
+    assert.deepEqual(chk.labels, run.labels, `${key}: the same steps, up to the refusal`);
+  }
+});
+
+test('P4b1-I6 checkOnly with nothing to delete: nothingToDelete and pass, wouldDelete empty; step 13 never runs', async () => {
+  const t = rmOrba({ preset: null, wavs: [] });
+  const o = await checkOnlyRun(t);
+  assert.equal(o.error, null, o.error?.message);
+  assert.deepEqual([o.r.pass, o.r.checkedOnly, o.r.nothingToDelete, o.r.presetGone], [true, true, true, 'already']);
+  assert.deepEqual([o.r.wouldDelete, o.r.wouldDeleteBytes], [[], 0]);
+  assert.deepEqual(o.r.absent, BY_SIZE);
+  assert.ok(!o.labels.includes('counters after'), 'no counters after');
+  assert.ok(!o.labels.includes('read the Bass name again'), 'nothing to delete: step 9 is not needed');
+  assert.equal(o.labels.at(-1), 'counters before');
+  assert.equal(deleteFrames(t), 0);
+  // only a file that differs is left: still nothing to delete (and it is named)
+  const u = rmOrba({ preset: null });
+  u.fs.addFile(RM_POOL_DIR, BY_SIZE[0], ascii('RIFF and something else'));
+  u.fs.remove(RM_POOL_DIR, BY_SIZE[1]); u.fs.remove(RM_POOL_DIR, BY_SIZE[2]);
+  const d = await checkOnlyRun(u);
+  assert.deepEqual([d.r.pass, d.r.nothingToDelete, d.r.wouldDelete], [true, true, []]);
+  assert.deepEqual(d.r.leftDifferent.map(x => x.path), [joinPath(RM_POOL_DIR, BY_SIZE[0])]);
+  assert.deepEqual(d.r.left, [joinPath(RM_POOL_DIR, BY_SIZE[0])]);
+  assert.ok(!d.labels.includes('counters after'));
+});
+
+test('P4b1-I7 checkOnly with names that differ from the stem (STEM-ANCHOR-UNTESTED): the Bass is the SoundPreset name -> bassIsThis', async () => {
+  const lowBoom = ascii(text(presetXml()).replace('<PresetEntry name="TESTSND"', '<PresetEntry name="Deep Sub"').replace('<SoundPreset name="TESTSND"', '<SoundPreset name="Low Boom"')
+    .replace('<Samples>', '<SampleSet name="Low Boom">').replace('</Samples>', '</SampleSet>'));
+  const plan = rmPlan(lowBoom);
+  assert.deepEqual([plan.title, plan.stem], ['Deep Sub', 'TESTSND']);
+  assert.ok(plan.soundNames.includes('Low Boom'), JSON.stringify(plan.soundNames));
+  for (const bass of ['Low Boom', ' low boom ']) {
+    const chk = await checkOnlyRun(rmOrba({ preset: lowBoom, bass }), { plan });
+    assert.equal(chk.error, null, chk.error?.message);
+    assert.equal(chk.r.refusedWhy?.key, 'bassIsThis', `${bass}: ${JSON.stringify(chk.r.refusedWhy)}`);
+    const run = await removeP4b1(rmOrba({ preset: lowBoom, bass }), { plan });
+    assert.equal(run.r.refusedWhy?.key, 'bassIsThis', 'the same in the remove-only run');
+  }
+  // another Bass: the pre-check passes
+  const ok = await checkOnlyRun(rmOrba({ preset: lowBoom }), { plan });
+  assert.deepEqual([ok.r.pass, ok.r.checkedOnly, ok.r.wouldDelete], [true, true, ALL_PATHS]);
+});
+
+test('P4b1-I8 holdIfPresetGone: with only the sound files on the Orba it holds back before any delete; false removes them; with the settings file there it changes nothing', async () => {
+  // only the sound files: held back
+  const t = rmOrba({ preset: null });
+  const o = await removeP4b1(t, { holdIfPresetGone: true });
+  assert.equal(o.error, null, o.error?.message);
+  assert.deepEqual([o.r.heldBack, o.r.presetGone, o.r.pass, o.r.refused, o.r.partly], [true, 'already', false, false, false]);
+  assert.deepEqual(o.r.deleted, []);
+  assert.deepEqual(t.deletes, []);
+  assert.equal(deleteFrames(t), 0);
+  assert.deepEqual(o.r.left, ALL_PATHS.slice(1), 'the sound files are still there');
+  assert.equal(o.labels.at(-1), 'read the Bass name again', 'after every check (step 9), before any delete');
+  assert.ok(!o.labels.some(l => l.startsWith('delete ') || l.startsWith('skipped: ')));
+  // holdIfPresetGone false (the default): the sound files go, as before
+  for (const opts of [{ holdIfPresetGone: false }, {}]) {
+    const u = rmOrba({ preset: null });
+    const x = await removeP4b1(u, opts);
+    assert.deepEqual([x.r.pass, x.r.heldBack, x.r.presetGone], [true, false, 'already'], JSON.stringify(opts));
+    assert.deepEqual(x.r.deleted, ALL_PATHS.slice(1));
+    assert.deepEqual(deletesOf(u), ALL_PATHS.slice(1));
+  }
+  // the settings file there: holdIfPresetGone changes nothing (and the new fields keep their defaults)
+  for (const opts of [{ holdIfPresetGone: true }, { holdIfPresetGone: true, stopAfterPreset: true }]) {
+    const v = rmOrba();
+    const x = await removeP4b1(v, opts);
+    assert.equal(x.r.heldBack, false);
+    assert.deepEqual([x.r.checkedOnly, x.r.wouldDelete, x.r.wouldDeleteBytes], [false, [], 0]);
+    assert.deepEqual(x.r.deleted, opts.stopAfterPreset ? [RM_PRESET_PATH] : ALL_PATHS);
+    assert.equal(opts.stopAfterPreset ? x.r.partly : x.r.pass, true);
+  }
+  // only 'true' holds back
+  const w = rmOrba({ preset: null });
+  const y = await removeP4b1(w, { holdIfPresetGone: 'yes' });
+  assert.deepEqual([y.r.heldBack, y.r.pass], [false, true]);
+});
+
+test('P4b1-I9 unXml is exported: the references XML readers decode', () => {
+  assert.equal(typeof unXml, 'function');
+  assert.equal(unXml('A&amp;B'), 'A&B');
+  assert.equal(unXml('&lt;x&gt; &#65;&#x42;'), '<x> AB');
+  assert.equal(unXml(null), '');
 });

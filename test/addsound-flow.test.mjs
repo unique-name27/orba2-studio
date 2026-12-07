@@ -6,8 +6,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UNDO } from '../src/core/device.js';
-import { MockTransport, MOCK_CONTENT_VERSION } from '../src/core/mock.js';
-import { SET } from '../src/core/files.js';
+import { MockTransport, MOCK_CONTENT_VERSION, applyMockFault } from '../src/core/mock.js';
+import { SET, joinPath } from '../src/core/files.js';
 import { analyzeSource, buildBassSound } from '../src/core/soundbuild.js';
 import { createSoundTransfer, CHECK_WAIT_MS, UNPLUG_FIRST, HOLD_REASONS } from '../src/renderer/soundtransfer.js';
 
@@ -33,8 +33,8 @@ const until = async (fn, ms = 3000) => {
  * wrapRelease(reason, release) -> release: lets a test act just before the device release runs.
  * onAssignSent(presetName, { dev, t }) and saveTranscript(file, { dev, t }) as the engine wires them.
  */
-async function setup({ wrapRelease = null, onAssignSent = null, saveTranscript = null } = {}) {
-  const t = new MockTransport({ files: { latencyMs: 0 } });
+async function setup({ wrapRelease = null, onAssignSent = null, saveTranscript = null, files = {} } = {}) {
+  const t = new MockTransport({ files: { latencyMs: 0, ...files } });
   const dev = new OrbaDevice(t);
   const on = new Promise(r => { const off = dev.on('mode', m => { if (m === 'control') { off(); r(); } }); });
   await dev.init();
@@ -60,8 +60,12 @@ async function setup({ wrapRelease = null, onAssignSent = null, saveTranscript =
   const plan = tr.planSound(sound);
   // Each confirmation gets its own time (a used one is refused), never ahead of the transfer's clock.
   const at = () => { offset += 1; return Date.now() + offset; };
+  // P4b1: the remove confirmations name the remove plan's settings file (and the file count for a remove).
+  const rmPlan = () => tr.planRemove(sound).plan;
   const consent = kind => kind === 'install' ? { kind, presetName: plan.preset.name, totalBytes: plan.totalBytes, at: at() }
-    : kind === 'load' ? { kind, presetName: plan.preset.name, at: at() } : { kind, at: at() };
+    : kind === 'load' ? { kind, presetName: plan.preset.name, at: at() }
+      : kind === 'remove' ? { kind, presetName: rmPlan().preset.name, fileCount: rmPlan().wavs.length + 1, at: at() }
+        : kind === 'removeCheck' ? { kind, presetName: rmPlan().preset.name, at: at() } : { kind, at: at() };
   return { t, dev, tr, sound, plan, consent, marker: () => state, advance: ms => { offset += ms; }, stop: () => { dev._stopPolling?.(); } };
 }
 
@@ -236,4 +240,88 @@ test('flow (P1): a send with no known version, or another one, stops before any 
       assert.equal((await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') })).ok, true);
     } finally { x.stop(); }
   }
+});
+
+// ---- P4b1 (2026-12-06): the remove end to end through the real device hold (P4B-PLAN 1.14 E1-E2) ------------------
+const isDelete = p => isCmd(p, SET, 0x09, 0x0003);
+const rowOf = sound => ({ id: sound.title, presetName: sound.presetName, presetBytes: sound.presetBytes });
+/** Every request after this point, as sent. */
+const recordRequests = t => { const out = []; const real = t.request.bind(t); t.request = (p, o) => { out.push([...p]); return real(p, o); }; return out; };
+
+test('P4b1-E1 flow: send Flow1, list, check, remove the settings file first, a replug, remove the rest, list none; every DeleteFile once; control and polling back', async () => {
+  const x = await setup({ files: { removeSeeds: true } });
+  try {
+    assert.equal((await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') })).ok, true);
+    const out = recordRequests(x.t);
+    const rp = x.tr.planRemove(x.sound).plan;
+    const paths = [joinPath(rp.presetDir, rp.preset.name), ...rp.wavs.map(w => joinPath(rp.poolDir, w.name))];
+    const listed = await x.tr.listOnOrba([rowOf(x.sound)], { consent: x.consent('list') });
+    assert.equal(listed.rows[0].result, 'all');
+    const expectedVersion = listed.version;
+    assert.equal(expectedVersion, MOCK_CONTENT_VERSION);
+    const chk = await x.tr.checkRemoveOnOrba(x.sound, x.consent('removeCheck'), { expectedVersion });
+    assert.equal(chk.outcome, 'checked', chk.key);
+    assert.deepEqual(chk.wouldDelete, paths);
+    assert.equal(out.filter(isDelete).length, 0, 'the check deletes nothing');
+    const first = await x.tr.removeAndVerify(x.sound, x.consent('remove'), { expectedVersion, stopAfterPreset: true });
+    assert.equal(first.outcome, 'partly', first.key);
+    assert.deepEqual(first.deleted, [paths[0]], 'only the settings file');
+    assert.equal(x.dev.mode, 'control', x.dev.modeReason);
+    assert.equal(x.dev.held, null);
+    assert.equal(x.tr.stopped, null);
+    assert.equal(x.marker(), null, 'the marker is cleared after a clean run');
+    x.t.emit('disconnected');
+    x.t.emit('connected', x.t.ports);
+    await until(() => x.dev.status === 'ready' && x.dev._pollTimer && x.dev.mode === 'control');
+    const second = await x.tr.removeAndVerify(x.sound, x.consent('remove'), { expectedVersion });
+    assert.equal(second.outcome, 'removed', second.key);
+    assert.equal(second.presetGone, 'already');
+    assert.deepEqual([...second.deleted].sort(), paths.slice(1).sort());
+    const none = await x.tr.listSoundOnOrba(rowOf(x.sound), { consent: x.consent('list'), expectedVersion });
+    assert.deepEqual([none.row.result, none.there, none.versionOk], ['none', { preset: false, wavs: [], extra: [] }, true]);
+    const dels = out.filter(isDelete);
+    assert.equal(dels.length, paths.length, 'one DeleteFile per file');
+    assert.deepEqual(x.t.deletes.map(d => joinPath(d.dir, d.name)).sort(), [...paths].sort(), 'every file once, nothing else');
+    assert.equal(x.dev.held, null);
+    assert.equal(x.dev.mode, 'control', x.dev.modeReason);
+    assert.ok(x.dev._pollTimer, 'polling runs again');
+    assert.equal(x.tr.stopped, null);
+  } finally { x.stop(); }
+});
+
+test('P4b1-E2 flow: the 3rd DeleteFile gets no reply: stopped, read-only, the marker kept; Check the Orba after 10 s; the listing shows what is left; nothing resent', async () => {
+  const x = await setup({ files: { removeSeeds: true } });
+  try {
+    assert.equal((await x.tr.installAndVerify(x.sound, { ...V, consent: x.consent('install') })).ok, true);
+    const rp = x.tr.planRemove(x.sound).plan;
+    assert.ok(rp.wavs.length >= 3, 'files left after the stop');
+    const out = recordRequests(x.t);
+    assert.equal(applyMockFault(x.t, 'delete-noanswer:3'), true);
+    const res = await x.tr.removeAndVerify(x.sound, x.consent('remove'), V);
+    assert.equal(res.outcome, 'stopped', res.key);
+    assert.equal(res.stopped, 'the Orba stopped answering');
+    assert.deepEqual([res.mustList, res.deleteSent, res.deleteFrames], [true, true, 3]);
+    assert.equal(x.tr.stopped, 'Removing Flow1 stopped early: the Orba stopped answering.');
+    assert.equal(x.dev.held, null);
+    assert.equal(x.dev.mode, 'observe');
+    assert.equal(x.dev.modeReason, TRANSFER_STOPPED);
+    assert.equal(x.marker()?.kind, 'remove', 'the marker is kept');
+    assert.equal(x.marker()?.title, 'Flow1');
+    await assert.rejects(x.tr.removeAndVerify(x.sound, x.consent('remove'), V), /Press Check the Orba first/);
+    await assert.rejects(x.tr.healthCheck({ consent: x.consent('check') }), /wait \d+ more second/);
+    x.advance(CHECK_WAIT_MS);
+    const ok = await x.tr.healthCheck({ consent: x.consent('check') });
+    assert.equal(ok.ok, true);
+    assert.equal(x.tr.stopped, null);
+    assert.equal(x.dev.mode, 'control', x.dev.modeReason);
+    const left = rp.wavs.map(w => w.name).filter(n => x.t.fs.get(rp.poolDir, n));
+    assert.ok(left.length > 0 && left.length < rp.wavs.length, `${left.length} of ${rp.wavs.length} left`);
+    const some = await x.tr.listSoundOnOrba(rowOf(x.sound), { consent: x.consent('list'), ...V });
+    assert.equal(some.row.result, 'some');
+    assert.deepEqual([some.there.preset, [...some.there.wavs].sort(), some.there.extra], [false, [...left].sort(), []]);
+    const dels = out.filter(isDelete);
+    assert.equal(dels.length, 3, 'three DeleteFile frames, none sent again');
+    assert.equal(new Set(dels.map(p => p.join(','))).size, 3, 'each to a different file');
+    assert.equal(x.t.deletes.length, 3);
+  } finally { x.stop(); }
 });

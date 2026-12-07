@@ -485,6 +485,10 @@ test('main.js: backup:latest is null or the newest complete backup; simulated on
     ['mockOrba', ['--mock-orba=new'], null], ['mockOrba', ['--mock', '--mock-orba=old'], null], ['mockOrba', ['--mock', '--mock-orba'], null],
     ['mockFault', ['--mock', '--mock-fault=load-noanswer'], 'load-noanswer'], ['mockFault', ['--mock', '--mock-fault=load-error'], 'load-error'],
     ['mockFault', ['--mock-fault=load-error'], null], ['mockFault', ['--mock', '--mock-fault=send-error'], null],
+    // P4b1 (1.13): the remove faults, only with --mock, and only in their listed forms.
+    ['mockFault', ['--mock', '--mock-fault=delete-noanswer'], 'delete-noanswer'], ['mockFault', ['--mock', '--mock-fault=delete-noanswer:3'], 'delete-noanswer:3'],
+    ['mockFault', ['--mock', '--mock-fault=song-unreadable'], 'song-unreadable'], ['mockFault', ['--mock-fault=delete-noanswer'], null],
+    ['mockFault', ['--mock', '--mock-fault=delete-noanswer:0'], null],
     ['mockConnect', ['--mock', '--mock-connect=pc'], 'pc'], ['mockConnect', ['--mock', '--mock-connect=orba'], 'orba'], ['mockConnect', ['--mock', '--mock-connect=checked'], 'checked'],
     ['mockConnect', ['--mock-connect=pc'], null], ['mockConnect', ['--mock', '--mock-connect'], null], ['mockConnect', ['--mock', '--mock-connect=real'], null],
     ['mockReadonly', ['--mock', '--mock-readonly'], true], ['mockReadonly', ['--mock-readonly'], false], ['mockReadonly', ['--mock', '--mock-readonly=1'], false],

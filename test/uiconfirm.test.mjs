@@ -538,7 +538,8 @@ test('P1 (5.1): app.js reads --mock-fault, --mock-connect, --mock-sounds and --m
     assert.ok(app.includes(at), at);
     assert.ok(app.indexOf(at) < engines, `before the engines: ${at}`);
   }
-  assert.match(app, /if \(flags\.mock && flags\.mockFault && !applyMockFault\(transport, flags\.mockFault\)\) console\.error\(/);
+  // P4b1 (1.13): the line also checks the name against MOCK_FAULTS and REMOVE_MOCK_FAULTS before applyMockFault.
+  assert.match(app, /if \(flags\.mock && flags\.mockFault && !\(mockFaultKnown\(flags\.mockFault\) && applyMockFault\(transport, flags\.mockFault\)\)\) console\.error\(/);
   assert.ok(app.indexOf('applyMockFault(transport') > app.indexOf('const transport = flags.mock ? new MockTransport('), 'on the simulated transport');
 });
 

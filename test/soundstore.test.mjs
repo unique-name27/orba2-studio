@@ -15,6 +15,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { createCapture } from '../src/renderer/engines/capture.js';
+import { MOCK_FAULTS, REMOVE_MOCK_FAULTS } from '../src/core/mock.js';
 
 const require = createRequire(import.meta.url);
 const { SOUND_ID_RE, FORMAT, createSoundStore, createTransferState, readPickedAudio } = require('../src/main/soundstore.js');
@@ -974,4 +975,25 @@ test('the note-history journal closes on pagehide, not on a beforeunload that th
   } finally {
     if (had) globalThis.window = prev; else delete globalThis.window;
   }
+});
+
+// ---- P4b1 (2026-12-06): --mock-fault knows the remove faults, only in their listed forms (P4B-PLAN 1.13, G1) ---------
+test('P4b1-G1 main.js MOCK_FAULT_RE: exactly the load faults, song-unreadable, delete-noanswer and delete-noanswer:1..99; read only on a simulated run', () => {
+  const main = fs.readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+  const lines = main.split('\n').filter(l => l.startsWith('const MOCK_FAULT_RE = '));
+  assert.equal(lines.length, 1);
+  const m = /^const MOCK_FAULT_RE = (\/[^\n]*\/[a-z]*);   \/\/ /.exec(lines[0]);
+  assert.ok(m, lines[0]);
+  const re = new Function(`return ${m[1]};`)();
+  assert.ok(re instanceof RegExp && re.flags === '', 'a plain regex, no flags');
+  const yes = [...MOCK_FAULTS, ...REMOVE_MOCK_FAULTS, ...Array.from({ length: 99 }, (_, i) => `delete-noanswer:${i + 1}`)];
+  assert.deepEqual([...MOCK_FAULTS, ...REMOVE_MOCK_FAULTS], ['load-noanswer', 'load-error', 'song-unreadable', 'delete-noanswer']);
+  for (const n of yes) assert.ok(re.test(n), n);
+  for (const n of ['delete-noanswer:0', 'delete-noanswer:100', 'delete-noanswer:01', 'delete-noanswer:', 'delete-noanswer:3:', 'song-unreadable:1',
+    'load-err', 'load-noanswer:1', 'load-error:2', 'send-error', '', 'Delete-noanswer', ' delete-noanswer', 'delete-noanswer\n', 'x-delete-noanswer', 'undefined', 'null']) {
+    assert.ok(!re.test(n), JSON.stringify(n));
+  }
+  assert.ok(main.includes("\nif (FLAGS.mock && MOCK_FAULT_RE.test(String(flag('mock-fault') ?? ''))) FLAGS.mockFault = flag('mock-fault');\n"));
+  assert.equal(main.split('MOCK_FAULT_RE').length - 1, 2, 'defined once, used once');
+  assert.ok(main.indexOf('const MOCK_FAULT_RE = ') < main.indexOf('const FLAGS = '), 'above FLAGS');
 });

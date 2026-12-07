@@ -358,7 +358,7 @@ const refChar = e => {
   return n > 0 && n <= 0x10ffff ? String.fromCodePoint(n) : null;
 };
 /** An attribute value as text: the five XML entities and numeric character references decoded (one pass). */
-const unXml = s => String(s ?? '').replace(XML_REF_RE, (all, e) => refChar(e) ?? all);
+export const unXml = s => String(s ?? '').replace(XML_REF_RE, (all, e) => refChar(e) ?? all);
 /**
  * Round 3 (the checkers' P1): the readings of a file's bytes that steps 4, 6 and 7 search: one character per byte (as
  * read); as JUCE's lenient UTF-8 reader reads them (the Orba's files are JUCE XML: CharPointer_UTF8::getAndAdvance reads
@@ -929,6 +929,12 @@ function planAgain(plan) {
  *   8 the counters (logged only);
  *      then no file to be deleted may be on the factory list this session read ('factory', H6);
  *   9 the Bass name again, just before the first delete (A7);
+ *   9a P4b1, checkOnly (the read-only pre-check, SPEC 6.7 step 2): return { checkedOnly: true, pass: true, wouldDelete
+ *      (paths in delete order), wouldDeleteBytes, left } here, after checks 1-9 (or after step 12's place when there is
+ *      nothing to delete), so the pre-check and the run share every check. Only in a session with readOnly true and
+ *      removeOnly not true: anything else (or checkOnly not true or false) throws before anything is sent;
+ *   9b P4b1, holdIfPresetGone (first-remove mode): when step 3 found no settings file, return { heldBack: true, left }
+ *      here, before any delete (pass and refused stay false);
  *  10 the settings file first (deleteCheckedFile: list, read back, one DeleteFile, list); skipped when 'already';
  *  11 stopAfterPreset (first-remove mode): return { partly: true, left } once step 10 ran;
  *  12 the sound files, smallest first, one deleteCheckedFile each (each lists after);
@@ -959,7 +965,8 @@ function planAgain(plan) {
  *   (the checkers' review) S5: once a call was refused, no fn runs any more, also the running step's own; the Bass
  *      name counts as getBassName gave it in its step (a copy taken there), whatever the step does with it after.
  * r: { presetGone (true | 'already' | false), deleted[], deletedUncounted[], leftDifferent[], absent[], left[], leftBytes,
- * refused, refusedWhy { key, text, file? }, partly, pass, ... }. The checkers' second review (redteam N1): a file that
+ * refused, refusedWhy { key, text, file? }, partly, pass, checkedOnly, wouldDelete[], wouldDeleteBytes, heldBack (P4b1: 9a and
+ * 9b; false, [], 0 and false in every other run), ... }. The checkers' second review (redteam N1): a file that
  * deleteCheckedFile deleted ({ deleted: true } in that call) but whose step did not prove it (R3) is in
  * deletedUncounted, not in deleted and not in left; the remove still stops there ('internal'). Thrown: a stop (lost reply, open file, busy) or a device error.
  * A delete that deleteCheckedFile refuses because the file changed on the Orba gives 'changedAtDelete'; any other
@@ -975,8 +982,11 @@ export async function removeUserPreset(s, plan, opts = {}) {
     return ctx.refuseWith('internal', INTERNAL_TEXT, { reason: 'oneShot', detail: e.message });
   }
 }
-async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expectedVersion = null, stopAfterPreset = false } = {}, ctx = {}) {
-  Object.assign(r, { presetGone: false, deleted: [], deletedUncounted: [], leftDifferent: [], absent: [], left: [], leftBytes: null, refused: false, refusedWhy: null, partly: false, pass: false });
+async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expectedVersion = null, stopAfterPreset = false, checkOnly = false, holdIfPresetGone = false } = {}, ctx = {}) {
+  // P4b1 (9a): the read-only pre-check runs only in a read-only session that is not removeOnly; nothing is sent before.
+  if (checkOnly !== false && checkOnly !== true) throw new Error('internal: checkOnly must be true or false');
+  if (checkOnly && !(s?.readOnly === true && s?.removeOnly !== true)) throw new Error('internal: checkOnly needs a read-only session that is not removeOnly');
+  Object.assign(r, { presetGone: false, deleted: [], deletedUncounted: [], leftDifferent: [], absent: [], left: [], leftBytes: null, refused: false, refusedWhy: null, partly: false, pass: false, checkedOnly: false, wouldDelete: [], wouldDeleteBytes: 0, heldBack: false });
   // 0. The plan is not trusted (H5): made again from its own files, it must be the same plan; from here on the
   // fresh copy is used, so nothing the caller changes in its plan object later reaches the Orba.
   const again = planAgain(plan);
@@ -1256,6 +1266,16 @@ async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expect
     if (factoryFile) return refuseWith('factory', `${t} is one of your Orba’s own sounds, so nothing was removed.`, { file: joinPath(factoryFile.dir, factoryFile.name) });
     // 9. The Bass name again, immediately before the first delete (A7).
     if (await bassRefusal('read the Bass name again', 'bassChanged')) return r;
+    // 9a. P4b1: the read-only pre-check (checkOnly) ends here, after checks 1-9, before anything is deleted.
+    if (checkOnly) {
+      r.checkedOnly = true;
+      r.wouldDelete = [...(presetThere ? [presetPath] : []), ...toDelete.map(w => joinPath(w.dir, w.name))];
+      r.wouldDeleteBytes = (presetThere ? plan.preset.size : 0) + toDelete.reduce((k, w) => k + w.size, 0);
+      leftNow(); r.pass = true; return r;
+    }
+    // 9b. P4b1: first-remove mode on the 'already' path (holdIfPresetGone): the settings file is not on the Orba, so
+    // stopAfterPreset cannot apply; nothing is deleted and the run is held back.
+    if (!presetThere && holdIfPresetGone === true) { r.heldBack = true; leftNow(); return r; }
     // 10. The settings file first.
     if (presetThere) {
       if (await del(plan.preset)) return r;
@@ -1270,6 +1290,8 @@ async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expect
       r.deleted.push(joinPath(w.dir, w.name));
     }
   } else r.nothingToDelete = true;
+  // 9a. P4b1: a pre-check with nothing to delete ends here too (step 13 is not one of checks 1-9).
+  if (checkOnly) { r.checkedOnly = true; leftNow(); r.pass = true; return r; }
 
   // 13. A last listing of the folder (the empty folder stays) and the counters again.
   if (pf) r.poolAfter = (await run(`list ${plan.poolDir} (after)`, () => s.listDirectory(plan.poolDir))).map(e => e.name);

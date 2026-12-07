@@ -1335,12 +1335,12 @@ const srcFiles = () => {
   return out.map(f => ({ f, text: readFileSync(new URL(f, root), 'latin1') }));
 };
 
-test('P4a-H4 source: deleteCheckedFile appears in src/ only in core/files.js and core/install.js; removeUserPreset only in core/install.js', () => {
+test('P4a-H4 source: deleteCheckedFile appears in src/ only in core/files.js and core/install.js; removeUserPreset only in core/install.js and renderer/soundtransfer.js', () => {
   const files = srcFiles();
   assert.ok(files.length >= 70 && files.some(x => x.f === 'core/files.js') && files.some(x => x.f === 'renderer/soundtransfer.js'), `walked all of src/ (${files.length} files)`);
   const where = id => files.filter(x => x.text.includes(id)).map(x => x.f).sort();
   assert.deepEqual(where('deleteCheckedFile'), ['core/files.js', 'core/install.js']);
-  assert.deepEqual(where('removeUserPreset'), ['core/install.js'], 'P4b adds renderer/soundtransfer.js here on purpose');
+  assert.deepEqual(where('removeUserPreset'), ['core/install.js', 'renderer/soundtransfer.js'], 'P4b1 (F1): the remove transfer layer is its one caller; the engine and main.js name neither');
 });
 
 test('P4a-H6 deleteCheckedFile: every refusal carries err.reason; only the three "changed on the Orba" reasons (gone, another size, other bytes) are DELETE_CHANGED_REASONS', async () => {
@@ -1625,4 +1625,43 @@ test('P4a-R6 (round 3) the factory list must end with a line break and name a Ba
   assert.deepEqual([listBytes.at(-2), listBytes.at(-1)], [0x0d, 0x0a]);
   assert.ok([...parseFactoryList(listBytes).paths].some(p => p === `${BASS}/${ORBA2BASS}`.toLowerCase()));
   assert.equal((await new FileSession(rmMock(), { removeOnly: true, timeoutMs: 60 }).loadRemoveGuards()).count, MOCK_FACTORY_LIST_LINES);
+});
+
+// ---- P4b1 (2026-12-06): the --mock remove faults reach only the simulated Orba (P4B-PLAN 1.13, F2-F3) ---------------
+test('P4b1-F2 app.js mock wiring: removeSeeds only on the --mock transport; the fault line checks both fault lists before applyMockFault', () => {
+  const app = readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const lines = app.split('\n');
+  const one = re => { const hit = lines.filter(l => re.test(l)); assert.equal(hit.length, 1, String(re)); return hit[0]; };
+  const tLine = one(/new MockTransport\(/);
+  assert.match(tLine, /^const transport = flags\.mock \? new MockTransport\(\{[^}]*files: \{[^}]*\bremoveSeeds: true[^}]*\} \}\) : new OrbaTransport\(\);$/);
+  assert.equal(app.split('removeSeeds').length - 1, 1, 'removeSeeds only on the --mock transport');
+  const known = one(/^const mockFaultKnown = /);
+  assert.equal(known, "const mockFaultKnown = n => MOCK_FAULTS.includes(n) || REMOVE_MOCK_FAULTS.includes(String(n).split(':')[0]);");
+  const fault = one(/applyMockFault\(/);
+  assert.equal(fault, "if (flags.mock && flags.mockFault && !(mockFaultKnown(flags.mockFault) && applyMockFault(transport, flags.mockFault))) console.error('mock fault: unknown name', flags.mockFault);");
+  assert.ok(lines.indexOf(known) < lines.indexOf(fault) && lines.indexOf(tLine) < lines.indexOf(fault), 'the transport and the check come first');
+  // The two lines, run as written: a known name arms one fault on the simulated Orba; any other arms none.
+  const mockFaultKnown = new Function('MOCK_FAULTS', 'REMOVE_MOCK_FAULTS', `${known} return mockFaultKnown;`)(MOCK_FAULTS, REMOVE_MOCK_FAULTS);
+  const arm = (name, mock = true) => {
+    const t = new MockTransport({ files: { latencyMs: 0 } }), errors = [];
+    let armed = 0;
+    const orig = t.fault.bind(t);
+    t.fault = (...a) => { armed++; return orig(...a); };
+    new Function('flags', 'transport', 'mockFaultKnown', 'applyMockFault', 'console', fault)({ mock, mockFault: name }, t, mockFaultKnown, applyMockFault, { error: (...a) => errors.push(a) });
+    return { armed, errors: errors.length };
+  };
+  for (const n of ['load-noanswer', 'load-error', 'song-unreadable', 'delete-noanswer', 'delete-noanswer:3', 'delete-noanswer:99']) assert.deepEqual(arm(n), { armed: 1, errors: 0 }, n);
+  for (const n of ['delete-noanswer:0', 'delete-noanswer:100', 'song-unreadable:1', 'load-err', 'load-noanswer:2', '__proto__', 'constructor']) assert.deepEqual(arm(n), { armed: 0, errors: 1 }, n);
+  assert.deepEqual(arm('delete-noanswer', false), { armed: 0, errors: 0 }, 'only with --mock');
+});
+
+test('P4b1-F3 applyMockFault touches the transport only: no FileSession, removeOnly, readOnly or .s. in its body', () => {
+  const src = readFileSync(new URL('../src/core/mock.js', import.meta.url), 'utf8');
+  const start = src.indexOf('export function applyMockFault(');
+  assert.ok(start > 0);
+  const body = src.slice(start, src.indexOf('\n}\n', start) + 2);
+  assert.match(body, /return false;\n}$/, 'the whole body');
+  for (const bad of ['FileSession', 'removeOnly', 'readOnly', '.s.']) assert.ok(!body.includes(bad), bad);
+  assert.deepEqual([...new Set(body.match(/\bt\.\w+/g))], ['t.fault'], 'only t.fault(...) on the transport');
+  assert.deepEqual([...REMOVE_MOCK_FAULTS], ['song-unreadable', 'delete-noanswer']);
 });

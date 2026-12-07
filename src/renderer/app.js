@@ -1,7 +1,7 @@
 // Orba 2 Studio — renderer bootstrap: device, store, actions, input, shell, views, engines.
 import { OrbaDevice } from '../core/device.js';
 import { OrbaTransport } from '../core/transport.js';
-import { MockTransport, applyMockFault } from '../core/mock.js';
+import { MockTransport, applyMockFault, MOCK_FAULTS, REMOVE_MOCK_FAULTS } from '../core/mock.js';
 import { mockConnectSound, mockStoreSounds } from '../core/mockconnect.js';
 import { PART_KEYS, PART_NAMES, SCALES, TRANSPORT_STATE_NAMES, isRecordingState } from '../core/registers.js';
 import { keyName, rootOf } from '../core/scales.js';
@@ -76,9 +76,13 @@ store.subscribe(s => {
   syncAllowed(s);
 }, ['settings', 'library']);
 
-const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, files: { latencyMs: flags.mockLatency ?? 2 } }) : new OrbaTransport();
-// --mock --mock-fault=<name> (SPEC 5.1): a load fault on the simulated Orba (core/mock.js MOCK_FAULTS).
-if (flags.mock && flags.mockFault && !applyMockFault(transport, flags.mockFault)) console.error('mock fault: unknown name', flags.mockFault);
+// P4b1 (SPEC 6.6): the simulated Orba also holds the remove seeds (the factory list, the songs, the saved state and the
+// user sound MockUsed1). Only the --mock transport: the real Orba is never seeded.
+const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, files: { latencyMs: flags.mockLatency ?? 2, removeSeeds: true } }) : new OrbaTransport();
+// --mock --mock-fault=<name> (SPEC 5.1, 6.6): a load fault (core/mock.js MOCK_FAULTS) or a remove fault
+// (REMOVE_MOCK_FAULTS: song-unreadable, delete-noanswer[:k]) on the simulated Orba; a name in neither list is refused.
+const mockFaultKnown = n => MOCK_FAULTS.includes(n) || REMOVE_MOCK_FAULTS.includes(String(n).split(':')[0]);
+if (flags.mock && flags.mockFault && !(mockFaultKnown(flags.mockFault) && applyMockFault(transport, flags.mockFault))) console.error('mock fault: unknown name', flags.mockFault);
 const device = new OrbaDevice(transport, {
   host: flags.mock ? null : { getBaseline: host.getBaseline, saveBaseline: host.saveBaseline, appendJournal: host.appendJournal },
   allowedFiles,

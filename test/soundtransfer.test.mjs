@@ -11,6 +11,8 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { joinPath, GET, SET } from '../src/core/files.js';
 import { MockTransport, MOCK_CONTENT_VERSION } from '../src/core/mock.js';
+import { applyMockFault, mockUsedSound, MOCK_SONGS } from '../src/core/mock.js';
+import { planUserPresetRemove, REMOVE_REFUSALS } from '../src/core/install.js';
 import { filenameBytes } from '../src/core/vendor/orba-protocol.js';
 import { USER_POOLS, planUserPresetInstall, parseSampleRefs } from '../src/core/install.js';
 import { presetTextToBytes, presetBytesToText, parseXml, writeXml } from '../src/core/artipreset.js';
@@ -18,6 +20,7 @@ import { buildPresetText, buildBassSound, analyzeSource, connectT0, sampleCount 
 import { testWav } from '../src/renderer/filewrite.js';
 import { createSoundTransfer, listTargetOf, listResultOf, VERSION_FILE, VERSION_STEP, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP, LIST_STEP_TEXT } from '../src/renderer/soundtransfer.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../src/core/device.js';
+import { LEFTOVER_REMOVE, leftoverRemoveText, REMOVE_CANCEL_WHY, REMOVE_OUTCOMES, REMOVE_TRANSFER_KEYS, REMOVE_STEP_TEXT, removeOutcomeOf, removeTitleOf, removeFileWords } from '../src/renderer/soundtransfer.js';
 
 const mock = (files = {}) => new MockTransport({ files: { latencyMs: 0, ...files } });
 const isCmd = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
@@ -100,7 +103,7 @@ function fakeHold(t, { refuse = null, releaseValue } = {}) {
   return { hold, calls, releases };
 }
 
-async function harness({ t = mock(), connect = () => null, marker = null, holdRefuse = null, releaseValue, hostOver = null, noInit = false, sessionOptions = { timeoutMs: 60 }, onAssignSent } = {}) {
+async function harness({ t = mock(), connect = () => null, marker = null, holdRefuse = null, releaseValue, hostOver = null, noInit = false, sessionOptions = { timeoutMs: 60 }, onAssignSent, logHook = null } = {}) {
   const logs = [], slept = [], saved = [], marks = [];
   let state = marker, clock = 1_000_000, back = 0, connectCalls = 0;
   const h = fakeHold(t, { refuse: holdRefuse, releaseValue });
@@ -113,12 +116,17 @@ async function harness({ t = mock(), connect = () => null, marker = null, holdRe
       clear: async () => { state = null; marks.push(['clear']); },
     },
   };
-  const tr = createSoundTransfer({ hold: h.hold, host, log: s => logs.push(s), sessionOptions, sleep: async ms => { slept.push(ms); }, recoveryWaitMs: 10000, now: () => clock, onAssignSent });
+  const tr = createSoundTransfer({ hold: h.hold, host, log: s => { logs.push(s); if (logHook) logHook(s); }, sessionOptions, sleep: async ms => { slept.push(ms); }, recoveryWaitMs: 10000, now: () => clock, onAssignSent });
   if (!noInit) await tr.init();
   // A fresh confirmation each time (a new `at`), as the screen makes one per confirm.
   const consent = (kind, sound) => {
     const at = clock - back++;
     if (kind === 'check' || kind === 'list') return { kind, at };
+    // P4b1: the remove's confirmations are bound to the remove plan (and the remove to its number of files).
+    if (kind === 'remove' || kind === 'removeCheck') {
+      const rp = tr.planRemove(sound).plan;
+      return kind === 'remove' ? { kind, presetName: rp.preset.name, fileCount: rp.wavs.length + 1, at } : { kind, presetName: rp.preset.name, at };
+    }
     const plan = tr.planSound(sound);
     return kind === 'install' ? { kind, presetName: plan.preset.name, totalBytes: plan.totalBytes, at } : { kind, presetName: plan.preset.name, at };   // load, verify
   };
@@ -133,6 +141,8 @@ async function harness({ t = mock(), connect = () => null, marker = null, holdRe
     verify: (sound, o = {}) => settle(tr.verifyOnOrba(sound, { consent: consent('verify', sound), expectedVersion: V, ...o })),
     list: (rows = [], o = {}) => settle(tr.listOnOrba(rows, { consent: consent('list'), ...o })),
     check: (o = {}) => settle(tr.healthCheck({ consent: consent('check'), ...o })),
+    remove: (sound, o = {}) => settle(tr.removeAndVerify(sound, consent('remove', sound), { expectedVersion: V, ...o })),
+    removeCheck: (sound, o = {}) => settle(tr.checkRemoveOnOrba(sound, consent('removeCheck', sound), { expectedVersion: V, ...o })),
   };
 }
 
@@ -1151,7 +1161,7 @@ test('the held transport: every request goes out with retries 0 and no priority,
 });
 
 test('hold reasons fit the mode box (28 characters at most)', () => {
-  assert.deepEqual(HOLD_REASONS, { install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba', list: 'Listing what is on the Orba' });
+  assert.deepEqual(HOLD_REASONS, { install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba', list: 'Listing what is on the Orba', remove: 'Removing a sound' });
   for (const r of Object.values(HOLD_REASONS)) assert.ok(r.length <= 28, r);
   // The check of a sound has its own reason, outside HOLD_REASONS (which stays as pinned above).
   assert.equal(VERIFY_HOLD_REASON, 'Checking a sound on the Orba');
@@ -1352,9 +1362,10 @@ test('listResultOf: names and the settings file\'s listed CRC; 0x4040 is no CRC'
 // ---- static guards ------------------------------------------------------------------------------------------------
 const stripComments = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"\w])\/\/.*$/gm, '$1');
 
-test('static: soundtransfer.js makes exactly 3 sessions and 1 load call, checks the confirmation before Connect before the hold, and sends nothing raw', () => {
+test('static: soundtransfer.js makes exactly 4 sessions and 1 load call, checks the confirmation before Connect before the hold, and sends nothing raw', () => {
   const src = stripComments(readFileSync(new URL('../src/renderer/soundtransfer.js', import.meta.url), 'utf8'));
-  assert.equal((src.match(/new FileSession\(/g) || []).length, 3, 'the writable session, the load session and the read-only look');
+  assert.equal((src.match(/new FileSession\(/g) || []).length, 4, 'the writable session, the load session, the read-only look and (P4b1) the remove-only session');
+  assert.match(src, /new FileSession\(transport, \{ \.\.\.sessionOptions, removeOnly: true, readOnly: false, enableLoadSound: false, enableGetFileCrc: false \}\)/);
   assert.match(src, /new FileSession\(transport, \{ \.\.\.sessionOptions, readOnly: false, enableLoadSound: false, enableGetFileCrc: false \}\)/);
   assert.match(src, /new FileSession\(transport, \{ \.\.\.sessionOptions, readOnly: true, enableLoadSound: true, enableGetFileCrc: false \}\)/);
   assert.match(src, /new FileSession\(transport, \{ \.\.\.sessionOptions, readOnly: true, enableLoadSound: false, enableGetFileCrc: false \}\)/);
@@ -1394,14 +1405,14 @@ test('static: soundtransfer.js makes exactly 3 sessions and 1 load call, checks 
   assert.match(l, /readVersion\(s, step, r, null, \{ record: true \}\)/);
   for (const bad of [/writableSession/, /loadSession/, /loadBassPreset/, /installUserPreset/, /verifyUserPresetOnOrba/, /recover\(/, /readFile\(/, /planSound/, /getBassName/]) assert.doesNotMatch(l, bad, `listOnOrba: ${bad}`);
   assert.match(src, /if \(RUN_KINDS\.has\(kind\)\) \{\s*try \{ await host\.transferState\.set\(/, 'the marker only for install, load and verify');
-  assert.match(src, /const RUN_KINDS = new Set\(\['install', 'load', 'verify'\]\);/, 'never check or list');
+  assert.match(src, /const RUN_KINDS = new Set\(\['install', 'load', 'verify', 'remove'\]\);/, 'never check or list');
   const held = src.slice(src.indexOf('async function held('), src.indexOf('const failWith'));
   assert.ok(held.indexOf('await connectBlocked()') > 0 && held.indexOf('await connectBlocked()') < held.indexOf('await hold('), 'Connect is checked before the port is taken');
   assert.ok(held.indexOf('await hold(') < held.indexOf('host.transferState.set('), 'the marker right after the hold');
   assert.match(held, /await hold\(kind === 'verify' \? VERIFY_HOLD_REASON : HOLD_REASONS\[kind\], holdOptions\)/, 'the verify run has its own hold reason');
   assert.equal((src.match(/[^.\w]hold\(/g) || []).length, 1, 'one place takes the hold');
   assert.equal((src.match(/host\.connectCheck\(/g) || []).length, 1, 'Connect is checked through one helper');
-  assert.match(src, /async \(label, fn\) => \{\s*await yieldToUi\(\);/, 'every step first lets the window paint');
+  assert.match(src, /async \(label, fn, opts\) => \{\s*await yieldToUi\(\);/, 'every step first lets the window paint');
 });
 
 test('static: no other renderer file makes a FileSession, writes, or loads a sound (filetests.js keeps its one read-only session)', () => {
@@ -1474,4 +1485,1092 @@ test('P2 LIST_STEP_TEXT (4.3): the listing\'s run says what it reads, in plain w
   assert.deepEqual(labels, ['Reading your Orba’s version', 'Listing the Bass sounds', 'Listing the sound folders', 'Listing the files of your sounds', 'Done']);
   assert.ok(steps.filter(s => s.phase !== 'done').every(s => s.phase === 'check'));
   assert.ok(!steps.some(s => /Checking|preset|sample/i.test(s.label)), steps.map(s => s.label).join(' | '));
+});
+
+// ---- P4b1 (2026-12-06): removing a sound (SPEC 6.4): planRemove, checkRemoveOnOrba, removeAndVerify, listSoundOnOrba ----
+// The simulated Orba holds the remove seeds (factory list, songs, saved state, MockUsed1); the sound is the Flow-like
+// test sound 'Flow1' (makeSound), put there by installAndVerify (or planted for the refusals). Nothing real is touched.
+const FLOW = () => makeSound({ stem: 'Flow1' });
+const DEL = MockTransport.match(SET, 0x09, 0x0003);
+const pathsOf = plan => [joinPath(plan.presetDir, plan.preset.name), ...plan.wavs.map(w => joinPath(w.dir, w.name))];
+const sizesOf = plan => [plan.preset.size, ...plan.wavs.map(w => w.size)];
+const HEX32 = /[0-9a-f]{32}/i;
+const CONNECT_OPEN = 'Artiphon Connect is open. Close it, then try again.';
+const CONNECT_UNCHECKED = 'The app could not check whether Artiphon Connect is open.';
+/** The simulated Orba with the remove seeds and Flow1 on it (installed, or planted with install: false). */
+async function removeSetup({ install = true, sound = FLOW(), ...o } = {}) {
+  const t = mock({ removeSeeds: true });
+  if (!install) {
+    const p = planUserPresetInstall(sound);
+    for (const w of p.wavs) t.fs.addFile(p.poolDir, w.name, w.bytes);
+    t.fs.addFile(p.presetDir, p.preset.name, p.preset.bytes);
+  }
+  const x = await harness({ t, releaseValue: { mode: 'control', modeReason: '' }, ...o });
+  if (install) { const ins = await x.install(sound); assert.equal(ins.e, undefined, ins.e?.message); }
+  const plan = x.tr.planRemove(sound).plan;
+  assert.ok(plan, 'Flow1 plans for a remove');
+  const mark = () => ({ requests: t.requests.length, marks: x.marks.length, holds: x.h.calls.length, releases: x.h.releases.length, saved: x.saved.length, connects: x.connectCalls(), deletes: t.deletes.length, slept: x.slept.length });
+  return { x, t, sound, plan, order: pathsOf(plan), at: mark(), mark };
+}
+const framesSince = (t, at) => t.requests.slice(at.requests).filter(DEL).length;
+const deletedSince = (t, at) => t.deletes.slice(at.deletes).map(d => joinPath(d.dir, d.name));
+const savedSteps = x => JSON.parse(x.saved.at(-1).text).result.steps;
+
+test('P4b1-S1 constants: HOLD_REASONS.remove, the leftover and cancel words, the outcomes, the file words and the step words', () => {
+  assert.deepEqual(Object.keys(HOLD_REASONS), ['install', 'load', 'check', 'list', 'remove']);
+  for (const r of Object.values(HOLD_REASONS)) assert.ok(r.length <= 28, r);
+  assert.equal(HOLD_REASONS.remove, 'Removing a sound');
+  assert.notEqual(HOLD_REASONS.remove, VERIFY_HOLD_REASON);
+  assert.equal(LEFTOVER_REMOVE, 'Removing {t} stopped.');
+  assert.equal(leftoverRemoveText('Flow1'), 'Removing Flow1 stopped.');
+  assert.equal(leftoverRemoveText(''), 'Removing a sound stopped.');
+  assert.equal(leftoverRemoveText(null), 'Removing a sound stopped.');
+  assert.equal(leftoverRemoveText('A$&B\u0007'), 'Removing A$&B stopped.', 'taken as it is (no replace patterns), no control characters');
+  assert.equal(REMOVE_CANCEL_WHY, 'the app was closing');
+  assert.deepEqual(REMOVE_OUTCOMES, ['removed', 'partly', 'nothing', 'checked', 'heldBack', 'refused', 'stopped']);
+  assert.ok(Object.isFrozen(REMOVE_OUTCOMES) && Object.isFrozen(REMOVE_TRANSFER_KEYS));
+  assert.deepEqual(REMOVE_TRANSFER_KEYS, ['onlyDifferent']);
+  assert.ok(!REMOVE_REFUSALS.includes('onlyDifferent'));
+  assert.deepEqual([removeFileWords(0, 10), removeFileWords(1, 10), removeFileWords(9, 10), removeFileWords(1, 2)], ['the settings file', 'sound file 1 of 9', 'sound file 9 of 9', 'sound file 1 of 1']);
+  const pool = `${USER_POOLS}/Flow1_${'e'.repeat(32)}`;
+  for (const [label, words] of [['read the factory list and version', 'Reading your Orba’s list of its own files'], ['read the Bass name', 'Reading which sound is your Bass'],
+    ['read the Bass name again', 'Reading which sound is your Bass'], ['list /Presets/Bass', 'Listing the Bass sounds'], [`list ${pool} (after)`, 'Listing what is left'],
+    [`list ${USER_POOLS}`, 'Listing the sound files'], [`list ${pool}`, 'Listing the sound files'], ['list /Songs', 'Checking your songs'], [`read song ${MOCK_SONGS.plain}`, 'Checking your songs'],
+    ['read /PersistentState.xml', 'Checking your Orba’s saved settings'], ['read /Presets/Lead/Other_x.artipreset (another sound)', 'Checking your other sounds'],
+    ['list /Presets', 'Checking your other sounds'], ['list /Presets/Lead', 'Checking your other sounds'], ['counters before', 'Checking the Orba'], ['counters after', 'Checking the Orba']]) {
+    assert.equal(REMOVE_STEP_TEXT(label), words, label);
+    assert.doesNotMatch(words, /preset|sample|rung|latch|transcript|'/i, words);
+  }
+});
+
+test('P4b1-S2 consent: a remove confirmation is { kind, presetName, fileCount, at }, a pre-check one { kind, presetName, at }; each used once, 2 minutes; nothing sent when refused', async () => {
+  const x = await harness({ t: mock({ removeSeeds: true }) });
+  const sound = FLOW();
+  const plan = x.tr.planRemove(sound).plan;
+  const now = x.clock, n = plan.wavs.length + 1;
+  const ok = { kind: 'remove', presetName: plan.preset.name, fileCount: n, at: now };
+  const okc = { kind: 'removeCheck', presetName: plan.preset.name, at: now };
+  const { fileCount: _f, ...noCount } = ok;
+  const badRemove = [undefined, null, {}, { ...ok, fileCount: n - 1 }, { ...ok, fileCount: String(n) }, { ...ok, presetName: `X${plan.preset.name}` }, { ...ok, extra: 1 }, noCount,
+    { ...ok, at: now - CONSENT_MAX_MS - 1 }, { ...ok, at: now + 1 }, okc, { ...okc, fileCount: n }, { kind: 'verify', presetName: plan.preset.name, at: now }];
+  for (const c of badRemove) {
+    const { e } = await settle(x.tr.removeAndVerify(sound, c, { expectedVersion: V }));
+    assert.match(e.message, /^refused: .*nothing was sent/, JSON.stringify(c));
+    assert.equal(e.sentNothing, true, JSON.stringify(c));
+  }
+  for (const c of [undefined, ok, { ...okc, fileCount: n }, { ...okc, extra: 1 }, { ...okc, at: now - CONSENT_MAX_MS - 1 }, { ...okc, presetName: 'Other_00000000000000000000000000000000.artipreset' }, { kind: 'verify', presetName: plan.preset.name, at: now }]) {
+    const { e } = await settle(x.tr.checkRemoveOnOrba(sound, c, { expectedVersion: V }));
+    assert.match(e.message, /^refused: .*nothing was sent/, JSON.stringify(c));
+    assert.equal(e.sentNothing, true);
+  }
+  assert.match((await settle(x.tr.removeAndVerify(sound, { ...ok, fileCount: n + 1 }, { expectedVersion: V }))).e.message, /different number of files/);
+  assert.equal(x.t.requests.length, 0);
+  assert.equal(x.h.calls.length, 0, 'the port was never taken');
+  assert.equal(x.connectCalls(), 0, 'refused before the Artiphon Connect check');
+  assert.deepEqual(x.marks, []);
+  assert.equal(x.tr.busy, false);
+  assert.equal(x.tr.stopped, null);
+  // used twice: the first use passes the confirmation (then Connect refuses), the second is refused as used
+  const y = await harness({ t: mock({ removeSeeds: true }), connect: () => CONNECT_OPEN });
+  for (const [c, go] of [[{ ...ok, at: y.clock - 3 }, c => y.tr.removeAndVerify(sound, c, { expectedVersion: V })], [{ ...okc, at: y.clock - 4 }, c => y.tr.checkRemoveOnOrba(sound, c, { expectedVersion: V })]]) {
+    let { e } = await settle(go(c));
+    assert.match(e.message, /Artiphon Connect is open/, 'it passed the confirmation, then Connect refused');
+    assert.equal(e.sentNothing, true);
+    ({ e } = await settle(go(c)));
+    assert.match(e.message, /already used/);
+    assert.equal(e.sentNothing, true);
+  }
+  assert.equal(y.t.requests.length, 0);
+  assert.equal(y.h.calls.length, 0);
+});
+
+test('static: P4b1-S3 the remove runs: one remove-only session made in the remove hold, the look session in the pre-check; the order; no recovery, no last look, no session property set', () => {
+  const src = stripComments(readFileSync(new URL('../src/renderer/soundtransfer.js', import.meta.url), 'utf8'));
+  const raw = readFileSync(new URL('../src/renderer/soundtransfer.js', import.meta.url), 'utf8');
+  const body = name => { const i = src.indexOf(`async ${name}(`); assert.ok(i > 0, name); const j = src.indexOf('} finally { busy = false; }', i); assert.ok(j > i, name); return src.slice(i, j); };
+  const rm = body('removeAndVerify'), ck = body('checkRemoveOnOrba');
+  assert.equal((src.match(/removeSession\(tx\)/g) || []).length, 1, 'one place makes the remove-only session');
+  assert.match(rm, /await held\('remove', p\.plan, [^\n]*async \(tx, \{ name, progress, describe \}\) => \{\s*started = true;\s*s = removeSession\(tx\);/, 'inside the remove hold, first thing');
+  assert.match(ck, /await held\('verify', p\.plan, [^\n]*async \(tx, \{ name, progress, describe \}\) => \{\s*started = true;\s*s = lookSession\(tx\);/);
+  assert.doesNotMatch(ck, /removeSession/);
+  for (const [name, b] of [['removeAndVerify', rm], ['checkRemoveOnOrba', ck]]) {
+    const at = re => { const m = re.exec(b); assert.ok(m, `${name}: ${re}`); return m.index; };
+    assert.ok(at(/begin\('/) < at(/planRemove\(sound\)/), `${name}: refusals first`);
+    assert.ok(at(/planRemove\(sound\)/) < at(/takeConsent\(consent, /), `${name}: the fresh plan and its gate before the confirmation`);
+    assert.ok(at(/takeConsent\(consent, /) < at(/await held\(/), `${name}: the confirmation before the Connect check and the hold`);
+    for (const bad of [/recover\(/, /lastLook\(/, /cleanupOwnFiles/, /deleteUnfinishedAfterRecovery/, /writableSession/, /loadSession/, /installUserPreset/, /\.deleteFile\(/, /readVersion\(/, /closeAfterAbort/]) assert.doesNotMatch(b, bad, `${name}: ${bad}`);
+    assert.ok(at(/const openAtStop = !!s\.openFile;/) < at(/whyOf\(s, r, /) && at(/whyOf\(s, r, /) < at(/await settleAfterStop\(s, name, progress\)/), `${name}: the why is read at the stop, before the settle`);
+  }
+  assert.match(ck, /removeUserPreset\(s, p\.plan, \{ step, r, expectedVersion, checkOnly: true \}\)/);
+  assert.match(rm, /removeUserPreset\(s, p\.plan, \{ step, r, expectedVersion, stopAfterPreset: stopAfterPreset === true, holdIfPresetGone: holdIfPresetGone === true \}\)/);
+  assert.match(rm, /takeConsent\(consent, \{ kind: 'remove', presetName: p\.plan\.preset\.name, fileCount \}\)/);
+  assert.match(ck, /takeConsent\(consent, \{ kind: 'removeCheck', presetName: p\.plan\.preset\.name \}\)/);
+  assert.doesNotMatch(src, /\b(s|look|session)\.[A-Za-z_$]+\s*(=(?!=)|\+\+|--)/, 'no session property is ever set');
+  assert.doesNotMatch(raw, /deleteCheckedFile/, 'never named, not even in a comment');
+  // the settle: only the extra Close of a stopped session, never recover() or its deletes
+  const settleSrc = src.slice(src.indexOf('async function settleAfterStop('), src.indexOf('function whyOf('));
+  assert.match(settleSrc, /if \(s\.openFile && s\.stopped\) \{\s*try \{ c\.closeAfterAbort = await s\.closeAfterAbort\(\); \}/);
+  for (const bad of [/recover\(/, /cleanupOwnFiles/, /deleteUnfinishedAfterRecovery/, /lastLook/, /deleteFile/]) assert.doesNotMatch(settleSrc, bad, `settleAfterStop: ${bad}`);
+  // the plan's gate on every remove plan; the plan and the gate see copies of the caller's bytes (the checkers' review of
+  // P4b1, N1); both runs call planRemove itself, never the returned object's (N2)
+  assert.match(src, /function planRemove\(sound\) \{[\s\S]*?const own = b => \(b instanceof Uint8Array \? Uint8Array\.from\(b\) : b\);[\s\S]*?new Map\(\[\.\.\.src\]\.map\(\(\[k, v\]\) => \[k, own\(v\)\]\)\)[\s\S]*?Object\.fromEntries\(Object\.entries\(src\)\.map\(\(\[k, v\]\) => \[k, own\(v\)\]\)\)[\s\S]*?planUserPresetRemove\(sound\.presetName, own\(sound\.presetBytes\), samples\)[\s\S]*?checkPresetAgainstTemplate\(plan\.preset\.bytes, \{ presetName: plan\.preset\.name \}\)[\s\S]*?if \(gate\?\.stem !== plan\.stem\)/);
+  assert.equal((src.match(/planUserPresetRemove\(/g) || []).length, 1, 'one place plans a remove');
+  for (const [name, b] of [['removeAndVerify', rm], ['checkRemoveOnOrba', ck]]) {
+    assert.match(b, /\n {10}p = planRemove\(sound\);\n/, `${name}: the fresh plan from planRemove itself`);
+    assert.doesNotMatch(b, /api\.planRemove|this\.planRemove/, `${name}: never through the returned object`);
+  }
+  // the result's log line never throws (a result made stays the result), and held's crash keeps its stop first
+  assert.match(src, /function logOutcome\(res, r\) \{\s*try \{[\s\S]*?\} catch \{\s*\}\s*\}/);
+  assert.match(src, /unexpected = e;\s*res = \{ why: 'the transfer stopped unexpectedly', fileMayBeOpen: true, settleMs: recoveryWaitMs \};\s*try \{ log\(`\$\{name\}: internal error: /);
+  // listSoundOnOrba is the listing's own run, with one row
+  const li = src.indexOf('async listSoundOnOrba(');
+  const l = src.slice(li, src.indexOf('\n    },', li));
+  assert.ok(l.length > 50 && l.length < 1000, `listSoundOnOrba's body (${l.length})`);
+  assert.match(l, /await api\.listOnOrba\(\[row\], \{ consent, onStep \}\)/);
+  for (const bad of [/held\(/, /Session\(/, /readFile\(/]) assert.doesNotMatch(l, bad, `listSoundOnOrba: ${bad}`);
+  // the stepper: the guards before fn, fn once, its own value
+  const st = src.slice(src.indexOf('const stepper = '), src.indexOf('async function lastLook('));
+  assert.ok(st.indexOf("throw asked('Stopped: you asked to stop.', 'cancel')") < st.indexOf('await fn()') && st.indexOf("throw asked(msg, 'connect')") < st.indexOf('await fn()'));
+  assert.equal((st.match(/fn\(\)/g) || []).length, 1, 'fn is called in one place');
+  // fn's own value given back and its own error rethrown; the record and the log lines cannot replace either (N3)
+  assert.match(st, /let value;\s*try \{ value = await fn\(\); \} catch \(e\) \{ keep\(false, e\); throw e; \}\s*keep\(true\);\s*return value;\s*\};/);
+  assert.match(st, /const keep = \(ok, e\) => \{\s*try \{\s*const ms = now\(\) - t0;\s*r\.steps\.push\([^\n]*\);\s*log\([^\n]*\);\s*\} catch \{\s*\}\s*\};/);
+  assert.match(src, /const quietLog = text => \{ try \{ log\(text\); \} catch \{\s*\} \};/);
+  const bareLogs = [...st.matchAll(/(?<![A-Za-z])log\(/g)].map(m => m.index);
+  const keepAt = st.indexOf('const keep = (ok, e) => {'), keepEnd = st.indexOf('} catch {', keepAt);
+  assert.ok(bareLogs.length === 1 && bareLogs[0] > keepAt && bareLogs[0] < keepEnd, 'every other log line of the stepper is quietLog');
+  assert.ok(st.indexOf("r.stepStop = { kind: 'cancel', label }") < st.indexOf('you asked to stop`)') && st.indexOf("r.stepStop = { kind: 'connect', label, message: msg }") < st.indexOf('stopped before "${label}": ${c}`)'), 'a stop is recorded before its log line');
+});
+
+test('P4b1-S4 the pre-check on the simulated Orba: checked, what would go in delete order, no DeleteFile; verify hold and marker; with delete-noanswer armed it never meets the fault', async () => {
+  const { x, t, sound, plan, order, at } = await removeSetup();
+  const res = await x.removeCheck(sound);
+  assert.equal(res.e, undefined, res.e?.message);
+  const r = res.r;
+  assert.deepEqual([r.ok, r.mode, r.outcome, r.key, r.held, r.mustList, r.presetThere, r.stopped], [true, 'check', 'checked', null, true, false, true, null]);
+  assert.deepEqual(r.wouldDelete, order, 'in delete order');
+  assert.equal(r.wouldDeleteBytes, plan.totalBytes);
+  assert.deepEqual([r.title, r.presetName, r.fileCount, r.totalBytes], ['Flow1', plan.preset.name, plan.wavs.length + 1, plan.totalBytes]);
+  assert.deepEqual([r.deleted, r.deleteFrames, r.deleteSent, r.leftFrom], [[], 0, false, 'checks']);
+  assert.deepEqual(r.leftFiles.map(f => f.words), ['the settings file', ...plan.wavs.map((w, i) => `sound file ${i + 1} of ${plan.wavs.length}`)]);
+  assert.equal(framesSince(t, at), 0, 'no SET 09/0003');
+  assert.deepEqual(t.deletes, []);
+  assert.deepEqual(x.marks.slice(at.marks), [['set', { kind: 'verify', presetName: plan.preset.name, startedAt: new Date(x.clock).toISOString() }], ['clear']]);
+  assert.equal(x.marker, null);
+  assert.equal(x.h.calls.at(-1).reason, VERIFY_HOLD_REASON);
+  assert.match(x.saved.at(-1).file, /^app-removecheck-.*\.json$/);
+  assert.equal(r.transcript.savedAs, x.saved.at(-1).file);
+  assert.equal(x.tr.stopped, null);
+  // again, with delete-noanswer armed: no DeleteFile ever meets it
+  assert.equal(applyMockFault(t, 'delete-noanswer'), true);
+  const at2 = { requests: t.requests.length };
+  const res2 = await x.removeCheck(sound);
+  assert.equal(res2.r.outcome, 'checked');
+  assert.equal(framesSince(t, at2), 0);
+  assert.equal(x.tr.stopped, null, 'no latch');
+  assert.equal(x.h.releases.at(-1).stopped, null, 'the release got no stopped');
+  assert.equal(x.h.releases.at(-1).settleMs, 0, 'settleMs 0');
+  assert.equal(x.marker, null, 'the marker is cleared');
+  assert.equal(t.faults.at(-1).times, 1, 'the fault is still armed');
+});
+
+test('P4b1-S5 the full remove: removed, the settings file then the sound files smallest first, each once; remove hold and marker; the Connect check before every delete and read-back', async () => {
+  const { x, t, sound, plan, order, at } = await removeSetup();
+  const res = await x.remove(sound);
+  assert.equal(res.e, undefined, res.e?.message);
+  const r = res.r;
+  assert.deepEqual([r.ok, r.mode, r.outcome, r.key, r.mustList, r.stopped, r.cancelled, r.presetGone], [true, 'remove', 'removed', null, false, null, false, true]);
+  assert.deepEqual(r.deleted, order);
+  assert.deepEqual(deletedSince(t, at), order, 'the Orba acted on these, in this order');
+  assert.equal(framesSince(t, at), order.length, 'one DeleteFile each');
+  assert.deepEqual([r.left, r.leftFiles, r.leftFrom, r.uncounted, r.inFlight, r.deleteFrames, r.deleteSent], [[], [], 'checks', [], null, order.length, true]);
+  assert.equal(x.tr.stopped, null, 'no latch');
+  assert.deepEqual(x.marks.slice(at.marks), [['set', { kind: 'remove', presetName: plan.preset.name, startedAt: new Date(x.clock).toISOString(), title: 'Flow1' }], ['clear']]);
+  assert.equal(x.marker, null);
+  assert.equal(x.h.calls.at(-1).reason, HOLD_REASONS.remove);
+  assert.equal(x.connectCalls() - at.connects, order.length * 2 + 1, 'once before the hold, once before each read-back before delete and each delete');
+  const steps = savedSteps(x);
+  for (const f of [plan.preset.name, ...plan.wavs.map(w => w.name)]) {
+    assert.equal(steps.filter(s => s.label === `delete ${f}` && s.ok).length, 1, f);
+    assert.equal(steps.filter(s => s.label === `read back before delete ${f}` && s.ok).length, 1, f);
+  }
+  assert.match(x.saved.at(-1).file, /^app-remove-.*\.json$/);
+  for (const p of order) assert.equal(t.fs.get(p.slice(0, p.lastIndexOf('/')), p.slice(p.lastIndexOf('/') + 1)), null, p);
+  assert.ok(t.fs.getDir(plan.poolDir), 'the empty folder stays');
+});
+
+test('P4b1-S6 first-remove mode: only the settings file goes (partly, left from the checks); the next run removes the sound files (presetGone already)', async () => {
+  const { x, t, sound, plan, order, at } = await removeSetup();
+  const res = await x.remove(sound, { stopAfterPreset: true });
+  const r = res.r;
+  assert.deepEqual([r.ok, r.outcome, r.key, r.mustList], [true, 'partly', null, false]);
+  assert.deepEqual(r.deleted, [order[0]]);
+  assert.deepEqual(deletedSince(t, at), [order[0]]);
+  assert.deepEqual([r.left, r.leftFrom, r.leftBytes], [order.slice(1), 'checks', plan.wavs.reduce((k, w) => k + w.size, 0)]);
+  assert.deepEqual(r.leftFiles.map(f => [f.words, f.different]), plan.wavs.map((w, i) => [`sound file ${i + 1} of ${plan.wavs.length}`, false]));
+  assert.equal(x.tr.stopped, null);
+  assert.equal(x.marker, null);
+  const at2 = { requests: t.requests.length, deletes: t.deletes.length };
+  const res2 = await x.remove(sound);
+  assert.deepEqual([res2.r.outcome, res2.r.presetGone, res2.r.presetThere], ['removed', 'already', false]);
+  assert.deepEqual(res2.r.deleted, order.slice(1));
+  assert.deepEqual(deletedSince(t, at2), order.slice(1));
+  // a fresh remove-only session for each run (1.3): this run's DeleteFile count and transcript hold only its own frames
+  assert.equal(res2.r.deleteFrames, order.length - 1);
+  assert.equal(res.r.deleteFrames, 1);
+  assert.equal(JSON.parse(x.saved.at(-1).text).summary.byOp.DeleteFile.out, order.length - 1);
+  assert.equal(res2.r.transcript.framesOut, t.requests.length - at2.requests, 'the session saw only this run\'s frames');
+  assert.ok(savedSteps(x).some(s => s.label.startsWith('skipped: ')));
+});
+
+test('P4b1-S7 holdIfPresetGone on the already path: heldBack, nothing deleted, ok', async () => {
+  const { x, t, sound, plan, order } = await removeSetup();
+  assert.equal((await x.remove(sound, { stopAfterPreset: true })).r.outcome, 'partly');
+  const at = { requests: t.requests.length, deletes: t.deletes.length };
+  const res = await x.remove(sound, { stopAfterPreset: true, holdIfPresetGone: true });
+  const r = res.r;
+  assert.deepEqual([r.ok, r.outcome, r.key, r.presetGone, r.mustList], [true, 'heldBack', null, 'already', false]);
+  assert.equal(framesSince(t, at), 0);
+  assert.deepEqual(r.deleted, []);
+  assert.deepEqual(r.left, order.slice(1));
+  assert.equal(r.leftBytes, plan.wavs.reduce((k, w) => k + w.size, 0));
+  assert.equal(x.tr.stopped, null);
+});
+
+test('P4b1-S8 a Stop between files: stopped after the file being removed (one DeleteFile), the app-closing latch, the marker kept; the next remove is refused', async () => {
+  const { x, t, sound, order, at } = await removeSetup();
+  const res = await x.remove(sound, { isCancelled: () => t.deletes.length - at.deletes === 1 });
+  const r = res.r;
+  assert.equal(res.e, undefined, res.e?.message);
+  assert.equal(framesSince(t, at), 1);
+  assert.deepEqual([r.ok, r.outcome, r.stopped, r.mustList, r.cancelled, r.deleteSent], [false, 'stopped', REMOVE_CANCEL_WHY, true, true, true]);
+  // the Stop is thrown as kind 'cancel' before the next delete's work: never a refusal of that delete (key null)
+  assert.deepEqual([r.key, r.reason, r.uncounted], [null, null, []]);
+  assert.deepEqual([r.deleted, r.leftFrom, r.left, r.inFlight], [[order[0]], 'plan', order.slice(1), null]);
+  assert.equal(x.tr.stopped, 'Removing Flow1 stopped early: the app was closing.');
+  assert.equal(x.marker?.kind, 'remove', 'the marker is kept');
+  assert.equal(x.marker?.title, 'Flow1');
+  assert.equal(x.h.releases.at(-1).stopped, REMOVE_CANCEL_WHY);
+  const again = await x.remove(sound);
+  assert.match(again.e.message, /Press Check the Orba first/);
+  assert.equal(again.e.sentNothing, true);
+});
+
+test('P4b1-S9 a Stop before the first step: stopped (not refused, though the step that took it turned it into a refusal key); nothing deleted; latched', async () => {
+  const { x, t, sound, at } = await removeSetup();
+  const res = await x.remove(sound, { isCancelled: () => true });
+  const r = res.r;
+  assert.deepEqual([r.outcome, r.cancelled, r.stopped, r.mustList, r.key], ['stopped', true, REMOVE_CANCEL_WHY, true, 'guards']);
+  assert.equal(framesSince(t, at), 0);
+  assert.equal(r.deleteSent, false);
+  assert.equal(r.leftFrom, 'plan');
+  assert.equal(x.tr.stopped, 'Removing Flow1 stopped early: the app was closing.');
+});
+
+test('P4b1-S10 Artiphon Connect opens during the remove: stopped before the next delete (its work never runs), key null; a check that cannot run stops the same way with its own words', async () => {
+  for (const [msg, why] of [[CONNECT_OPEN, CONNECT_STOP.open], [CONNECT_UNCHECKED, CONNECT_STOP.unchecked]]) {
+    let armed = false;
+    const { x, t, sound, plan, order, at } = await removeSetup({ connect: (k, tt) => (armed && tt.deletes.length >= 1 ? msg : null) });
+    armed = true;
+    const res = await x.remove(sound);
+    const r = res.r;
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.equal(r.deleteFrames, 1);
+    assert.equal(framesSince(t, at), 1);
+    assert.deepEqual([r.outcome, r.stopped, r.key, r.reason, r.uncounted, r.inFlight, r.mustList], ['stopped', why, null, null, [], null, true], msg);
+    assert.deepEqual(r.deleted, [order[0]]);
+    assert.equal(x.tr.stopped, `Removing Flow1 stopped early: ${why}.`);
+    const steps = savedSteps(x);
+    assert.equal(steps.filter(s => s.label === `delete ${plan.wavs[0].name}`).length, 0, 'the 2nd delete step never ran its work');
+    assert.ok(steps.some(s => s.label === `delete ${plan.preset.name}` && s.ok));
+  }
+});
+
+test('P4b1-S11 a lost DeleteFile reply (delete-noanswer:2): never resent; stopped; what is left worked out from the plan; the file in flight named; the release waits 10 s', async () => {
+  const { x, t, sound, order, at } = await removeSetup();
+  assert.equal(applyMockFault(t, 'delete-noanswer:2'), true);
+  const res = await x.remove(sound);
+  const r = res.r;
+  assert.equal(res.e, undefined, res.e?.message);
+  assert.equal(framesSince(t, at), 2, 'exactly 2 DeleteFile frames: the lost one is not sent again');
+  assert.deepEqual([r.outcome, r.stopped, r.mustList, r.leftFrom, r.inFlight], ['stopped', 'the Orba stopped answering', true, 'plan', order[1]]);
+  assert.deepEqual(r.deleted, [order[0]]);
+  assert.deepEqual(r.left, order.slice(1), 'the file in flight may still be there');
+  assert.equal(x.h.releases.at(-1).settleMs, 10000, 'settleMs = recoveryWaitMs');
+  assert.equal(x.tr.stopped, 'Removing Flow1 stopped early: the Orba stopped answering.');
+  assert.notEqual(x.marker, null);
+});
+
+test('P4b1-S12 a file left open at the stop: the 10 s wait and one extra Close (never recover()); the why says a file may be open (read before the settle); no DeleteFile', async () => {
+  const { x, t, sound, plan, at } = await removeSetup();
+  const target = plan.wavs[0].name;
+  let armed = false;
+  const isOpenRead = p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === target;
+  t.fault(p => { if (isOpenRead(p)) armed = true; return armed && isClose(p); }, { mode: 'drop-reply', times: 1 });
+  const res = await x.remove(sound);
+  const r = res.r;
+  assert.equal(res.e, undefined, res.e?.message);
+  assert.deepEqual([r.outcome, r.stopped, r.mustList], ['stopped', 'a file may still be open on the Orba', true]);
+  assert.equal(framesSince(t, at), 0, 'no DeleteFile (recover() would send one for the unfinished file)');
+  assert.deepEqual(x.slept.slice(at.slept), [10000], 'the 10 s wait');
+  const firstOpen = t.requests.findIndex((p, i) => i >= at.requests && isOpenRead(p));
+  assert.ok(firstOpen > 0);
+  assert.equal(t.requests.slice(firstOpen).filter(isClose).length, 2, 'the Close whose reply was lost, then one extra Close');
+  assert.ok(x.logs.some(l => /^app-remove: after the stop: extra Close /.test(l)), x.logs.filter(l => /after the stop/.test(l)).join(' | '));
+  assert.equal(x.tr.stopInfo.fileMayBeOpen, true, 'open at the stop');
+  assert.equal(x.h.releases.at(-1).settleMs, 10000);
+  assert.equal(x.tr.stopped, 'Removing Flow1 stopped early: a file may still be open on the Orba.');
+});
+
+test('P4b1-S13 refusals on the real stack: the key, nothing deleted, no latch, the marker cleared, no listing needed', async () => {
+  const songFile = `Flow1Song_${'5'.repeat(32)}.artisong`;
+  const ascii = s => Uint8Array.from(s, c => c.charCodeAt(0));
+  const CASES = [
+    ['bassIsThis', ({ t }) => { t.regs.bassName = 'Flow1'; }],
+    ['songUses', ({ t }) => { t.fs.addFile('/Songs', songFile, ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<SongEntry name="Mine" tempo="100.0" tagList="#mock" uuid="0">\r\n  <PresetRef fileName="Other_${'6'.repeat(32)}.artipreset" name="Flow1" fileHash="0"/>\r\n</SongEntry>\r\n`)); }, r => assert.equal(r.subject, 'Flow1Song')],
+    ['songUnread', ({ t }) => { applyMockFault(t, 'song-unreadable'); }, r => assert.equal(r.subject, 'MockSong3')],
+    ['orbaChanged', () => ({ expectedVersion: 'a'.repeat(40) })],
+    ['extraFile', ({ t, plan }) => { t.fs.addFile(plan.poolDir, `Extra_${'7'.repeat(32)}.wav`, testWav(100, 1)); }, r => assert.equal(r.subject, 'Extra.wav')],
+    ['presetDiffers', ({ t, plan }) => { const b = Uint8Array.from(plan.preset.bytes); b[b.length - 3] ^= 1; t.fs.addFile(plan.presetDir, plan.preset.name, b); }],
+    ['onlyDifferent', ({ t, plan }) => {
+      t.fs.remove(plan.presetDir, plan.preset.name);
+      for (const w of plan.wavs.slice(1)) t.fs.remove(plan.poolDir, w.name);
+      t.fs.addFile(plan.poolDir, plan.wavs[0].name, testWav(plan.wavs[0].size, 99));
+    }, r => { assert.deepEqual(r.leftDifferent.map(d => d.words), [`sound file 1 of ${r.fileCount - 1}`]); assert.equal(r.leftFiles[0].different, true); }],
+  ];
+  for (const [key, arrange, more] of CASES) {
+    const s = await removeSetup({ install: false });
+    const o = arrange(s) || {};
+    for (const [mode, go] of [['check', () => s.x.removeCheck(s.sound, o)], ['remove', () => s.x.remove(s.sound, o)]]) {
+      const at = s.mark();
+      const res = await go();
+      assert.equal(res.e, undefined, `${key} ${mode}: ${res.e?.message}`);
+      const r = res.r;
+      assert.deepEqual([r.outcome, r.key, r.mustList, r.ok, r.deleteFrames, r.held], ['refused', key, false, false, 0, true], `${key} ${mode}`);
+      assert.equal(framesSince(s.t, at), 0, `${key} ${mode}`);
+      assert.equal(s.x.tr.stopped, null, `${key} ${mode}: no latch`);
+      assert.equal(s.x.marker, null, `${key} ${mode}: the marker is cleared`);
+      assert.ok(r.subject == null || !HEX32.test(r.subject), r.subject);
+      assert.doesNotMatch(JSON.stringify(r), /nothing was removed|could not be read|uses Flow1/i, 'no refusal text in the result');
+      more?.(r);
+    }
+  }
+  // MockUsed1 (the seeded user sound a song uses) fails the gate: notMine/gate before any session, not songUses
+  const x = await harness({ t: mock({ removeSeeds: true }) });
+  const used = mockUsedSound();
+  for (const go of [() => x.tr.removeAndVerify(used, null, { expectedVersion: V }), () => x.tr.checkRemoveOnOrba(used, null, { expectedVersion: V })]) {
+    const r = await go();
+    assert.deepEqual([r.outcome, r.key, r.reason, r.held, r.mustList, r.presetName], ['refused', 'notMine', 'gate', false, false, used.presetName]);
+  }
+  assert.equal(x.t.requests.length, 0);
+  assert.equal(x.h.calls.length, 0);
+  assert.ok(x.logs.some(l => l.startsWith(`plan ${used.presetName}: notMine (gate): rule `)), 'the gate refusal is logged with its rule');
+});
+
+test('P4b1-S14 removeOutcomeOf: every key and stop to its outcome; mustList; deleteSent from DeleteFile frames only; what is left; hints and subjects; no text or detail', () => {
+  const s = FLOW();
+  const P = planUserPresetRemove(s.presetName, s.presetBytes, s.samples);
+  const O = pathsOf(P), SZ = sizesOf(P), nw = P.wavs.length;
+  const base = (over = {}) => ({ presetGone: false, deleted: [], deletedUncounted: [], leftDifferent: [], absent: [], left: O.slice(), leftBytes: P.totalBytes, refused: false, refusedWhy: null, partly: false, pass: false, checkedOnly: false, wouldDelete: [], wouldDeleteBytes: 0, heldBack: false, steps: [], ...over });
+  const refusedR = (key, extra = {}, over = {}) => base({ refused: true, refusedWhy: { key, text: `TEXT-${key}`, detail: `DETAIL-${key}`, ...extra }, ...over });
+  const oc = (r, out = {}, top = {}) => removeOutcomeOf({ mode: 'remove', plan: P, title: 'Flow1', out: { result: r, why: null, threw: false, errorKind: null, error: null, deleteFrames: 0, ...out }, ...top });
+  const pick = x => [x.outcome, x.key, x.mustList, x.leftFrom];
+  const seen = new Set();
+  const clean = x => { seen.add(x.outcome); const j = JSON.stringify(x); assert.doesNotMatch(j, /TEXT-|DETAIL-/, j.slice(0, 200)); return x; };
+  // every refusal key of install.js, notPlain included
+  for (const key of REMOVE_REFUSALS) assert.deepEqual(pick(clean(oc(refusedR(key)))), ['refused', key, false, 'checks'], key);
+  // onlyDifferent: a pass that found only files that differ
+  const od = clean(oc(base({ pass: true, nothingToDelete: true, presetGone: 'already', leftDifferent: [{ name: P.wavs[0].name, path: O[1], size: 5 }], left: [O[1]], leftBytes: 5 })));
+  assert.deepEqual(pick(od), ['refused', 'onlyDifferent', false, 'checks']);
+  // the stops (every one a stop, mustList, what is left worked out from the plan)
+  for (const [what, r, out, cancelled] of [
+    ['timeout', base(), { threw: true, errorKind: 'timeout', why: 'the Orba stopped answering' }],
+    ['watchdog', base(), { threw: true, errorKind: 'watchdog', why: 'the Orba stayed busy' }],
+    ['open file', base(), { threw: true, why: 'a file may still be open on the Orba' }],
+    ['connect', base({ stepStop: { kind: 'connect', label: `delete ${P.wavs[0].name}` } }), { threw: true, errorKind: 'connect', why: CONNECT_STOP.open }],
+    ['cancel', base({ stepStop: { kind: 'cancel', label: 'x' } }), { threw: true, errorKind: 'cancel', why: REMOVE_CANCEL_WHY }, true],
+    ['a plain Error after a delete', base({ deleted: [O[0]] }), { threw: true, why: 'the remove stopped part way', deleteFrames: 1 }],
+    ['NO_ANSWER_AFTER', base({ pass: true, deleted: O.slice(), left: [], leftBytes: 0 }), { why: 'the Orba did not answer after it', deleteFrames: O.length }],
+  ]) {
+    const x = clean(oc(r, out));
+    assert.deepEqual(pick(x), ['stopped', null, true, 'plan'], what);
+    assert.equal(x.cancelled, !!cancelled, what);
+    assert.equal(x.stopped, out.why);
+    assert.deepEqual(x.left, O.filter(p => !(r.deleted ?? []).includes(p)), what);
+    // a pre-check never needs a listing, also when it stopped
+    assert.equal(clean(oc(r, out, { mode: 'check' })).mustList, false, `${what} (check)`);
+  }
+  // a plain Error before any delete: a refusal (internal, thrown), what is left from the plan
+  const th = clean(oc(base({ left: [] }), { threw: true }));
+  assert.deepEqual([...pick(th), th.reason, th.left], ['refused', 'internal', false, 'plan', 'thrown', O]);
+  // internal/noResult after a delete went out, and an uncounted file
+  const nr = clean(oc(refusedR('internal', { reason: 'noResult', file: O[0] }, { deletedUncounted: [O[0]], left: O.slice(1) }), { deleteFrames: 1 }));
+  assert.deepEqual([nr.outcome, nr.key, nr.reason, nr.mustList, nr.deleteSent, nr.uncounted], ['refused', 'internal', 'noResult', true, true, [O[0]]]);
+  assert.ok(!nr.left.includes(O[0]));
+  const un = clean(oc(base({ deleted: [O[0]], deletedUncounted: [O[1]] }), { threw: true, why: 'the Orba stopped answering', deleteFrames: 2 }));
+  assert.deepEqual([un.outcome, un.mustList, un.inFlight, un.left], ['stopped', true, null, O.slice(2)], 'the uncounted file is not left, nor in flight');
+  assert.equal(clean(oc(refusedR('internal', { reason: 'oneShot' }, { deletedUncounted: [O[0]] }), { deleteFrames: 1 })).mustList, true, 'uncounted: list first');
+  // changedAtDelete: earlier files went, no listing needed; the file named by its words
+  const cd = clean(oc(refusedR('changedAtDelete', { file: O[2] }, { deleted: [O[0], O[1]], left: O.slice(2) }), { deleteFrames: 2 }));
+  assert.deepEqual([cd.outcome, cd.key, cd.mustList, cd.deleteSent, cd.subject], ['refused', 'changedAtDelete', false, true, `sound file 2 of ${nw}`]);
+  // deleteSent is the DeleteFile frames only: a delete step that began but sent nothing (fileOpen) is not a delete
+  const began = { deletesBegun: 1, lastDeleteName: P.wavs[0].name };
+  const fo0 = clean(oc(refusedR('internal', { reason: 'fileOpen' }, began), { deleteFrames: 0 }));
+  assert.deepEqual([fo0.deleteSent, fo0.mustList, fo0.inFlight], [false, false, null]);
+  const fo1 = clean(oc(refusedR('internal', { reason: 'fileOpen' }, began), { deleteFrames: 1 }));
+  assert.deepEqual([fo1.deleteSent, fo1.mustList, fo1.inFlight], [true, true, O[1]]);
+  // a pass that left only files that differ is removed (not partly); partly is first-remove mode only
+  const rm = clean(oc(base({ pass: true, presetGone: true, deleted: [O[0], ...O.slice(2)], leftDifferent: [{ name: P.wavs[0].name, path: O[1], size: 7 }], left: [O[1]], leftBytes: 7 }), { deleteFrames: O.length - 1 }));
+  assert.deepEqual([rm.outcome, rm.ok, rm.mustList], ['removed', true, false]);
+  assert.deepEqual(rm.leftFiles, [{ path: O[1], words: `sound file 1 of ${nw}`, size: 7, different: true }]);
+  assert.deepEqual(rm.leftDifferent, [{ name: P.wavs[0].name, path: O[1], size: 7, words: `sound file 1 of ${nw}` }]);
+  const pt = clean(oc(base({ partly: true, presetGone: true, deleted: [O[0]], left: O.slice(1), leftBytes: P.totalBytes - SZ[0] }), { deleteFrames: 1 }));
+  assert.deepEqual([pt.outcome, pt.ok, pt.mustList, pt.leftFrom, pt.leftBytes], ['partly', true, false, 'checks', P.totalBytes - SZ[0]]);
+  assert.deepEqual(pick(clean(oc(base({ heldBack: true, presetGone: 'already', left: O.slice(1) })))), ['heldBack', null, false, 'checks']);
+  assert.deepEqual(pick(clean(oc(base({ pass: true, nothingToDelete: true, left: [], leftBytes: 0 })))), ['nothing', null, false, 'checks']);
+  const ck = clean(oc(base({ pass: true, checkedOnly: true, wouldDelete: O.slice(), wouldDeleteBytes: P.totalBytes }), {}, { mode: 'check' }));
+  assert.deepEqual([ck.outcome, ck.presetThere, ck.wouldDelete, ck.wouldDeleteBytes, ck.mustList], ['checked', true, O, P.totalBytes, false]);
+  assert.deepEqual(pick(oc(base({ pass: true, checkedOnly: true }))), ['refused', 'internal', false, 'checks'], 'a check result in a remove is no remove (noOutcome)');
+  assert.equal(oc(base({})).reason, 'noOutcome');
+  // a crash in the work: a stop, a listing first, whatever the frames
+  for (const frames of [0, 3]) {
+    const cr = clean(removeOutcomeOf({ mode: 'remove', plan: P, title: 'Flow1', crashed: { why: 'the transfer stopped unexpectedly', deleteFrames: frames } }));
+    assert.deepEqual([cr.outcome, cr.mustList, cr.stopped, cr.deleteSent, cr.leftFrom], ['stopped', true, 'the transfer stopped unexpectedly', frames > 0, 'plan']);
+  }
+  // a plan refusal: refused before any session, held false, its detail not in the result
+  const pr = clean(removeOutcomeOf({ mode: 'remove', planRefusal: { key: 'notPlain', reason: 'plan', detail: 'DETAIL-plan' }, presetName: 'x' }));
+  assert.deepEqual([pr.outcome, pr.key, pr.reason, pr.held, pr.mustList, pr.presetThere], ['refused', 'notPlain', 'plan', false, false, false]);
+  // hints for bassUnsure (the last Bass name read)
+  const hint = names => oc(refusedR('bassUnsure', {}, { bassNames: names })).hint;
+  for (const b of ['Bass\u0080', 'A\tB', '---', 'é']) assert.equal(hint(['Orba 2 Bass', b]), 'bassNotPlain', JSON.stringify(b));
+  assert.equal(hint(['Orba 2 Bass', 'Flow12']), 'bassLike');
+  assert.equal(hint(['Flow12', null]), 'bassLike', 'the last name that is not empty');
+  assert.equal(oc(refusedR('bassIsThis', {}, { bassNames: ['Flow1'] })).hint, null);
+  // subjects: from the refusal's file only, never a 32-hex id
+  const subj = (key, file) => oc(refusedR(key, { file })).subject;
+  assert.equal(subj('songUses', `/Songs/Flow1Song_${'a'.repeat(32)}.artisong`), 'Flow1Song');
+  assert.equal(subj('songUnread', `/Songs/${MOCK_SONGS.unreadable}`), 'MockSong3');
+  assert.equal(subj('otherUses', `/Presets/Lead/Other_${'b'.repeat(32)}.artipreset`), 'Other');
+  assert.equal(subj('otherUnread', '/Presets/Lead/Folder'), 'Folder');
+  assert.equal(subj('extraFile', `${P.poolDir}/Extra_${'c'.repeat(32)}.wav`), 'Extra.wav');
+  assert.equal(subj('stateUses', '/PersistentState.xml'), null);
+  assert.equal(subj('presetDiffers', O[0]), null);
+  assert.equal(oc(refusedR('songUses')).subject, null, 'no file, no subject');
+  for (const key of [...REMOVE_REFUSALS, 'onlyDifferent']) {
+    const x = oc(refusedR(key, { file: O[3] }, { left: O.slice() }));
+    assert.ok(x.subject == null || !HEX32.test(x.subject), `${key}: ${x.subject}`);
+    for (const f of x.leftFiles) assert.doesNotMatch(f.words, HEX32);
+  }
+  for (const o of ['removed', 'partly', 'nothing', 'checked', 'heldBack', 'refused', 'stopped']) assert.ok(seen.has(o), o);
+  assert.deepEqual([...seen].filter(o => !REMOVE_OUTCOMES.includes(o)), []);
+});
+
+test('P4b1-S15 planRemove: the plan\'s own keys (notMine, factory, noPcCopy, notPlain), then always the gate (notMine, gate); the title decoded', async () => {
+  const x = await harness();
+  const good = FLOW();
+  const ok = x.tr.planRemove(good);
+  assert.ok(ok.plan);
+  assert.equal(ok.title, 'Flow1');
+  assert.ok(Array.isArray(ok.plan.soundNames) && ok.plan.soundNames.length, 'soundNames (checker note R1)');
+  const samples = new Map(good.samples); samples.delete([...samples.keys()][2]);
+  const flagged = makeSound({ stem: 'Flow1', edit: setAttr('PresetEntry', 'factory', '1') });
+  const notPlain = { ...good, presetBytes: Uint8Array.from(String.fromCharCode(...good.presetBytes).replace('<SoundPreset', '<!-- x --><SoundPreset'), c => c.charCodeAt(0)) };
+  for (const [sound, key, reason] of [
+    [null, 'notMine', 'noSound'], ['x', 'notMine', 'noSound'],
+    [{ ...good, presetName: 'bad name.artipreset' }, 'notMine', 'plan'],
+    [flagged, 'factory', 'plan'],
+    [{ ...good, samples }, 'noPcCopy', 'plan'],
+    [notPlain, 'notPlain', 'plan'],
+    [makeSound({ stem: 'Flow1', edit: setAttr('PresetEntry', 'description', 'my sound') }), 'notMine', 'gate'],
+    [makeSound({ stem: 'Flow1', edit: setAttr('Compatibility', 'audioEngineMinor', '5') }), 'notMine', 'gate'],
+    [makeSound({ stem: 'Flow1', presetName: `OTHER_${'1f0'.padEnd(32, '0')}.artipreset` }), 'notMine', 'gate'],
+  ]) {
+    const p = x.tr.planRemove(sound);
+    assert.equal(p.plan, undefined, JSON.stringify(sound?.presetName));
+    assert.deepEqual([p.key, p.reason], [key, reason], `${sound?.presetName}: ${p.detail}`);
+  }
+  assert.ok(x.logs.some(l => /^plan .*: notMine \(gate\): (rule \d|stem)/.test(l)));
+  assert.equal(x.t.requests.length, 0);
+  assert.equal(removeTitleOf({ title: 'A&amp;B\u0007' }), 'A&B');
+  assert.equal(removeTitleOf({ title: '  Low &#66;oom  ' }), 'Low Boom');
+  assert.equal(removeTitleOf(null), '');
+  assert.equal(removeTitleOf({ title: 'x'.repeat(80) }).length, 64);
+});
+
+test('P4b1-S16 a remove marker left by a run that never finished: its own words with its title (or the stem); stopInfo kind remove; unknown and unreadable stay LEFTOVER_STOP', async () => {
+  const name = `Flow1_${'1f'.padEnd(32, '0')}.artipreset`;
+  for (const [m, words] of [[{ kind: 'remove', presetName: name, startedAt: 'then', title: 'Low Boom' }, 'Removing Low Boom stopped.'],
+    [{ kind: 'remove', presetName: name, startedAt: 'then' }, 'Removing Flow1 stopped.'], [{ kind: 'remove', presetName: name, title: '' }, 'Removing Flow1 stopped.'],
+    [{ kind: 'remove', presetName: 'odd', title: 7 }, 'Removing a sound stopped.']]) {
+    const x = await harness({ marker: m });
+    assert.equal(x.tr.stopped, words, JSON.stringify(m));
+    assert.deepEqual(x.tr.stopInfo, { kind: 'remove', endedAt: x.clock, fileMayBeOpen: true, reconnected: false });
+    assert.doesNotMatch(x.tr.stopped, /being sent/);
+    const r = await x.remove(FLOW());
+    assert.match(r.e.message, /Press Check the Orba first/);
+    assert.equal(r.e.sentNothing, true);
+  }
+  for (const [m, kind] of [[{ kind: 'erase', presetName: name }, 'unknown'], [{ odd: 1 }, 'unknown']]) {
+    const y = await harness({ marker: m });
+    assert.equal(y.tr.stopped, LEFTOVER_STOP, kind);
+    assert.equal(y.tr.stopInfo.kind, kind);
+  }
+});
+
+test('P4b1-S17 latch words: a stopped pre-check says "Checking Flow1 on the Orba stopped early", a stopped remove "Removing Flow1 stopped early"', async () => {
+  for (const [go, words] of [[(x, s) => x.removeCheck(s), 'Checking Flow1 on the Orba stopped early: the Orba stopped answering.'], [(x, s) => x.remove(s), 'Removing Flow1 stopped early: the Orba stopped answering.']]) {
+    const { x, t, sound, at } = await removeSetup({ install: false });
+    t.fault(MockTransport.match(GET, 0x03, 0x001b), { mode: 'drop-reply', times: 1 });   // the Bass name read gets no answer
+    const res = await go(x, sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.equal(res.r.outcome, 'stopped');
+    assert.equal(x.tr.stopped, words);
+    assert.equal(framesSince(t, at), 0);
+    assert.equal(res.r.mustList, res.r.mode === 'remove');
+  }
+});
+
+test('P4b1-S18 listSoundOnOrba: one sound, all / some / none / odd with what is there; versionOk; the listing\'s hold, consent and latch; no marker', async () => {
+  const { x, t, sound, plan } = await removeSetup({ install: false });
+  const row = rowOf(sound);
+  const list = (o = {}) => settle(x.tr.listSoundOnOrba(row, { consent: x.consent('list'), ...o }));
+  const wavs = plan.wavs.map(w => w.name);
+  const marks = x.marks.length;
+  let res = await list({ expectedVersion: V });
+  assert.equal(res.e, undefined, res.e?.message);
+  assert.deepEqual([res.r.ok, res.r.row.result, res.r.versionOk, res.r.version], [true, 'all', true, V]);
+  assert.deepEqual([res.r.there.preset, [...res.r.there.wavs].sort(), res.r.there.extra], [true, [...wavs].sort(), []]);
+  assert.equal(x.h.calls.at(-1).reason, HOLD_REASONS.list);
+  assert.equal((await list({ expectedVersion: 'b'.repeat(40) })).r.versionOk, false);
+  assert.equal((await list()).r.versionOk, false, 'no version known: false');
+  t.fs.remove(plan.presetDir, plan.preset.name);
+  res = await list();
+  assert.deepEqual([res.r.row.result, res.r.there.preset, res.r.there.wavs.length], ['some', false, wavs.length]);
+  t.fs.addFile(plan.poolDir, 'Extra.wav', testWav(100, 2));
+  res = await list();
+  assert.deepEqual([res.r.row.result, res.r.there.extra], ['odd', ['Extra.wav']]);
+  t.fs.remove(plan.poolDir, 'Extra.wav');
+  for (const w of wavs) t.fs.remove(plan.poolDir, w);
+  res = await list();
+  assert.deepEqual([res.r.row.result, res.r.there], ['none', { preset: false, wavs: [], extra: [] }]);
+  assert.equal(x.marks.length, marks, 'no marker written');
+  assert.equal(t.requests.filter(DEL).length, 0);
+  assert.equal(t.requests.filter(p => isCmd(p, SET, 0x09, 0x0001) || isCmd(p, SET, 0x09, 0x0008)).length, 0, 'nothing written');
+  // a remove consent is not a listing's
+  const bad = await settle(x.tr.listSoundOnOrba(row, { consent: x.consent('remove', sound) }));
+  assert.match(bad.e.message, /^refused: /);
+  // a row the PC copy cannot read: there is null
+  const odd = await settle(x.tr.listSoundOnOrba({ id: 'x', presetName: 'bad', presetBytes: null }, { consent: x.consent('list') }));
+  assert.deepEqual([odd.r.row.result, odd.r.there], [null, null]);
+  // a stop throws as listOnOrba does, and latches as a listing
+  let versionDone = false;
+  t.fault(p => { if (isClose(p)) versionDone = true; return versionDone && isCmd(p, GET, 0x01, 0x0010); }, { mode: 'drop-reply', times: 1 });
+  const st = await list();
+  assert.match(st.e?.message ?? '', /no reply/);
+  assert.equal(x.tr.stopped, 'Listing what is on your Orba stopped early: the Orba stopped answering.');
+  assert.equal(x.tr.stopInfo.kind, 'list');
+  assert.equal(x.marks.length, marks, 'no marker on a stop either');
+});
+
+test('P4b1-S19 a plain throw after the first delete (no kind): the remove still resolves, stopped part way, a listing first, the marker kept', async () => {
+  const { x, t, sound, order, at } = await removeSetup();
+  const res = await x.remove(sound, { isCancelled: () => { if (t.deletes.length - at.deletes === 1) throw new Error('boom'); return false; } });
+  assert.equal(res.e, undefined, res.e?.message);
+  const r = res.r;
+  assert.deepEqual([r.outcome, r.stopped, r.deleteSent, r.mustList, r.cancelled], ['stopped', 'the remove stopped part way', true, true, false]);
+  assert.deepEqual(r.deleted, [order[0]]);
+  assert.equal(framesSince(t, at), 1);
+  assert.equal(x.marker?.kind, 'remove');
+  assert.equal(x.tr.stopped, 'Removing Flow1 stopped early: the remove stopped part way.');
+});
+
+test('P4b1-S20 a throw after the hold (the transcript\'s log line throws): a result all the same, internal / afterRun; a DeleteFile that went out means a listing first', async () => {
+  const hook = l => { if (l.startsWith('app-remove: ') && l.includes('frames out')) throw new Error('log broke'); };
+  const a = await removeSetup({ logHook: hook });
+  const ra = await a.x.remove(a.sound);
+  assert.equal(ra.e, undefined, ra.e?.message);
+  assert.deepEqual([ra.r.key, ra.r.reason, ra.r.outcome, ra.r.deleteSent, ra.r.mustList, ra.r.leftFrom, ra.r.held], ['internal', 'afterRun', 'refused', true, true, 'unknown', true]);
+  assert.deepEqual([ra.r.deleted, ra.r.left, ra.r.leftFiles], [[], [], []]);
+  assert.equal(ra.r.deleteFrames, a.order.length);
+  assert.equal(a.x.tr.busy, false);
+  const b = await removeSetup({ install: false, logHook: hook });
+  b.t.regs.bassName = 'Flow1';
+  const rb = await b.x.remove(b.sound);
+  assert.equal(rb.e, undefined);
+  assert.deepEqual([rb.r.key, rb.r.reason, rb.r.deleteSent, rb.r.mustList], ['internal', 'afterRun', false, false]);
+  assert.equal(b.x.tr.busy, false);
+});
+
+test('P4b1-S21 nothing sent: a hold that fails, begin and the confirmation refuse with sentNothing; nothing is asked of the Orba, no marker', async () => {
+  for (const go of [(x, s) => x.remove(s), (x, s) => x.removeCheck(s)]) {
+    const x = await harness({ t: mock({ removeSeeds: true }), holdRefuse: 'not connected' });
+    const { e } = await go(x, FLOW());
+    assert.equal(e.message, 'not connected');
+    assert.equal(e.sentNothing, true);
+    assert.equal(x.t.requests.length, 0);
+    assert.deepEqual(x.marks, [], 'the marker was never written');
+    assert.equal(x.tr.busy, false);
+    assert.equal(x.tr.stopped, null);
+  }
+  // before init, without a full host, while busy
+  const n = await harness({ noInit: true });
+  const ni = await n.remove(FLOW());
+  assert.match(ni.e.message, /has not started up yet/);
+  assert.equal(ni.e.sentNothing, true);
+  const h = await harness({ hostOver: { connectCheck: async () => null } });
+  const gap = await settle(h.tr.checkRemoveOnOrba(FLOW(), null));
+  assert.match(gap.e.message, /not set up/);
+  assert.equal(gap.e.sentNothing, true);
+  const { x, sound } = await removeSetup({ install: false });
+  const first = x.remove(sound);
+  const busy = await x.removeCheck(sound);
+  assert.match(busy.e.message, /another sound transfer is still running/);
+  assert.equal(busy.e.sentNothing, true);
+  assert.equal((await first).r.outcome, 'removed');
+  // the marker cannot be written: refused, nothing sent after the hold
+  const m = await removeSetup({ install: false });
+  const host = { connectCheck: async () => null, saveTranscript: async () => {}, transferState: { get: async () => null, set: async () => { throw new Error('disk full'); }, clear: async () => {} } };
+  const tr = createSoundTransfer({ hold: m.x.h.hold, host, sessionOptions: { timeoutMs: 60 }, sleep: async () => {}, now: () => m.x.clock });
+  await tr.init();
+  const before = m.t.requests.length;
+  const mk = await settle(tr.removeAndVerify(m.sound, { kind: 'remove', presetName: m.plan.preset.name, fileCount: m.order.length, at: m.x.clock }, { expectedVersion: V }));
+  assert.match(mk.e.message, /could not note that a transfer is starting/);
+  assert.equal(mk.e.sentNothing, true);
+  assert.equal(m.t.requests.length, before);
+});
+
+test('P4b1-S22 progress: no file named during the song, state and other-sound checks; the bar moves only with the sound\'s own read-backs; the skipped step and the 10 s wait name no file', async () => {
+  const { x, sound, plan } = await removeSetup();
+  const steps = [];
+  const res = await x.remove(sound, { stopAfterPreset: true, onStep: s => { steps.push(s); x.advance(PROGRESS_MS); } });
+  assert.equal(res.r.outcome, 'partly');
+  const n = plan.wavs.length + 1;
+  assert.ok(steps.every(s => s.file.n === n && s.bytesTotal === 2 * plan.totalBytes));
+  const checks = steps.filter(z => /songs|saved settings|other sounds|Bass|list of its own files|sound files|Checking the Orba/.test(z.label));
+  assert.ok(checks.length > 5);
+  for (const s of checks) assert.equal(s.file.i, 0, s.label);
+  const firstPre = steps.findIndex(s => s.phase === 'precheck');
+  assert.ok(firstPre > 0);
+  assert.ok(steps.slice(0, firstPre).every(s => s.bytesDone === 0), 'nothing before the first read-back');
+  assert.ok(steps.filter(s => s.phase === 'precheck').every(s => s.file.i >= 1 && /^Checking file \d+ of \d+$/.test(s.label)));
+  assert.ok(steps.some(s => s.phase === 'delete' && s.file.i === 1 && s.label === `Removing file 1 of ${n}`));
+  assert.ok(!steps.some(s => /preset|sample|[0-9a-f]{32}|\//i.test(s.label)), steps.map(s => s.label).join(' | '));
+  // the full run: bytesDone reaches the total only in the delete phase of the last file (or at the end)
+  const steps2 = [];
+  const res2 = await x.remove(sound, { onStep: s => { steps2.push(s); x.advance(PROGRESS_MS); } });
+  assert.equal(res2.r.outcome, 'removed');
+  const skipped = steps2.filter(s => s.label === 'The settings file is not on your Orba. Only sound files are removed.');
+  assert.ok(skipped.length >= 1);
+  assert.ok(skipped.every(s => s.file.i === 0 && s.phase === 'delete'));
+  const full = steps2.findIndex(s => s.bytesDone === s.bytesTotal);
+  assert.ok(full >= 0);
+  assert.ok(steps2[full].phase === 'done' || (steps2[full].phase === 'delete' && steps2[full].file.i === n), JSON.stringify(steps2[full]));
+  // the 10 s wait after a file left open names no file
+  const y = await removeSetup({ install: false });
+  let armed = false;
+  y.t.fault(p => { if (isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === y.plan.wavs[0].name) armed = true; return armed && isClose(p); }, { mode: 'drop-reply', times: 1 });
+  const steps3 = [];
+  await y.x.remove(y.sound, { onStep: s => { steps3.push(s); y.x.advance(PROGRESS_MS); } });
+  const wait = steps3.filter(s => s.phase === 'recover');
+  assert.ok(wait.length >= 1, steps3.map(s => s.phase).join(' '));
+  assert.ok(wait.every(s => s.file.i === 0 && s.label === 'Waiting 10 seconds for the Orba'));
+});
+
+test('P4b1-S23 the round-4 reasons (caseTwin, bareId, oneShot, noResult, notPlain at a delete): each under its key, its reason kept for the engine, its text and detail only in the log', async () => {
+  const s = FLOW();
+  const P = planUserPresetRemove(s.presetName, s.presetBytes, s.samples);
+  const O = pathsOf(P);
+  const base = (over = {}) => ({ presetGone: false, deleted: [], deletedUncounted: [], leftDifferent: [], absent: [], left: O.slice(), leftBytes: P.totalBytes, refused: false, refusedWhy: null, partly: false, pass: false, checkedOnly: false, wouldDelete: [], wouldDeleteBytes: 0, heldBack: false, steps: [], ...over });
+  const oc = (mode, key, why, over = {}, out = {}) => removeOutcomeOf({ mode, plan: P, title: 'Flow1', out: { result: base({ refused: true, refusedWhy: { key, text: `TEXT-${key}`, detail: `DETAIL-${key}`, ...why }, ...over }), why: null, threw: false, errorKind: null, error: null, deleteFrames: 0, ...out } });
+  const pick = x => [x.outcome, x.key, x.reason, x.mustList, x.deleteSent];
+  const ROWS = [
+    ['caseTwin: the settings file', ['presetDiffers', { reason: 'caseTwin', file: O[0] }], ['refused', 'presetDiffers', 'caseTwin', false, false], null],
+    ['caseTwin: the pool folder', ['extraFile', { reason: 'caseTwin', file: P.poolDir }], ['refused', 'extraFile', 'caseTwin', false, false], 'Flow1'],
+    ['caseTwin: a sound file', ['extraFile', { reason: 'caseTwin', file: O[2] }], ['refused', 'extraFile', 'caseTwin', false, false], undefined],
+    ['bareId: a song', ['songUses', { reason: 'bareId', file: `/Songs/Mine_${'8'.repeat(32)}.artisong` }], ['refused', 'songUses', 'bareId', false, false], 'Mine'],
+    ['bareId: another sound', ['otherUses', { reason: 'bareId', file: `/Presets/Lead/Other_${'9'.repeat(32)}.artipreset` }], ['refused', 'otherUses', 'bareId', false, false], 'Other'],
+    ['bareId: the saved state', ['stateUses', { reason: 'bareId', file: '/PersistentState.xml' }], ['refused', 'stateUses', 'bareId', false, false], null],
+    ['oneShot before any delete', ['internal', { reason: 'oneShot' }], ['refused', 'internal', 'oneShot', false, false], null],
+    ['oneShot at a delete that went out (uncounted)', ['internal', { reason: 'oneShot', file: O[1] }, { deleted: [O[0]], deletedUncounted: [O[1]], presetGone: true }, { deleteFrames: 2 }], ['refused', 'internal', 'oneShot', true, true], null],
+    ['noResult of a Bass read (nothing deleted: a listing first all the same)', ['internal', { reason: 'noResult' }], ['refused', 'internal', 'noResult', true, false], null],
+    ['notPlain at the first delete (nothing sent)', ['internal', { reason: 'notPlain', file: O[0] }], ['refused', 'internal', 'notPlain', false, false], null],
+    ['notPlain at a later delete', ['internal', { reason: 'notPlain', file: O[1] }, { deleted: [O[0]], presetGone: true }, { deleteFrames: 1 }], ['refused', 'internal', 'notPlain', true, true], null],
+  ];
+  for (const [what, args, want, subject] of ROWS) {
+    const x = oc('remove', ...args);
+    assert.deepEqual(pick(x), want, what);
+    assert.doesNotMatch(JSON.stringify(x), /TEXT-|DETAIL-/, what);
+    if (subject !== undefined) assert.equal(x.subject, subject, what);
+    assert.ok(x.subject == null || !HEX32.test(x.subject), `${what}: ${x.subject}`);
+    // the same refusal in a pre-check never asks for a listing
+    assert.equal(oc('check', ...args).mustList, false, `${what} (check)`);
+  }
+  // On the real stack: a song that names Flow1 only by its settings file's 32-hex id (reason bareId). The result keeps the
+  // key and the reason; the refusal's text is logged (one line with the reason), never put in the result.
+  const r1 = await removeSetup({ install: false });
+  const id = /_([0-9a-f]{32})\.artipreset$/i.exec(r1.plan.preset.name)[1];
+  const ascii = t => Uint8Array.from(t, c => c.charCodeAt(0));
+  r1.t.fs.addFile('/Songs', `Mine_${'8'.repeat(32)}.artisong`, ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<SongEntry name="Mine" tempo="100.0" tagList="#mock" uuid="0">\r\n  <PresetRef fileName="Renamed_${id}.artipreset" name="Renamed" fileHash="0"/>\r\n</SongEntry>\r\n`));
+  for (const [mode, go] of [['check', () => r1.x.removeCheck(r1.sound)], ['remove', () => r1.x.remove(r1.sound)]]) {
+    const at = r1.mark();
+    const logsAt = r1.x.logs.length;
+    const res = await go();
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual(pick(res.r), ['refused', 'songUses', 'bareId', false, false], mode);
+    assert.equal(res.r.subject, 'Mine');
+    assert.equal(framesSince(r1.t, at), 0);
+    assert.equal(r1.x.tr.stopped, null);
+    assert.equal(r1.x.marker, null);
+    assert.doesNotMatch(JSON.stringify(res.r), /uses Flow1/);
+    const line = r1.x.logs.slice(logsAt).filter(l => l.startsWith(`${mode === 'check' ? 'remove check' : 'remove'} ${r1.plan.preset.name}: `));
+    assert.deepEqual(line, [`${mode === 'check' ? 'remove check' : 'remove'} ${r1.plan.preset.name}: refused songUses (bareId): Mine uses Flow1.`], mode);
+  }
+});
+
+test('P4b1-S24 a read the Orba answers with an error refuses with its key (SPEC 6.8 item 8; no latch); a reply that is no answer stops the run, also before any delete', async () => {
+  const BASS_READ = MockTransport.match(GET, 0x03, 0x001b);
+  for (const [mode, go, words] of [['check', (x, sd) => x.removeCheck(sd), 'Checking Flow1 on the Orba stopped early: the Orba reported a problem.'],
+    ['remove', (x, sd) => x.remove(sd), 'Removing Flow1 stopped early: the Orba reported a problem.']]) {
+    // an error answer (01 00 0F) to the Bass name read: bassUnread, a refusal like any other
+    const a = await removeSetup({ install: false });
+    a.t.fault(BASS_READ, { mode: 'reply', reply: [0x01, 0x00, 0x0f], times: 1 });
+    const ra = await go(a.x, a.sound);
+    assert.equal(ra.e, undefined, ra.e?.message);
+    assert.deepEqual([ra.r.outcome, ra.r.key, ra.r.stopped, ra.r.mustList, ra.r.deleteFrames], ['refused', 'bassUnread', null, false, 0], mode);
+    assert.equal(a.x.tr.stopped, null, `${mode}: no latch`);
+    assert.equal(a.x.marker, null, `${mode}: the marker is cleared`);
+    assert.equal(framesSince(a.t, a.at), 0);
+    // a reply that is not an answer (an ACK 00 to a GET: kind 'protocol'): a stop, latched, though the step turned it into bassUnread
+    const b = await removeSetup({ install: false });
+    b.t.fault(BASS_READ, { mode: 'reply', reply: [0x01, 0x00, 0x00], times: 1 });
+    const rb = await go(b.x, b.sound);
+    assert.equal(rb.e, undefined, rb.e?.message);
+    assert.deepEqual([rb.r.outcome, rb.r.key, rb.r.stopped, rb.r.mustList, rb.r.deleteFrames], ['stopped', 'bassUnread', 'the Orba reported a problem', mode === 'remove', 0], mode);
+    assert.equal(b.x.tr.stopped, words);
+    assert.notEqual(b.x.marker, null, `${mode}: the marker is kept`);
+    assert.equal(framesSince(b.t, b.at), 0);
+  }
+});
+
+test('P4b1-S25 each run reads the Orba afresh: a sound file changed just before its delete is changedAtDelete (the settings file already gone); after a passing pre-check, a song that names Flow1, then a changed settings file, refuse the remove', async () => {
+  const ascii = s => Uint8Array.from(s, c => c.charCodeAt(0));
+  // (a) The Connect check just before the 2nd delete changes that sound file's last byte on the simulated Orba.
+  let target = null, changed = 0;
+  const a = await removeSetup({ install: false, connect: (k, tt) => {
+    if (target && tt.deletes.length === 1 && changed === 0) {
+      const n = tt.fs.get(target.dir, target.name);
+      const b = Uint8Array.from(n.data); b[b.length - 1] ^= 1;
+      tt.fs.addFile(target.dir, target.name, b, { attr: n.attr });
+      changed++;
+    }
+    return null;
+  } });
+  target = a.plan.wavs[0];
+  const ra = await a.x.remove(a.sound);
+  assert.equal(ra.e, undefined, ra.e?.message);
+  assert.equal(changed, 1, 'the file was changed once, just before its delete');
+  assert.deepEqual([ra.r.outcome, ra.r.key, ra.r.reason, ra.r.mustList, ra.r.deleteSent, ra.r.deleteFrames, ra.r.stopped], ['refused', 'changedAtDelete', null, false, true, 1, null]);
+  assert.equal(ra.r.subject, `sound file 1 of ${a.plan.wavs.length}`);
+  assert.deepEqual(ra.r.deleted, [a.order[0]]);
+  assert.deepEqual(deletedSince(a.t, a.at), [a.order[0]], 'only the settings file went');
+  assert.equal(framesSince(a.t, a.at), 1);
+  assert.ok(a.t.fs.get(target.dir, target.name), 'the changed file is still there');
+  assert.equal(a.x.tr.stopped, null, 'no latch');
+  assert.doesNotMatch(JSON.stringify(ra.r), /changed on your Orba/, 'no refusal text in the result');
+  // (b) A pre-check that passes, then the Orba changes before the remove: each remove reads it again.
+  const b = await removeSetup({ install: false });
+  const pre = await b.x.removeCheck(b.sound);
+  assert.equal(pre.e, undefined, pre.e?.message);
+  assert.equal(pre.r.outcome, 'checked');
+  const song = `Later_${'7'.repeat(32)}.artisong`;
+  b.t.fs.addFile('/Songs', song, ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<SongEntry name="Later" tempo="100.0" tagList="#mock" uuid="0">\r\n  <PresetRef fileName="${b.plan.preset.name}" name="Flow1" fileHash="0"/>\r\n</SongEntry>\r\n`));
+  let at = b.mark();
+  const rb = await b.x.remove(b.sound);
+  assert.equal(rb.e, undefined, rb.e?.message);
+  assert.deepEqual([rb.r.outcome, rb.r.key, rb.r.mustList, rb.r.deleteFrames], ['refused', 'songUses', false, 0]);
+  assert.equal(rb.r.subject, 'Later');
+  assert.equal(framesSince(b.t, at), 0);
+  // the song goes, the settings file changes: the next remove refuses presetDiffers, nothing deleted
+  b.t.fs.remove('/Songs', song);
+  const p = Uint8Array.from(b.plan.preset.bytes); p[p.length - 3] ^= 1;
+  b.t.fs.addFile(b.plan.presetDir, b.plan.preset.name, p);
+  at = b.mark();
+  const rc = await b.x.remove(b.sound);
+  assert.equal(rc.e, undefined, rc.e?.message);
+  assert.deepEqual([rc.r.outcome, rc.r.key, rc.r.mustList, rc.r.deleteFrames], ['refused', 'presetDiffers', false, 0]);
+  assert.equal(framesSince(b.t, at), 0);
+  // the settings file put back as the PC copy: the remove goes through
+  b.t.fs.addFile(b.plan.presetDir, b.plan.preset.name, b.plan.preset.bytes);
+  at = b.mark();
+  const rd = await b.x.remove(b.sound);
+  assert.equal(rd.e, undefined, rd.e?.message);
+  assert.equal(rd.r.outcome, 'removed');
+  assert.deepEqual(deletedSince(b.t, at), b.order);
+  assert.equal(b.x.tr.stopped, null);
+});
+
+test('P4b1-S26 each run plans its own sound afresh: two sounds checked and removed one after the other by one transfer; each run deletes only its own files, under its own title', async () => {
+  const { x, t, sound, order, mark } = await removeSetup();
+  const two = makeSound({ stem: 'Flow2', seed: 2 });
+  const ins = await x.install(two);
+  assert.equal(ins.e, undefined, ins.e?.message);
+  const plan2 = x.tr.planRemove(two).plan;
+  assert.ok(plan2, 'Flow2 plans for a remove');
+  const order2 = pathsOf(plan2);
+  assert.equal(order2.some(p => order.includes(p)), false, 'no file shared');
+  const c1 = await x.removeCheck(sound);
+  assert.deepEqual([c1.e, c1.r.outcome, c1.r.title, c1.r.wouldDelete], [undefined, 'checked', 'Flow1', order]);
+  const c2 = await x.removeCheck(two);
+  assert.deepEqual([c2.e, c2.r.outcome, c2.r.title, c2.r.wouldDelete], [undefined, 'checked', 'Flow2', order2]);
+  const at1 = mark();
+  const r1 = await x.remove(sound);
+  assert.deepEqual([r1.e, r1.r.outcome, r1.r.title, r1.r.presetName], [undefined, 'removed', 'Flow1', sound.presetName]);
+  assert.deepEqual(deletedSince(t, at1), order);
+  const at2 = mark();
+  const r2 = await x.remove(two);
+  assert.deepEqual([r2.e, r2.r.outcome, r2.r.title, r2.r.presetName, r2.r.fileCount], [undefined, 'removed', 'Flow2', two.presetName, order2.length]);
+  assert.deepEqual(deletedSince(t, at2), order2, 'only Flow2\'s files, in its own delete order');
+  assert.equal(x.marks.slice(at2.marks)[0][1].title, 'Flow2', 'the marker names Flow2');
+});
+
+test('P4b1-S27 a crash in the work whose DeleteFile count is not known counts as one that went out (deleteSent, a listing first); an uncounted delete asks for a listing whatever the count says', () => {
+  const s = FLOW();
+  const P = planUserPresetRemove(s.presetName, s.presetBytes, s.samples);
+  for (const crashed of [{ why: 'the transfer stopped unexpectedly' }, { why: 'x', deleteFrames: NaN }, { why: 'x', deleteFrames: -1 }, { why: 'x', deleteFrames: '2' }, { why: 'x', deleteFrames: null }]) {
+    const r = removeOutcomeOf({ mode: 'remove', plan: P, title: 'Flow1', crashed });
+    assert.deepEqual([r.outcome, r.deleteSent, r.deleteFrames, r.mustList, r.leftFrom], ['stopped', true, 1, true, 'plan'], JSON.stringify(crashed));
+  }
+  const z = removeOutcomeOf({ mode: 'remove', plan: P, title: 'Flow1', crashed: { why: 'x', deleteFrames: 0 } });
+  assert.deepEqual([z.deleteSent, z.deleteFrames, z.mustList], [false, 0, true], 'a known 0: none went out, still a stop');
+  // A file in deletedUncounted is gone from the Orba: a listing first on its own, also when the count says no DeleteFile
+  // went out (the result must not hang on the count alone), and never in left.
+  const O = pathsOf(P);
+  for (const reason of ['oneShot', 'notPlain', null]) {
+    const u = removeOutcomeOf({ mode: 'remove', plan: P, title: 'Flow1', out: { result: { deleted: [], deletedUncounted: [O[0]], leftDifferent: [], absent: [], left: O.slice(1), refused: true, refusedWhy: { key: 'internal', text: 'x', reason } }, why: null, threw: false, deleteFrames: 0 } });
+    assert.deepEqual([u.outcome, u.key, u.deleteSent, u.mustList, u.uncounted, u.left.includes(O[0])], ['refused', 'internal', false, true, [O[0]], false], String(reason));
+  }
+});
+
+// ---- P4b1, the checkers' review (2026-12-06): the crash branch on the real stack, a log that throws, the plan's own bytes,
+// and the remove's options. Each "(a)", "(b)", ... names one setup; the mutation rows of mut-p4b1 say which one fails.
+test('P4b1-S28 held() throws after the work started: the run resolves through the crash branch (never sentNothing): stopped, the DeleteFiles counted from the session, a listing first, latched, the marker kept', async () => {
+  const UNEXPECTED = 'the transfer stopped unexpectedly';
+  const broke = () => { throw new Error('log broke'); };
+  // A release that fails when armed (the fake hold returns this thenable), so held() itself throws after a clean run.
+  let breakRelease = false;
+  const releaseValue = { then: (ok, no) => (breakRelease ? no(new Error('release broke')) : ok({ mode: 'control', modeReason: '' })) };
+  // (a) a lost DeleteFile reply (delete-noanswer:2); held latches, then its "universal stop" log line throws.
+  {
+    const { x, t, sound, order, at } = await removeSetup({ logHook: l => { if (/^app-remove: universal stop: /.test(l)) broke(); } });
+    assert.equal(applyMockFault(t, 'delete-noanswer:2'), true);
+    const res = await x.remove(sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    const r = res.r;
+    assert.deepEqual([r.ok, r.mode, r.outcome, r.stopped, r.key, r.held], [false, 'remove', 'stopped', UNEXPECTED, null, true]);
+    assert.equal(framesSince(t, at), 2);
+    assert.deepEqual([r.deleteSent, r.deleteFrames, r.mustList, r.leftFrom], [true, 2, true, 'plan'], 'the DeleteFile count is the session\'s');
+    assert.deepEqual([r.deleted, r.left], [[], order], 'the result is lost: every file may still be there');
+    assert.equal(x.tr.stopped, 'Removing Flow1 stopped early: the Orba stopped answering.', 'held latched before its log line threw');
+    assert.equal(x.tr.stopInfo.kind, 'remove');
+    assert.deepEqual([x.marker?.kind, x.marker?.title], ['remove', 'Flow1'], 'the marker is kept');
+    assert.equal(x.h.releases.at(-1).stopped, 'the Orba stopped answering');
+    assert.equal(x.tr.busy, false);
+    assert.match(x.saved.at(-1).file, /^app-remove-.*\.json$/);
+    assert.equal(JSON.parse(x.saved.at(-1).text).result.crashed, true, 'the crash branch saved the session');
+    const again = await x.remove(sound);
+    assert.match(again.e.message, /Press Check the Orba first/);
+    assert.equal(again.e.sentNothing, true);
+  }
+  // (b) a clean full remove whose release fails and whose release log line throws: held throws with no latch set, so
+  // the crash branch latches; every DeleteFile went out (the session's count), the marker was never cleared.
+  {
+    const { x, t, sound, order, at } = await removeSetup({ releaseValue, logHook: l => { if (/^app-remove: release: /.test(l)) broke(); } });
+    breakRelease = true;
+    const res = await x.remove(sound);
+    breakRelease = false;
+    assert.equal(res.e, undefined, res.e?.message);
+    const r = res.r;
+    assert.deepEqual([r.outcome, r.stopped, r.deleteSent, r.deleteFrames, r.mustList, r.leftFrom], ['stopped', UNEXPECTED, true, order.length, true, 'plan']);
+    assert.deepEqual(deletedSince(t, at), order, 'the Orba removed every file');
+    assert.equal(framesSince(t, at), order.length);
+    assert.equal(x.tr.stopped, `Removing Flow1 stopped early: ${UNEXPECTED}.`, 'the crash branch set the latch');
+    assert.deepEqual(x.tr.stopInfo, { kind: 'remove', endedAt: x.clock, fileMayBeOpen: true, reconnected: false });
+    assert.deepEqual([x.marker?.kind, x.marker?.presetName], ['remove', sound.presetName], 'the marker is kept');
+    assert.equal(x.tr.busy, false);
+  }
+  // (c) the pre-check: the Bass name read gets no answer; held latches, then its "universal stop" log line throws.
+  {
+    const { x, t, sound, at } = await removeSetup({ install: false, logHook: l => { if (/^app-removecheck: universal stop: /.test(l)) broke(); } });
+    t.fault(MockTransport.match(GET, 0x03, 0x001b), { mode: 'drop-reply', times: 1 });
+    const res = await x.removeCheck(sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    const r = res.r;
+    assert.deepEqual([r.ok, r.mode, r.outcome, r.stopped, r.deleteSent, r.deleteFrames, r.mustList, r.wouldDelete], [false, 'check', 'stopped', UNEXPECTED, false, 0, false, []]);
+    assert.equal(framesSince(t, at), 0);
+    assert.equal(x.tr.stopped, 'Checking Flow1 on the Orba stopped early: the Orba stopped answering.');
+    assert.equal(x.tr.stopInfo.kind, 'verify');
+    assert.equal(x.marker?.kind, 'verify', 'the marker is kept');
+    assert.equal(x.tr.busy, false);
+    // latched: the next pre-check and the next remove are refused until Check the Orba, nothing sent
+    const before = t.requests.length;
+    for (const go of [() => x.removeCheck(sound), () => x.remove(sound)]) {
+      const again = await go();
+      assert.match(again.e?.message ?? '(resolved)', /Press Check the Orba first/);
+      assert.equal(again.e.sentNothing, true);
+    }
+    assert.equal(t.requests.length, before);
+  }
+  // (d) a passing pre-check whose release fails and whose release log line throws: the crash branch latches as a check.
+  {
+    const { x, t, sound, at } = await removeSetup({ install: false, releaseValue, logHook: l => { if (/^app-removecheck: release: /.test(l)) broke(); } });
+    breakRelease = true;
+    const res = await x.removeCheck(sound);
+    breakRelease = false;
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.mode, res.r.outcome, res.r.stopped, res.r.deleteFrames, res.r.mustList], ['check', 'stopped', UNEXPECTED, 0, false]);
+    assert.equal(framesSince(t, at), 0);
+    assert.equal(x.tr.stopped, `Checking Flow1 on the Orba stopped early: ${UNEXPECTED}.`);
+    assert.deepEqual(x.tr.stopInfo, { kind: 'verify', endedAt: x.clock, fileMayBeOpen: true, reconnected: false });
+    assert.equal(x.marker?.kind, 'verify');
+  }
+  // (e) the work itself throws (the extra Close's log line, after a file was left open inside the 2nd delete) and held's
+  // own "internal error" log line throws too: the release still carries the stop and the 10 s wait.
+  {
+    let at = null;
+    const { x, t, sound, plan, ...s } = await removeSetup({ logHook: l => { if (/^app-remove: (after the stop|internal error): /.test(l)) broke(); } });
+    at = s.at;
+    const target = plan.wavs[0].name;
+    let armed = false;
+    const isOpenRead = p => isCmd(p, SET, 0x09, 0x0000) && slotText(p.slice(132, 260)) === target;
+    t.fault(p => { if (t.deletes.length > at.deletes && isOpenRead(p)) armed = true; return armed && isClose(p); }, { mode: 'drop-reply', times: 1 });
+    const res = await x.remove(sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.outcome, res.r.stopped, res.r.deleteSent, res.r.deleteFrames, res.r.mustList], ['stopped', UNEXPECTED, true, 1, true]);
+    assert.equal(framesSince(t, at), 1);
+    assert.ok(x.logs.some(l => /^app-remove: after the stop: extra Close /.test(l)), 'the work threw at the extra Close\'s log line');
+    assert.deepEqual([x.h.releases.at(-1).stopped, x.h.releases.at(-1).settleMs], [UNEXPECTED, 10000], 'the release carries the stop and waits 10 s');
+    assert.equal(x.tr.stopped, `Removing Flow1 stopped early: ${UNEXPECTED}.`);
+    assert.equal(x.tr.stopInfo.fileMayBeOpen, true);
+    assert.equal(x.marker?.kind, 'remove');
+    assert.ok(x.slept.slice(at.slept).includes(10000));
+  }
+});
+
+test('P4b1-S29 a log that throws never decides a step: fn\'s own value is counted, fn\'s own error decides, a stop is recorded before its log line; the result\'s own log line cannot make it afterRun', async () => {
+  const broke = () => { throw new Error('log broke'); };
+  // (a) every step's "ok" line throws: the remove still counts every delete (fn's own value), nothing uncounted.
+  {
+    const { x, t, sound, order, at } = await removeSetup({ logHook: l => { if (/^app-remove: .*: ok \(\d+ ms\)$/.test(l)) broke(); } });
+    const res = await x.remove(sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.outcome, res.r.key, res.r.uncounted, res.r.mustList], ['removed', null, [], false]);
+    assert.deepEqual([res.r.deleted, deletedSince(t, at)], [order, order]);
+    assert.ok(savedSteps(x).filter(s => s.ok && s.label.startsWith('delete ')).length === order.length, 'each step is still recorded');
+    assert.equal(x.tr.stopped, null);
+  }
+  // (b) a sound file changed just before its delete (as S25 (a)), and the step's "FAILED" line throws: fn's own refusal
+  // decides (changedAtDelete), never "the remove stopped part way".
+  {
+    let target = null, changed = 0;
+    const s = await removeSetup({ install: false, logHook: l => { if (/^app-remove: .*: FAILED: /.test(l)) broke(); }, connect: (k, tt) => {
+      if (target && tt.deletes.length === 1 && changed === 0) {
+        const n = tt.fs.get(target.dir, target.name);
+        const b = Uint8Array.from(n.data); b[b.length - 1] ^= 1;
+        tt.fs.addFile(target.dir, target.name, b, { attr: n.attr });
+        changed++;
+      }
+      return null;
+    } });
+    target = s.plan.wavs[0];
+    const res = await s.x.remove(s.sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.equal(changed, 1);
+    assert.deepEqual([res.r.outcome, res.r.key, res.r.stopped, res.r.deleteFrames, res.r.mustList], ['refused', 'changedAtDelete', null, 1, false]);
+    assert.equal(s.x.tr.stopped, null);
+  }
+  // (c) Artiphon Connect opens before the 2nd delete and the stepper's "stopped before" line throws: still a Connect stop.
+  {
+    let armed = false;
+    const s = await removeSetup({ connect: (k, tt) => (armed && tt.deletes.length >= 1 ? CONNECT_OPEN : null), logHook: l => { if (/^app-remove: stopped before "/.test(l)) broke(); } });
+    armed = true;
+    const res = await s.x.remove(s.sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.outcome, res.r.stopped, res.r.key, res.r.deleteFrames], ['stopped', CONNECT_STOP.open, null, 1]);
+    assert.equal(s.x.tr.stopped, `Removing Flow1 stopped early: ${CONNECT_STOP.open}.`);
+  }
+  // (d) a Stop after the first file and the same line throws: still the app-closing stop.
+  {
+    const s = await removeSetup({ logHook: l => { if (/^app-remove: stopped before "/.test(l)) broke(); } });
+    const res = await s.x.remove(s.sound, { isCancelled: () => s.t.deletes.length - s.at.deletes === 1 });
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.outcome, res.r.stopped, res.r.cancelled, res.r.deleteFrames], ['stopped', REMOVE_CANCEL_WHY, true, 1]);
+  }
+  // (e) the result's own log line throws: the result made stands (removed, checked), never internal / afterRun.
+  {
+    const s = await removeSetup({ logHook: l => { if (/^remove (check )?\S+\.artipreset: /.test(l)) broke(); } });
+    const pre = await s.x.removeCheck(s.sound);
+    assert.deepEqual([pre.e, pre.r.outcome, pre.r.reason], [undefined, 'checked', null]);
+    const res = await s.x.remove(s.sound);
+    assert.deepEqual([res.e, res.r.outcome, res.r.reason, res.r.deleted, res.r.leftFrom], [undefined, 'removed', null, s.order, 'checks']);
+  }
+});
+
+test('P4b1-S30 the plan is made from copies of the caller\'s bytes (a change in place later changes nothing), and both runs plan for themselves (never through the returned object)', async () => {
+  // (a) the plan holds its own copies of the settings file and every sound file, from a Map or a plain object
+  const x = await harness();
+  for (const make of [s => s, s => ({ ...s, samples: Object.fromEntries(s.samples) })]) {
+    const sound = make(FLOW());
+    const get = name => (sound.samples instanceof Map ? sound.samples.get(name) : sound.samples[name]);
+    const p = x.tr.planRemove(sound);
+    assert.ok(p.plan, p.detail);
+    assert.notEqual(p.plan.preset.bytes, sound.presetBytes, 'not the caller\'s own array');
+    for (const w of p.plan.wavs) assert.notEqual(w.bytes, get(w.name), w.name);
+    const keep = { preset: Uint8Array.from(p.plan.preset.bytes), wavs: p.plan.wavs.map(w => Uint8Array.from(w.bytes)) };
+    sound.presetBytes.fill(0x20);
+    for (const w of p.plan.wavs) get(w.name).fill(0);
+    assert.deepEqual(p.plan.preset.bytes, keep.preset);
+    p.plan.wavs.forEach((w, i) => assert.deepEqual(w.bytes, keep.wavs[i], w.name));
+  }
+  // (b) the caller changes its bytes in place during the remove (at the Connect check before the hold, after the plan
+  // and its gate): the run removes what was planned and checked, from the plan's own copies
+  let flip = null;
+  const s = await removeSetup({ connect: () => { if (flip) { flip(); flip = null; } return null; } });
+  const before = Uint8Array.from(s.sound.presetBytes);
+  flip = () => { s.sound.presetBytes[s.sound.presetBytes.length >> 1] ^= 1; s.sound.samples.get(s.plan.wavs[0].name)[100] ^= 1; };
+  const res = await s.x.remove(s.sound);
+  assert.equal(flip, null, 'the bytes were changed during the run');
+  assert.notDeepEqual(s.sound.presetBytes, before);
+  assert.equal(res.e, undefined, res.e?.message);
+  assert.deepEqual([res.r.outcome, res.r.deleted], ['removed', s.order]);
+  assert.deepEqual(deletedSince(s.t, s.at), s.order);
+  // (c) the returned object's planRemove replaced after the confirmations were made: both runs plan for themselves
+  const y = await removeSetup({ install: false });
+  const cc = y.x.consent('removeCheck', y.sound), cr = y.x.consent('remove', y.sound);
+  y.x.tr.planRemove = () => { throw new Error('the returned object was used'); };
+  const pre = await settle(y.x.tr.checkRemoveOnOrba(y.sound, cc, { expectedVersion: V }));
+  assert.equal(pre.e, undefined, pre.e?.message);
+  assert.equal(pre.r.outcome, 'checked');
+  const rm = await settle(y.x.tr.removeAndVerify(y.sound, cr, { expectedVersion: V }));
+  assert.equal(rm.e, undefined, rm.e?.message);
+  assert.deepEqual([rm.r.outcome, rm.r.deleted], ['removed', y.order]);
+});
+
+test('P4b1-S31 the remove\'s options: stopAfterPreset and holdIfPresetGone true or false, isCancelled a function; anything else is refused before begin and the confirmation (sentNothing), never a quiet full remove', async () => {
+  const { x, t, sound, order, at } = await removeSetup();
+  const c = x.consent('remove', sound);
+  for (const o of [{ stopAfterPreset: 1 }, { stopAfterPreset: 'yes' }, { stopAfterPreset: null }, { holdIfPresetGone: 'yes' }, { holdIfPresetGone: 1 }, { holdIfPresetGone: null }, { isCancelled: true }, { isCancelled: null }]) {
+    const { e } = await settle(x.tr.removeAndVerify(sound, c, { expectedVersion: V, ...o }));
+    assert.match(e?.message ?? '(resolved)', /^internal: stopAfterPreset and holdIfPresetGone must be true or false, and isCancelled a function; nothing was sent$/, JSON.stringify(o));
+    assert.equal(e.sentNothing, true);
+    assert.equal(x.tr.busy, false);
+  }
+  assert.equal(t.requests.length, at.requests, 'nothing was asked of the Orba');
+  assert.equal(x.h.calls.length, at.holds, 'the port was never taken');
+  assert.equal(x.connectCalls(), at.connects, 'refused before the Artiphon Connect check');
+  assert.equal(x.marks.length, at.marks);
+  assert.equal(x.tr.stopped, null);
+  // the confirmation was never taken: it still serves the remove, with the options as true or false
+  const res = await settle(x.tr.removeAndVerify(sound, c, { expectedVersion: V, stopAfterPreset: true, holdIfPresetGone: false, isCancelled: () => false }));
+  assert.equal(res.e, undefined, res.e?.message);
+  assert.deepEqual([res.r.outcome, res.r.deleted], ['partly', [order[0]]]);
 });

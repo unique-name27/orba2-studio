@@ -23,6 +23,7 @@ const flag = (name) => {
   if (!hit) return null;
   return hit.includes('=') ? hit.slice(hit.indexOf('=') + 1) : true;
 };
+const MOCK_FAULT_RE = /^(?:load-noanswer|load-error|song-unreadable|delete-noanswer(?::[1-9]\d?)?)$/;   // core/mock.js MOCK_FAULTS and REMOVE_MOCK_FAULTS (simulated runs only)
 const FLAGS = {
   selftest: flag('selftest'),          // e.g. --selftest=read
   screenshot: flag('screenshot'),      // output PNG path
@@ -53,7 +54,7 @@ const FLAGS = {
   // SPEC 5.1 [D9]: each one is read only when FLAGS.mock is set (below); never on a real Orba.
   mockGates: false,                    // the checklist and its gates on the simulated Orba
   mockOrba: null,                      // 'new' | 'changed': the simulated Orba not listed yet, or another version
-  mockFault: null,                     // 'load-noanswer' | 'load-error': a load fault on the simulated Orba
+  mockFault: null,                     // 'load-noanswer' | 'load-error' | 'song-unreadable' | 'delete-noanswer[:k]': a fault on the simulated Orba
   mockConnect: null,                   // 'pc' | 'orba' | 'checked': the stand-in Connect sound MockConn1
   mockReadonly: false,                 // the simulated Orba stays out of control after it connects
   mockSounds: 0,                       // n generated sounds in the in-memory store
@@ -68,8 +69,9 @@ if (FLAGS.mock && argv.includes('--mock-gates')) FLAGS.mockGates = true;
 // --mock-orba=new|changed (simulated runs only): this run starts with the simulated Orba not listed yet,
 // or listed with another content version, so the `orba` item fails until List what is on my Orba….
 if (FLAGS.mock && ['new', 'changed'].includes(flag('mock-orba'))) FLAGS.mockOrba = flag('mock-orba');
-// --mock-fault=<name> (simulated runs only): a load fault on the simulated Orba (core/mock.js MOCK_FAULTS).
-if (FLAGS.mock && ['load-noanswer', 'load-error'].includes(flag('mock-fault'))) FLAGS.mockFault = flag('mock-fault');
+// --mock-fault=<name> (simulated runs only): a load fault (core/mock.js MOCK_FAULTS) or a remove fault
+// (REMOVE_MOCK_FAULTS: song-unreadable, delete-noanswer, delete-noanswer:1..99) on the simulated Orba.
+if (FLAGS.mock && MOCK_FAULT_RE.test(String(flag('mock-fault') ?? ''))) FLAGS.mockFault = flag('mock-fault');
 // --mock-connect=pc|orba|checked (simulated runs only): the stand-in Connect sound MockConn1 is on this
 // PC (served from memory, never from the Artiphon folder), also on the simulated Orba, or checked there too.
 if (FLAGS.mock && ['pc', 'orba', 'checked'].includes(flag('mock-connect'))) FLAGS.mockConnect = flag('mock-connect');
