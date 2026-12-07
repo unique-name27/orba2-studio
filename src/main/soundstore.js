@@ -31,9 +31,11 @@ const MAX_BACK_REF = 120;         // manifest.backRef
 // what puts it back). The page writes { bassBefore, backRef, keptAt: null } before a load.
 // SPEC 5.5 [B3]: failedAt / failedWhy (the load did not work), unclearAt (an unplug or close after the
 // assign), lastBassAt (the last time the app knew it to be the Bass), awayCheckedAt and foundAt (listings).
+// P4b2a (SPEC 6.5 D3/D4): removedAt (a remove of this app deleted every file of it) and removeStartedAt (a remove
+// ran on it: written before its first delete, kept by every later form; the restart rule's own time).
 const UPDATE_KEYS = Object.freeze(['installedAt', 'loadedAt', 'lastResult', 'keptAt', 'bassBefore', 'backRef',
-  'failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']);
-const STAMP_KEYS = Object.freeze(['installedAt', 'loadedAt', 'keptAt', 'failedAt', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']);
+  'failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt', 'removedAt', 'removeStartedAt']);
+const STAMP_KEYS = Object.freeze(['installedAt', 'loadedAt', 'keptAt', 'failedAt', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt', 'removedAt', 'removeStartedAt']);
 const FAILED_WHYS = Object.freeze(['error', 'noAnswer', 'mismatch']);
 const AUDIO_EXTS = Object.freeze(['wav', 'mp3', 'flac', 'ogg', 'm4a']);
 const TRANSFER_STATE_MAX = 8 * 1024;
@@ -104,7 +106,7 @@ function cleanManifest(m, { stem, count, totalBytes }) {
   if (!backRefOrNull(backRef)) throw bad('backRef');
   // SPEC 5.5 [B3]: the load and listing marks (absent in a sound.json from before them: null).
   const marks = {};
-  for (const k of ['failedAt', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']) {
+  for (const k of ['failedAt', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt', 'removedAt', 'removeStartedAt']) {
     marks[k] = m[k] ?? null;
     if (!stampOrNull(marks[k])) throw bad(k);
   }
@@ -114,7 +116,7 @@ function cleanManifest(m, { stem, count, totalBytes }) {
     title: m.title, stem, f0: m.f0, T0: m.T0, count, noteName: m.noteName, totalBytes, createdAt: m.createdAt,
     source: { name: src.name, seconds: src.seconds }, installedAt, loadedAt, lastResult, keptAt, bassBefore, backRef,
     failedAt: marks.failedAt, failedWhy, unclearAt: marks.unclearAt, lastBassAt: marks.lastBassAt,
-    awayCheckedAt: marks.awayCheckedAt, foundAt: marks.foundAt,
+    awayCheckedAt: marks.awayCheckedAt, foundAt: marks.foundAt, removedAt: marks.removedAt, removeStartedAt: marks.removeStartedAt,
   };
 }
 
@@ -347,7 +349,7 @@ function createSoundStore(rootDir, { trash = null, fs = fsp, limits = {} } = {})
 
     /**
      * Change only manifest.installedAt / loadedAt / keptAt / failedAt / unclearAt / lastBassAt /
-     * awayCheckedAt / foundAt (time stamps or null), failedWhy ('error', 'noAnswer', 'mismatch' or null),
+     * awayCheckedAt / foundAt / removedAt / removeStartedAt (time stamps or null), failedWhy ('error', 'noAnswer', 'mismatch' or null),
      * lastResult (text <= 500 or null), bassBefore (text <= 60 or null) and backRef (a sound id,
      * 'connect:<preset file>', a preset file name, or null). An empty bassBefore or backRef is stored as null.
      */

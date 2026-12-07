@@ -184,14 +184,15 @@ export const AREAS = Object.freeze({
 /** Presses on the screen's own spots are dropped this long after the screen changed (§2.6). */
 export const SCREEN_ARM_MS = 700;
 /** Actions whose refusal depends on the button's own row (eng.whyNot(id, args)). */
-export const OWN_ARGS = new Set(['addsound.resume', 'addsound.load', 'addsound.verify', 'addsound.tryAgain']);
+export const OWN_ARGS = new Set(['addsound.resume', 'addsound.load', 'addsound.verify', 'addsound.tryAgain', 'addsound.remove', 'addsound.finishRemove', 'addsound.listSound']);
 /** Every action that changes the Orba. Each one opens the engine's own confirm first. */
-export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
+export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep', 'addsound.remove', 'addsound.finishRemove']);
 /**
- * Presses that change nothing on the Orba but still ask first (SPEC 4.3): their run holds the Orba's port.
- * Each one's engine function calls confirmHere( (the same source scan as CONFIRMED_IDS).
+ * Presses that change nothing on the Orba but still ask first (SPEC 4.3): their run holds the Orba's port (P4b2a:
+ * addsound.restarted, the restart statement, holds none). Each one's engine function calls confirmHere( (the same source
+ * scan as CONFIRMED_IDS).
  */
-export const OWN_CONFIRM_IDS = Object.freeze(['addsound.listOrba']);
+export const OWN_CONFIRM_IDS = Object.freeze(['addsound.listOrba', 'addsound.listSound', 'addsound.restarted']);
 /** The screens with the fixed "Save a problem report…" spot (the R cards of §4). */
 export const REPORT_SCREENS = Object.freeze(['decide', 'soundfailed', 'finish', 'checklist', 'orbawait', 'stop', 'help']);
 const REPORT_ON = new Set(REPORT_SCREENS);
@@ -209,6 +210,7 @@ const backTo = place => wz(BAR.back, 'place', { place });
 const KIND_OF = Object.freeze({
   'addsound.send': 'send', 'addsound.resume': 'resume', 'addsound.load': 'load', 'addsound.tryAgain': 'load', 'addsound.verify': 'verify', 'addsound.listOrba': 'list',
   'addsound.putBack': 'putBack', 'addsound.stockNow': 'putBack',
+  'addsound.remove': 'remove', 'addsound.finishRemove': 'remove', 'addsound.listSound': 'list',
 });
 export const kindOf = id => KIND_OF[id] || null;
 // The words the line shows. "No stop to check" and "Nothing else busy" are left out: a stop or a busy
@@ -1079,7 +1081,7 @@ const WAITING_IDS = new Set(['run', 'stop', 'decide', 'checklist', 'orbawait']);
 // My sounds pressed on Help would only change the place under it, so the user would land on My sounds, not on
 // what comes after it (USE after a send). While one of these is behind Help, Help has no My sounds, and its
 // line says when My sounds opens (finish: the hidden rule, said on the result line and in the where line).
-export const JOB_WORD = Object.freeze({ saving: 'send', sending: 'send', loading: 'load', checking: 'check', listing: 'list' });
+export const JOB_WORD = Object.freeze({ saving: 'send', sending: 'send', loading: 'load', checking: 'check', listing: 'list', removing: 'remove' });
 const SOUNDS_LATER = Object.freeze({
   run: c => `My sounds opens when the ${JOB_WORD[c.j.phase] || 'job'} ends.`,
   stop: () => 'My sounds opens when the check has passed.',

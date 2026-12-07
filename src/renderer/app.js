@@ -116,7 +116,10 @@ const actions = createActions({
 });
 ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), getKeymap: keymap, speak });
 
-const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings }, engines: {}, stockFiles, stockByPart, allowedFiles, allowedByPart, keymap };
+// P4b2a (plan 2.14): flush() writes the settings now, past the 300 ms wait, and resolves once main has written the
+// file (main's settings handler answers after writeSettings); the remove's start records are flushed before any delete.
+const flushSettings = async () => { clearTimeout(saveTimer); saveTimer = null; await host.setSettings(store.get().settings); };
+const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings, flush: flushSettings }, engines: {}, stockFiles, stockByPart, allowedFiles, allowedByPart, keymap };
 actions.setContext(ctx);
 ctx.input = createInput({ actions, getKeymap: keymap, isTyping: e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) && !e.target.dataset.keys });
 ctx.refreshActionKeys = () => refreshActionKeys();

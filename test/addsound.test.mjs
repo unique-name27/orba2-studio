@@ -581,9 +581,10 @@ async function engineHarness({ transfer = null, marker = null, sounds = [], conn
   Object.assign(dev, devOpts);
   const ctx = { store, device: dev, actions, ui, host, engines: {}, flags, allowedFiles: new Set(), ...ctxExtra };
   if (settings) {
-    // As app.js: settings live in the store and are saved through ctx.settings.save.
+    // As app.js: settings live in the store and are saved through ctx.settings.save; P4b2a: and written now by
+    // ctx.settings.flush (plan 2.14), which a real run's remove records need (the checkers' FLUSH-OPTIONAL-IN-REAL-RUN).
     store.set({ settings: { ...settings } });
-    ctx.settings = { get: () => store.get().settings, save: p => { settings.saves = (settings.saves || 0) + 1; store.set({ settings: { ...store.get().settings, ...p } }); } };
+    ctx.settings = { get: () => store.get().settings, save: p => { settings.saves = (settings.saves || 0) + 1; store.set({ settings: { ...store.get().settings, ...p } }); }, flush: async () => {} };
   }
   if (library) store.set({ library });
   actions.setContext(ctx);
@@ -914,11 +915,12 @@ test('v1 space: the app\'s own rows on the Orba, stopped or loaded, plus Connect
 test('v1 checklist: nine auto items, one tick, and which press needs which item (preflightItems, SPEC 4.5)', () => {
   const base = state();
   const ORBA_OK = { ok: true, detail: 'Listed 1 December 2026.' };
-  const good = { backup: { id: 'b', completedAt: '2026-11-29T10:00:00.000Z', files: 3, bytes: 9 }, ticked: true, connectCheckedAt: 1, orba: ORBA_OK };
+  // P4b2a: listedThisRun (the `listed` item, plan 2.3): a listing in this app run.
+  const good = { backup: { id: 'b', completedAt: '2026-11-29T10:00:00.000Z', files: 3, bytes: 9 }, ticked: true, connectCheckedAt: 1, orba: ORBA_OK, listedThisRun: true };
   const pf = E.preflightItems(base, good);
-  assert.deepEqual(pf.auto.map(i => i.id), ['usb', 'control', 'battery', 'connect', 'latch', 'busy', 'backup', 'space', 'orba']);
+  assert.deepEqual(pf.auto.map(i => i.id), ['usb', 'control', 'battery', 'connect', 'latch', 'busy', 'backup', 'space', 'orba', 'listed']);
   assert.ok(pf.auto.every(i => i.ok), JSON.stringify(pf.auto.filter(i => !i.ok)));
-  assert.deepEqual(E.GATE_KINDS, ['send', 'resume', 'load', 'verify', 'list', 'putBack']);
+  assert.deepEqual(E.GATE_KINDS, ['send', 'resume', 'load', 'verify', 'list', 'putBack', 'remove']);
   for (const k of E.GATE_KINDS) assert.equal(pf.allOk(k), true, k);
   assert.throws(() => pf.whyNot('rungSend'), /no kind/, 'the setup kinds are gone');
   assert.equal(pf.tick.label, 'All four are true for this session');
@@ -970,15 +972,15 @@ test('v1 checklist: nine auto items, one tick, and which press needs which item 
     const p = E.preflightItems(s, e);
     for (const k of E.GATE_KINDS) assert.match(p.whyNot(k), re, `${k} ${re}`);
   }
-  // The table of SPEC 4.5 (without remove, which is part 2).
+  // The table of SPEC 4.5 (P4b2a: with remove, plan 2.3, and the new `listed` item for remove only).
   const row = (...ks) => Object.fromEntries(E.GATE_KINDS.map(k => [k, ks.includes(k)]));
   const ALL = E.GATE_KINDS;
   assert.deepEqual(E.NEEDS_FOR, {
     usb: row(...ALL), control: row(...ALL), connect: row(...ALL), latch: row(...ALL), busy: row(...ALL),
-    battery: row('send', 'resume', 'load'), backup: row('send', 'resume', 'load'), space: row('send', 'resume'),
-    orba: row('send', 'resume', 'load', 'verify'),
+    battery: row('send', 'resume', 'load', 'remove'), backup: row('send', 'resume', 'load', 'remove'), space: row('send', 'resume'),
+    orba: row('send', 'resume', 'load', 'verify', 'remove'), listed: row('remove'),
   });
-  assert.deepEqual(E.TICK_NEEDS, row('send', 'resume', 'load'));
+  assert.deepEqual(E.TICK_NEEDS, row('send', 'resume', 'load', 'remove'));
   for (const i of pf.auto) assert.doesNotMatch(`${i.label} ${i.detail}`, TECH);
 });
 
@@ -1649,8 +1651,10 @@ async function unlocked(box, { settings = {}, ...o } = {}) {
   const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN(), ...settings }, transfer: ladderTransfer(box), ...o });
   await h.run('addsound.tick');
   await settle();
-  const notOk = h.A().checklist.auto.filter(i => !i.ok && i.id !== 'space');
+  // P4b2a: `listed` (a listing in this app run) is for `remove` only; every other press's gates are open.
+  const notOk = h.A().checklist.auto.filter(i => !i.ok && i.id !== 'space' && i.id !== 'listed');
   assert.deepEqual(notOk.map(i => i.id), [], JSON.stringify(notOk));
+  assert.deepEqual(Object.entries(h.A().checklist.auto.find(i => i.id === 'listed').needsFor).filter(([, v]) => v).map(([k]) => k), ['remove']);
   assert.equal(h.A().checklist.tick.ticked, true);
   return h;
 }
@@ -2617,9 +2621,9 @@ const MS_PRESET = `${MS.id}.artipreset`;
 const MS_SAMPLES = Object.fromEntries(MS.samples.map(x => [x.name, x.bytes]));
 const msRow = (manifest = {}) => ({ id: MS.id, presetName: MS_PRESET, presetBytes: MS.presetBytes, poolFolder: MS.poolFolder, manifest: { ...structuredClone(MS.manifest), ...manifest } });
 const ON = { installedAt: '2026-12-01T10:00:00.000Z', lastResult: 'on the Orba' };
-/** A simulated Orba (port layout 'single'), with Mock1's files on it unless asked not to. */
-function simOrba({ withSound = true } = {}) {
-  const t = new MockTransport({ layout: 'single', files: { latencyMs: 0 } });
+/** A simulated Orba (port layout 'single'), with Mock1's files on it unless asked not to (P4b2a: and the remove seeds when asked). */
+function simOrba({ withSound = true, removeSeeds = false } = {}) {
+  const t = new MockTransport({ layout: 'single', files: { latencyMs: 0, removeSeeds } });
   if (withSound) {
     const plan = planUserPresetInstall({ part: 'bass', presetName: MS_PRESET, presetBytes: MS.presetBytes, samples: new Map(MS.samples.map(x => [x.name, x.bytes])) });
     for (const w of plan.wavs) t.fs.addFile(w.dir, w.name, w.bytes);
@@ -3702,4 +3706,2533 @@ test('P3 E2 (SPEC 7 item 4): the ways back drop the setup\'s; a pending record w
       assert.deepEqual({ kind: hk.A().latch?.kind, rowId: hk.A().latch?.rowId }, { kind, rowId: ID }, kind);
     } finally { hk.done(); }
   }
+});
+
+// ==== P4b2a: the remove engine (P4B-PLAN 2.15, A1-A16) =============================================================
+// The scripted remove results are made by soundtransfer.js's own removeOutcomeOf (P4b1, pure), so every shape the
+// engine reads is the real one. A plan is 9 sound files and the settings file, 900 bytes each (as savedSound's 9000).
+const ST = await import('../src/renderer/soundtransfer.js');
+const RM_ON = { installedAt: '2026-12-01T10:00:00.000Z', lastResult: 'on the Orba' };
+const RM_OLD = '2026-12-01T09:00:00.000Z';
+const RM_PROVEN = '2026-12-01T08:00:00.000Z';
+/** transfer.planRemove's plan (P4b1 1.7): a SoundPreset name that is not the stem ('Deep Bass Pad') is in soundNames. */
+function rmPlan({ title = 'Bass1', presetName = PRESET, count = 9 } = {}) {
+  const stem = presetName.split('_')[0];
+  const poolFolder = `${stem}_${'b'.repeat(32)}`, poolDir = `/SamplePools/User/${poolFolder}`, bytes = new Uint8Array([1, 2]);
+  return { title, stem, soundNames: [title, 'Deep Bass Pad'], uuid: presetName.slice(stem.length + 1, stem.length + 33), presetDir: '/Presets/Bass',
+    preset: { dir: '/Presets/Bass', name: presetName, size: 900, bytes }, poolFolder, poolDir,
+    wavs: Array.from({ length: count }, (_, i) => ({ dir: poolDir, name: `${stem}${i}_${'c'.repeat(8)}.wav`, size: 900, bytes })), totalBytes: (count + 1) * 900 };
+}
+const planOfSound = sound => rmPlan({ title: sound.title, presetName: sound.presetName });
+/** The plan's files in delete order: the settings file first. */
+const rmPaths = p => [`${p.presetDir}/${p.preset.name}`, ...p.wavs.map(w => `${w.dir}/${w.name}`)];
+const rmOut = (p, mode, result, { frames = 0, why = null, threw = false } = {}) =>
+  ST.removeOutcomeOf({ mode, plan: p, title: p.title, out: { result: { deleted: [], deletedUncounted: [], leftDifferent: [], absent: [], ...result }, why, threw, deleteFrames: frames } });
+const RM = {
+  checked: (p, o = {}) => rmOut(p, 'check', { pass: true, checkedOnly: true, wouldDelete: rmPaths(p), wouldDeleteBytes: p.totalBytes, left: rmPaths(p), leftBytes: p.totalBytes, ...o }),
+  noPreset: p => rmOut(p, 'check', { pass: true, checkedOnly: true, wouldDelete: rmPaths(p).slice(1), wouldDeleteBytes: p.totalBytes - 900, left: rmPaths(p).slice(1), leftBytes: p.totalBytes - 900, absent: [p.preset.name] }),
+  nothing: (p, mode = 'check') => rmOut(p, mode, { pass: true, nothingToDelete: true, left: [], leftBytes: 0 }),
+  removed: (p, o = {}, frames = 10) => rmOut(p, 'remove', { pass: true, presetGone: true, deleted: rmPaths(p), left: [], leftBytes: 0, ...o }, { frames }),
+  partly: p => rmOut(p, 'remove', { pass: true, partly: true, presetGone: true, deleted: rmPaths(p).slice(0, 1), left: rmPaths(p).slice(1), leftBytes: p.totalBytes - 900 }, { frames: 1 }),
+  finished: p => rmOut(p, 'remove', { pass: true, presetGone: 'already', deleted: rmPaths(p).slice(1), left: [], leftBytes: 0 }, { frames: 9 }),
+  stopped: (p, k = 2) => rmOut(p, 'remove', { deleted: rmPaths(p).slice(0, k) }, { frames: k, why: 'the Orba stopped answering' }),
+  refused: (p, key, { file = null, frames = 0, ...result } = {}) => rmOut(p, 'remove', { refused: true, refusedWhy: { key, ...(file ? { file } : {}) }, ...result }, { frames }),
+  heldBack: p => rmOut(p, 'remove', { heldBack: true, presetGone: 'already', left: rmPaths(p).slice(1), leftBytes: p.totalBytes - 900 }),
+};
+RM.firstStop = RM.partly;
+/** Two sound files on the Orba differ from the PC copy (1000 bytes each); every other file was deleted. */
+const rmTwoDiffer = p => { const ps = rmPaths(p); return RM.removed(p, { deleted: ps.slice(0, 8), left: ps.slice(8), leftBytes: 2000, leftDifferent: ps.slice(8).map(x => ({ name: x.split('/').pop(), path: x, size: 1000 })) }, 8); };
+
+/** The scripted transfer of the remove tests: box.check / box.remove / box.listSound / box.list answer; box.calls records. */
+function rmTransfer(box, over = {}) {
+  return ladderTransfer(box, {
+    planRemove: (t, sound) => { const p = box.planOf ? box.planOf(sound) : planOfSound(sound); return { plan: p, title: p.title }; },
+    checkRemoveOnOrba: async (t, sound, consent, o) => {
+      box.calls.push(['check', sound.presetName, consent, o]);
+      box.log?.push('check');
+      return box.check ? box.check(t, planOfSound(sound), o) : RM.checked(planOfSound(sound));
+    },
+    removeAndVerify: async (t, sound, consent, o) => {
+      box.calls.push(['remove', sound.presetName, consent, o]);
+      box.log?.push('remove');
+      const r = box.remove ? await box.remove(t, planOfSound(sound), o) : RM.removed(planOfSound(sound));
+      box.log?.push('removed');
+      return r;
+    },
+    listSoundOnOrba: async (t, row, o) => {
+      box.calls.push(['listSound', row.id, o]);
+      return box.listSound ? box.listSound(t, row, o)
+        : { version: o.expectedVersion, versionOk: true, complete: true, mode: 'control', rows: [], row: { id: row.id, result: 'none', found: 0, of: 10 }, there: { preset: false, wavs: [], extra: [] } };
+    },
+    listOnOrba: async (t, rows) => { box.calls.push(['list', rows.map(r => r.id)]); return box.list ? box.list(t, rows) : { version: box.version ?? SEEN_VERSION, complete: true, rows: [], mode: 'control' }; },
+    loadAfterVerify: async (t, sound) => {
+      box.calls.push(['load', sound.presetName]);
+      t.opts.onAssignSent(sound.presetName);
+      if (!box.loadKeepsBass) setBass(box.h.store, sound.title);
+      return { ok: true, bassBefore: 'x', bassAfter: sound.title, nameMatches: true, assignSent: true, mode: 'control' };
+    },
+    ...over,
+  });
+}
+const rmRuns = box => box.calls.filter(c => c[0] === 'remove');
+const rmKey = (h, id = 'addsound.remove', args) => h.api.whyNotKey(id, args)?.key ?? null;
+/** The tick again (an unplug ends it; the action's own burst guard is skipped). */
+const retick = async h => { await h.actions.get('addsound.tick').run({ ticked: true }); await settle(3); };
+/** Order logs: the settings save, the row update (box.updateGate may hold it) and the flush. */
+function rmLogs(box, h) {
+  const save0 = h.ctx.settings?.save;
+  if (save0) h.ctx.settings.save = p => { box.log?.push(`save ${Object.keys(p).join(',')}`); return save0(p); };
+  if (h.ctx.settings) h.ctx.settings.flush = async () => { box.log?.push('flush'); if (box.flushFails) throw new Error('disk full'); };
+  const up0 = h.ctx.host.sounds.update;
+  h.ctx.host.sounds.update = async (id, p) => {
+    box.log?.push(`update ${p.lastResult !== undefined ? p.lastResult : Object.keys(p).join(',')}`);
+    if (box.updateGate) await box.updateGate(id, p);
+    return up0(id, p);
+  };
+  const busy0 = h.ctx.host.setBusy;
+  h.ctx.host.setBusy = async v => { box.log?.push(`busy ${v == null ? 'null' : typeof v === 'string' ? v : v.text}`); return busy0(v); };
+}
+/** The simulated Orba with its gates (mock + mockGates): the remove settings in memory only, so first-remove mode. */
+async function rmMock(box, { sounds = [savedSound(RM_ON)], hostExtra = {}, ...o } = {}) {
+  box.calls ||= [];
+  box.version ??= MOCK_CONTENT_VERSION;
+  box.h = await engineHarness({ flags: { mock: true, mockGates: true }, sounds, device: { t: { ports: { layout: 'single' } } }, transfer: rmTransfer(box),
+    confirm: c => (box.confirm ? box.confirm(c) : true), ...o, hostExtra: { ...BACKUP, ...hostExtra } });
+  rmLogs(box, box.h);
+  await settle();
+  await retick(box.h);
+  await box.h.run('addsound.select', { id: sounds[0].id });
+  await settle();
+  return box.h;
+}
+/** A real run (flags {}): settings saved and flushed; a first remove proven and passed often unless settings say else. */
+async function rmReal(box, { settings = {}, sounds = [savedSound(RM_ON)], list = true, ...o } = {}) {
+  box.calls ||= [];
+  const h = await unlocked(box, { settings: { removeProven: RM_PROVEN, removesPassed: 5, ...settings }, sounds, transfer: rmTransfer(box), confirm: c => (box.confirm ? box.confirm(c) : true), ...o });
+  rmLogs(box, h);
+  if (list) { await h.run('addsound.listOrba'); await settle(); }
+  await h.run('addsound.select', { id: sounds[0].id });
+  await settle();
+  return h;
+}
+/** Unplug and plug back in (plan 2.15): the Bass `before` polled while ready, 'searching', the Bass `after`, 'ready'. */
+async function awayBack(h, { before = 'Epic', after = 'Epic', between = null } = {}) {
+  setBass(h.store, before);
+  await tick(3);
+  h.dev.emit('status', 'searching');
+  between?.();
+  setBass(h.store, after);
+  h.dev.emit('status', 'ready');
+  await settle(3);
+}
+/** The statement "I switched my Orba off and on…", answered yes. */
+async function stateRestart(h) {
+  assert.equal(h.api.whyNot('addsound.restarted'), null, 'the statement can be made');
+  assert.equal(await h.run('addsound.restarted'), true);
+  await settle(3);
+}
+const proveRestart = async (h, o) => { await awayBack(h, o); await stateRestart(h); await retick(h); };
+const rmRow = h => h.row(ID);
+
+test('P4b2a A15 removeRecordOf, row by row of plan 2.10 (the throw, the DeleteFile count and mustList before the outcome)', () => {
+  const NOW = '2026-12-06T12:00:00.000Z', START = '2026-12-06T11:59:00.000Z';
+  const P = rmPlan();
+  const ps = rmPaths(P);
+  const row = (lastResult = 'on the Orba', o = {}) => ({ id: ID, source: 'app', title: 'Bass1', totalBytes: 9000, lastResult, removeStartedAt: null, ...o });
+  const proven = E.cleanRemoveState({ removeProven: RM_PROVEN, removesPassed: 1, lastRemoveAt: RM_OLD, lastRemoveFull: true, lastRemoveCounted: true });
+  const firstFr = { id: ID, title: 'Bass1', startedAt: START, presetGoneAt: null, finishedAt: null };
+  const first = E.cleanRemoveState({ lastRemoveAt: START, firstRemove: firstFr });
+  const putBack = rs => ({ lastRemoveAt: rs.lastRemoveAt, lastRemoveFull: rs.lastRemoveFull, lastRemoveCounted: rs.lastRemoveCounted, firstRemove: rs.firstRemove });
+  const B = { row: null, connectGone: false, ledger: { op: 'keep', bytes: null }, settings: null, afterFull: false, orbaChanged: false, voidProofs: null };
+  const dec = o => E.removeRecordOf({ row: row(), mode: 'remove', before: 'on the Orba', beforeStart: null, startedAt: START, rs0: proven, now: NOW, ...o });
+  const same = (d, want, lr = {}, what = '') => {
+    const { lastRemove, ...rest } = d;
+    assert.deepEqual(rest, { ...B, ...want }, what);
+    for (const [k, v] of Object.entries(lr)) assert.deepEqual(lastRemove[k], v, `${what}: lastRemove.${k}`);
+  };
+  const REMOVED = { lastResult: 'removed', removedAt: NOW, installedAt: null, foundAt: null };
+  // Row 1: a pre-check writes nothing (checked, a refusal, a stop, a throw); a version throw or orbaChanged notes the change.
+  same(dec({ mode: 'check', res: RM.checked(P) }), {}, { outcome: 'checked', mustList: false, left: 10, wouldDelete: 10 }, 'check passed');
+  same(dec({ mode: 'check', res: rmOut(P, 'check', { deleted: [] }, { why: 'the Orba stopped answering' }) }), {}, { outcome: 'stopped', mustList: false, stopped: true }, 'a stopped pre-check (FLOW 13)');
+  same(dec({ mode: 'check', res: rmOut(P, 'check', { refused: true, refusedWhy: { key: 'orbaChanged' } }) }), { orbaChanged: true }, { outcome: 'refused', key: 'orbaChanged' }, 'check orbaChanged');
+  same(dec({ mode: 'check', err: Object.assign(new Error('version'), { kind: 'version', sentNothing: true }) }), { orbaChanged: true }, { key: 'notStarted', text: E.ORBA_TEXT, next: E.ORBA_NEXT }, 'check threw');
+  // Row 2: a run that threw before anything was sent: row and settings as before.
+  same(dec({ res: null, err: Object.assign(new Error('refused: Artiphon Connect is open'), { sentNothing: true }), before: 'partly removed 9 of 10', beforeStart: START }),
+    { row: { lastResult: 'partly removed 9 of 10', removeStartedAt: START }, settings: putBack(proven) }, { key: 'notStarted', outcome: 'refused' }, 'sentNothing');
+  // Row 3: any other throw (or no result): what went out is not known; first-remove mode marks the settings file gone.
+  same(dec({ res: null, err: new Error('boom') }), {}, { outcome: 'stopped', key: 'internal', mustList: true }, 'a throw after the start');
+  same(dec({ res: null }), {}, { mustList: true }, 'no result');
+  same(dec({ res: null, err: new Error('boom'), rs0: first }), { settings: { firstRemove: { ...firstFr, presetGoneAt: NOW } } }, { mustList: true }, 'a throw in first mode');
+  // Row 4: a stop, an internal after the run, a DeleteFile the checks did not account for: list first.
+  same(dec({ res: RM.stopped(P) }), {}, { outcome: 'stopped', mustList: true, left: null, deleted: 2 }, 'stopped');
+  same(dec({ res: RM.stopped(P), rs0: first }), { settings: { firstRemove: { ...firstFr, presetGoneAt: NOW } } }, { mustList: true }, 'stopped in first mode');
+  same(dec({ res: rmOut(P, 'remove', { deletedUncounted: ps.slice(0, 1) }, { frames: 1 }) }), {}, { outcome: 'refused', key: 'internal', mustList: true }, 'internal with an uncounted delete');
+  same(dec({ res: rmOut(P, 'remove', {}, { threw: true, frames: 1 }) }), {}, { mustList: true }, 'a throw inside the run after a DeleteFile');
+  // Row 5: removed.
+  same(dec({ res: RM.removed(P) }), { row: REMOVED, ledger: { op: 'drop', bytes: null }, settings: { lastRemoveFull: true }, afterFull: true }, { outcome: 'removed', deleted: 10, left: 0 }, 'removed');
+  same(dec({ res: rmTwoDiffer(P) }), { row: REMOVED, ledger: { op: 'set', bytes: 2000 }, settings: { lastRemoveFull: true }, afterFull: true },
+    { left: 2, leftDifferent: 2, leftFiles: [{ words: 'sound file 8 of 9', different: true }, { words: 'sound file 9 of 9', different: true }] }, 'removed, two differ');
+  same(dec({ mode: 'finish', res: RM.finished(P), rs0: E.cleanRemoveState({ lastRemoveAt: START, firstRemove: { ...firstFr, presetGoneAt: START } }) }),
+    { row: REMOVED, ledger: { op: 'drop', bytes: null }, settings: { lastRemoveFull: true, firstRemove: { ...firstFr, presetGoneAt: NOW, finishedAt: NOW } }, afterFull: true }, {}, 'a first finish');
+  const conn = { id: INC_ID, source: 'connect', fileName: INC_FILE, title: 'INCEPTION', totalBytes: 9000, lastResult: 'removing 2026-12-06T11:59:00.000Z' };
+  same(dec({ row: conn, res: RM.removed(P) }), { row: { lastResult: 'removed', removedAt: NOW }, connectGone: true, ledger: { op: 'drop', bytes: null }, settings: { lastRemoveFull: true }, afterFull: true }, {}, 'a Connect row');
+  // Row 6: partly (first-remove mode: firstStop).
+  same(dec({ res: RM.partly(P) }), { row: { lastResult: 'partly removed 9 of 10' }, ledger: { op: 'set', bytes: 8100 } }, { outcome: 'partly', firstStop: false, left: 9 }, 'partly');
+  same(dec({ res: RM.partly(P), rs0: E.cleanRemoveState({}) }), { row: { lastResult: 'partly removed 9 of 10' }, ledger: { op: 'set', bytes: 8100 },
+    settings: { firstRemove: { id: ID, title: 'Bass1', startedAt: START, presetGoneAt: NOW, finishedAt: null } } }, { firstStop: true }, 'the first stop');
+  // Row 7: heldBack, from a run and from the pre-check.
+  const held = { id: ID, title: 'Bass1', startedAt: NOW, presetGoneAt: NOW, finishedAt: null };
+  same(dec({ res: RM.heldBack(P), rs0: E.cleanRemoveState({}) }), { row: { lastResult: 'partly removed 9 of 10', removeStartedAt: NOW }, ledger: { op: 'set', bytes: 8100 },
+    settings: { firstRemove: held }, voidProofs: 'the settings file was already gone' }, { outcome: 'heldBack' }, 'heldBack run');
+  same(dec({ mode: 'check', res: { ...RM.noPreset(P), outcome: 'heldBack' }, rs0: first }), { row: { lastResult: 'partly removed 9 of 10', removeStartedAt: NOW }, ledger: { op: 'set', bytes: 8100 },
+    settings: { firstRemove: { ...held, startedAt: START } }, voidProofs: 'the settings file was already gone' }, {}, 'heldBack pre-check keeps the first start');
+  // Row 8: nothing (or only files that differ) for a row in a remove form: removed.
+  same(dec({ res: RM.nothing(P, 'remove'), before: 'partly removed 9 of 10' }), { row: REMOVED, ledger: { op: 'drop', bytes: null }, settings: putBack(proven), afterFull: true }, { outcome: 'nothing' }, 'nothing on a partly row');
+  const onlyDiff = rmOut(P, 'remove', { pass: true, nothingToDelete: true, left: ps.slice(9), leftBytes: 1000, leftDifferent: [{ name: 'x', path: ps[9], size: 1000 }] });
+  same(dec({ res: onlyDiff, before: 'partly removed 1 of 10' }), { row: REMOVED, ledger: { op: 'set', bytes: 1000 }, settings: putBack(proven), afterFull: true }, { key: 'onlyDifferent' }, 'onlyDifferent on a partly row');
+  same(dec({ mode: 'finish', res: RM.nothing(P, 'remove'), before: 'partly removed 9 of 10', rs0: first }), { row: REMOVED, ledger: { op: 'drop', bytes: null }, settings: { ...putBack(first), firstRemove: null }, afterFull: true }, {}, 'a first finish that finds nothing leaves first mode');
+  // Row 9: nothing on an onorba row: as a listing's none.
+  same(dec({ res: RM.nothing(P, 'remove') }), { row: { awayCheckedAt: NOW, lastResult: 'not on the Orba', installedAt: null }, ledger: { op: 'drop', bytes: null }, settings: putBack(proven) }, { outcome: 'nothing' }, 'nothing');
+  same(dec({ mode: 'check', res: RM.nothing(P) }), { row: { awayCheckedAt: NOW, lastResult: 'not on the Orba', installedAt: null }, ledger: { op: 'drop', bytes: null } }, {}, 'a pre-check that found nothing');
+  same(dec({ row: { ...conn, lastResult: null }, before: null, mode: 'check', res: RM.nothing(P) }), { row: { awayCheckedAt: NOW, lastResult: null }, connectGone: true, ledger: { op: 'drop', bytes: null } }, {}, 'a Connect row found nothing');
+  // Row 10: refused after a DeleteFile: changedAtDelete with what the checks left is partly; anything else lists first.
+  same(dec({ res: RM.refused(P, 'changedAtDelete', { file: ps[3], frames: 3, deleted: ps.slice(0, 3), left: ps.slice(3), leftBytes: 6300 }) }),
+    { row: { lastResult: 'partly removed 7 of 10' }, ledger: { op: 'set', bytes: 6300 } }, { key: 'changedAtDelete', subject: 'sound file 3 of 9', left: 7 }, 'changedAtDelete after 3');
+  same(dec({ res: RM.refused(P, 'songUses', { file: '/Songs/MySong.artisong', frames: 1 }) }), {}, { mustList: true }, 'a refusal after a DeleteFile');
+  // Row 11: refused with nothing sent: row and settings as before.
+  same(dec({ res: RM.refused(P, 'songUses', { file: '/Songs/MySong.artisong' }) }), { row: { lastResult: 'on the Orba', removeStartedAt: null }, settings: putBack(proven) }, { key: 'songUses', subject: 'MySong' }, 'songUses');
+  same(dec({ res: RM.refused(P, 'changedAtDelete', { file: ps[0], left: ps, leftBytes: 9000 }) }), { row: { lastResult: 'on the Orba', removeStartedAt: null }, settings: putBack(proven) }, {}, 'changedAtDelete before any delete');
+  same(dec({ res: RM.refused(P, 'orbaChanged') }), { row: { lastResult: 'on the Orba', removeStartedAt: null }, settings: putBack(proven), orbaChanged: true }, {}, 'orbaChanged');
+  same(dec({ res: onlyDiff }), { row: { lastResult: 'on the Orba', removeStartedAt: null }, settings: putBack(proven) }, {}, 'onlyDifferent on an onorba row');
+  // Row 12: anything else keeps 'removing …' and lists first.
+  same(dec({ res: { ...RM.checked(P), mode: 'remove' } }), {}, { mustList: true }, 'an outcome a run never gives');
+  // sentNothing is read only as exactly true.
+  same(dec({ res: null, err: Object.assign(new Error('x'), { sentNothing: 'yes' }) }), {}, { mustList: true }, 'sentNothing must be true');
+  // The DeleteFile count, deleteSent and the uncounted deletes, each alone (a real result sets them together); a count that
+  // cannot be read is one DeleteFile sent. Any one of them: nothing is put back, and first-remove mode marks the settings file gone.
+  const nil = { ...RM.refused(P, 'songUses', { file: '/Songs/MySong.artisong' }), deleteFrames: 0, deleteSent: false, uncounted: [], presetGone: false };
+  same(dec({ res: nil }), { row: { lastResult: 'on the Orba', removeStartedAt: null }, settings: putBack(proven) }, { mustList: false }, 'none of them');
+  for (const [what, o] of [['deleteFrames 1', { deleteFrames: 1 }], ['deleteSent', { deleteSent: true }], ['an uncounted delete', { uncounted: [ps[0]] }],
+    ['no deleteFrames', { deleteFrames: undefined }], ['deleteFrames -1', { deleteFrames: -1 }], ['deleteFrames NaN', { deleteFrames: NaN }]]) {
+    same(dec({ res: { ...nil, ...o } }), {}, { mustList: true }, what);
+    same(dec({ res: { ...nil, ...o }, rs0: first }), { settings: { firstRemove: { ...firstFr, presetGoneAt: NOW } } }, { mustList: true }, `${what}, first mode`);
+  }
+  // mustList, a stop and an 'internal' after the run, each alone, list first before the outcome is read.
+  same(dec({ res: { ...RM.partly(P), mustList: true } }), {}, { outcome: 'partly', mustList: true, left: null }, 'mustList alone');
+  same(dec({ res: { ...RM.refused(P, 'orbaChanged'), deleteFrames: 0, deleteSent: false, uncounted: [], outcome: 'stopped' } }), { orbaChanged: true }, { outcome: 'stopped', mustList: true }, 'a stop alone');
+  same(dec({ res: { ...nil, key: 'internal', reason: 'afterRun' } }), {}, { key: 'internal', mustList: true }, "'internal' after the run alone");
+  // What is left is read only from the checks (a refusal before them has left [] that says nothing).
+  same(dec({ res: { ...RM.refused(P, 'changedAtDelete', { file: ps[0], left: ps, leftBytes: 9000 }), leftFrom: 'plan' } }),
+    { row: { lastResult: 'on the Orba', removeStartedAt: null }, settings: putBack(proven) }, { left: null, leftFiles: [] }, 'what is left, not from the checks');
+  same(dec({ res: RM.refused(P, 'changedAtDelete', { file: ps[0], left: ps, leftBytes: 9000 }) }), { row: { lastResult: 'on the Orba', removeStartedAt: null }, settings: putBack(proven) }, { left: 10 }, 'what is left, from the checks');
+  // A DeleteFile whose result the checks did not give (leftFrom 'plan' or 'unknown'), with nothing else that lists
+  // first (no mustList, no stop, no 'internal' after the run): list first; the row is neither removed nor put back.
+  for (const [what, res] of [['removed, leftFrom plan', { ...RM.removed(P), leftFrom: 'plan' }], ['partly, leftFrom unknown', { ...RM.partly(P), leftFrom: 'unknown' }],
+    ['an uncounted delete only, leftFrom unknown', { ...RM.removed(P), deleteFrames: 0, deleteSent: false, uncounted: [ps[0]], leftFrom: 'unknown' }]]) {
+    assert.deepEqual([res.mustList, res.outcome === 'stopped', res.key === 'internal'], [false, false, false], `${what}: only leftFrom decides`);
+    same(dec({ res }), {}, { mustList: true, left: null, leftFiles: [] }, what);
+    same(dec({ res, rs0: first }), { settings: { firstRemove: { ...firstFr, presetGoneAt: NOW } } }, { mustList: true }, `${what}, first mode`);
+  }
+  // A result that says nothing was deleted (nothing, only files that differ, the settings file already gone) but counts
+  // a DeleteFile: list first, never 'not on the Orba', removed or Partly removed.
+  for (const [what, o] of [['nothing', { res: { ...RM.nothing(P, 'remove'), deleteFrames: 1 } }], ['nothing on a partly row', { res: { ...RM.nothing(P, 'remove'), deleteSent: true }, before: 'partly removed 9 of 10' }],
+    ['onlyDifferent on a partly row', { res: { ...onlyDiff, uncounted: [ps[9]] }, before: 'partly removed 1 of 10' }], ['a pre-check that found nothing', { mode: 'check', res: { ...RM.nothing(P), deleteFrames: 1 } }]]) {
+    assert.equal(o.res.leftFrom, 'checks', what);
+    same(dec(o), {}, { mustList: true, left: null }, `${what}, with a DeleteFile`);
+  }
+  same(dec({ res: { ...RM.heldBack(P), deleteFrames: 1 }, rs0: E.cleanRemoveState({}) }), { settings: { firstRemove: { id: ID, title: 'Bass1', startedAt: START, presetGoneAt: NOW, finishedAt: null } } },
+    { outcome: 'heldBack', mustList: true, left: null }, 'heldBack with a DeleteFile');
+});
+
+test('P4b2a A15 removeListingOf: all, some, none and the rest for a row in a remove form (never "not on the Orba")', () => {
+  const NOW = '2026-12-06T12:00:00.000Z';
+  const P = rmPlan();
+  const sizes = new Map([[P.preset.name, 900], ...P.wavs.map(w => [w.name, 900])]);
+  const row = { id: ID, source: 'app', title: 'Bass1', totalBytes: 9000, lastResult: 'removing 2026-12-06T11:00:00.000Z' };
+  const conn = { id: INC_ID, source: 'connect', fileName: INC_FILE, title: 'INCEPTION', totalBytes: 1300, lastResult: 'partly removed 3 of 10' };
+  const N = { row: null, connectGone: false, ledger: { op: 'keep', bytes: null }, settings: null, afterFull: false, changed: null };
+  const first = E.cleanRemoveState({ firstRemove: { id: ID, title: 'Bass1', startedAt: NOW, presetGoneAt: NOW, finishedAt: null } });
+  assert.deepEqual(E.removeListingOf(row, { result: 'all' }, { at: NOW, sizes, presetName: P.preset.name }), { ...N, row: { lastResult: 'on the Orba' }, ledger: { op: 'set', bytes: 9000 }, changed: 'on' });
+  assert.deepEqual(E.removeListingOf(conn, { result: 'all' }, { at: NOW }), { ...N, row: { lastResult: null }, ledger: { op: 'set', bytes: 1300 }, changed: 'on' });
+  assert.deepEqual(E.removeListingOf(row, { result: 'some', found: 3, of: 10, there: { preset: false, wavs: P.wavs.slice(0, 3).map(w => w.name) } }, { at: NOW, sizes, presetName: P.preset.name }),
+    { ...N, row: { lastResult: 'partly removed 3 of 10' }, ledger: { op: 'set', bytes: 2700 }, changed: 'partly' });
+  assert.deepEqual(E.removeListingOf(row, { result: 'some', found: 3, of: 10, there: { preset: true, wavs: ['unknown.wav'] } }, { at: NOW, sizes, presetName: P.preset.name }),
+    { ...N, row: { lastResult: 'partly removed 3 of 10' }, ledger: { op: 'set', bytes: 9000 }, changed: 'partly' }, 'a name the plan does not have: the whole size');
+  assert.deepEqual(E.removeListingOf(row, { result: 'none' }, { at: NOW, rs: first }),
+    { ...N, row: { lastResult: 'removed', removedAt: NOW, installedAt: null, foundAt: null }, ledger: { op: 'drop', bytes: null }, settings: { firstRemove: null }, afterFull: true, changed: 'removed' }, 'none ends first-remove mode');
+  assert.deepEqual(E.removeListingOf(conn, { result: 'none' }, { at: NOW, rs: first }),
+    { ...N, row: { lastResult: 'removed', removedAt: NOW }, connectGone: true, ledger: { op: 'drop', bytes: null }, afterFull: true, changed: 'removed' }, 'another row: firstRemove stays');
+  for (const x of [{ result: 'odd' }, { result: null }, null]) assert.deepEqual(E.removeListingOf(row, x, { at: NOW }), N, JSON.stringify(x));
+  for (const x of [{ result: 'all' }, { result: 'some', found: 1, of: 10 }, { result: 'none' }, { result: 'odd' }]) {
+    assert.notEqual(E.removeListingOf(row, x, { at: NOW }).row?.lastResult, 'not on the Orba', 'SAFETY 6');
+  }
+});
+
+test('P4b2a A16 the remove and finish confirms: first mode, the full remove, no settings file, files that differ, a first finish', () => {
+  const P = rmPlan();
+  const ps = rmPaths(P);
+  const head = 'Every file matches the copy on this PC. No song this app can read uses it.', tail = 'This cannot be undone on the Orba. The copy on this PC stays.';
+  assert.deepEqual(E.removeConfirmLines(RM.checked(P), 'Bass1', { firstMode: true }),
+    [head, 'This first time, only its settings file is deleted. Then you switch your Orba off and on, and Finish removing Bass1… deletes its 9 sound files.', tail]);
+  assert.deepEqual(E.removeConfirmLines(RM.checked(P), 'Bass1'), [head, '10 files are deleted: first the settings file, then 9 sound files.', tail]);
+  assert.deepEqual(E.removeConfirmLines(RM.noPreset(P), 'Bass1'), [head, '9 sound files are deleted.', tail]);
+  assert.deepEqual(E.removeConfirmLines(RM.noPreset(P), 'Bass1', { firstMode: true }), [head, '9 sound files are deleted.', tail], 'no settings file: first mode words do not apply');
+  const two = RM.checked(P, { wouldDelete: ps.slice(0, 8), leftDifferent: ps.slice(8).map(x => ({ name: 'x', path: x, size: 1000 })) });
+  assert.deepEqual(E.removeConfirmLines(two, 'Bass1'), [head, '8 files are deleted: first the settings file, then 7 sound files.', '2 sound files on your Orba are not the ones this app has, so they stay.', tail]);
+  const one = RM.checked(P, { wouldDelete: ps.slice(0, 9), leftDifferent: [{ name: 'x', path: ps[9], size: 1000 }] });
+  assert.equal(E.removeConfirmLines(one, 'Bass1')[2], '1 sound file on your Orba is not the one this app has, so it stays.');
+  assert.deepEqual(E.removeConfirmLines(RM.checked(P, { wouldDelete: ps.slice(0, 1) }), 'Bass1', { firstMode: true })[1], 'This first time, only its settings file is deleted.');
+  assert.deepEqual(E.finishConfirmLines({ lastResult: 'partly removed 9 of 10' }, 'Bass1', { firstFinish: true, bass: 'Epic' }),
+    ['Your Orba started again and plays Epic. Delete the 9 files of Bass1 that are left on your Orba?', 'Files that are not the ones this app has stay.', 'The copy on this PC stays.']);
+  assert.deepEqual(E.finishConfirmLines({ lastResult: 'partly removed 1 of 10' }, 'Bass1'),
+    ['This deletes the 1 file of Bass1 that is left on your Orba.', 'Files that are not the ones this app has stay.', 'The copy on this PC stays.']);
+  for (const lines of [E.removeConfirmLines(two, 'Bass1', { firstMode: true }), E.finishConfirmLines({ lastResult: 'partly removed 9 of 10' }, 'Bass1', { firstFinish: true, bass: 'Epic' })]) {
+    for (const l of lines) { assert.doesNotMatch(l, /preset|sample|rung|latch|transcript|[0-9a-f]{32}|\.wav|\.artipreset|'/i, l); }
+  }
+});
+
+test('P4b2a A1 gates (A8): each checklist item alone stops Remove with its own why and nothing runs; the space never does', async () => {
+  // NEEDS_FOR and TICK_NEEDS: SPEC 4.5's remove column (every send item but the space), and `listed` for remove only.
+  assert.deepEqual(Object.entries(E.NEEDS_FOR).filter(([, v]) => v.remove).map(([k]) => k), ['usb', 'control', 'connect', 'latch', 'busy', 'battery', 'backup', 'orba', 'listed']);
+  assert.deepEqual(Object.entries(E.NEEDS_FOR.listed).filter(([, v]) => v).map(([k]) => k), ['remove']);
+  assert.deepEqual(Object.entries(E.TICK_NEEDS).filter(([, v]) => v).map(([k]) => k), ['send', 'resume', 'load', 'remove']);
+  assert.throws(() => E.preflightItems(state(), env()).whyNot('nope'), /no kind "nope"/);
+  const why = (h, id) => h.api.preflight().auto.find(i => i.id === id).why;
+  const cases = [
+    ['usb', h => h.store.set({ device: { ...h.store.get().device, status: 'searching' } })],
+    ['control', h => h.store.set({ device: { ...h.store.get().device, mode: 'readonly', modeReason: 'Control is paused for a test.' } })],
+    ['battery', h => h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 30 } } })],
+    ['connect', async (h, box) => { box.connectOpen = 'Artiphon Connect is open'; await h.api.recheckConnect(); }],
+    ['latch', h => h.store.set({ addSound: { ...h.A(), latchStopped: 'Removing Bass1 stopped early: the Orba stopped answering.' } })],
+    ['busy', h => h.store.set({ looper: { phase: 'recording' } })],
+    ['tick', async h => { await h.actions.get('addsound.tick').run({ ticked: false }); }],
+  ];
+  for (const [id, breakIt] of cases) {
+    const box = {};
+    const h = await rmMock(box, { connect: () => box.connectOpen ?? null });
+    try {
+      assert.equal(h.api.whyNot('addsound.remove'), null, `${id}: open before`);
+      await breakIt(h, box);
+      await settle(3);
+      const want = id === 'tick' ? E.TICK_TEXT : why(h, id);
+      assert.ok(want, `${id}: the item fails`);
+      assert.equal(h.api.whyNot('addsound.remove'), want, id);
+      assert.equal(await h.run('addsound.remove'), false, `${id}: the press is refused`);
+      assert.deepEqual(rmRuns(box), [], `${id}: removeAndVerify never ran`);
+      assert.equal(box.calls.filter(c => c[0] === 'check').length, 0, `${id}: nor the pre-check`);
+    } finally { h.done(); }
+  }
+  // backup and orba (not listed yet), each alone.
+  for (const [id, o] of [['backup', { hostExtra: { backup: { latest: async () => null } } }], ['orba', { flags: { mock: true, mockGates: true, mockOrba: 'new' } }]]) {
+    const box = {};
+    const h = await rmMock(box, o);
+    try {
+      const want = why(h, id);
+      assert.ok(want, id);
+      assert.equal(h.api.whyNot('addsound.remove'), want, id);
+      assert.equal(rmKey(h), 'gate', id);
+      assert.equal(await h.run('addsound.remove'), false);
+      assert.deepEqual(rmRuns(box), [], id);
+    } finally { h.done(); }
+  }
+  // listed: a real run whose Orba was listed before this start, not in it (A7 has the rest).
+  {
+    const box = {};
+    const h = await rmReal(box, { list: false });
+    try {
+      assert.equal(h.api.whyNot('addsound.remove'), E.LISTED_WHY);
+      assert.equal(why(h, 'listed'), E.LISTED_WHY);
+      assert.equal(h.api.preflight().auto.filter(i => !i.ok).map(i => i.id).join(), 'listed', 'listed alone');
+      assert.equal(await h.run('addsound.remove'), false);
+      assert.deepEqual(rmRuns(box), []);
+    } finally { h.done(); }
+  }
+  // The space never blocks a remove (it frees space); it still blocks a send.
+  {
+    const box = {};
+    const h = await rmMock(box, { sounds: [savedSound({ ...RM_ON, totalBytes: 300e6 })] });
+    try {
+      assert.equal(h.api.preflight().auto.find(i => i.id === 'space').ok, false);
+      assert.equal(h.api.whyNot('addsound.remove'), null);
+      assert.ok(h.api.preflight().whyNot('send'));
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A1 the stop words: after a remove stop the latch item, devicePreflight and plainError say "An earlier remove stopped early…"; a send stop keeps its words', async () => {
+  const rm = 'Removing Bass1 stopped early: the Orba stopped answering.', send = 'Sending Bass1 stopped early: the Orba stopped answering.';
+  assert.equal(E.latchWords(rm), 'An earlier remove stopped early. Press Check the Orba first.');
+  assert.equal(E.latchWords(send), 'An earlier send stopped early. Press Check the Orba first.');
+  assert.equal(E.latchWords(ST.leftoverRemoveText('Bass1')), 'An earlier remove stopped early. Press Check the Orba first.');
+  assert.equal(E.devicePreflight(state({ addSound: { latchStopped: rm } }), env()), 'An earlier remove stopped early. Press Check the Orba first.');
+  assert.equal(E.devicePreflight(state({ addSound: { latchStopped: send } }), env()), 'An earlier send stopped early. Press Check the Orba first.');
+  assert.equal(E.preflightItems(state({ addSound: { latchStopped: rm } }), env()).auto.find(i => i.id === 'latch').why, 'An earlier remove stopped early. Press Check the Orba first.');
+  assert.equal(E.preflightItems(state({ addSound: { latchStopped: send } }), env()).auto.find(i => i.id === 'latch').why, 'An earlier send stopped early. Press Check the Orba first.');
+  assert.deepEqual(E.plainError(new Error(`refused: ${rm} Press Check the Orba first.`)), { text: E.REMOVE_PAUSED_TEXT, next: 'Press Check the Orba first.' });
+  assert.deepEqual(E.plainError(new Error(`refused: ${send} Press Check the Orba first.`)), { text: 'An earlier send stopped early, so sending and loading are paused.', next: 'Press Check the Orba first.' });
+  // In the engine: a remove that stops latches with the remove words; a send then gives them too.
+  const box = {};
+  const h = await rmMock(box, { sounds: [savedSound(RM_ON), soundRow('Other', RM_ON)] });
+  box.remove = async (t, p) => { t.latch = rm; t.info = { kind: 'remove', endedAt: Date.now(), fileMayBeOpen: false, reconnected: false }; return RM.stopped(p); };
+  try {
+    await h.run('addsound.remove');
+    await settle();
+    assert.equal(h.A().latchStopped, rm);
+    assert.equal(h.api.preflight().auto.find(i => i.id === 'latch').why, 'An earlier remove stopped early. Press Check the Orba first.');
+    const other = `Other_${'d'.repeat(32)}`;
+    assert.equal(h.api.whyNot('addsound.load', { id: other }), 'An earlier remove stopped early. Press Check the Orba first.');
+    assert.equal(h.api.whyNot('addsound.verify', { id: other }), 'An earlier remove stopped early. Press Check the Orba first.');
+    assert.equal(rmKey(h, 'addsound.remove', { id: other }), 'firstRemoveOther', 'the first remove holds every other sound');
+  } finally { h.done(); }
+});
+
+test('P4b2a A2 the restart rule, pure (g, h, j, k, t): restartRuleOf with the whole plan, the times and the counts', () => {
+  const TS = `TESTSND_${'a'.repeat(32)}`;
+  const P = rmPlan({ title: 'TESTSND', presetName: `${TS}.artipreset` });
+  const AWAY = '2026-12-06T10:00:00.000Z';
+  const seen = (o = {}) => ({ awayAt: AWAY, backAt: '2026-12-06T10:00:05.000Z', bassBeforeAway: 'Epic', bassAfterBack: 'Epic', layoutSame: true, stated: false, ...o });
+  const proof = (o = {}) => ({ awayAt: AWAY, backAt: '2026-12-06T10:00:05.000Z', bassBeforeAway: 'Epic', bassAfterBack: 'Epic', statedAt: '2026-12-06T10:01:00.000Z', ...o });
+  const row = (o = {}) => ({ id: TS, source: 'app', title: 'TESTSND', lastBassAt: '2026-12-06T09:00:00.000Z', ...o });
+  const kh = r => ({ key: r.key, hint: r.hint });
+  assert.deepEqual(kh(E.restartRuleOf(row(), P, {})), { key: 'restartDue', hint: null });
+  assert.deepEqual(kh(E.restartRuleOf(row(), P, { seen: seen() })), { key: 'restartState', hint: null });
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof() }).ok, true);
+  // (g) R9: TESTSND2 is this sound's name and more: no proof.
+  assert.deepEqual(kh(E.restartRuleOf(row(), P, { seen: seen({ bassBeforeAway: 'TESTSND2' }) })), { key: 'restartDue', hint: 'bassNotAnother' });
+  assert.deepEqual(kh(E.restartRuleOf(row(), P, { seen: seen({ bassAfterBack: 'TESTSND2' }) })), { key: 'restartDue', hint: 'bassNotAnother' });
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ bassBeforeAway: 'TESTSND2' }) }).ok, false);
+  // (t) R10 as written: XTESTSND is another sound; a name whose 0x80 was dropped arrives as TESTSND, this sound.
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ bassBeforeAway: 'XTESTSND' }) }).ok, true);
+  assert.deepEqual(kh(E.restartRuleOf(row(), P, { seen: seen({ bassBeforeAway: 'TESTSND' }) })), { key: 'restartDue', hint: 'bassNotAnother' });
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ bassAfterBack: 'TESTSND' }) }).ok, false);
+  // The plan's names (SAFETY 7): a SoundPreset name; a plan without its names proves nothing.
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ bassBeforeAway: 'Deep Bass Pad' }) }).ok, false);
+  assert.equal(E.restartRuleOf(row(), { ...P, soundNames: undefined }, { proof: proof() }).ok, false);
+  assert.equal(E.restartRuleOf(row(), null, { proof: proof() }).ok, false);
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ bassBeforeAway: null }) }).ok, false);
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ statedAt: null }) }).ok, false, 'a proof is a statement');
+  // (h) a proof older than any of the six times (the newest counts); an unreadable time counts as the newest.
+  for (const k of ['lastBassAt', 'loadedAt', 'keptAt', 'failedAt', 'unclearAt', 'removeStartedAt']) {
+    assert.deepEqual(kh(E.restartRuleOf(row({ [k]: '2026-12-06T10:30:00.000Z' }), P, { proof: proof() })), { key: 'restartDue', hint: null }, k);
+    assert.equal(E.restartRuleOf(row({ [k]: '2026-12-06T09:30:00.000Z' }), P, { proof: proof() }).ok, true, `${k} older`);
+  }
+  assert.equal(E.restartRuleOf(row({ lastBassAt: 'not a time' }), P, { proof: proof() }).ok, false);
+  // Round 3: the result says why (hint timeUnread), with or without a back seen; a readable time never does.
+  assert.deepEqual(kh(E.restartRuleOf(row({ lastBassAt: 'not a time' }), P, { proof: proof() })), { key: 'restartDue', hint: 'timeUnread' });
+  assert.deepEqual(kh(E.restartRuleOf(row({ keptAt: '2026-99-99T99:99:99.000Z' }), P, { seen: seen() })), { key: 'restartDue', hint: 'timeUnread' });
+  assert.equal(E.restartRuleOf(row(), P, {}).hint, null);
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ awayAt: 'not a time' }) }).ok, false);
+  assert.equal(E.restartRuleOf(row(), P, { proof: proof({ awayAt: '2026-12-06T09:00:00.000Z' }) }).ok, false, 'the same time is not newer');
+  // (j) a Connect row with no times needs a proof; so do the remove forms and a leftover marker.
+  assert.equal(E.restartRuleOf({ id: INC_ID, source: 'connect', title: 'INCEPTION' }, P, {}).need, true);
+  assert.equal(E.restartRuleOf({ id: TS, source: 'app', title: 'TESTSND', stateKey: 'partlyremoved' }, P, {}).need, true);
+  assert.equal(E.restartRuleOf({ id: TS, source: 'app', title: 'TESTSND', stateKey: 'removing' }, P, {}).need, true);
+  assert.equal(E.restartRuleOf({ id: TS, source: 'app', title: 'TESTSND' }, P, { leftover: true }).need, true);
+  // A row the last listing did not show (notfound) is in a remove form by its record: it needs a proof too.
+  for (const rk of ['removing', 'partlyremoved']) {
+    assert.deepEqual(kh(E.restartRuleOf({ id: TS, source: 'app', title: 'TESTSND', stateKey: 'notfound', recordKey: rk }, P, { removesPassed: 5 })), { key: 'restartDue', hint: null }, `notfound, record ${rk}`);
+  }
+  assert.equal(E.restartRuleOf({ id: TS, source: 'app', title: 'TESTSND', stateKey: 'notfound', recordKey: 'onorba' }, P, { removesPassed: 5 }).need, false);
+  // (k) no times: after 3 passed removes none is needed; before that, an earlier remove needs one.
+  const bare = { id: TS, source: 'app', title: 'TESTSND' };
+  assert.deepEqual(E.restartRuleOf(bare, P, { removesPassed: 3, lastRemoveAt: AWAY }), { need: false, ok: true, key: null, hint: null, after: null });
+  assert.equal(E.restartRuleOf(bare, P, { removesPassed: 1, lastRemoveAt: AWAY }).key, 'restartDue');
+  assert.equal(E.restartRuleOf(bare, P, { removesPassed: 1, lastRemoveAt: AWAY, proof: proof() }).key, 'restartDue', 'the proof is not newer than the remove');
+  assert.equal(E.restartRuleOf(bare, P, { removesPassed: 1, lastRemoveAt: '2026-12-06T09:59:00.000Z', proof: proof() }).ok, true);
+  assert.equal(E.restartRuleOf(bare, P, { removesPassed: 0 }).need, false);
+  // The first remove's own times count for its row only.
+  const fr = { id: TS, title: 'TESTSND', startedAt: '2026-12-06T09:00:00.000Z', presetGoneAt: '2026-12-06T10:30:00.000Z', finishedAt: null };
+  assert.equal(E.restartRuleOf(bare, P, { firstRemove: fr, proof: proof() }).key, 'restartDue');
+  assert.equal(E.restartRuleOf(bare, P, { firstRemove: { ...fr, id: INC_ID }, proof: proof() }).need, false);
+  // Its start counts by itself (no presetGoneAt yet, no lastRemoveAt).
+  const fr0 = { ...fr, startedAt: '2026-12-06T10:30:00.000Z', presetGoneAt: null };
+  assert.deepEqual(kh(E.restartRuleOf(bare, P, { firstRemove: fr0, proof: proof() })), { key: 'restartDue', hint: null }, 'the first remove started after the away');
+  assert.equal(E.restartRuleOf(bare, P, { firstRemove: { ...fr0, startedAt: '2026-12-06T09:30:00.000Z' }, proof: proof() }).ok, true);
+  // A statement already made on this back is not asked again.
+  assert.equal(E.restartRuleOf(row(), P, { seen: seen({ stated: true }) }).key, 'restartDue');
+  assert.equal(E.restartRuleOf(row(), P, { seen: seen({ layoutSame: false }) }).key, 'restartDue');
+});
+
+test('P4b2a A2 the restart rule in the engine (a, c, d, e, f, l, s): an away and a back on this connection, the statement, the plan’s names', async () => {
+  const box = {};
+  const h = await rmMock(box, { sounds: [savedSound({ ...RM_ON, lastBassAt: RM_OLD })] });
+  try {
+    // (a) it was the Bass before: no proof yet.
+    assert.equal(rmKey(h), 'restartDue');
+    assert.equal(h.api.whyNot('addsound.remove'), E.RESTART_DUE_TEXT);
+    assert.equal(rmKey(h, 'addsound.restarted'), 'notSeen');
+    assert.equal(await h.run('addsound.remove'), false);
+    // (c, s) away and back with another Bass: the statement is asked first, before the tick the unplug ended (FLOW 1).
+    await awayBack(h);
+    assert.equal(h.A().checklist.tick.ticked, false, 'the unplug ended the tick');
+    assert.equal(rmKey(h), 'restartState');
+    assert.equal(h.api.whyNot('addsound.remove'), E.RESTART_STATE_TEXT);
+    assert.equal(h.api.whyNot('addsound.restarted'), null);
+    assert.equal(h.api.removeState().seen, true);
+    // (d) the statement meets the rule; then only the tick is asked.
+    await stateRestart(h);
+    assert.equal(rmKey(h), 'gate');
+    assert.equal(h.api.whyNot('addsound.remove'), E.TICK_TEXT);
+    await retick(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    assert.equal(rmKey(h, 'addsound.restarted'), 'stated');
+    assert.deepEqual(h.confirms.at(-1).title, 'Did your Orba start again normally, and does it play Epic as the Bass?');
+    assert.equal(h.confirms.at(-1).danger, false);
+    // (e) another unplug: the proof was of the connection before; a new back needs a new statement.
+    h.dev.emit('status', 'searching');
+    await settle(3);
+    assert.equal(rmKey(h), 'restartDue');
+    h.dev.emit('status', 'ready');
+    await settle(3);
+    assert.equal(rmKey(h), 'restartState');
+    assert.deepEqual(rmRuns(box), []);
+  } finally { h.done(); }
+  // (f) the Bass before the away was this sound; (l) a SoundPreset name of the plan, not its stem or title.
+  for (const before of ['Bass1', 'Deep Bass Pad']) {
+    const b2 = {};
+    const g = await rmMock(b2, { sounds: [savedSound({ ...RM_ON, lastBassAt: RM_OLD })] });
+    try {
+      await awayBack(g, { before });
+      const k = g.api.whyNotKey('addsound.remove');
+      assert.equal(k.key, 'restartDue', before);
+      assert.equal(k.hint, 'bassNotAnother', before);
+      await stateRestart(g);
+      await retick(g);
+      assert.equal(rmKey(g), 'restartDue', `${before}: a statement about this sound as the Bass is no proof`);
+    } finally { g.done(); }
+  }
+});
+
+test('P4b2a A2 the restart rule in the engine (b, m, q, r): app start, connecting and error, holds, a load and a Bass change', async () => {
+  // (b) 'searching' and 'ready' before any ready (the app's start) are no away.
+  {
+    const box = {};
+    const h = await rmMock(box, { sounds: [savedSound({ ...RM_ON, lastBassAt: RM_OLD })], device: { t: { ports: { layout: 'single' } }, status: 'searching' } });
+    try {
+      h.dev.emit('status', 'searching');
+      setBass(h.store, 'Epic');
+      h.dev.emit('status', 'ready');
+      await settle(3);
+      assert.equal(rmKey(h), 'restartDue');
+      assert.equal(rmKey(h, 'addsound.restarted'), 'notSeen');
+    } finally { h.done(); }
+  }
+  const box = {};
+  const h = await rmMock(box, { sounds: [savedSound({ ...RM_ON, lastBassAt: RM_OLD }), soundRow('Other', RM_ON)] });
+  try {
+    // (m) 'connecting' or 'error' and then 'ready' is no away and back.
+    for (const st of ['connecting', 'error']) {
+      h.dev.emit('status', st);
+      h.dev.emit('status', 'ready');
+      await settle(3);
+      assert.equal(rmKey(h), 'restartDue', st);
+      assert.equal(rmKey(h, 'addsound.restarted'), 'notSeen', st);
+    }
+    // The device's own reconnect (searching, connecting, ready) is one away and back.
+    setBass(h.store, 'Epic');
+    await tick(3);
+    h.dev.emit('status', 'searching');
+    h.dev.emit('status', 'connecting');
+    h.dev.emit('status', 'ready');
+    await settle(3);
+    assert.equal(rmKey(h), 'restartState');
+    await stateRestart(h);
+    await retick(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    // A proof made before a 'connecting' stops counting.
+    h.dev.emit('status', 'connecting');
+    await settle(3);
+    assert.equal(rmKey(h), 'restartDue');
+    h.dev.emit('status', 'ready');
+    await settle(3);
+    // (q) inside a hold no away is recorded.
+    h.dev.held = 'Sending a sound to the Orba';
+    await awayBack(h);
+    h.dev.held = null;
+    assert.equal(rmKey(h), 'restartDue');
+    assert.equal(h.api.removeState().seen, false);
+    // (q) an unplug inside a hold and the back after it ends: still no away.
+    h.dev.held = 'Sending a sound to the Orba';
+    h.dev.emit('status', 'searching');
+    h.dev.held = null;
+    setBass(h.store, 'Epic');
+    h.dev.emit('status', 'ready');
+    await settle(3);
+    assert.equal(h.api.removeState().seen, false, 'the away was inside the hold');
+    assert.equal(rmKey(h, 'addsound.restarted'), 'notSeen');
+    assert.equal(rmKey(h), 'restartDue');
+    // (r) a Bass change after the back voids the proof.
+    await proveRestart(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    setBass(h.store, 'Something Else');
+    await settle(3);
+    assert.equal(rmKey(h), 'restartDue');
+    // (r) a load voids it too (here a load that leaves the Bass name as it was).
+    box.loadKeepsBass = true;
+    await proveRestart(h, { before: 'Something Else', after: 'Something Else' });
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    const other = `Other_${'d'.repeat(32)}`;
+    await h.run('addsound.select', { id: other });
+    await settle(3);
+    assert.equal(h.api.whyNot('addsound.load'), null);
+    await h.run('addsound.load');
+    await settle();
+    assert.ok(box.calls.some(c => c[0] === 'load'), 'the load ran');
+    assert.equal(rmKey(h, 'addsound.remove', { id: ID }), 'restartDue');
+  } finally { h.done(); }
+  // (q) a remove that runs: an unplug during it is no away.
+  const b3 = {};
+  const g = await rmMock(b3, {});
+  let release;
+  b3.remove = (t, p) => new Promise(r => { release = () => r(RM.firstStop(p)); });
+  try {
+    const run = g.run('addsound.remove');
+    for (let i = 0; i < 50 && !release; i++) await tick(1);
+    assert.ok(release, 'the run is waiting');
+    await awayBack(g);
+    assert.equal(g.api.removeState().seen, false, 'no away during a remove');
+    release();
+    await run;
+    await settle();
+    assert.equal(rmKey(g, 'addsound.finishRemove'), 'restartDue');
+  } finally { g.done(); }
+});
+
+test('P4b2a A2 the restart rule in the engine (i, n, o, p): a saved proof, a remove voids every proof (also with the clock set back), restartedWhy, an away during the statement', async () => {
+  // (i) a restartProof saved before this start counts nothing (it is kept for the reports only).
+  {
+    const box = {};
+    const RP = { awayAt: '2026-12-06T10:00:00.000Z', backAt: '2026-12-06T10:00:05.000Z', bassBeforeAway: 'Epic', bassAfterBack: 'Epic', statedAt: '2026-12-06T10:01:00.000Z' };
+    const h = await rmReal(box, { settings: { restartProof: RP }, sounds: [savedSound({ ...RM_ON, lastBassAt: RM_OLD })] });
+    try {
+      assert.deepEqual(E.cleanRemoveState(h.store.get().settings).restartProof, RP);
+      assert.equal(rmKey(h), 'restartDue');
+    } finally { h.done(); }
+  }
+  // (o) restartedWhy: notSeen, layout, bassUnread, stated; (p) an away during the statement's confirm.
+  {
+    const box = {};
+    const h = await rmMock(box, { sounds: [savedSound({ ...RM_ON, lastBassAt: RM_OLD })] });
+    try {
+      assert.equal(rmKey(h, 'addsound.restarted'), 'notSeen');
+      await awayBack(h, { between: () => { h.dev.t.ports.layout = 'dual'; } });
+      assert.equal(rmKey(h, 'addsound.restarted'), 'layout');
+      assert.equal(rmKey(h), 'restartDue');
+      h.dev.t.ports.layout = 'single';
+      // An away on a connection on which no Bass was read.
+      h.dev.emit('status', 'connecting');
+      h.dev.emit('status', 'searching');
+      setBass(h.store, 'Epic');
+      h.dev.emit('status', 'ready');
+      await settle(3);
+      assert.equal(rmKey(h, 'addsound.restarted'), 'bassUnread');
+      assert.equal(rmKey(h), 'restartDue');
+      await awayBack(h);
+      await stateRestart(h);
+      assert.equal(rmKey(h, 'addsound.restarted'), 'stated');
+      assert.equal(await h.run('addsound.restarted'), false, 'a second statement is refused');
+      // (p) the re-check after the confirm: an away during it notes nothing.
+      await awayBack(h);
+      box.confirm = c => { if (/start again normally/.test(c.title)) h.dev.emit('status', 'searching'); return true; };
+      const n0 = h.statuses.length;
+      await h.run('addsound.restarted');
+      box.confirm = null;
+      await settle(3);
+      assert.ok(!h.statuses.slice(n0).includes('Noted: your Orba started again.'), `the re-check after the confirm refuses: ${h.statuses.slice(n0).join(' | ')}`);
+      assert.equal(h.api.removeState().stated, false);
+      assert.equal(rmKey(h), 'restartDue');
+      h.dev.emit('status', 'ready');
+      await settle(3);
+      assert.equal(rmKey(h), 'restartState', 'the new back needs its own statement');
+    } finally { h.done(); }
+  }
+  // (n) a remove voids every proof at its start: Finish needs a newer one, also when the clock was set back.
+  for (const back of [0, 86400000]) {
+    const box = {};
+    const h = await rmMock(box, {});
+    box.remove = async (t, p) => RM.firstStop(p);
+    const RealDate = Date;
+    try {
+      await proveRestart(h);
+      assert.equal(h.api.whyNotKey('addsound.remove'), null);
+      if (back) globalThis.Date = class extends RealDate { constructor(...a) { if (a.length) super(...a); else super(RealDate.now() - back); } static now() { return RealDate.now() - back; } };
+      await h.run('addsound.remove');
+      await settle();
+      globalThis.Date = RealDate;
+      assert.equal(rmRow(h).lastResult, 'partly removed 9 of 10');
+      if (back) assert.ok(Date.parse(h.api.removeState().lastRemoveAt) < Date.now() - 3600000, 'noted with the clock set back');
+      assert.equal(h.api.removeState().seen, false);
+      assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue', `clock back ${back}`);
+    } finally { globalThis.Date = RealDate; h.done(); }
+  }
+});
+
+test('P4b2a A2 the restart rule in the engine (u): while a remove writes its start records every press is busy; a proof from before is voided at its start, a back seen then at its end', async () => {
+  const BUSY = 'Wait until the current job on the Orba finishes.';
+  const OTHER = soundRow('Other', RM_ON);
+  const box = { log: [] };
+  const h = await rmReal(box, { settings: { removesPassed: 1, lastRemoveAt: RM_OLD }, sounds: [savedSound(RM_ON), OTHER] });
+  let open = null;
+  try {
+    // A proof made before the press: the rule of Bass1 is met.
+    await proveRestart(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    assert.deepEqual([h.api.removeState().seen, h.api.removeState().stated], [true, true]);
+    // The start record of the row waits (the PC is slow to write it).
+    box.updateGate = (id, p) => (/^removing /.test(p.lastResult || '') ? new Promise(r => { open = r; }) : null);
+    const run = h.run('addsound.remove');
+    for (let i = 0; i < 100 && !open; i++) await tick(1);
+    assert.ok(open, 'the start record is being written');
+    assert.ok(E.isIso(h.api.removeState().lastRemoveAt) && h.api.removeState().lastRemoveAt !== RM_OLD, 'the settings of the start are saved');
+    // The proof from before is gone at the start (voidProofs('a remove starts')).
+    assert.deepEqual([h.api.removeState().seen, h.api.removeState().stated], [false, false], 'voided at the start');
+    // Every press is busy, also on the row itself and on another sound (the checkers' N5).
+    assert.equal(h.A().removeStarting, true);
+    for (const id of ['addsound.remove', 'addsound.finishRemove', 'addsound.listSound', 'addsound.restarted']) {
+      assert.equal(rmKey(h, id), 'busy', id);
+      assert.equal(rmKey(h, id, { id: OTHER.id }), 'busy', `${id} other`);
+    }
+    for (const id of ['addsound.listOrba', 'addsound.load', 'addsound.verify', 'addsound.resume', 'addsound.trash', 'addsound.remove', 'addsound.restarted']) {
+      assert.equal(h.api.whyNot(id, { id: OTHER.id }), BUSY, `${id}: busy`);
+    }
+    assert.equal(await h.run('addsound.remove', { id: OTHER.id }), false, 'a second start is refused');
+    // An unplug and plug in while the start records are written is seen (no port is held yet) ...
+    await awayBack(h);
+    assert.equal(h.api.removeState().seen, true, 'the back is seen');
+    assert.equal(await h.run('addsound.restarted'), false, 'no statement while busy');
+    assert.equal(rmRuns(box).length, 0, 'nothing ran yet');
+    open();
+    await run;
+    await settle(3);
+    // ... and the run does not go on (round 3, the checkers' NO-RECHECK-AFTER-START-RECORDS): the Orba came back on a new
+    // connection after the checks of the confirm, so nothing runs and the start records are put back.
+    assert.equal(rmRuns(box).length, 0, 'nothing ran: the Orba was unplugged while the start records were written');
+    assert.equal(rmRow(h).lastResult, 'on the Orba', 'the row as before');
+    assert.equal(rmRow(h).removeStartedAt ?? null, null);
+    assert.equal(h.api.removeState().lastRemoveAt, RM_OLD, 'the settings as before');
+    assert.deepEqual(h.A().job.error, { text: 'Your Orba was disconnected while the remove was starting.', next: 'Nothing was removed.' });
+    assert.equal(h.A().removeStarting, false);
+    // The back seen in the window is voided at the end (voidProofs('a remove ended')), so it never counts.
+    const rs = h.api.removeState();
+    assert.deepEqual([rs.seen, rs.stated, rs.removesPassed, rs.lastRemoveFull, rs.lastRemoveCounted, rs.due], [false, false, 1, false, false, true], 'the back of the start window is gone');
+    assert.equal(rmKey(h, 'addsound.restarted'), 'notSeen');
+    assert.equal(await h.run('addsound.restarted'), false);
+    assert.equal(h.api.removeState().removesPassed, 1, 'nothing is counted');
+    rmKey(h, 'addsound.remove', { id: OTHER.id });
+    await settle(3);
+    assert.equal(rmKey(h, 'addsound.remove', { id: OTHER.id }), 'restartDue', 'the next remove needs a back after the start window');
+    // With no unplug in the window the held start record lets the run go on; the next remove needs a back after it.
+    await proveRestart(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    open = null;
+    const run2 = h.run('addsound.remove');
+    for (let i = 0; i < 100 && !open; i++) await tick(1);
+    assert.ok(open, 'the start record is being written again');
+    assert.equal(rmRuns(box).length, 0, 'not yet');
+    open();
+    await run2;
+    await settle(3);
+    assert.equal(rmRuns(box).length, 1, 'the remove ran');
+    assert.equal(rmRow(h).lastResult, 'removed');
+    assert.equal(h.A().removeStarting, false);
+    const rs2 = h.api.removeState();
+    assert.deepEqual([rs2.seen, rs2.stated, rs2.removesPassed, rs2.lastRemoveFull, rs2.lastRemoveCounted, rs2.due], [false, false, 1, true, false, true], 'the proof of before the run is gone');
+    rmKey(h, 'addsound.remove', { id: OTHER.id });
+    await settle(3);
+    assert.equal(rmKey(h, 'addsound.remove', { id: OTHER.id }), 'restartDue', 'the next remove needs a back after this one');
+    // A start record that fails: the press ends and nothing is busy any more.
+    box.updateGate = (id, p) => { if (/^removing /.test(p.lastResult || '')) throw new Error('disk full'); };
+    await h.run('addsound.select', { id: OTHER.id });
+    await settle(3);
+    await proveRestart(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    await h.run('addsound.remove');
+    await settle(3);
+    assert.equal(rmRuns(box).length, 1, 'nothing ran');
+    assert.equal(h.A().removeStarting, false, 'not busy after a failed start');
+    assert.equal(h.api.whyNot('addsound.listOrba'), null, 'other presses run again');
+  } finally { h.done(); }
+});
+
+test('P4b2a A2 the restart rule in the engine (v): after the start records the run checks again what the checks of the confirm saw: the connection, the Orba and the gates (the checkers’ NO-RECHECK-AFTER-START-RECORDS)', async () => {
+  for (const what of ['connection', 'battery']) {
+    const box = { log: [] };
+    const h = await rmReal(box, {});
+    let open = null;
+    try {
+      assert.equal(h.api.whyNotKey('addsound.remove'), null, `${what}: the remove can run`);
+      box.updateGate = (id, p) => (/^removing /.test(p.lastResult || '') ? new Promise(r => { open = r; }) : null);
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !open; i++) await tick(1);
+      assert.ok(open, `${what}: the start record is being written`);
+      if (what === 'connection') {
+        // A lost connection with no unplug: the tick stays, only the connection is new.
+        h.dev.emit('status', 'error');
+        h.dev.emit('status', 'ready');
+        await settle(3);
+        assert.equal(h.A().checklist.tick.ticked, true, 'the tick stays');
+        assert.equal(h.api.removeState().seen, false, 'no back is seen');
+      } else h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 10 } } });
+      open();
+      await run;
+      await settle(3);
+      assert.deepEqual(rmRuns(box), [], `${what}: nothing ran`);
+      assert.equal(rmRow(h).lastResult, 'on the Orba', `${what}: the row as before`);
+      assert.equal(rmRow(h).removeStartedAt ?? null, null, `${what}: no start time`);
+      assert.equal(h.api.removeState().lastRemoveAt, null, `${what}: the settings as before`);
+      assert.equal(h.A().removeStarting, false);
+      assert.equal(h.A().job.error?.next, 'Nothing was removed.');
+      if (what === 'connection') assert.equal(h.A().job.error.text, 'Your Orba was disconnected while the remove was starting.');
+      else assert.match(h.A().job.error.text, /^Charge the Orba to at least \d+ % \(now 10 %\)\.$/);
+      assert.equal(h.A().latchStopped, null, 'no stop: nothing was sent');
+      // Nothing is stuck: with the Orba as before, the remove runs.
+      box.updateGate = null;
+      if (what === 'battery') h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 90 } } });
+      await settle(3);
+      assert.equal(h.api.whyNotKey('addsound.remove'), null, `${what}: it can run again`);
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRuns(box).length, 1, `${what}: the second press ran`);
+      assert.equal(rmRow(h).lastResult, 'removed');
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A3 counting: only a statement after a full remove counts, and once; a statement after a partly remove counts nothing', async () => {
+  const box = {};
+  const h = await rmMock(box, {});
+  try {
+    box.remove = async (t, p) => RM.firstStop(p);
+    await h.run('addsound.remove');
+    await settle();
+    assert.equal(rmRow(h).lastResult, 'partly removed 9 of 10');
+    await proveRestart(h);
+    let rs = h.api.removeState();
+    assert.deepEqual([rs.removesPassed, rs.removeProven, rs.lastRemoveCounted], [0, null, false], 'after a partly remove');
+    box.remove = async (t, p) => RM.finished(p);
+    await h.run('addsound.finishRemove');
+    await settle();
+    assert.equal(rmRow(h).lastResult, 'removed');
+    rs = h.api.removeState();
+    assert.equal(rs.lastRemoveFull, true);
+    assert.equal(rs.due, true, 'a statement is due');
+    await proveRestart(h);
+    rs = h.api.removeState();
+    assert.equal(rs.removesPassed, 1);
+    assert.ok(E.isIso(rs.removeProven));
+    assert.equal(rs.firstRemove, null);
+    assert.equal(rs.lastRemoveCounted, true);
+    assert.equal(rs.due, false);
+    await proveRestart(h);
+    assert.equal(h.api.removeState().removesPassed, 1, 'a second statement for the same remove counts nothing');
+  } finally { h.done(); }
+});
+
+test('P4b2a A3 counting (b): a statement whose record cannot be saved is not noted: no proof, nothing counted, and it is offered again (the checkers’ RESTARTED-NOTED-ON-FAIL)', async () => {
+  const box = { log: [] };
+  const h = await rmReal(box, { settings: { removesPassed: 1, lastRemoveAt: RM_OLD, lastRemoveFull: true, lastRemoveCounted: false } });
+  try {
+    await awayBack(h);
+    assert.equal(h.api.whyNot('addsound.restarted'), null);
+    assert.equal(rmKey(h), 'restartState');
+    box.flushFails = true;
+    await h.run('addsound.restarted');   // the action runs (its result is the engine's, below)
+    await settle(3);
+    assert.deepEqual(h.A().job.error, { text: 'The app could not note this on this PC.', next: `Nothing was changed. Press ${E.RESTARTED_LABEL} again.` });
+    assert.ok(!h.statuses.includes('Noted: your Orba started again.'));
+    assert.equal(h.api.removeState().stated, false);
+    assert.deepEqual([h.api.removeState().removesPassed, h.api.removeState().lastRemoveCounted], [1, false], 'nothing counted, also in memory');
+    assert.equal(h.store.get().settings.restartProof ?? null, null, 'no proof saved');
+    assert.equal(h.api.whyNot('addsound.restarted'), null, 'offered again');
+    assert.equal(rmKey(h), 'restartState', 'no proof');
+    box.flushFails = false;
+    assert.equal(await h.run('addsound.restarted'), true);
+    await settle(3);
+    assert.equal(h.statuses.at(-1), 'Noted: your Orba started again.');
+    assert.equal(h.api.removeState().removesPassed, 2, 'counted once, by the statement that was noted');
+    await retick(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+  } finally { h.done(); }
+});
+
+test('P4b2a A4 after removed: the exact record, On this PC only (removed …), the ledger, favorites, recents, the file list, every way back and the Recycle Bin', async () => {
+  const box = {};
+  const OTHER = soundRow('Other', { ...RM_ON, backRef: ID });
+  const settings = {
+    favorites: [PRESET, 'Keep_x.artipreset'], recents: [PRESET.toUpperCase(), 'Keep_x.artipreset'], confirmedFiles: [{ file: PRESET, part: 'bass' }, 'Song1.artisong'],
+    addSoundPending: { id: INC_ID, title: 'INCEPTION', before: 'Epic', backRef: ID, at: '2026-12-06T09:00:00.000Z' },
+  };
+  // The Orba plays INCEPTION, left undecided last time with Bass1 as its way back (the pending record, M).
+  const h = await rmReal(box, { settings, sounds: [savedSound(RM_ON), OTHER], bass: 'INCEPTION' });
+  try {
+    assert.equal(h.A().lastLoad?.backRef, ID, 'the undecided load’s way back is Bass1');
+    assert.ok(Object.hasOwn(h.store.get().settings.onOrbaBytes || {}, ID), 'counted before');
+    const n0 = h.updates.length;
+    assert.equal(await h.run('addsound.remove'), true);
+    await settle();
+    const mine = h.updates.slice(n0).filter(([id]) => id === ID).map(([, p]) => p);
+    assert.equal(mine.length, 2, 'the start record and the end record');
+    assert.deepEqual(Object.keys(mine[0]).sort(), ['lastResult', 'removeStartedAt']);
+    assert.equal(mine[0].lastResult, `removing ${mine[0].removeStartedAt}`);
+    assert.deepEqual({ ...mine[1], removedAt: 'x' }, { lastResult: 'removed', removedAt: 'x', installedAt: null, foundAt: null }, 'exactly these four');
+    assert.ok(E.isIso(mine[1].removedAt));
+    const st = E.rowState(rmRow(h), 'INCEPTION');
+    assert.equal(st.key, 'pc');
+    assert.equal(st.removed, true);
+    assert.match(st.text, /^On this PC only \(removed .+\)$/);
+    const s = h.store.get().settings;
+    assert.equal(Object.hasOwn(s.onOrbaBytes || {}, ID), false, 'the ledger has no id');
+    assert.deepEqual(s.favorites, ['Keep_x.artipreset']);
+    assert.deepEqual(s.recents, ['Keep_x.artipreset']);
+    assert.deepEqual(s.confirmedFiles, ['Song1.artisong']);
+    assert.equal(h.row(OTHER.id).backRef, null, 'another row’s way back');
+    assert.equal(h.A().lastLoad.backRef, null, 'the undecided load’s way back');
+    assert.equal(h.A().lastLoad.backKind, null);
+    assert.equal(s.addSoundPending?.id, INC_ID, 'the pending record stays');
+    assert.equal(s.addSoundPending.backRef, null, 'without the way back');
+    assert.equal(h.api.whyNot('addsound.trash', { id: ID }), null, 'the Recycle Bin is offered');
+    assert.equal(h.A().lastRemove.outcome, 'removed');
+    assert.equal(h.statuses.at(-1), 'Bass1 is off your Orba.');
+    assert.equal(h.api.removeState().lastRemoveFull, true);
+  } finally { h.done(); }
+});
+
+test('P4b2a A4 two files that differ stay counted; partly keeps leftBytes, also after a new read of My sounds', async () => {
+  const box = {};
+  const h = await rmReal(box);
+  box.remove = async (t, p) => rmTwoDiffer(p);
+  try {
+    // The way back of a load that was decided names this sound: it is cleared too.
+    h.store.set({ addSound: { ...h.A(), lastLoad: { id: 'Other_' + 'd'.repeat(32), title: 'Other', bassBefore: 'Bass1', backKind: 'mine', backRef: ID, decision: 'kept', at: Date.now() } } });
+    await h.run('addsound.remove');
+    await settle();
+    assert.equal(rmRow(h).lastResult, 'removed');
+    assert.equal(h.store.get().settings.onOrbaBytes[ID], 2000);
+    assert.deepEqual(h.A().lastRemove.leftFiles, [{ words: 'sound file 8 of 9', different: true }, { words: 'sound file 9 of 9', different: true }]);
+    assert.deepEqual([h.A().lastLoad.backRef, h.A().lastLoad.backKind], [null, null], 'the decided load’s way back');
+    assert.equal(h.statuses.at(-1), 'Bass1 is off your Orba. 2 sound files that are not the ones this app has stayed.');
+    await h.api.refreshList();
+    await settle();
+    assert.equal(h.store.get().settings.onOrbaBytes[ID], 2000, 'a new read keeps them');
+  } finally { h.done(); }
+  const b2 = {};
+  const g = await rmReal(b2);
+  b2.remove = async (t, p) => RM.partly(p);
+  try {
+    await g.run('addsound.remove');
+    await settle();
+    assert.equal(g.row(ID).lastResult, 'partly removed 9 of 10');
+    assert.equal(g.row(ID).stateKey, 'partlyremoved');
+    assert.equal(g.store.get().settings.onOrbaBytes[ID], 8100);
+    assert.equal(g.A().lastRemove.left, 9);
+    await g.api.refreshList();
+    await settle();
+    assert.equal(g.store.get().settings.onOrbaBytes[ID], 8100, 'leftBytes, not totalBytes');
+    assert.equal(rmKey(g), 'useFinish');
+  } finally { g.done(); }
+});
+
+test('P4b2a A4 a stop: removing <start> stays with the start times, the latch is set, the last step is List what is left, the ledger is unchanged', async () => {
+  const box = {};
+  const h = await rmReal(box);
+  const why = 'Removing Bass1 stopped early: the Orba stopped answering.';
+  box.remove = async (t, p) => { t.latch = why; t.info = { kind: 'remove', endedAt: Date.now(), fileMayBeOpen: false, reconnected: false }; return RM.stopped(p); };
+  try {
+    const led0 = h.store.get().settings.onOrbaBytes[ID];
+    await h.run('addsound.remove');
+    await settle();
+    const r = rmRow(h);
+    assert.match(r.lastResult, /^removing \S+$/);
+    const start = r.lastResult.slice('removing '.length);
+    assert.equal(r.removeStartedAt, start);
+    assert.equal(r.stateKey, 'removing');
+    assert.equal(h.api.removeState().lastRemoveAt, start);
+    assert.equal(h.api.removeState().lastRemoveFull, false);
+    assert.equal(h.A().latchStopped, why);
+    assert.equal(h.A().recovery.steps.at(-1).text, 'Then press List what is left of Bass1.');
+    assert.equal(h.store.get().settings.onOrbaBytes[ID], led0);
+    assert.equal(h.A().lastRemove.mustList, true);
+    assert.deepEqual(h.A().job.error, { text: 'Removing Bass1 stopped early.', next: 'Press List what is left of Bass1… to see what is still there.' });
+    assert.equal(rmKey(h), 'listFirst');
+    assert.equal(rmKey(h, 'addsound.finishRemove'), 'listFirst');
+  } finally { h.done(); }
+});
+
+test('P4b2a A4 refusals: songUses and orbaChanged put back what was there; changedAtDelete after deletes is Partly removed; onlyDifferent; internal lists first', async () => {
+  const ps = rmPaths(rmPlan());
+  // songUses: proven, and in first mode (the firstRemove the start record wrote is put back).
+  for (const settings of [{ lastRemoveAt: RM_OLD, lastRemoveFull: true, lastRemoveCounted: true }, { removeProven: null, removesPassed: 0 }]) {
+    const box = {};
+    const h = await rmReal(box, { settings });
+    box.remove = async (t, p) => RM.refused(p, 'songUses', { file: '/Songs/MySong.artisong' });
+    try {
+      const rs0 = h.api.removeState();
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRuns(box).length, 1);
+      assert.equal(rmRow(h).lastResult, 'on the Orba', 'exactly the value before');
+      assert.equal(rmRow(h).removeStartedAt, null);
+      const rs = h.api.removeState();
+      assert.deepEqual([rs.lastRemoveAt, rs.lastRemoveFull, rs.lastRemoveCounted, rs.firstRemove], [rs0.lastRemoveAt, rs0.lastRemoveFull, rs0.lastRemoveCounted, rs0.firstRemove], JSON.stringify(settings));
+      assert.equal(h.A().lastRemove.key, 'songUses');
+      assert.equal(h.A().lastRemove.subject, 'MySong');
+      assert.deepEqual(h.A().job.error, { text: 'Nothing was removed. MySong uses Bass1.', next: '' });
+    } finally { h.done(); }
+  }
+  // changedAtDelete: after 3 deletes Partly removed 7 of 10; before any delete, as before.
+  for (const [k, want] of [[3, 'partly removed 7 of 10'], [0, 'on the Orba']]) {
+    const box = {};
+    const h = await rmReal(box);
+    box.remove = async (t, p) => RM.refused(p, 'changedAtDelete', { file: ps[k], frames: k, deleted: ps.slice(0, k), left: ps.slice(k), leftBytes: (10 - k) * 900 });
+    try {
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRow(h).lastResult, want, `${k} deleted`);
+      assert.equal(h.A().lastRemove.subject, k ? 'sound file 3 of 9' : 'the settings file');
+      if (k) assert.equal(h.store.get().settings.onOrbaBytes[ID], 6300);
+    } finally { h.done(); }
+  }
+  // onlyDifferent: on an onorba row as before; on a partlyremoved row (Finish) removed.
+  const onlyDiff = p => rmOut(p, 'remove', { pass: true, nothingToDelete: true, left: ps.slice(9), leftBytes: 1000, leftDifferent: [{ name: 'x', path: ps[9], size: 1000 }] });
+  for (const [manifest, id, want] of [[RM_ON, 'addsound.remove', 'on the Orba'], [{ ...RM_ON, lastResult: 'partly removed 1 of 10' }, 'addsound.finishRemove', 'removed']]) {
+    const box = {};
+    const h = await rmReal(box, { sounds: [savedSound(manifest)] });
+    box.remove = async (t, p) => onlyDiff(p);
+    try {
+      if (id === 'addsound.finishRemove') await proveRestart(h);
+      assert.equal(h.api.whyNotKey(id), null, id);
+      await h.run(id);
+      await settle();
+      assert.equal(rmRow(h).lastResult, want, id);
+      if (want === 'removed') assert.equal(h.store.get().settings.onOrbaBytes[ID], 1000, 'the file that differs stays counted');
+    } finally { h.done(); }
+  }
+  // internal with a delete it could not count: removing … stays, list first.
+  {
+    const box = {};
+    const h = await rmReal(box);
+    box.remove = async (t, p) => rmOut(p, 'remove', { deletedUncounted: ps.slice(0, 1) }, { frames: 1 });
+    try {
+      await h.run('addsound.remove');
+      await settle();
+      assert.match(rmRow(h).lastResult, /^removing /);
+      assert.equal(h.A().lastRemove.mustList, true);
+      assert.equal(h.A().job.error.text, 'The app stopped the remove: something in it was not as expected.');
+      assert.doesNotMatch(`${h.A().job.error.text} ${h.A().job.error.next}`, /internal|noOutcome|afterRun/);
+    } finally { h.done(); }
+  }
+  // orbaChanged: as before, and the orba item fails until the next listing.
+  {
+    const box = {};
+    const h = await rmReal(box);
+    box.remove = async (t, p) => RM.refused(p, 'orbaChanged');
+    try {
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRow(h).lastResult, 'on the Orba');
+      assert.equal(h.api.orba().changed, true);
+      assert.equal(orbaOk(h), false);
+      assert.equal(h.api.preflight().auto.find(i => i.id === 'listed').ok, false, 'the listing no longer counts');
+      assert.equal(rmKey(h), 'gate');
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A4 the pre-check: nothing reads as a listing’s none with no confirm and no run; a throw writes nothing; a stop changes nothing and needs no listing', async () => {
+  {
+    const box = {};
+    const h = await rmReal(box);
+    box.check = (t, p) => RM.nothing(p);
+    try {
+      const c0 = h.confirms.length;
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(h.confirms.length, c0, 'no confirm');
+      assert.deepEqual(rmRuns(box), []);
+      const r = rmRow(h);
+      assert.equal(r.lastResult, 'not on the Orba');
+      assert.ok(E.isIso(r.awayCheckedAt));
+      assert.equal(r.installedAt, null);
+      assert.equal(r.stateKey, 'pc');
+      assert.equal(Object.hasOwn(h.store.get().settings.onOrbaBytes || {}, ID), false);
+      assert.equal(h.statuses.at(-1), 'None of Bass1’s files were on your Orba, so nothing was deleted.');
+    } finally { h.done(); }
+  }
+  {
+    const box = {};
+    const h = await rmReal(box);
+    box.check = () => { throw Object.assign(new Error('refused: Artiphon Connect is open'), { sentNothing: true }); };
+    try {
+      const u0 = h.updates.length, before = h.store.get().settings;
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(h.A().lastRemove.key, 'notStarted');
+      assert.deepEqual(h.A().job.error, { text: 'Artiphon Connect is open. Nothing was sent.', next: 'Close it, then try again.' });
+      assert.equal(h.updates.length, u0, 'nothing written');
+      assert.equal(h.store.get().settings.lastRemoveAt, before.lastRemoveAt);
+      assert.deepEqual(rmRuns(box), []);
+    } finally { h.done(); }
+  }
+  {
+    const box = {};
+    const h = await rmReal(box);
+    box.check = (t, p) => { t.latch = 'Checking Bass1 on the Orba stopped early: the Orba stopped answering.'; t.info = { kind: 'verify', endedAt: Date.now(), fileMayBeOpen: false, reconnected: false }; return rmOut(p, 'check', {}, { why: 'the Orba stopped answering' }); };
+    try {
+      const c0 = h.confirms.length;
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRow(h).lastResult, 'on the Orba', 'the row is unchanged');
+      assert.equal(h.A().lastRemove.mustList, false, 'a stopped pre-check needs no listing (FLOW 13)');
+      assert.equal(h.A().job.error.text, 'Checking Bass1 on the Orba stopped early. Nothing was removed.');
+      assert.equal(h.confirms.length, c0);
+      assert.deepEqual(rmRuns(box), []);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A5 first-remove mode: the settings file alone first, Finish hidden until a newer proof, the finish with stopAfterPreset, a finish that finds the settings file again', async () => {
+  // SAFETY 7, pure: lastRemoveAt older than presetGoneAt, a proof between them: only presetGoneAt can hide Finish.
+  {
+    const P = rmPlan();
+    const fr = { id: ID, title: 'Bass1', startedAt: '2026-12-06T09:00:00.000Z', presetGoneAt: '2026-12-06T11:00:00.000Z', finishedAt: null };
+    const proof = { awayAt: '2026-12-06T10:00:00.000Z', backAt: '2026-12-06T10:00:05.000Z', bassBeforeAway: 'Epic', bassAfterBack: 'Epic', statedAt: '2026-12-06T10:01:00.000Z' };
+    const row = { id: ID, source: 'app', title: 'Bass1', stateKey: 'partlyremoved' };
+    assert.equal(E.restartRuleOf(row, P, { proof, lastRemoveAt: '2026-12-06T09:00:00.000Z', firstRemove: fr }).key, 'restartDue');
+    assert.equal(E.restartRuleOf(row, P, { proof, lastRemoveAt: '2026-12-06T09:00:00.000Z', firstRemove: { ...fr, presetGoneAt: null } }).ok, true);
+  }
+  const box = {};
+  const h = await rmMock(box, { sounds: [savedSound(RM_ON), soundRow('Other', RM_ON)] });
+  const other = `Other_${'d'.repeat(32)}`;
+  try {
+    box.remove = async (t, p) => RM.firstStop(p);
+    assert.equal(rmKey(h, 'addsound.remove', { id: other }), 'planPending', 'its PC copy is read first');
+    await settle(3);
+    assert.equal(rmKey(h, 'addsound.remove', { id: other }), null, 'before: any sound');
+    await h.run('addsound.remove');
+    await settle();
+    let o = rmRuns(box).at(-1)[3];
+    assert.deepEqual([o.stopAfterPreset, o.holdIfPresetGone], [true, true]);
+    assert.equal(h.confirms.at(-1).title, 'Remove Bass1 from your Orba?');
+    assert.match(bodyText(h.confirms.at(-1)), /This first time, only its settings file is deleted\./);
+    assert.equal(rmRow(h).lastResult, 'partly removed 9 of 10');
+    const fr1 = h.api.removeState().firstRemove;
+    assert.equal(fr1.id, ID);
+    assert.ok(E.isIso(fr1.presetGoneAt));
+    assert.equal(fr1.finishedAt, null);
+    assert.equal(h.A().lastRemove.firstStop, true);
+    assert.match(h.statuses.at(-1), /^Only the settings file of Bass1 was deleted\. First time only: play your Orba\./);
+    assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue', 'Finish is hidden');
+    assert.equal(rmKey(h), 'useFinish');
+    assert.equal(rmKey(h, 'addsound.remove', { id: other }), 'firstRemoveOther');
+    assert.equal(h.api.whyNot('addsound.remove', { id: other }), 'First finish removing Bass1.');
+    // An away and back plus the statement after the run: Finish shows.
+    await proveRestart(h);
+    assert.equal(h.api.whyNotKey('addsound.finishRemove'), null);
+    // A finish that finds the settings file again: it stops after it, presetGoneAt moves on, Finish hides again.
+    box.remove = async (t, p) => RM.partly(p);
+    await tick(3);
+    await h.run('addsound.finishRemove');
+    await settle();
+    o = rmRuns(box).at(-1)[3];
+    assert.deepEqual([o.stopAfterPreset, o.holdIfPresetGone], [true, false], 'the finish (SAFETY 1)');
+    assert.equal(h.confirms.at(-1).title, 'Finish removing Bass1?');
+    assert.equal(h.confirms.at(-1).cancelLabel, 'Keep it');
+    const fr2 = h.api.removeState().firstRemove;
+    assert.ok(Date.parse(fr2.presetGoneAt) > Date.parse(fr1.presetGoneAt), 'presetGoneAt moved to the new time');
+    assert.equal(fr2.startedAt, fr1.startedAt);
+    assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue');
+    await proveRestart(h);
+    box.remove = async (t, p) => RM.finished(p);
+    await h.run('addsound.finishRemove');
+    await settle();
+    assert.equal(rmRow(h).lastResult, 'removed');
+    assert.ok(E.isIso(h.api.removeState().firstRemove.finishedAt));
+    assert.equal(rmKey(h, 'addsound.remove', { id: other }), 'restartDue', 'after the finish: the statement first');
+    await proveRestart(h);
+    assert.equal(h.api.whyNotKey('addsound.remove', { id: other }), null);
+    assert.equal(h.api.removeState().firstRemove, null);
+    box.remove = null;
+    await h.run('addsound.select', { id: other });
+    await h.run('addsound.remove');
+    await settle();
+    o = rmRuns(box).at(-1)[3];
+    assert.deepEqual([o.stopAfterPreset, o.holdIfPresetGone], [false, false], 'proven: the whole sound in one run');
+  } finally { h.done(); }
+});
+
+test('P4b2a A5 first-remove mode: the settings file already gone (pre-check or run), a stopped finish, the finishing branch of Remove', async () => {
+  // A pre-check with presetThere false: no run, no confirm; Partly removed, firstRemove with presetGoneAt, the proof voided.
+  {
+    const box = {};
+    const h = await rmMock(box, {});
+    box.check = (t, p) => RM.noPreset(p);
+    try {
+      await proveRestart(h);
+      const c0 = h.confirms.length;
+      await h.run('addsound.remove');
+      await settle();
+      assert.deepEqual(rmRuns(box), []);
+      assert.equal(h.confirms.length, c0);
+      assert.equal(rmRow(h).lastResult, 'partly removed 9 of 10');
+      assert.ok(E.isIso(rmRow(h).removeStartedAt));
+      assert.ok(E.isIso(h.api.removeState().firstRemove.presetGoneAt));
+      assert.equal(h.api.removeState().seen, false, 'the proof was voided');
+      assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue');
+      assert.equal(h.A().lastRemove.outcome, 'heldBack');
+    } finally { h.done(); }
+  }
+  // A run that returns heldBack: the same.
+  {
+    const box = {};
+    const h = await rmMock(box, {});
+    box.remove = async (t, p) => RM.heldBack(p);
+    try {
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRow(h).lastResult, 'partly removed 9 of 10');
+      assert.ok(E.isIso(h.api.removeState().firstRemove.presetGoneAt));
+      assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue');
+    } finally { h.done(); }
+  }
+  // A stopped finish keeps firstRemove and removing …; List what is left (some) makes it Partly removed; Finish needs a new proof.
+  {
+    const box = {};
+    const h = await rmMock(box, {});
+    try {
+      box.remove = async (t, p) => RM.firstStop(p);
+      await h.run('addsound.remove');
+      await settle();
+      await proveRestart(h);
+      const fr = h.api.removeState().firstRemove;
+      box.remove = async (t, p) => { t.latch = 'Removing Bass1 stopped early: the Orba stopped answering.'; t.info = { kind: 'remove', endedAt: Date.now(), fileMayBeOpen: false, reconnected: false }; return RM.stopped(p, 3); };
+      await h.run('addsound.finishRemove');
+      await settle();
+      assert.match(rmRow(h).lastResult, /^removing /);
+      assert.equal(h.api.removeState().firstRemove.id, fr.id);
+      assert.equal(h.api.removeState().firstRemove.startedAt, fr.startedAt);
+      await h.run('addsound.check');
+      await settle();
+      assert.equal(h.A().latchStopped, null, 'the check cleared the stop');
+      const p = rmPlan();
+      box.listSound = (t, row, o) => ({ version: o.expectedVersion, versionOk: true, complete: true, mode: 'control', rows: [], row: { id: row.id, result: 'some', found: 7, of: 10 }, there: { preset: false, wavs: p.wavs.slice(2).map(w => w.name), extra: [] } });
+      assert.equal(h.api.whyNot('addsound.listSound'), null);
+      await h.run('addsound.listSound');
+      await settle();
+      assert.equal(rmRow(h).lastResult, 'partly removed 7 of 10');
+      assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue');
+      await proveRestart(h);
+      assert.equal(h.api.whyNotKey('addsound.finishRemove'), null);
+    } finally { h.done(); }
+  }
+  // Remove on a stopped send whose settings file is gone, with this sound's firstRemove: the finishing branch.
+  {
+    const box = {};
+    const fr = { id: ID, title: 'Bass1', startedAt: RM_OLD, presetGoneAt: RM_OLD, finishedAt: null };
+    const h = await rmReal(box, { settings: { removeProven: null, removesPassed: 0, lastRemoveAt: RM_OLD, firstRemove: fr }, sounds: [savedSound({ installedAt: null, lastResult: 'stopped 3 of 10' })] });
+    box.check = (t, p) => RM.noPreset(p);
+    try {
+      assert.equal(rmRow(h).stateKey, 'stopped');
+      await proveRestart(h);
+      await h.run('addsound.remove');
+      await settle();
+      const o = rmRuns(box).at(-1)?.[3];
+      assert.ok(o, 'it ran');
+      assert.deepEqual([o.stopAfterPreset, o.holdIfPresetGone], [true, false]);
+      assert.doesNotMatch(bodyText(h.confirms.at(-1)), /This first time/);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A5 the three ways out of first-remove mode, and a row taken out of My sounds (SAFETY 5)', async () => {
+  const other = `Other_${'d'.repeat(32)}`;
+  for (const way of ['finish nothing', 'listSound none', 'listOrba none', 'taken out']) {
+    const box = {};
+    const h = await rmMock(box, { sounds: [savedSound(RM_ON), soundRow('Other', RM_ON)] });
+    box.remove = async (t, p) => RM.firstStop(p);
+    try {
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRow(h).lastResult, 'partly removed 9 of 10', way);
+      assert.equal(rmKey(h, 'addsound.remove', { id: other }), 'firstRemoveOther', way);
+      if (way === 'finish nothing') {
+        await proveRestart(h);
+        box.remove = async (t, p) => RM.nothing(p, 'remove');
+        await h.run('addsound.finishRemove');
+        await settle();
+        assert.equal(rmRow(h).lastResult, 'removed');
+      } else if (way === 'listSound none') {
+        await h.run('addsound.listSound');
+        await settle();
+        assert.equal(rmRow(h).lastResult, 'removed');
+        assert.equal(h.A().lastListSound.changed, 'removed');
+      } else if (way === 'listOrba none') {
+        box.list = () => ({ version: MOCK_CONTENT_VERSION, complete: true, rows: [{ id: ID, result: 'none' }], mode: 'control' });
+        await h.run('addsound.listOrba');
+        await settle();
+        assert.equal(rmRow(h).lastResult, 'removed');
+      } else {
+        h.db.delete(ID);
+        await h.api.refreshList();
+        await settle();
+        assert.equal(rmRow(h), undefined);
+      }
+      const rs = h.api.removeState();
+      assert.equal(rs.firstRemove, null, way);
+      assert.equal(rs.removeProven, null, way);
+      assert.notEqual(rmKey(h, 'addsound.remove', { id: other }), 'firstRemoveOther', way);
+    } finally { h.done(); }
+  }
+  // A first remove whose row says removed, with no finish time saved (the settings write after the finish failed): it
+  // holds no other sound back. A row that is still partly removed does.
+  for (const [lr, want] of [['removed', 'restartDue'], ['partly removed 9 of 10', 'firstRemoveOther']]) {
+    const box = {};
+    const fr = { id: ID, title: 'Bass1', startedAt: RM_OLD, presetGoneAt: RM_OLD, finishedAt: null };
+    const mine = lr === 'removed' ? { lastResult: 'removed', removedAt: RM_OLD, installedAt: null } : { ...RM_ON, lastResult: lr, removeStartedAt: RM_OLD };
+    const h = await rmReal(box, { settings: { removeProven: null, removesPassed: 0, lastRemoveAt: RM_OLD, firstRemove: fr }, sounds: [savedSound(mine), soundRow('Other', RM_ON)] });
+    try {
+      rmKey(h, 'addsound.remove', { id: other });
+      await settle(3);
+      assert.equal(rmKey(h, 'addsound.remove', { id: other }), want, lr);
+      assert.deepEqual(h.api.removeState().firstRemove, fr, `${lr}: the saved record is not changed`);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A6 Connect rows: connectFirst until a remove has passed; then a remove writes only the Connect record, never host.sounds.update', async () => {
+  const connect = { connectSounds: { [INC_FILE]: { checkedAt: '2026-12-01T10:00:00.000Z' } } };
+  {
+    const box = {};
+    const h = await rmReal(box, { settings: { ...connect, removeProven: null, removesPassed: 0 } });
+    try {
+      h.api.ensureConnectScan();
+      await settle();
+      assert.equal(h.row(INC_ID)?.stateKey, 'onorba');
+      assert.equal(rmKey(h, 'addsound.remove', { id: INC_ID }), 'connectFirst');
+      assert.equal(h.api.whyNot('addsound.remove', { id: INC_ID }), E.CONNECT_FIRST_TEXT);
+    } finally { h.done(); }
+  }
+  const box = {};
+  const h = await rmReal(box, { settings: connect });
+  try {
+    h.api.ensureConnectScan();
+    await settle();
+    await h.run('addsound.select', { id: INC_ID });
+    await settle();
+    assert.equal(rmKey(h), 'restartDue', 'a Connect row always needs a proof');
+    await proveRestart(h);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    const u0 = h.updates.length;
+    await h.run('addsound.remove');
+    await settle();
+    assert.equal(rmRuns(box).length, 1);
+    assert.equal(rmRuns(box)[0][1], INC_FILE);
+    assert.equal(h.updates.length, u0, 'host.sounds.update was never called');
+    const rec = h.store.get().settings.connectSounds[INC_FILE];
+    assert.deepEqual(Object.keys(rec).sort(), ['checkedAt', 'lastResult', 'removeStartedAt', 'removedAt']);
+    assert.equal(rec.lastResult, 'removed');
+    assert.ok(E.isIso(rec.removedAt) && E.isIso(rec.removeStartedAt));
+    assert.equal(Object.hasOwn(h.store.get().settings.onOrbaBytes || {}, INC_ID), false);
+  } finally { h.done(); }
+  // List what is left of a Connect row in a remove form: only its Connect record changes.
+  {
+    const b2 = {};
+    const AT = '2026-12-06T10:00:00.000Z';
+    const g = await rmReal(b2, { settings: { connectSounds: { [INC_FILE]: { checkedAt: '2026-12-01T10:00:00.000Z', lastResult: `removing ${AT}`, removeStartedAt: AT } } } });
+    try {
+      g.api.ensureConnectScan();
+      await settle();
+      assert.equal(g.row(INC_ID)?.stateKey, 'removing');
+      const there = { preset: false, wavs: [], extra: [] };
+      b2.listSound = (t, row, o) => ({ version: o.expectedVersion, versionOk: true, complete: true, mode: 'control', rows: [], row: { id: row.id, result: 'some', found: 9, of: 10, there }, there });
+      const u0 = g.updates.length;
+      await g.run('addsound.listSound', { id: INC_ID });
+      await settle();
+      assert.equal(b2.calls.filter(c => c[0] === 'listSound').length, 1, 'the listing ran');
+      assert.equal(g.updates.length, u0, 'host.sounds.update was never called');
+      assert.equal(g.store.get().settings.connectSounds[INC_FILE].lastResult, 'partly removed 9 of 10');
+      assert.equal(g.row(INC_ID)?.stateKey, 'partlyremoved');
+    } finally { g.done(); }
+  }
+  // Connect's folder read again (a new library): a Connect row's remove plan is read again, also when it is not the
+  // chosen row (its file may have changed under the same name; the checkers' N4).
+  {
+    const b3 = {};
+    const g = await rmReal(b3, { settings: connect });
+    let count = 9;
+    b3.planOf = sound => rmPlan({ title: sound.title, presetName: sound.presetName, count });
+    try {
+      g.api.ensureConnectScan();
+      await settle();
+      rmKey(g, 'addsound.remove', { id: INC_ID });   // Bass1 stays the chosen row
+      await settle(3);
+      assert.equal(g.api.removeInfo(INC_ID)?.fileCount, 10);
+      count = 4;
+      rmKey(g, 'addsound.remove', { id: INC_ID });
+      await settle(3);
+      assert.equal(g.api.removeInfo(INC_ID)?.fileCount, 10, 'the same library: the cache stays');
+      g.store.set({ library: { ...INC_LIB } });
+      await settle(3);
+      rmKey(g, 'addsound.remove', { id: INC_ID });
+      await settle(3);
+      assert.equal(g.api.removeInfo(INC_ID)?.fileCount, 5, 'read again after the library changed');
+    } finally { g.done(); }
+  }
+});
+
+test('P4b2a A7 the version (SS3): Remove needs a complete listing in this app run, and runs against its version', async () => {
+  // removeBlocker's own last line: no version of this app run, no remove (whatever the gates say).
+  {
+    const row = { id: ID, source: 'app', title: 'Bass1', ...RM_ON };
+    const o = { entry: { plan: rmPlan(), title: 'Bass1', key: null }, rule: { ok: true }, removeProven: RM_PROVEN };
+    assert.equal(E.removeBlocker(state(), env(), row, { ...o, version: null })?.key, 'orbaNotListed');
+    assert.equal(E.removeBlocker(state(), env(), row, { ...o, version: SEEN_VERSION }), null);
+  }
+  const box = {};
+  const h = await rmReal(box, { list: false });
+  try {
+    assert.equal(rmKey(h), 'gate');
+    assert.equal(h.api.preflight().auto.find(i => i.id === 'listed').ok, false);
+    box.list = () => ({ version: SEEN_VERSION, complete: false, rows: [], mode: 'control' });
+    await h.run('addsound.listOrba');
+    await settle();
+    assert.equal(rmKey(h), 'gate', 'a listing that did not read every folder does not count');
+    box.list = null;
+    await h.run('addsound.listOrba');
+    await settle();
+    assert.equal(h.api.whyNotKey('addsound.remove'), null);
+    await h.run('addsound.remove');
+    await settle();
+    assert.equal(box.calls.find(c => c[0] === 'check')[3].expectedVersion, SEEN_VERSION);
+    assert.equal(rmRuns(box)[0][3].expectedVersion, SEEN_VERSION);
+    assert.deepEqual(Object.keys(rmRuns(box)[0][2]).sort(), ['at', 'fileCount', 'kind', 'presetName']);
+    assert.deepEqual({ ...rmRuns(box)[0][2], at: 0 }, { kind: 'remove', presetName: PRESET, fileCount: 10, at: 0 });
+  } finally { h.done(); }
+});
+
+test('P4b2a A8 the order and the confirms: the pre-check, one confirm (Keep it), the start records saved and flushed, then the run', async () => {
+  {
+    const box = { log: [] };
+    const h = await rmReal(box);
+    try {
+      box.log.length = 0;
+      const c0 = h.confirms.length;
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(h.confirms.length, c0 + 1, 'one confirm');
+      const c = h.confirms.at(-1);
+      assert.equal(c.title, 'Remove Bass1 from your Orba?');
+      assert.equal(c.cancelLabel, 'Keep it');
+      assert.equal(c.confirmLabel, 'Remove Bass1');
+      assert.equal(c.danger, undefined, 'its Yes is the red one');
+      assert.match(bodyText(c), /10 files are deleted: first the settings file, then 9 sound files\./);
+      const i = k => box.log.findIndex(x => x.startsWith(k));
+      assert.ok(i('check') >= 0 && i('check') < i('save lastRemoveAt') && i('save lastRemoveAt') < i('flush') && i('flush') < i('update removing') && i('update removing') < i('remove'), box.log.join(' | '));
+    } finally { h.done(); }
+  }
+  // Keep it sends nothing.
+  {
+    const box = {};
+    const h = await rmReal(box);
+    box.confirm = c => c.cancelLabel !== 'Keep it';
+    try {
+      await h.run('addsound.remove');
+      await settle();
+      assert.deepEqual(rmRuns(box), []);
+      assert.equal(rmRow(h).lastResult, 'on the Orba');
+      assert.equal(h.statuses.at(-1), 'Nothing was removed.');
+    } finally { h.done(); }
+  }
+  // The start record not saved (the row or the settings), or the flush failing: nothing runs.
+  for (const fail of ['update', 'flush', 'save']) {
+    const box = { log: [] };
+    const h = await rmReal(box);
+    if (fail === 'flush') box.flushFails = true;
+    else if (fail === 'save') { const save0 = h.ctx.settings.save; h.ctx.settings.save = p => { if ('lastRemoveAt' in p) throw new Error('disk full'); return save0(p); }; }
+    else box.updateGate = (id, p) => { if (/^removing /.test(p.lastResult || '')) throw new Error('disk full'); };
+    try {
+      await h.run('addsound.remove');
+      await settle();
+      assert.deepEqual(rmRuns(box), [], fail);
+      assert.deepEqual(h.A().job.error, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' }, fail);
+    } finally { h.done(); }
+  }
+  // Something changed while the confirm was open (the Orba unplugged): the press checks again, and nothing runs.
+  for (const [id, manifest, title] of [['addsound.remove', RM_ON, 'Remove Bass1 from your Orba?'], ['addsound.finishRemove', { ...RM_ON, lastResult: 'partly removed 9 of 10' }, 'Finish removing Bass1?']]) {
+    const box = {};
+    const h = await rmReal(box, { sounds: [savedSound(manifest)] });
+    try {
+      if (id === 'addsound.finishRemove') await proveRestart(h);
+      assert.equal(h.api.whyNot(id), null, id);
+      box.confirm = c => { if (c.title === title) h.store.set({ device: { ...h.store.get().device, status: 'searching' } }); return true; };
+      await h.run(id);
+      await settle();
+      assert.equal(h.confirms.at(-1).title, title, id);
+      assert.deepEqual(rmRuns(box), [], `${id}: nothing runs after a change during the confirm`);
+      assert.equal(rmRow(h).lastResult, manifest.lastResult, id);
+      // The press itself stops (round 3: the run's own check after the start records would stop it later, but only after
+      // it wrote them): no start record is written, and the words are the press's why.
+      assert.equal(h.updates.some(([, p]) => /^removing /.test(String(p?.lastResult ?? ''))), false, `${id}: no start record`);
+      assert.ok(h.api.whyNot(id), id);
+      assert.equal(h.statuses.at(-1), h.api.whyNot(id), `${id}: the why of the press`);
+    } finally { h.done(); }
+  }
+  // First-remove mode, or the first remove's finishing, changed while the confirm was open (the saved settings): the
+  // run would pass the wrong stopAfterPreset or holdIfPresetGone, so nothing runs.
+  const FR0 = { id: ID, title: 'Bass1', startedAt: RM_OLD, presetGoneAt: null, finishedAt: null };
+  for (const [what, id, manifest, settings, change] of [
+    ['first-remove mode began', 'addsound.remove', RM_ON, {}, { removeProven: null }],
+    ['the first remove’s settings file went', 'addsound.remove', RM_ON, { removeProven: null, removesPassed: 0, lastRemoveAt: RM_OLD, firstRemove: FR0 }, { firstRemove: { ...FR0, presetGoneAt: RM_OLD } }],
+    ['first-remove mode began during Finish', 'addsound.finishRemove', { ...RM_ON, lastResult: 'partly removed 9 of 10', removeStartedAt: RM_OLD }, {}, { removeProven: null }],
+  ]) {
+    const box = {};
+    const h = await rmReal(box, { settings, sounds: [savedSound(manifest)] });
+    try {
+      await proveRestart(h);
+      assert.equal(h.api.whyNot(id), null, what);
+      box.confirm = c => { if (/^(Remove|Finish removing) Bass1/.test(c.title)) h.ctx.settings.save(change); return true; };
+      await h.run(id);
+      await settle();
+      assert.ok(h.confirms.some(c => /^(Remove|Finish removing) Bass1/.test(c.title)), `${what}: the confirm was asked`);
+      assert.equal(h.api.whyNotKey(id), null, `${what}: nothing else refuses now`);
+      assert.deepEqual(rmRuns(box), [], `${what}: nothing runs`);
+      assert.equal(h.statuses.at(-1), 'Something changed while you were asked. Nothing was removed.', what);
+    } finally { h.done(); }
+  }
+  // After the confirm the rule is asked again with the press's own plan, the plan of the files the run deletes, not the
+  // plan cache's (round 3, the checkers' MUT-POSTCONFIRM-RULE). The press plans Bass1 with a sound named Zed; during the
+  // confirm the PC copy plans again without Zed (the cache shows that one), and a new restart is stated with Zed as the
+  // Bass: by the cache the remove may run, by the press's plan Zed is not another sound, so nothing runs.
+  for (const [id, manifest, title] of [['addsound.remove', RM_ON, 'Remove Bass1 from your Orba?'], ['addsound.finishRemove', { ...RM_ON, lastResult: 'partly removed 9 of 10' }, 'Finish removing Bass1?']]) {
+    const box = {};
+    const h = await rmReal(box, { sounds: [savedSound({ ...manifest, lastBassAt: RM_OLD })] });
+    try {
+      await proveRestart(h);
+      box.planOf = sound => ({ ...rmPlan({ title: sound.title, presetName: sound.presetName }), soundNames: ['Bass1', 'Zed'] });
+      assert.equal(h.api.whyNot(id), null, id);
+      let byCache = 'not asked';
+      box.confirm = async c => {
+        if (c.title !== title) return true;
+        box.planOf = null;
+        await h.api.refreshList();
+        await settle(3);
+        await proveRestart(h, { before: 'Zed', after: 'Zed' });
+        byCache = h.api.whyNotKey(id)?.key ?? null;
+        return true;
+      };
+      await h.run(id);
+      await settle(3);
+      assert.equal(byCache, null, `${id}: by the plan cache nothing refuses`);
+      assert.deepEqual(rmRuns(box), [], `${id}: nothing runs`);
+      assert.equal(h.statuses.at(-1), E.RESTART_DUE_TEXT, id);
+      assert.equal(rmRow(h).lastResult, manifest.lastResult, id);
+    } finally { h.done(); }
+  }
+  // A pre-check that latched: no run starts (SS2).
+  {
+    const box = {};
+    const h = await rmReal(box);
+    box.check = (t, p) => { t.latch = 'Checking Bass1 on the Orba stopped early: the Orba stopped answering.'; return RM.checked(p); };
+    try {
+      const c0 = h.confirms.length;
+      await h.run('addsound.remove');
+      await settle();
+      assert.deepEqual(rmRuns(box), []);
+      assert.equal(h.confirms.length, c0);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A8 the plan cache is for the screens only: a run reads the PC copy again and plans again (plan 2.7)', async () => {
+  const box = {};
+  const h = await rmReal(box);
+  const read0 = h.ctx.host.sounds.read;
+  let reads = 0;
+  h.ctx.host.sounds.read = async id => { reads++; return read0(id); };
+  try {
+    assert.equal(h.api.removeInfo(ID)?.fileCount, 10, 'the cache: 10 files');
+    // The PC copy now plans to 6 files: the run must use that plan, never the cached one.
+    box.planOf = sound => rmPlan({ title: sound.title, presetName: sound.presetName, count: 5 });
+    await h.run('addsound.remove');
+    await settle();
+    assert.ok(reads >= 1, 'the press read the PC copy again');
+    const [, presetName, consent] = rmRuns(box).at(-1);
+    assert.equal(presetName, PRESET);
+    assert.equal(consent.fileCount, 6, 'the consent counts the fresh plan, not the cache');
+    assert.equal(box.calls.find(c => c[0] === 'check')[2].presetName, PRESET);
+    assert.equal(h.api.removeInfo(ID)?.fileCount, 6, 'the cache shows the fresh plan after the press');
+  } finally { h.done(); }
+  // The rule is asked with the fresh plan before the pre-check: a PC copy that now names the Bass (Epic) as one of its
+  // sounds stops the press before anything is read on the Orba, although the cache said Epic is another sound.
+  {
+    const b2 = {};
+    const g = await rmReal(b2, { sounds: [savedSound({ ...RM_ON, lastBassAt: RM_OLD })] });
+    try {
+      await proveRestart(g);
+      assert.equal(g.api.whyNotKey('addsound.remove'), null, 'the cache: Epic is another sound');
+      b2.planOf = sound => ({ ...rmPlan({ title: sound.title, presetName: sound.presetName }), soundNames: ['Bass1', 'Epic'] });
+      const c0 = g.confirms.length;
+      await g.run('addsound.remove');
+      await settle();
+      assert.deepEqual(b2.calls.filter(c => c[0] === 'check' || c[0] === 'remove'), [], 'no pre-check, no run');
+      assert.equal(g.confirms.length, c0, 'no confirm');
+      assert.deepEqual([g.A().lastRemove.outcome, g.A().lastRemove.key], ['refused', 'restartDue'], 'the rule with the fresh plan');
+    } finally { g.done(); }
+  }
+});
+
+test('P4b2a A9 List what is left of {t}… (SPEC 6.4): every cell of the table; odd and another version change nothing', async () => {
+  const P = rmPlan();
+  const REMOVING = { ...RM_ON, lastResult: 'removing 2026-12-06T10:00:00.000Z', removeStartedAt: '2026-12-06T10:00:00.000Z' };
+  const PARTLY = { ...RM_ON, lastResult: 'partly removed 9 of 10' };
+  // As listSoundOnOrba's real shape (P4b1): the row carries its own `there`, and the result repeats it.
+  const answer = (result, o = {}) => (t, row, opt) => {
+    const there = result === 'some' ? { preset: false, wavs: P.wavs.slice(0, 3).map(w => w.name), extra: [] } : { preset: result !== 'none', wavs: [], extra: [] };
+    return { version: opt.expectedVersion, versionOk: true, complete: true, mode: 'control', rows: [],
+      row: { id: row.id, result, found: result === 'all' ? 10 : result === 'some' ? 3 : result === 'odd' ? 10 : 0, of: 10, there }, there, ...o };
+  };
+  for (const [form, manifest] of [['removing', REMOVING], ['partly', PARTLY], ['else', RM_ON]]) {
+    for (const result of ['all', 'some', 'none', 'odd']) {
+      const what = `${form} ${result}`;
+      const box = {};
+      const h = await rmReal(box, { sounds: [savedSound(manifest)] });
+      box.listSound = answer(result);
+      try {
+        const u0 = h.updates.length, led0 = (h.store.get().settings.onOrbaBytes || {})[ID];
+        assert.equal(h.api.removeInfo(ID)?.fileCount, 10, `${what}: the plan cache`);
+        assert.equal(h.api.whyNot('addsound.listSound'), null, what);
+        assert.equal(await h.run('addsound.listSound'), true, what);
+        await settle();
+        const c = h.confirms.at(-1);
+        assert.deepEqual([c.title, c.danger, c.confirmLabel, c.cancelLabel], ['List what is left of Bass1 on your Orba?', false, 'List it', 'Not now'], what);
+        assert.equal(box.calls.find(x => x[0] === 'listSound')[2].expectedVersion, SEEN_VERSION, what);
+        const r = rmRow(h), led = (h.store.get().settings.onOrbaBytes || {})[ID];
+        if (result === 'odd' || (form === 'else' && result !== 'none')) {
+          assert.equal(h.updates.length, u0, `${what}: no record changes`);
+          assert.equal(r.lastResult, manifest.lastResult, what);
+          assert.equal(led, led0, what);
+        } else if (form === 'else') {
+          assert.equal(r.lastResult, 'not on the Orba', what);
+          assert.ok(E.isIso(r.awayCheckedAt), what);
+          assert.equal(r.installedAt, null, what);
+          assert.equal(led, undefined, what);
+        } else if (result === 'all') {
+          assert.equal(r.lastResult, 'on the Orba', what);
+          assert.equal(r.installedAt, RM_ON.installedAt, `${what}: installedAt kept`);
+          assert.equal(led, 9000, what);
+        } else if (result === 'some') {
+          assert.equal(r.lastResult, 'partly removed 3 of 10', what);
+          assert.equal(led, 2700, `${what}: the bytes of the files that are there`);
+        } else {
+          assert.equal(r.lastResult, 'removed', what);
+          assert.ok(E.isIso(r.removedAt), what);
+          assert.equal(r.installedAt, null, what);
+          assert.equal(led, undefined, what);
+        }
+        assert.equal(h.A().lastListSound.result, result, what);
+        if (form !== 'else') assert.notEqual(r.lastResult, 'not on the Orba', what);
+      } finally { h.done(); }
+    }
+  }
+  // Another version: no record changes, and the orba item fails until the next listing.
+  const box = {};
+  const h = await rmReal(box, { sounds: [savedSound(REMOVING)] });
+  box.listSound = answer('none', { versionOk: false, version: OTHER_VERSION });
+  try {
+    const u0 = h.updates.length;
+    await h.run('addsound.listSound');
+    await settle();
+    assert.equal(h.updates.length, u0);
+    assert.equal(rmRow(h).lastResult, REMOVING.lastResult);
+    assert.equal(h.api.orba().changed, true);
+    assert.deepEqual(h.A().job.error, { text: 'Your Orba changed since it was listed.', next: E.ORBA_NEXT });
+  } finally { h.done(); }
+});
+
+test('P4b2a A9 a whole listing places a row in a remove form by removeListingOf, never as "not on the Orba"; with news nothing is recorded (SAFETY 6)', async () => {
+  const P = rmPlan();
+  const PART = soundRow('Part', { ...RM_ON, lastResult: 'partly removed 9 of 10' });
+  const want = { all: 'on the Orba', some: 'partly removed 3 of 10', none: 'removed' };
+  for (const [result, version] of [['all', SEEN_VERSION], ['some', SEEN_VERSION], ['none', SEEN_VERSION], ['none', OTHER_VERSION]]) {
+    const box = {};
+    const h = await rmReal(box, { list: false, sounds: [savedSound({ ...RM_ON, lastResult: 'removing 2026-12-06T10:00:00.000Z' }), PART] });
+    box.list = () => ({ version, complete: true, mode: 'control', rows: [ID, PART.id].map(id => ({ id, result, found: result === 'some' ? 3 : result === 'all' ? 10 : 0, of: 10,
+      there: result === 'some' ? { preset: false, wavs: P.wavs.slice(0, 3).map(w => w.name), extra: [] } : null })) });
+    try {
+      await h.run('addsound.listOrba');
+      await settle();
+      const what = `${result} ${version === SEEN_VERSION ? 'same version' : 'news'}`;
+      if (version === SEEN_VERSION) {
+        assert.equal(rmRow(h).lastResult, want[result], `${what}: removing`);
+        assert.equal(h.row(PART.id).lastResult, want[result], `${what}: partly removed`);
+      } else {
+        assert.equal(rmRow(h).lastResult, 'removing 2026-12-06T10:00:00.000Z', what);
+        assert.equal(h.row(PART.id).lastResult, 'partly removed 9 of 10', what);
+      }
+      for (const r of [rmRow(h), h.row(PART.id)]) assert.notEqual(r.lastResult, 'not on the Orba', what);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A9 List what is left of {t}… asks again after its confirm: an Orba unplugged meanwhile reads nothing', async () => {
+  const box = {};
+  const REMOVING = { ...RM_ON, lastResult: 'removing 2026-12-06T10:00:00.000Z', removeStartedAt: '2026-12-06T10:00:00.000Z' };
+  const h = await rmReal(box, { sounds: [savedSound(REMOVING)] });
+  try {
+    assert.equal(h.api.whyNot('addsound.listSound'), null);
+    box.confirm = c => { if (/^List what is left of /.test(c.title)) h.store.set({ device: { ...h.store.get().device, status: 'searching' } }); return true; };
+    await h.run('addsound.listSound');
+    await settle();
+    assert.equal(h.confirms.at(-1).title, 'List what is left of Bass1 on your Orba?');
+    assert.deepEqual(box.calls.filter(c => c[0] === 'listSound'), [], 'nothing was read');
+    assert.equal(rmRow(h).lastResult, REMOVING.lastResult);
+  } finally { h.done(); }
+});
+
+test('P4b2a A10 the close, engine side: a stop asked during a remove cancels it between files, and closeReady comes once, after the end records; with no run at once', async () => {
+  const mk = async box => {
+    box.log = [];
+    const h = await rmReal(box, { hostExtra: { onStopRemove: fn => { box.stop = fn; }, closeReady: async () => { box.log.push('closeReady'); } } });
+    box.log.length = 0;   // the setup's own listing is not part of what is checked
+    return h;
+  };
+  // No run: closeReady at once.
+  {
+    const box = {};
+    const h = await mk(box);
+    try {
+      assert.equal(typeof box.stop, 'function', 'the engine subscribed');
+      box.stop();
+      assert.deepEqual(box.log, ['closeReady']);
+    } finally { h.done(); }
+  }
+  // A stop during the run: isCancelled, then the records, then the busy note cleared, then closeReady.
+  {
+    const box = {};
+    const h = await mk(box);
+    let release = null, opts = null;
+    box.remove = (t, p, o) => new Promise(r => { opts = o; release = () => r(rmOut(p, 'remove', { deleted: rmPaths(p).slice(0, 4) }, { frames: 4, why: ST.REMOVE_CANCEL_WHY })); });
+    try {
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !release; i++) await tick(1);
+      assert.ok(release, 'the run is waiting');
+      assert.equal(opts.isCancelled(), false);
+      assert.deepEqual(h.busy.at(-1), { text: 'Removing Bass1', kind: 'removing', title: 'Bass1' });
+      box.stop();
+      assert.equal(opts.isCancelled(), true, 'the stop reaches the transfer');
+      assert.ok(!box.log.includes('closeReady'), 'not while it runs');
+      release();
+      await run;
+      await settle();
+      assert.equal(box.log.filter(x => x === 'closeReady').length, 1);
+      const i = k => box.log.findIndex(x => x.startsWith(k));
+      const lastBusyNull = box.log.lastIndexOf('busy null');   // the pre-check clears its own note first
+      assert.ok(i('update removing') < i('remove'), box.log.join(' | '));
+      assert.ok(i('removed') < lastBusyNull && lastBusyNull < i('closeReady'), box.log.join(' | '));
+      assert.equal(h.busy.at(-1), null);
+      assert.match(rmRow(h).lastResult, /^removing /, 'a cancel is a stop');
+    } finally { h.done(); }
+  }
+  // A stop during the end records: closeReady waits for the row update and the flush.
+  {
+    const box = {};
+    const h = await mk(box);
+    let open = null;
+    box.updateGate = (id, p) => (p.lastResult === 'removed' ? new Promise(r => { open = r; }) : null);
+    try {
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !open; i++) await tick(1);
+      assert.ok(open, 'the end record is being written');
+      box.stop();
+      await settle(3);
+      assert.ok(!box.log.includes('closeReady'), 'not before the records are written');
+      open();
+      await run;
+      await settle();
+      const i = k => box.log.lastIndexOf(box.log.filter(x => x.startsWith(k)).at(-1));
+      assert.ok(i('update removed') < i('flush') && i('flush') < i('closeReady'), box.log.join(' | '));
+      assert.equal(box.log.filter(x => x === 'closeReady').length, 1);
+    } finally { h.done(); }
+  }
+  // Records that throw: the busy note is still cleared, and closeReady still comes.
+  {
+    const box = {};
+    const h = await mk(box);
+    let release = null;
+    box.remove = (t, p) => new Promise(r => { release = () => r(RM.removed(p)); });
+    box.updateGate = (id, p) => { if (p.lastResult === 'removed') throw new Error('disk full'); };
+    try {
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !release; i++) await tick(1);
+      box.stop();
+      release();
+      await run;
+      await settle();
+      assert.equal(h.busy.at(-1), null);
+      assert.equal(box.log.filter(x => x === 'closeReady').length, 1);
+      assert.deepEqual(h.A().job.error, { text: 'The app could not note on this PC what the remove did.', next: 'Press List what is left of Bass1….' });
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A10 the close (b): a stop asked while the start records are written: nothing runs, the records go back, and closeReady comes once, after them (the checkers’ STOP-IN-START-WINDOW)', async () => {
+  for (const fails of [false, true]) {
+    const box = { log: [] };
+    const h = await rmReal(box, { hostExtra: { onStopRemove: fn => { box.stop = fn; }, closeReady: async () => { box.log.push('closeReady'); } } });
+    let open = null;
+    box.updateGate = (id, p) => (/^removing /.test(p.lastResult || '') ? new Promise((r, j) => { open = () => (fails ? j(new Error('disk full')) : r()); }) : null);
+    try {
+      box.log.length = 0;
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !open; i++) await tick(1);
+      assert.ok(open, 'the start record is being written');
+      assert.equal(h.A().removeStarting, true);
+      box.stop();
+      await settle(3);
+      assert.ok(!box.log.includes('closeReady'), 'not while the start records are written');
+      open();
+      await run;
+      await settle();
+      assert.deepEqual(rmRuns(box), [], `fails ${fails}: nothing ran`);
+      assert.equal(box.log.filter(x => x === 'closeReady').length, 1, `fails ${fails}: closeReady once`);
+      assert.equal(rmRow(h).lastResult, 'on the Orba', 'the row as before');
+      assert.equal(h.A().removeStarting, false);
+      if (!fails) {
+        // The row and the settings go back before the window may close.
+        assert.ok(box.log.lastIndexOf('update on the Orba') < box.log.indexOf('closeReady') && box.log.lastIndexOf('flush') < box.log.indexOf('closeReady'), box.log.join(' | '));
+        assert.equal(h.api.removeState().lastRemoveAt, null, 'the settings as before');
+        assert.equal(h.busy.at(-1), null);
+        assert.equal(h.A().job.error.text, 'The app is closing.');
+      } else assert.deepEqual(h.A().job.error, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' });
+      // A later stop with nothing running is ready at once.
+      box.stop();
+      assert.equal(box.log.filter(x => x === 'closeReady').length, 2);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A11 job words: removing, its pre-check and List what is left; File k of n; no Stop while removing', async () => {
+  const sv = (job, view = 'now') => E.describeState({ ui: { view }, addSound: { job: { stopRequested: false, ...job } } });
+  const prog = E.progressView({ phase: 'delete', file: { i: 3, n: 10 }, bytesDone: 3, bytesTotal: 10 });
+  assert.equal(prog.valueText, 'File 3 of 10, 30 percent');
+  assert.equal(E.progressView({ phase: 'precheck', file: { i: 10, n: 10 }, bytesDone: 1, bytesTotal: 1 }).valueText, 'File 10 of 10, 100 percent');
+  assert.equal(E.progressView({ phase: 'delete', file: { i: 0, n: 10 } }).valueText, '0 percent', 'i 0 names no file');
+  assert.equal(sv({ phase: 'removing', kind: 'remove', current: { title: 'Bass1' }, progress: prog }), 'Play screen. Removing Bass1 from the Orba. File 3 of 10, 30 percent. Keep it plugged in.');
+  assert.equal(sv({ phase: 'checking', kind: 'removeCheck', current: { title: 'Bass1' } }), 'Play screen. Checking Bass1 on the Orba. It only reads.');
+  assert.equal(sv({ phase: 'listing', kind: 'listSound', current: { title: 'Bass1' } }), 'Play screen. Listing what is left of Bass1. It only reads. Nothing is written.');
+  assert.equal(E.jobGoesOn({ phase: 'removing', current: { title: 'Bass1' } }), 'Removing Bass1 goes on.');
+  assert.equal(E.jobGoesOn({ phase: 'checking', kind: 'removeCheck', current: { title: 'Bass1' } }), 'Checking Bass1 on the Orba goes on.');
+  assert.equal(E.jobGoesOn({ phase: 'listing', kind: 'listSound', current: { title: 'Bass1' } }), 'Listing what is left of Bass1 goes on.');
+  assert.equal(E.busyEscText({ phase: 'removing' }), 'A remove cannot be stopped. Keep your Orba plugged in until it ends.');
+  assert.equal(E.busyEscText({ phase: 'checking', kind: 'removeCheck' }), 'The check cannot be stopped. It only reads.');
+  assert.equal(E.busyEscText({ phase: 'listing', kind: 'listSound' }), 'The list cannot be stopped. It only reads, and finishes in a few seconds.');
+  assert.equal(E.stopEnabled({ addSound: { job: { phase: 'removing' } } }), false);
+  // In the engine: the job while the remove runs.
+  const box = {};
+  const h = await rmMock(box, {});
+  let release = null;
+  box.remove = (t, p, o) => new Promise(r => { o.onStep?.({ phase: 'delete', label: 'Removing file 3 of 10', file: { i: 3, n: 10 }, bytesDone: 3, bytesTotal: 10 }); release = () => r(RM.firstStop(p)); });
+  try {
+    const run = h.run('addsound.remove');
+    for (let i = 0; i < 100 && !release; i++) await tick(1);
+    assert.ok(release);
+    const j = h.A().job;
+    assert.deepEqual([j.phase, j.kind, j.current.title], ['removing', 'remove', 'Bass1']);
+    assert.equal(E.stopEnabled(h.store.get()), false);
+    assert.equal(h.actions.isEnabled('addsound.stop'), false, 'Stop after this file is for a send only (D11)');
+    assert.match(E.jobGoesOn(j), /^Removing Bass1 goes on\.$/);
+    release();
+    await run;
+  } finally { h.done(); }
+});
+
+test('P4b2a A13 a second start while a remove runs is refused as busy; after it, the other presses on its row name List what is left or Finish (SAFETY 10)', async () => {
+  const BUSY = 'Wait until the current job on the Orba finishes.';
+  const other = `Other_${'d'.repeat(32)}`;
+  for (const end of ['stopped', 'partly']) {
+    const box = {};
+    const h = await rmReal(box, { sounds: [savedSound(RM_ON), soundRow('Other', RM_ON)] });
+    let release = null;
+    box.remove = (t, p) => new Promise(r => {
+      release = () => {
+        if (end === 'stopped') { t.latch = 'Removing Bass1 stopped early: the Orba stopped answering.'; t.info = { kind: 'remove', endedAt: Date.now(), fileMayBeOpen: false, reconnected: false }; r(RM.stopped(p)); }
+        else r(RM.partly(p));
+      };
+    });
+    try {
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !release; i++) await tick(1);
+      assert.ok(release, 'the run is waiting');
+      const n0 = box.calls.length;
+      for (const id of ['addsound.remove', 'addsound.finishRemove', 'addsound.listSound', 'addsound.restarted']) {
+        assert.equal(rmKey(h, id), 'busy', id);
+        assert.equal(rmKey(h, id, { id: other }), 'busy', `${id} other`);
+      }
+      for (const id of ['addsound.listOrba', 'addsound.load', 'addsound.resume', 'addsound.verify', 'addsound.trash', 'addsound.remove', 'addsound.finishRemove', 'addsound.listSound', 'addsound.restarted']) {
+        assert.equal(h.api.whyNot(id, { id: other }), BUSY, id);
+        assert.equal(await h.run(id, { id: other }), false, `${id}: refused`);
+      }
+      assert.equal(box.calls.length, n0, 'nothing reached the transfer');
+      release();
+      await run;
+      await settle();
+      const text = end === 'stopped' ? 'Press List what is left of Bass1… first.' : 'Bass1 is partly removed. Press Finish removing Bass1… first.';
+      for (const id of ['addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.verify']) assert.equal(h.api.whyNot(id, { id: ID }), text, `${end} ${id}`);
+      // Put Bass1 back (Bass1 is the way back of a load not decided yet) is refused the same way, also once Check the Orba
+      // cleared the stop (round 3, the checkers' PUTBACK-HALF-REMOVED): nothing is loaded and the row keeps its form.
+      if (end === 'stopped') { await h.run('addsound.check'); await settle(); assert.equal(h.A().latchStopped, null, 'the check cleared the stop'); }
+      setBass(h.store, 'Other');
+      await settle();
+      h.store.set({ addSound: { ...h.A(), lastLoad: { id: other, title: 'Other', bassBefore: 'Bass1', backKind: 'mine', backRef: ID, decision: null, at: Date.now() - 5000 } } });
+      assert.equal(h.api.whyNot('addsound.putBack'), text, `${end} putBack`);
+      const lr = rmRow(h).lastResult, nc = box.calls.length, nu = h.updates.length;
+      assert.equal(await h.run('addsound.putBack'), false, `${end} putBack refused`);
+      await settle();
+      assert.equal(box.calls.length, nc, `${end}: nothing was loaded`);
+      assert.equal(h.updates.length, nu, `${end}: no record changed`);
+      assert.equal(rmRow(h).lastResult, lr, `${end}: the remove form stays`);
+    } finally { h.done(); }
+  }
+  // While its pre-check reads: the same.
+  {
+    const box = {};
+    const h = await rmReal(box, { sounds: [savedSound(RM_ON), soundRow('Other', RM_ON)] });
+    let release = null;
+    box.check = (t, p) => new Promise(r => { release = () => r(RM.checked(p)); });
+    try {
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !release; i++) await tick(1);
+      assert.ok(release, 'the pre-check is waiting');
+      for (const id of ['addsound.remove', 'addsound.finishRemove', 'addsound.listSound', 'addsound.restarted', 'addsound.listOrba', 'addsound.load', 'addsound.verify']) {
+        assert.equal(h.api.whyNot(id, { id: other }), BUSY, `pre-check: ${id}`);
+      }
+      box.confirm = () => false;
+      release();
+      await run;
+      await settle();
+      assert.deepEqual(rmRuns(box), [], 'Keep it');
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A13 removeBlocker and listSoundBlocker line by line (plan 2.8), pure: busy, the place, first-remove mode, the plan, the rule, the device, the gates, the version', () => {
+  const S = state();   // the Bass is Epic
+  const bassIs = name => state({ device: { state: { bassName: name } } });
+  const away = state({ device: { status: 'searching' } });
+  const gateEnv = kind => env({ preflight: { whyNot: k => (k === kind ? 'Make a backup first.' : null) } });
+  const ok = { entry: { plan: rmPlan(), title: 'Bass1', key: null }, rule: { ok: true }, version: SEEN_VERSION, removeProven: RM_PROVEN };
+  const app = (o = {}) => ({ id: ID, source: 'app', title: 'Bass1', ...RM_ON, ...o });
+  const key = (row, o = {}, s = S, e = env()) => E.removeBlocker(s, e, row, { ...ok, ...o })?.key ?? null;
+  const AT = '2026-12-06T10:00:00.000Z';
+  assert.equal(key(app()), null, 'every line passes');
+  // Busy and no row.
+  assert.equal(key(app(), {}, state({ job: { phase: 'removing' } })), 'busy');
+  assert.equal(key(null), 'noRow');
+  // The place: On this PC only (found there or not), a Connect sound not checked, Removing stopped, Partly removed, the Bass.
+  const pc = { id: ID, source: 'app', title: 'Bass1', lastResult: null };
+  assert.equal(key(pc), 'notOnOrba');
+  assert.equal(key(pc, { entry: null, rule: null, version: null }), 'notOnOrba', 'the place comes before the plan, the rule and the version');
+  assert.equal(key({ ...pc, foundAt: AT }), 'checkFirst');
+  const con = { id: INC_ID, source: 'connect', title: 'INCEPTION', fileName: 'INCEPTION.artipreset' };
+  assert.equal(key(con), 'connectUnchecked');
+  assert.equal(key({ ...con, checkedAt: AT }), null);
+  assert.equal(key({ ...con, checkedAt: AT }, { removeProven: null }), 'connectFirst');
+  const removing = app({ lastResult: `removing ${AT}`, removeStartedAt: AT });
+  assert.equal(key(removing), 'listFirst');
+  assert.equal(key(removing, { finish: true }), 'listFirst');
+  const partly = app({ lastResult: 'partly removed 9 of 10', removeStartedAt: AT });
+  assert.equal(key(partly), 'useFinish');
+  assert.equal(key(partly, { finish: true }), null);
+  assert.equal(key(app(), { finish: true }), 'notPartly');
+  assert.equal(key(app(), {}, bassIs('Bass1')), 'bassNow');
+  assert.equal(key(app({ failedAt: AT }), {}, bassIs('Bass1')), 'bassNow');
+  assert.equal(key(partly, { finish: true }, bassIs('Bass1')), 'bassNow');
+  // The other places Remove may start from.
+  for (const lr of ['stopped 3 of 10 files', 'partial: 9 of 10 files']) assert.equal(key(app({ lastResult: lr })), null, lr);
+  assert.equal(key(app({ failedAt: AT })), null, 'failed');
+  // First-remove mode: another sound waits for the first one's finish.
+  const fr = { id: `Other_${'d'.repeat(32)}`, title: 'Other', startedAt: AT, presetGoneAt: AT, finishedAt: null };
+  assert.equal(key(app(), { removeProven: null, firstRemove: fr }), 'firstRemoveOther');
+  assert.equal(key(app(), { removeProven: null, firstRemove: { ...fr, finishedAt: AT } }), null);
+  assert.equal(key(app(), { removeProven: null, firstRemove: { ...fr, id: ID } }), null);
+  // The plan: not read yet, its own refusals.
+  assert.equal(key(app(), { entry: null, rule: null }), 'planPending', 'the plan before the rule');
+  for (const k of ['notMine', 'factory', 'notPlain', 'noPcCopy']) assert.equal(key(app(), { entry: { key: k, plan: null } }), k);
+  assert.equal(key(app(), { entry: { key: null, plan: null } }), 'noPcCopy');
+  // The restart rule, before the device.
+  assert.equal(key(app(), { rule: null }, away), 'restartDue');
+  assert.equal(key(app(), { rule: { ok: false, key: 'restartState' } }), 'restartState');
+  assert.equal(E.removeBlocker(S, env(), app(), { ...ok, rule: { ok: false, key: 'restartDue', hint: 'bassNotAnother' } }).hint, 'bassNotAnother');
+  // Round 3 (the checkers' GARBAGE-TIME-NEVER-REMOVABLE): a time the app cannot read says so; it still blocks.
+  assert.deepEqual(E.removeBlocker(S, env(), app(), { ...ok, rule: { ok: false, key: 'restartDue', hint: 'timeUnread' } }), { key: 'restartDue', hint: 'timeUnread', text: E.timeUnreadText('Bass1') });
+  assert.equal(E.removeBlocker(S, env(), app(), { ...ok, rule: { ok: false, key: 'restartDue', hint: null } }).text, E.RESTART_DUE_TEXT);
+  assert.equal(E.removeKeyText('restartDue', 'Bass1', { hint: 'timeUnread' }), E.timeUnreadText('Bass1'));
+  assert.equal(E.removeKeyText('restartDue', 'Bass1'), E.RESTART_DUE_TEXT);
+  // The device, the gates, the version.
+  assert.equal(key(app(), {}, away), 'device');
+  assert.equal(key(app(), { version: null }, away), 'device');
+  assert.equal(key(app(), {}, S, gateEnv('remove')), 'gate');
+  assert.equal(key(app(), { version: null }, S, gateEnv('remove')), 'gate');
+  assert.equal(key(app(), {}, S, gateEnv('list')), null, 'only the remove gates');
+  assert.equal(key(app(), { version: null }), 'orbaNotListed');
+  // listSoundBlocker: busy, the device and the list gates; any place.
+  const lk = (s, row = app(), e = env()) => E.listSoundBlocker(s, e, row)?.key ?? null;
+  assert.equal(lk(S), null);
+  for (const row of [pc, con, removing, partly]) assert.equal(lk(S, row), null, `any place: ${row.lastResult ?? row.source}`);
+  assert.equal(lk(state({ job: { phase: 'checking' } })), 'busy');
+  assert.equal(lk(S, null), 'noRow');
+  assert.equal(lk(away), 'device');
+  assert.equal(lk(S, app(), gateEnv('list')), 'gate');
+  assert.equal(lk(S, app(), gateEnv('remove')), null, 'only the list gates');
+});
+
+test('P4b2a A13 (b) while Remove or Finish removing reads the PC copy every press is busy: a second press starts no second flow (the checkers’ DOUBLE-PRESS-PREP-WINDOW)', async () => {
+  const BUSY = 'Wait until the current job on the Orba finishes.';
+  const other = `Other_${'d'.repeat(32)}`;
+  for (const finish of [false, true]) {
+    const box = {};
+    const B = finish ? savedSound({ ...RM_ON, lastResult: 'partly removed 9 of 10' }) : savedSound(RM_ON);
+    const h = await rmReal(box, { sounds: [B, soundRow('Other', RM_ON)] });
+    const id = finish ? 'addsound.finishRemove' : 'addsound.remove';
+    const waits = [];
+    let hold = false;
+    const read0 = h.ctx.host.sounds.read;
+    h.ctx.host.sounds.read = async sid => { if (hold && sid === ID) await new Promise(r => waits.push(r)); return read0(sid); };
+    try {
+      if (finish) await proveRestart(h);
+      assert.equal(h.api.whyNotKey(id), null, `${id} can run`);
+      hold = true;
+      const run = h.run(id);
+      for (let i = 0; i < 100 && !waits.length; i++) await tick(1);
+      assert.ok(waits.length, 'the PC copy is being read');
+      assert.equal(h.A().removePreparing, true);
+      for (const x of ['addsound.remove', 'addsound.finishRemove', 'addsound.listSound', 'addsound.restarted']) assert.equal(rmKey(h, x), 'busy', `${finish} ${x}`);
+      for (const x of ['addsound.listOrba', 'addsound.load', 'addsound.verify', 'addsound.remove', 'addsound.restarted']) assert.equal(h.api.whyNot(x, { id: other }), BUSY, `${finish} ${x} other`);
+      const nc = h.confirms.length;
+      assert.equal(await h.run(id), false, 'a second press is refused');
+      assert.equal(h.confirms.length, nc, 'no second confirm');
+      hold = false;
+      for (const w of waits.splice(0)) w();
+      await run;
+      await settle();
+      assert.equal(h.A().removePreparing, false, 'not busy after it');
+      assert.equal(box.calls.filter(c => c[0] === 'check').length, finish ? 0 : 1, 'one pre-check (Finish has none)');
+      assert.equal(rmRuns(box).length, 1, 'one run');
+      assert.equal(h.api.whyNot('addsound.listOrba'), null, 'other presses run again');
+    } finally { h.done(); }
+  }
+  // A PC copy that cannot be read: the press ends, and nothing is busy any more.
+  {
+    const box = {};
+    const h = await rmReal(box, {});
+    const read0 = h.ctx.host.sounds.read;
+    try {
+      h.ctx.host.sounds.read = async () => { throw new Error('disk gone'); };
+      await h.run('addsound.remove');
+      await settle();
+      h.ctx.host.sounds.read = read0;
+      assert.equal(h.A().removePreparing, false);
+      assert.equal(h.api.whyNot('addsound.listOrba'), null);
+      assert.deepEqual(rmRuns(box), []);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A13 (c) Put back reads the record’s place, also for a row the last listing did not show; a load that finds files missing never writes over a remove form (the checkers’ PUTBACK-HALF-REMOVED)', async () => {
+  // The way back stopped part way and the last listing (another version) did not show it: never loaded from here.
+  {
+    const box = {};
+    const B = savedSound({ installedAt: null, loadedAt: '2026-12-01T10:00:00.000Z', lastResult: 'stopped 3 of 10' });
+    const h = await rmReal(box, { sounds: [B, soundRow('Other', RM_ON)], list: false });
+    try {
+      box.list = () => ({ version: 'b'.repeat(40), complete: true, rows: [{ id: ID, result: 'none' }], mode: 'control' });
+      await h.run('addsound.listOrba');
+      await settle();
+      assert.deepEqual([rmRow(h).stateKey, rmRow(h).recordKey], ['notfound', 'stopped']);
+      const other = `Other_${'d'.repeat(32)}`;
+      setBass(h.store, 'Other');
+      await settle();
+      h.store.set({ addSound: { ...h.A(), lastLoad: { id: other, title: 'Other', bassBefore: 'Bass1', backKind: 'mine', backRef: ID, decision: null, at: Date.now() - 5000 } } });
+      assert.equal(h.api.whyNot('addsound.putBack'), 'Bass1 cannot be loaded from here. Use the stock Bass instead.');
+      const nc = box.calls.length;
+      assert.equal(await h.run('addsound.putBack'), false);
+      assert.equal(box.calls.length, nc, 'nothing was loaded');
+    } finally { h.done(); }
+  }
+  // A load whose row is in a remove form by the time the Orba says files are missing: the form stays, and the next step
+  // is the remove's own.
+  {
+    const box = {};
+    const h = await rmReal(box, {
+      transfer: rmTransfer(box, {
+        loadAfterVerify: async (t, sound) => {
+          box.calls.push(['load', sound.presetName]);
+          box.h.store.set({ addSound: { ...box.h.A(), mySounds: box.h.A().mySounds.map(r => (r.id === ID ? { ...r, lastResult: 'partly removed 9 of 10' } : r)) } });
+          throw new Error('Bass1 is not on the Orba; install it first');
+        },
+      }),
+    });
+    try {
+      assert.equal(h.api.whyNot('addsound.load'), null);
+      const u0 = h.updates.length;
+      await h.run('addsound.load');
+      await settle();
+      assert.ok(box.calls.some(c => c[0] === 'load'), 'the load ran');
+      assert.ok(!h.updates.slice(u0).some(([id, p]) => id === ID && p.lastResult === 'incomplete'), 'the remove form is not written over');
+      assert.equal(h.A().job.error?.next, 'Bass1 is partly removed. Press Finish removing Bass1… first.');
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A13 (d) a sound in a remove form is never the way back, also by the library: never offered, never loaded (the final review’s PUTBACK-LIBRARY-WAYBACK)', async () => {
+  const other = `Other_${'d'.repeat(32)}`;
+  const AT = '2026-12-06T10:00:00.000Z';
+  const forms = [
+    ['partly removed 9 of 10', /^INCEPTION is partly removed. Press Finish removing INCEPTION… first.$/],
+    [`removing ${AT}`, /^Press List what is left of INCEPTION… first.$/],
+  ];
+  // Put back by the library route: refused with the remove's own words, before and after Connect's folder is read.
+  for (const [form, words] of forms) {
+    for (const scan of [false, true]) {
+      const box = {};
+      const rec = { checkedAt: '2026-12-01T10:00:00.000Z', lastResult: form, ...(form.startsWith('removing') ? { removeStartedAt: AT } : {}) };
+      const h = await rmReal(box, { settings: { connectSounds: { [INC_FILE]: rec }, confirmedFiles: [INC_FILE] }, sounds: [savedSound(RM_ON), soundRow('Other', RM_ON)] });
+      try {
+        if (scan) { h.api.ensureConnectScan(); await settle(); }
+        setBass(h.store, 'Other');
+        await settle();
+        h.store.set({ addSound: { ...h.A(), lastLoad: { id: other, title: 'Other', bassBefore: 'INCEPTION', backKind: 'library', backRef: INC_FILE, decision: null, at: Date.now() - 5000 } } });
+        assert.match(String(h.api.whyNot('addsound.putBack')), words, `${form}, Connect read: ${scan}`);
+        const nc = box.calls.length;
+        assert.equal(await h.run('addsound.putBack'), false);
+        assert.equal(box.calls.length, nc, 'nothing was loaded');
+      } finally { h.done(); }
+    }
+  }
+  // A Connect sound that is not in My sounds (its file is no longer in Connect's folder on this PC) is still found by
+  // its Connect record: the library's Put back to it is refused with the remove's own words.
+  for (const [form, words] of forms) {
+    const box = {};
+    const rec = { checkedAt: '2026-12-01T10:00:00.000Z', lastResult: form, ...(form.startsWith('removing') ? { removeStartedAt: AT } : {}) };
+    const h = await rmReal(box, { settings: { connectSounds: { [INC_FILE]: rec }, confirmedFiles: [INC_FILE] }, sounds: [savedSound(RM_ON), soundRow('Other', RM_ON)],
+      library: { loaded: true, presets: [], songs: [], roots: [] } });
+    try {
+      h.api.ensureConnectScan();
+      await settle();
+      assert.equal(h.A().mySounds.some(r => r.fileName === INC_FILE), false, 'INCEPTION is not in My sounds');
+      setBass(h.store, 'Other');
+      await settle();
+      h.store.set({ addSound: { ...h.A(), lastLoad: { id: other, title: 'Other', bassBefore: 'INCEPTION', backKind: 'library', backRef: INC_FILE, decision: null, at: Date.now() - 5000 } } });
+      assert.match(String(h.api.whyNot('addsound.putBack')), words, `${form}, not in My sounds`);
+      const nc = box.calls.length;
+      assert.equal(await h.run('addsound.putBack'), false);
+      assert.equal(box.calls.length, nc, 'nothing was loaded');
+    } finally { h.done(); }
+  }
+  // The load confirm offers no way back to a Bass in a remove form, though the library could load it.
+  {
+    const box = {};
+    const lib = { list: ({ part } = {}) => (part && part !== 'bass' ? [] : [{ part: 'bass', source: 'user', usesSamples: true, fileName: INC_FILE, name: 'INCEPTION', canLoad: true }]) };
+    const h = await rmReal(box, { settings: { connectSounds: { [INC_FILE]: { checkedAt: '2026-12-01T10:00:00.000Z', lastResult: 'partly removed 9 of 10' } }, confirmedFiles: [INC_FILE] },
+      ctxExtra: { engines: { library: lib } } });
+    try {
+      h.api.ensureConnectScan();
+      await settle();
+      setBass(h.store, 'INCEPTION');
+      await settle();
+      const seen = [];
+      box.confirm = c => { seen.push(c); return false; };
+      await h.run('addsound.load');
+      await settle();
+      const c = seen.find(x => /To go back/.test(bodyText(x)));
+      assert.ok(c, `the load asked first (${seen.map(x => x.title).join(' | ')})`);
+      assert.match(bodyText(c), /To go back, pick any Bass sound on the Sounds screen./);
+      assert.doesNotMatch(bodyText(c), /Put INCEPTION back/);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A13 (e) a start record that cannot be saved puts the remove settings back; the restart statement is busy while it is saved (the final review’s START-SETTINGS-KEPT-ON-START-FAIL, STATEMENT-SAVE-WINDOW-NOT-BUSY)', async () => {
+  // The flush fails: nothing runs, and lastRemoveAt / firstRemove are what they were, so no other sound is held.
+  {
+    const box = { log: [], flushFails: true };
+    const h = await rmReal(box, { settings: { removeProven: null, removesPassed: 0 } });
+    try {
+      const before = structuredClone(h.api.removeState());
+      await h.run('addsound.remove');
+      await settle();
+      assert.equal(rmRuns(box).length, 0, 'nothing ran');
+      const after = h.api.removeState();
+      assert.deepEqual([after.lastRemoveAt, after.lastRemoveFull, after.lastRemoveCounted, after.firstRemove], [before.lastRemoveAt, before.lastRemoveFull, before.lastRemoveCounted, before.firstRemove]);
+      assert.equal(after.firstRemove, null, 'no first remove is held by a run that never started');
+    } finally { h.done(); }
+  }
+  // While the statement is saved and flushed, every press is busy.
+  {
+    const box = { log: [] };
+    const h = await rmReal(box, {});
+    try {
+      await awayBack(h);
+      let release;
+      const gate = new Promise(r => { release = r; });
+      h.ctx.settings.flush = async () => { box.log.push('flush'); await gate; };
+      assert.equal(h.api.whyNot('addsound.restarted'), null);
+      const run = h.run('addsound.restarted');
+      for (let i = 0; i < 50 && !box.log.includes('flush'); i++) await tick(1);
+      assert.ok(box.log.includes('flush'), 'the statement is being saved');
+      assert.equal(h.A().removeStating, true);
+      assert.equal(h.api.whyNot('addsound.remove'), 'Wait until the current job on the Orba finishes.');
+      release();
+      await run;
+      await settle();
+      assert.equal(h.A().removeStating, false);
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A14 durability: the start records are saved and flushed first; a kill after the first delete, a leftover remove marker, a first remove already in settings', async () => {
+  // The order (SAFETY 2, FLOW 3): the settings save and its flush, then the row update, before removeAndVerify.
+  {
+    const box = { log: [] };
+    const h = await rmReal(box, { settings: { removeProven: null, removesPassed: 0 } });
+    try {
+      box.log.length = 0;
+      await h.run('addsound.remove');
+      await settle();
+      const save = box.log.findIndex(x => x === 'save lastRemoveAt,lastRemoveFull,lastRemoveCounted,firstRemove');
+      assert.ok(save >= 0 && save < box.log.indexOf('flush') && box.log.indexOf('flush') < box.log.findIndex(x => x.startsWith('update removing ')) && box.log.findIndex(x => x.startsWith('update removing ')) < box.log.indexOf('remove'), box.log.join(' | '));
+    } finally { h.done(); }
+  }
+  // A kill after the first delete: the run never returns; a new engine starts with the same settings and records.
+  for (const settings of [{ removeProven: null, removesPassed: 0 }, { removesPassed: 1 }]) {
+    const first = settings.removeProven === null;
+    const OTHER = soundRow('Other', RM_ON);
+    const box = { log: [] };
+    const h = await rmReal(box, { settings, sounds: [savedSound(RM_ON), OTHER] });
+    box.remove = () => { box.log.push('delete 1'); return new Promise(() => {}); };
+    let snap, manifest;
+    try {
+      h.run('addsound.remove');
+      for (let i = 0; i < 100 && !box.log.includes('delete 1'); i++) await tick(1);
+      assert.ok(box.log.includes('delete 1'));
+      snap = structuredClone(h.store.get().settings);
+      manifest = structuredClone(h.db.get(ID).manifest);
+    } finally { h.done(); }
+    const b2 = {};
+    const g = await rmReal(b2, { settings: snap, sounds: [{ ...savedSound(), manifest }, OTHER] });
+    try {
+      const start = snap.lastRemoveAt;
+      assert.ok(E.isIso(start));
+      assert.equal(rmRow(g).lastResult, `removing ${start}`);
+      assert.equal(g.api.removeState().lastRemoveAt, start);
+      if (first) assert.deepEqual(g.api.removeState().firstRemove, { id: ID, title: 'Bass1', startedAt: start, presetGoneAt: null, finishedAt: null });
+      assert.equal(rmKey(g), 'listFirst');
+      assert.equal(rmKey(g, 'addsound.remove', { id: OTHER.id }), first ? 'firstRemoveOther' : 'planPending');
+      await settle(3);
+      if (!first) assert.equal(rmKey(g, 'addsound.remove', { id: OTHER.id }), 'restartDue', 'the other sound needs a proof made in this run');
+      b2.listSound = (t, row, o) => ({ version: o.expectedVersion, versionOk: true, complete: true, mode: 'control', rows: [], row: { id: row.id, result: 'some', found: 9, of: 10 }, there: { preset: false, wavs: rmPlan().wavs.map(w => w.name), extra: [] } });
+      await g.run('addsound.listSound');
+      await settle();
+      assert.equal(rmRow(g).lastResult, 'partly removed 9 of 10');
+      assert.equal(rmKey(g, 'addsound.finishRemove'), 'restartDue');
+      await proveRestart(g);
+      assert.equal(g.api.whyNotKey('addsound.finishRemove'), null);
+      if (!first) assert.equal(g.api.whyNotKey('addsound.remove', { id: OTHER.id }), null);
+    } finally { g.done(); }
+  }
+  // A leftover remove marker (the app closed or crashed during a remove).
+  for (const settings of [{}, { removeProven: RM_PROVEN, removesPassed: 1 }]) {
+    const first = !settings.removeProven;
+    const OTHER = soundRow('Other', RM_ON);
+    const box = { calls: [] };
+    const marker = { kind: 'remove', presetName: PRESET, title: 'Bass1', startedAt: '2026-12-06T09:00:00.000Z' };
+    const t0 = Date.now();
+    const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN(), ...settings }, sounds: [savedSound(RM_ON), OTHER], marker,
+      transfer: rmTransfer(box, { init: latchedInit(ST.leftoverRemoveText('Bass1'), 'remove') }) });
+    try {
+      await settle();
+      assert.equal(h.A().latchStopped, 'Removing Bass1 stopped.');
+      const rs = h.api.removeState();
+      assert.ok(Date.parse(rs.lastRemoveAt) >= t0 - 5, 'the time of this start');
+      assert.equal(rs.lastRemoveFull, false);
+      assert.equal(rs.lastRemoveCounted, false);
+      if (first) assert.deepEqual(rs.firstRemove, { id: ID, title: 'Bass1', startedAt: rs.lastRemoveAt, presetGoneAt: rs.lastRemoveAt, finishedAt: null });
+      else assert.equal(rs.firstRemove, null);
+      assert.equal(rmRow(h).lastResult, `removing ${rs.lastRemoveAt}`);
+      assert.equal(rmRow(h).removeStartedAt, rs.lastRemoveAt);
+      assert.equal(rmKey(h, 'addsound.remove', { id: ID }), 'listFirst');
+      rmKey(h, 'addsound.remove', { id: OTHER.id });
+      await settle(3);
+      assert.equal(rmKey(h, 'addsound.remove', { id: OTHER.id }), first ? 'firstRemoveOther' : 'restartDue');
+    } finally { h.done(); }
+  }
+  // The marker's own row write fails: the rule still needs a proof made in this run for its row, also after 3 passed removes.
+  {
+    const box = {};
+    const S = savedSound(RM_ON);
+    const sounds = {
+      list: async () => [{ id: S.id, manifest: structuredClone(S.manifest) }],
+      read: async () => ({ manifest: structuredClone(S.manifest), presetName: S.presetName, presetBytes: S.presetBytes, poolFolder: S.poolFolder, samples: {} }),
+      update: async (id, p) => { if (/^removing /.test(p.lastResult || '')) throw new Error('disk full'); },
+      trash: async () => {}, openFolder: async () => {},
+    };
+    const marker = { kind: 'remove', presetName: PRESET, title: 'Bass1', startedAt: '2026-12-06T09:00:00.000Z' };
+    const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN(), removeProven: RM_PROVEN, removesPassed: 3 }, sounds: [S], marker, hostExtra: { sounds },
+      transfer: rmTransfer(box, { init: latchedInit(ST.leftoverRemoveText('Bass1'), 'remove') }) });
+    try {
+      await settle();
+      assert.equal(rmRow(h).lastResult, 'on the Orba', 'the row write failed');
+      rmKey(h, 'addsound.remove', { id: ID });
+      await settle(3);
+      assert.equal(rmKey(h, 'addsound.remove', { id: ID }), 'restartDue', 'the leftover marker alone needs a proof');
+    } finally { h.done(); }
+  }
+  // A first remove already in settings (part 1 done): Partly removed, Finish hidden until a proof of this run.
+  {
+    const box = {};
+    const fr = { id: ID, title: 'Bass1', startedAt: RM_OLD, presetGoneAt: RM_OLD, finishedAt: null };
+    const h = await rmReal(box, { settings: { removeProven: null, removesPassed: 0, lastRemoveAt: RM_OLD, firstRemove: fr }, sounds: [savedSound({ ...RM_ON, lastResult: 'partly removed 9 of 10' })] });
+    try {
+      assert.equal(rmRow(h).stateKey, 'partlyremoved');
+      assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue');
+      await proveRestart(h);
+      assert.equal(h.api.whyNotKey('addsound.finishRemove'), null);
+    } finally { h.done(); }
+  }
+  // A real run with no settings to save to (no ctx.settings): the start records cannot be saved, so nothing runs; they
+  // are never kept in memory instead (the checkers' PERSIST nit).
+  {
+    const box = { calls: [] };
+    const h = await harnessFor(box, { settings: null, sounds: [savedSound(RM_ON)], transfer: rmTransfer(box) });
+    try {
+      assert.equal(h.ctx.settings, undefined);
+      await h.run('addsound.tick');
+      await h.run('addsound.listOrba');
+      await settle();
+      await h.run('addsound.select', { id: ID });
+      rmKey(h);
+      await settle(3);
+      assert.equal(h.api.whyNotKey('addsound.remove'), null, 'every gate is open');
+      await h.run('addsound.remove');
+      await settle();
+      assert.deepEqual(rmRuns(box), [], 'nothing ran');
+      assert.ok(box.calls.some(c => c[0] === 'check'), 'the pre-check ran');
+      assert.deepEqual(h.A().job.error, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' });
+      assert.equal(h.api.removeState().lastRemoveAt, null, 'nothing kept in memory');
+      assert.equal(rmRow(h).lastResult, 'on the Orba');
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a A14 durability (b): a real run whose settings cannot be flushed refuses; a Connect start record goes back when the settings fail (the checkers’ FLUSH-OPTIONAL-IN-REAL-RUN, CONNECT-START-RECORD-LEFT-ON-FLUSH-FAIL)', async () => {
+  // Settings with no flush (a window that cannot write them now): nothing is saved and nothing runs.
+  {
+    const box = { log: [] };
+    const h = await rmReal(box, {});
+    try {
+      delete h.ctx.settings.flush;
+      assert.equal(h.api.whyNotKey('addsound.remove'), null);
+      box.log.length = 0;
+      await h.run('addsound.remove');
+      await settle();
+      assert.deepEqual(rmRuns(box), [], 'nothing ran');
+      assert.deepEqual(h.A().job.error, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' });
+      assert.ok(!box.log.some(x => x.startsWith('save lastRemoveAt')), `nothing saved: ${box.log.join(' | ')}`);
+      assert.equal(h.api.removeState().lastRemoveAt, null);
+      assert.equal(rmRow(h).lastResult, 'on the Orba');
+    } finally { h.done(); }
+  }
+  // A Connect row whose settings cannot be flushed: its Connect record is as before, so it never reads Removing stopped.
+  for (const how of ['flush', 'noFlush']) {
+    const box = {};
+    const h = await rmReal(box, { settings: { connectSounds: { [INC_FILE]: { checkedAt: '2026-12-01T10:00:00.000Z' } } } });
+    try {
+      h.api.ensureConnectScan();
+      await settle();
+      await h.run('addsound.select', { id: INC_ID });
+      await settle();
+      await proveRestart(h);
+      assert.equal(h.api.whyNotKey('addsound.remove'), null);
+      if (how === 'flush') box.flushFails = true; else delete h.ctx.settings.flush;
+      await h.run('addsound.remove');
+      await settle();
+      assert.deepEqual(rmRuns(box), [], `${how}: nothing ran`);
+      assert.deepEqual(h.store.get().settings.connectSounds[INC_FILE], { checkedAt: '2026-12-01T10:00:00.000Z' }, `${how}: the Connect record as before`);
+      assert.equal(h.row(INC_ID).stateKey, 'onorba', `${how}: not Removing stopped`);
+      assert.deepEqual(h.A().job.error, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' });
+    } finally { h.done(); }
+  }
+});
+
+test('P4b2a source: only List what is on my Orba…, List what is left of {t}… and the statement have a Yes that is not red; the engine names neither delete function', () => {
+  const src = readFileSync(new URL('../src/renderer/engines/addsound.js', import.meta.url), 'utf8');
+  const owners = [];
+  for (const m of src.matchAll(/confirmHere\(\{[^\n]*danger: false/g)) {
+    const before = src.slice(0, m.index);
+    owners.push([...before.matchAll(/async function (\w+)\(/g)].at(-1)[1]);
+  }
+  assert.deepEqual(owners.sort(), ['checkOrba', 'listSoundRow', 'restartedNow']);
+  for (const fn of ['removeRow', 'finishRemoveRow']) {
+    const i = src.indexOf(`async function ${fn}(`);
+    const body = src.slice(i, src.indexOf('\n    }\n', i));
+    assert.match(body, /cancelLabel: 'Keep it'/, fn);
+    assert.doesNotMatch(body, /danger/, `${fn}: its Yes is red`);
+  }
+  assert.doesNotMatch(src, /deleteCheckedFile|removeUserPreset/);
+});
+
+const { applyMockFault } = await import('../src/core/mock.js');
+test('P4b2a A12 the engine e2e on the simulated Orba, step by step as R14a-c, then the stop chain (FLOW 8)', async () => {
+  // Mock1 (the Bass once) and Mock2 on a simulated Orba with the remove seeds (songs, saved settings, the factory list).
+  const [, MS2] = mockStoreSounds(2);
+  const MS2_PRESET = `${MS2.id}.artipreset`;
+  const t = simOrba({ removeSeeds: true });
+  const planOf = (presetName, s) => planUserPresetInstall({ part: 'bass', presetName, presetBytes: s.presetBytes, samples: new Map(s.samples.map(x => [x.name, x.bytes])) });
+  const plan1 = planOf(MS_PRESET, MS), plan2 = planOf(MS2_PRESET, MS2);
+  for (const w of plan2.wavs) t.fs.addFile(w.dir, w.name, w.bytes);
+  t.fs.addFile(plan2.preset.dir, plan2.preset.name, plan2.preset.bytes);
+  const files1 = [plan1.preset, ...plan1.wavs], files2 = [plan2.preset, ...plan2.wavs];
+  const there = fs => fs.filter(f => t.fs.get(f.dir, f.name));
+  const row2 = { id: MS2.id, presetName: MS2_PRESET, presetBytes: MS2.presetBytes, poolFolder: MS2.poolFolder, manifest: { ...structuredClone(MS2.manifest), ...ON } };
+  // The real transfer (soundtransfer.js): short reply timeouts, no real waits, and a clock the test moves on (the 10 s rule).
+  let skew = 0, keepTitle = null;
+  const make = opts => ST.createSoundTransfer({ ...opts, sessionOptions: { timeoutMs: 100 }, sleep: async () => {}, now: () => Date.now() + skew });
+  const h = await engineHarness({ flags: { mock: true, mockGates: true }, bass: 'DeepSubE1', transfer: make, device: simDevice(t),
+    sounds: [msRow({ ...ON, lastBassAt: '2026-12-01T11:00:00.000Z' }), row2], confirm: c => c.title !== keepTitle, hostExtra: { ...BACKUP } });
+  const read = h.ctx.host.sounds.read;
+  const SAMPLES2 = Object.fromEntries(MS2.samples.map(x => [x.name, x.bytes]));
+  h.ctx.host.sounds.read = async id => ({ ...(await read(id)), samples: id === MS.id ? MS_SAMPLES : id === MS2.id ? SAMPLES2 : {} });
+  const dels = () => t.requests.filter(DELETE_FILE).length;
+  const r1 = () => h.row(MS.id), r2 = () => h.row(MS2.id);
+  const proof = async () => { await awayBack(h, { before: 'DeepSubE1', after: 'DeepSubE1' }); await stateRestart(h); await retick(h); };
+  try {
+    await settle();
+    await retick(h);
+    await h.run('addsound.select', { id: MS.id });
+    await settle(3);
+    assert.equal(h.api.removeState().removeProven, null, 'a new simulated run: first-remove mode');
+    // 1. List what is on my Orba…
+    assert.equal(await h.run('addsound.listOrba'), true);
+    await settle();
+    assert.deepEqual([MS.id, MS2.id].map(id => h.A().lastList.rows.find(r => r.id === id)?.result), ['all', 'all']);
+    const used0 = h.A().checklist.spaceUsed;
+    // 2. The A1 step: unplugged and plugged back in, then the statement.
+    await proof();
+    assert.equal(h.api.whyNotKey('addsound.remove'), null, 'every gate is open');
+    // 3. R14a: up to the confirm, answered Keep it: no DeleteFile, the row as it was.
+    const d0 = dels();
+    keepTitle = 'Remove Mock1 from your Orba?';
+    await h.run('addsound.remove');
+    await settle();
+    assert.deepEqual([h.confirms.at(-1).title, h.confirms.at(-1).cancelLabel], ['Remove Mock1 from your Orba?', 'Keep it']);
+    assert.match(bodyText(h.confirms.at(-1)), /This first time, only its settings file is deleted\./);
+    assert.equal(dels(), d0, 'Keep it: 0 DeleteFile frames');
+    assert.equal(there(files1).length, files1.length);
+    assert.equal(r1().lastResult, 'on the Orba', 'the row unchanged');
+    assert.ok(h.statuses.includes('Nothing was removed.'));
+    keepTitle = null;
+    assert.equal(h.api.whyNotKey('addsound.remove'), null, 'a pre-check voids no proof');
+    // 4. R14b: yes. Only the settings file goes; Finish is hidden until a newer proof.
+    await h.run('addsound.remove');
+    await settle();
+    assert.equal(dels(), d0 + 1, 'exactly 1 DeleteFile frame');
+    assert.equal(t.fs.get(plan1.preset.dir, plan1.preset.name), null, 'the settings file is gone');
+    assert.equal(there(plan1.wavs).length, plan1.wavs.length, 'every sound file stays');
+    assert.equal(r1().lastResult, `partly removed ${plan1.wavs.length} of ${files1.length}`);
+    const fr = h.api.removeState().firstRemove;
+    assert.equal(fr?.id, MS.id);
+    assert.ok(E.isIso(fr.presetGoneAt));
+    assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue', 'Finish is hidden');
+    assert.equal(h.A().checklist.spaceUsed, used0 - plan1.preset.bytes.length, 'the ledger keeps the sound files');
+    // 5. The away and back, and the statement: Finish shows; that statement counted nothing.
+    await proof();
+    assert.equal(h.api.whyNotKey('addsound.finishRemove'), null, 'Finish shows');
+    assert.equal(h.api.removeState().removesPassed, 0);
+    // 6. R14c: Finish removing: every file of Mock1 gone, the ledger dropped, the statement due again.
+    await h.run('addsound.finishRemove');
+    await settle();
+    assert.deepEqual([h.confirms.at(-1).title, h.confirms.at(-1).cancelLabel], ['Finish removing Mock1?', 'Keep it']);
+    assert.equal(r1().lastResult, 'removed');
+    assert.deepEqual(there(files1), [], 'every file of Mock1 is gone');
+    assert.equal(dels(), d0 + files1.length, 'one DeleteFile per file, none sent twice');
+    assert.equal(h.A().checklist.spaceUsed, used0 - MS.manifest.totalBytes, 'the ledger dropped');
+    assert.equal(h.api.removeState().due, true, 'restartDue');
+    assert.equal(rmKey(h, 'addsound.remove', { id: MS2.id }), 'planPending', 'its PC copy is read first');
+    await settle(3);
+    assert.equal(rmKey(h, 'addsound.remove', { id: MS2.id }), 'restartDue');
+    // 7. The away and back, and the statement: the first remove is proven.
+    await proof();
+    let rs = h.api.removeState();
+    assert.equal(rs.removesPassed, 1);
+    assert.ok(E.isIso(rs.removeProven));
+    assert.equal(rs.firstRemove, null);
+    assert.equal(there(files2).length, files2.length, 'Mock2 untouched');
+
+    // The stop chain: Mock2's second DeleteFile gets no answer (the Orba acts on it).
+    await h.run('addsound.select', { id: MS2.id });
+    await settle(3);
+    assert.equal(h.api.whyNotKey('addsound.remove'), null, 'the proof after the finish counts');
+    assert.equal(applyMockFault(t, 'delete-noanswer:2'), true);
+    const d1 = dels();
+    await h.run('addsound.remove');
+    await settle();
+    assert.equal(h.confirms.at(-1).title, 'Remove Mock2 from your Orba?');
+    assert.doesNotMatch(bodyText(h.confirms.at(-1)), /This first time/, 'proven: the whole sound in one run');
+    assert.equal(dels(), d1 + 2, 'stopped at the lost answer: no more DeleteFile frames');
+    assert.match(r2().lastResult, /^removing /, 'a stop keeps "removing …"');
+    assert.ok(h.A().latchStopped, 'the latch is set');
+    assert.equal(h.A().lastRemove.outcome, 'stopped');
+    assert.equal(h.A().lastRemove.mustList, true);
+    assert.notEqual(h.api.whyNot('addsound.finishRemove'), null);
+    // Check the Orba, after the 10 s.
+    skew = 11000;
+    await h.run('addsound.check');
+    await settle();
+    assert.equal(h.A().latchStopped, null, 'the check cleared the latch');
+    // List what is left of Mock2…: some, Partly removed.
+    assert.equal(h.api.whyNot('addsound.listSound'), null);
+    await h.run('addsound.listSound');
+    await settle();
+    assert.equal(h.A().lastListSound.result, 'some');
+    const left = there(files2);
+    assert.equal(left.length, files2.length - 2, 'the settings file and the file in flight are gone');
+    assert.equal(r2().lastResult, `partly removed ${left.length} of ${files2.length}`);
+    assert.equal(h.A().checklist.spaceUsed, used0 - MS.manifest.totalBytes - plan2.preset.bytes.length - plan2.wavs[0].bytes.length, 'the bytes of the files that are there');
+    // The proof, then Finish removing: removed.
+    assert.equal(rmKey(h, 'addsound.finishRemove'), 'restartDue', 'its start is newer than the last proof');
+    await proof();
+    await h.run('addsound.finishRemove');
+    await settle();
+    assert.equal(r2().lastResult, 'removed');
+    assert.deepEqual(there(files2), []);
+    assert.equal(dels(), d1 + files2.length, 'no file was sent a DeleteFile twice');
+    assert.equal(h.A().checklist.spaceUsed, used0 - MS.manifest.totalBytes - MS2.manifest.totalBytes);
+    await proof();
+    rs = h.api.removeState();
+    assert.equal(rs.removesPassed, 2, 'a statement after the full remove counts');
+    assert.equal(h.A().latchStopped, null);
+  } finally { h.done(); }
+});
+
+test('P4b2a A14 app.js ctx.settings.flush (plan 2.14): it ends the 300 ms wait and resolves only after host.setSettings has written the settings of now', async () => {
+  const src = readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const lines = src.split('\n').filter(l => l.startsWith('const flushSettings = '));
+  assert.equal(lines.length, 1, 'one flushSettings');
+  assert.equal(src.split('settings: { get: () => store.get().settings, save: saveSettings, flush: flushSettings }').length, 2, 'ctx.settings carries it');
+  // Its own line, run against stand-ins of app.js's saveTimer, store and host.
+  const log = [];
+  let settings = { a: 1 };
+  const make = new Function('env', `let { saveTimer, store, host } = env;\n${lines[0]}\nreturn { flushSettings, timer: () => saveTimer };`);
+  const pending = setTimeout(() => log.push('the 300 ms save'), 30);
+  const f = make({ saveTimer: pending, store: { get: () => ({ settings }) }, host: { setSettings: async s => { await tick(2); log.push(['written', s]); } } });
+  settings = { a: 2 };
+  const p = f.flushSettings();
+  assert.equal(f.timer(), null, 'the wait is cleared at once');
+  assert.deepEqual(log, [], 'not resolved before the write');
+  await p;
+  assert.deepEqual(log, [['written', { a: 2 }]], 'the settings of now, written before it resolved');
+  await new Promise(r => setTimeout(r, 60));
+  assert.deepEqual(log, [['written', { a: 2 }]], 'the old wait never fires');
+  // A write that fails reaches the caller (the engine then starts nothing).
+  const g = make({ saveTimer: null, store: { get: () => ({ settings }) }, host: { setSettings: async () => { throw new Error('disk full'); } } });
+  await assert.rejects(g.flushSettings(), /disk full/);
 });

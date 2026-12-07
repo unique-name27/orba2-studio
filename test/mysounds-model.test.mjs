@@ -358,7 +358,7 @@ test('model matrix: every screen card of the redesign, with its key, buttons and
 // ---- the invariants, on every fixture ------------------------------------------------------------
 const ANSWER_IDS = new Set(['addsound.keep']);
 // The Orba-changing presses (P1: the setup's own are gone).
-const ORBA_IDS = new Set(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep']);
+const ORBA_IDS = new Set(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep', 'addsound.remove', 'addsound.finishRemove']);
 const BIG = new Set(['main', 'alt', 'ans0', 'ans1']);
 /** Every shown press on a screen with where it sits: { b, at } (at: a spot name, 'extras' or 'list'). */
 function pressesOf(sc) {
@@ -388,7 +388,7 @@ test('invariants 1 to 4: answers only in the answer row, Orba changes only in th
       // 2. Orba-changing presses only in main, alt, ans0 or ans1 (each one opens the engine's confirm: below).
       if (ORBA_IDS.has(b.id)) { assert.ok(BIG.has(at), `${name}: ${b.id} in ${at}`); assert.ok(M.CONFIRMED_IDS.includes(b.id), b.id); }
       // The listing asks first too (its run holds the Orba's port): a big spot, never the answer row.
-      if (M.OWN_CONFIRM_IDS.includes(b.id)) assert.ok(at === 'main' || at === 'alt', `${name}: ${b.id} in ${at}`);
+      if (M.OWN_CONFIRM_IDS.includes(b.id)) assert.ok(at === 'main' || at === 'alt' || (b.id === 'addsound.restarted' && at === 'ans0'), `${name}: ${b.id} in ${at}`);
       // 3. Stop only in the stop spot; the tick only as CHECKLIST's Main, behind the view's confirm.
       if (b.id === 'addsound.stop') assert.equal(at, 'stop', name);
       if (at === 'stop') assert.equal(b.id, 'addsound.stop', name);
@@ -414,7 +414,7 @@ test('invariant 2: each Orba-changing press, and each press in OWN_CONFIRM_IDS, 
   const src = readFileSync(new URL('../src/renderer/engines/addsound.js', import.meta.url), 'utf8');
   assert.deepEqual([...M.CONFIRMED_IDS].sort(), [...ORBA_IDS].sort());
   // SPEC 4.3: the listing changes nothing on the Orba, so it is not in CONFIRMED_IDS, but it still asks first.
-  assert.deepEqual([...M.OWN_CONFIRM_IDS], ['addsound.listOrba']);
+  assert.deepEqual([...M.OWN_CONFIRM_IDS], ['addsound.listOrba', 'addsound.listSound', 'addsound.restarted']);
   assert.ok(!M.CONFIRMED_IDS.includes('addsound.listOrba'));
   assert.ok(Object.isFrozen(M.OWN_CONFIRM_IDS));
   for (const id of [...M.CONFIRMED_IDS, ...M.OWN_CONFIRM_IDS]) {
@@ -649,7 +649,7 @@ test('T-view: FINISH comes when the stop left a sound to finish and it is not sk
 });
 
 test('U-view, V, Q: each press\'s own row; Use and Check choose their row first; arrow keys in the 2 x 2 grid', () => {
-  assert.deepEqual([...M.OWN_ARGS].sort(), ['addsound.load', 'addsound.resume', 'addsound.tryAgain', 'addsound.verify']);
+  assert.deepEqual([...M.OWN_ARGS].sort(), ['addsound.finishRemove', 'addsound.listSound', 'addsound.load', 'addsound.remove', 'addsound.resume', 'addsound.tryAgain', 'addsound.verify']);
   assert.deepEqual(M.pressPlan({ id: 'addsound.tryAgain', args: { id: ID } }, ID2), [{ id: 'addsound.select', args: { id: ID } }, { id: 'addsound.tryAgain', args: { id: ID } }], 'Try again chooses its row first');
   assert.deepEqual(M.pressPlan({ id: 'addsound.load', args: { id: ID } }, null), [{ id: 'addsound.select', args: { id: ID } }, { id: 'addsound.load', args: { id: ID } }]);
   assert.deepEqual(M.pressPlan({ id: 'addsound.verify', args: { id: ID } }, ID2), [{ id: 'addsound.select', args: { id: ID } }, { id: 'addsound.verify', args: { id: ID } }]);

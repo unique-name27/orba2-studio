@@ -20,7 +20,7 @@
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
-import { parseSampleRefs, PRESET_RE } from '../../core/install.js';
+import { parseSampleRefs, PRESET_RE, bassIsAnother } from '../../core/install.js';
 import { analyzeSource, buildBassSound, cleanStem, countForF0, f0Range, noteName, MIN_COUNT, MAX_COUNT } from '../../core/soundbuild.js';
 import { createSoundTransfer } from '../soundtransfer.js';
 import { MOCK_CONTENT_VERSION } from '../../core/mock.js';
@@ -142,7 +142,7 @@ export const RECOVERY_TEXT = Object.freeze({
 });
 const RECOVERY_WAIT_MS = 10000;
 /** The actions a recovery step's next press runs. */
-export const NEXT_ID = Object.freeze({ check: 'addsound.check', resume: 'addsound.resume', putBack: 'addsound.putBack', keep: 'addsound.keep', stock: 'addsound.stockNow' });
+export const NEXT_ID = Object.freeze({ check: 'addsound.check', resume: 'addsound.resume', putBack: 'addsound.putBack', keep: 'addsound.keep', stock: 'addsound.stockNow', listSound: 'addsound.listSound' });
 /** The way back from an undecided load that is on screen now (N): the close question names the same button. */
 export const BACK_WAYS = Object.freeze(['putBack', 'stock']);
 /** "Go back to the app" (R): the button each way back is, so the focus lands on the one the close question named. */
@@ -199,6 +199,9 @@ const hzOf = midi => 440 * 2 ** ((midi - 69) / 12);
 /** The note the sound is said to be: the detected pitch moved by whole semitones (float32, like the builder). */
 export const claimedF0 = (f0, shift = 0) => Math.fround(f0 * 2 ** ((shift | 0) / 12));
 
+/** P4b2a (plan 2.8): a stop latched by a remove (its latch text starts with "Removing") names the remove. */
+export const REMOVE_PAUSED_TEXT = 'An earlier remove stopped early, so sending, loading and removing are paused.';
+export const latchWords = reason => (/^Removing\b/.test(String(reason ?? '')) ? 'An earlier remove stopped early. Press Check the Orba first.' : 'An earlier send stopped early. Press Check the Orba first.');
 /**
  * Technical errors from the layers below -> { text, next }: one short plain sentence and one next
  * step, for the screen, the status line and speech. No spec codes, no hex.
@@ -237,7 +240,7 @@ export function plainError(err) {
   // A later run refused by the stop latch: say it is paused, even when Connect caused the stop.
   if (has(/Press Check the Orba first/i)) {
     const next = !has(/Artiphon Connect/i) ? 'Press Check the Orba first.' : has(/could not check whether/i) ? 'Close Artiphon Connect if it is open, then press Check the Orba first.' : 'Close Artiphon Connect, then press Check the Orba first.';
-    return { text: 'An earlier send stopped early, so sending and loading are paused.', next };
+    return { text: has(/\bRemoving\b/) ? REMOVE_PAUSED_TEXT : 'An earlier send stopped early, so sending and loading are paused.', next };
   }
   if (has(/Artiphon Connect/i)) {
     if (has(/was opened/i)) return { text: 'Artiphon Connect was opened, so the app stopped part way.', next: 'Close Artiphon Connect, then press Check the Orba.' };
@@ -254,7 +257,7 @@ export function plainError(err) {
   if (has(/another sound transfer is still running/i)) return { text: 'Another send or load is still running.', next: 'Wait until it finishes, then try again.' };
   if (has(/not set up for sound transfers|has not started up/i)) return { text: 'Sending sounds is not ready in this window yet.', next: 'Restart the app. If it stays, look at Diagnostics.' };
   if (has(/The Orba is busy/i)) return { text: 'The Orba is busy with something else right now. Nothing was sent.', next: 'Wait until it finishes, then try again.' };
-  if (has(/closed or reloaded|closed while a sound was being|universal stop|latch|stopped early|until Check the Orba|Check the Orba first/i)) return { text: 'An earlier send stopped early, so sending and loading are paused.', next: 'Press Check the Orba first.' };
+  if (has(/closed or reloaded|closed while a sound was being|universal stop|latch|stopped early|until Check the Orba|Check the Orba first/i)) return { text: has(/\bRemoving\b/) ? REMOVE_PAUSED_TEXT : 'An earlier send stopped early, so sending and loading are paused.', next: 'Press Check the Orba first.' };
   const rest = /wait (\d+) more seconds?/i.exec(msg);
   if (rest || has(/10 s(econds)? after/i)) return { text: 'The Orba needs a short rest after the stop.', next: `Wait ${rest ? plural(Number(rest[1]), 'more second') : '10 seconds'}, then press Check the Orba again.` };
   if (has(/consent|confirm/i)) return { text: 'That confirm is no longer valid. Nothing was sent.', next: 'Press the button again and confirm.' };
@@ -327,7 +330,9 @@ export function progressView(p = {}) {
   // one "The settings file". A load names no file (its last step is the load itself, not a file).
   if (n > 0 && i > 0 && p.phase !== 'load') {
     const k = Math.min(i, n);
-    parts.push(n < 2 ? `File ${k} of ${n}` : k === n ? 'The settings file' : `Sound file ${k} of ${n - 1}`);
+    // P4b2a (plan 2.11): the remove's pre-check and deletes count files in delete order: "File k of n" (SPEC 6.7).
+    if (p.phase === 'precheck' || p.phase === 'delete') parts.push(`File ${k} of ${n}`);
+    else parts.push(n < 2 ? `File ${k} of ${n}` : k === n ? 'The settings file' : `Sound file ${k} of ${n - 1}`);
   }
   parts.push(`${valueNow} percent`);
   const eta = p.phase === 'done' ? '' : etaText(p.etaMs);
@@ -399,9 +404,21 @@ export function rowState(row, bassName = '') {
   if (row?.notFound && st.key !== 'pc' && st.key !== 'connect') return { key: 'notfound', text: 'Not found on this Orba', recordKey: st.key };
   return st;
 }
+/**
+ * P4b2a (plan 2.2, SPEC 6.5 D3/D4): the lastResult forms a remove writes. 'removing <ISO>' before the first delete
+ * (Removing stopped), 'partly removed <k> of <n>' (k files still on the Orba as last seen, those that differ too; n all
+ * files), and 'removed' (every file of this app gone). A Connect record holds only these forms.
+ */
+export const REMOVE_RESULT_RE = /^(removing \d{4}-\d\d-\d\dT[\d:.]+Z|partly removed \d{1,3} of \d{1,3}|removed)$/;
+/** A remove form a later run or listing must look at first: 'removing …' or 'partly removed …' (not 'removed'). */
+const isRemoveForm = lr => REMOVE_RESULT_RE.test(String(lr ?? '')) && String(lr) !== 'removed';
 function recordState(row, bassName = '') {
   const isBass = isBassRow(row, bassName);
   const lr = String(row?.lastResult || '');
+  // P4b2a: the remove forms first, before every other mark and before the Connect branch.
+  if (/^removing /.test(lr)) return { key: 'removing', text: 'Removing stopped' };
+  const pr = /^partly removed (\d+) of (\d+)$/.exec(lr);
+  if (pr) return { key: 'partlyremoved', text: 'Partly removed', left: +pr[1], of: +pr[2] };
   if (/^partial/.test(lr)) return { key: 'partial', text: PARTIAL_TEXT };
   // A10: a listing that found none of its files makes it On this PC only (a later send brings the mark back).
   const failed = (!!row?.failedAt || /^load failed/.test(lr)) && !foundGone(row);
@@ -422,6 +439,8 @@ function recordState(row, bassName = '') {
   if (installed && isBass) return { key: 'bass', text: 'Your Bass sound now' };
   if (installed) return { key: 'onorba', text: 'On your Orba' };
   if (foundOnOrba(row)) return { key: 'pc', text: 'Found on your Orba', found: true };
+  // P4b2a: a remove of this app deleted every file of it, and nothing since says any is back.
+  if (lr === 'removed' && row?.removedAt && foundGone(row)) return { key: 'pc', text: `On this PC only (removed ${dayOf(row.removedAt)})`, removed: true };
   return { key: 'pc', text: 'On this PC only' };
 }
 
@@ -445,9 +464,9 @@ export const backKindOf = ref => {
 };
 
 // ---- v1: space, the pre-flight checklist, the first-time checks, recovery, where am I ------------
-const ON_ORBA_KEYS = new Set(['onorba', 'bass', 'stopped', 'partial', 'failed', 'failedbass', 'sending', 'notfound']);
+const ON_ORBA_KEYS = new Set(['onorba', 'bass', 'stopped', 'partial', 'failed', 'failedbass', 'sending', 'notfound', 'removing', 'partlyremoved']);
 /** Connect rows whose bytes count toward the 200 MB (D6): checked there, the Bass now, or one that did not work there. */
-const CONNECT_COUNTED = new Set(['onorba', 'bass', 'failed', 'failedbass', 'notfound']);
+const CONNECT_COUNTED = new Set(['onorba', 'bass', 'failed', 'failedbass', 'notfound', 'removing', 'partlyremoved']);
 const LEDGER_MAX = 5000;
 /** An id the space ledger keeps: an app sound id or 'connect:<preset file>'. */
 const ledgerId = id => typeof id === 'string' && (SOUND_ID_RE.test(id) || (id.startsWith('connect:') && PRESET_RE.test(id.slice(8))));
@@ -497,16 +516,23 @@ export const countedOnOrba = row => {
   return row.source === 'connect' ? CONNECT_COUNTED.has(key) : ON_ORBA_KEYS.has(key);
 };
 /** The kinds of press the checklist knows (SPEC 4.5): verify = Check {t} on my Orba…, list = List what is on my Orba…. */
-export const GATE_KINDS = Object.freeze(['send', 'resume', 'load', 'verify', 'list', 'putBack']);
+export const GATE_KINDS = Object.freeze(['send', 'resume', 'load', 'verify', 'list', 'putBack', 'remove']);
 const needs = (...ks) => Object.freeze(Object.fromEntries(GATE_KINDS.map(k => [k, ks.includes(k)])));
-/** Which kind of press needs which checklist item (SPEC 4.5). putBack has no `orba` column (B2). */
+/**
+ * Which kind of press needs which checklist item (SPEC 4.5). putBack has no `orba` column (B2). P4b2a (plan 2.3): a
+ * remove needs every item a send needs but the space, and `listed` (a listing in this app run), which only it needs.
+ */
 export const NEEDS_FOR = Object.freeze({
   usb: needs(...GATE_KINDS), control: needs(...GATE_KINDS), connect: needs(...GATE_KINDS), latch: needs(...GATE_KINDS), busy: needs(...GATE_KINDS),
-  battery: needs('send', 'resume', 'load'), backup: needs('send', 'resume', 'load'),
+  battery: needs('send', 'resume', 'load', 'remove'), backup: needs('send', 'resume', 'load', 'remove'),
   space: needs('send', 'resume'),
-  orba: needs('send', 'resume', 'load', 'verify'),
+  orba: needs('send', 'resume', 'load', 'verify', 'remove'),
+  listed: needs('remove'),
 });
-export const TICK_NEEDS = needs('send', 'resume', 'load');
+export const TICK_NEEDS = needs('send', 'resume', 'load', 'remove');
+/** P4b2a (plan 2.3): the `listed` item: the Orba was listed in this app run, with the version the app knows (removeVersion). */
+export const LISTED_LABEL = 'Your Orba was listed since the app started';
+export const LISTED_WHY = 'Press List what is on my Orba… first. Before it removes a sound, the app lists your Orba once each time it starts.';
 /** The `orba` item's detail: "Listed {date}." / "Not listed yet." / "Changed since {date}.". */
 const dayOf = at => { const d = at ? new Date(at) : null; return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : ''; };
 export function orbaItemOf(seen = null, { layout = null, changed = false } = {}) {
@@ -554,12 +580,14 @@ export function preflightItems(s = {}, env = {}) {
     item('control', 'Control on', control, control ? 'On.' : ready ? `Off: ${dropDot(dv.modeReason) || 'control is paused'}.` : 'Not connected.', ready ? modeWhy : usbWhy(dv)),
     item('battery', `Battery at least ${MIN_BATTERY} %`, b == null || b >= MIN_BATTERY, b == null ? 'Not read yet.' : `Now ${b} %.`, `Charge the Orba to at least ${MIN_BATTERY} % (now ${b} %).`),
     item('connect', 'Artiphon Connect closed', !open, open ? (connectUnchecked(open) ? 'Not checked: the check did not work.' : 'Open. Close it first.') : env.connectCheckedAt ? 'Closed.' : 'Checked before each send.', connectWhy(open)),
-    item('latch', 'No stop to check', !latch, latch ? 'A transfer stopped early. Press Check the Orba.' : 'None.', 'An earlier send stopped early. Press Check the Orba first.'),
+    item('latch', 'No stop to check', !latch, latch ? 'A transfer stopped early. Press Check the Orba.' : 'None.', latchWords(latch)),
     item('busy', 'Nothing else is busy', !side, side || 'Nothing else is running.', side),
     item('backup', 'A complete Orba backup on this PC', !!backup, backupDetail(backup), 'There is no complete backup of your Orba on this PC. Help, What is on this PC, says more.'),
     item('space', `Your sounds use ${mbOrZero(used)} of 200 MB on your Orba`, used < SPACE_LIMIT, used < SPACE_LIMIT ? 'There is room for more.' : 'The limit is reached.',
       'Your sounds use 200 MB on your Orba already. No more sounds can be sent.'),
     item('orba', ORBA_LABEL, !!orba.ok, orba.detail || (orba.ok ? 'Listed.' : 'Not listed yet.'), ORBA_WHY),
+    // P4b2a (plan 2.3): a remove only; the engine sets listedThisRun to !!removeVersion().
+    item('listed', LISTED_LABEL, env.listedThisRun === true, env.listedThisRun === true ? 'Listed.' : 'Not listed since the app started.', LISTED_WHY),
   ];
   // except: item ids this one call does not need (finishing a row whose bytes are counted: 'space').
   const whyNot = (kind, { except = [] } = {}) => {
@@ -638,6 +666,12 @@ function finalStep(s, run) {
     if (ll.bassBefore && ll.backKind) return { text: `Then put ${ll.bassBefore} back, or keep ${ll.title}.`, next: { id: NEXT_ID.putBack, args: {} } };
     return { text: `Then keep ${ll.title}, or pick another Bass sound on the Sounds screen.`, next: { id: NEXT_ID.keep, args: {} } };
   }
+  // P4b2a (plan 2.11): a stopped remove is listed first (List what is left of {t}…).
+  if (run.kind === 'remove' && run.rowId) {
+    const row = rowOf();
+    if (row && (row.stateKey === 'removing' || row.stateKey === 'partlyremoved')) return { text: `Then press List what is left of ${row.title}.`, next: { id: NEXT_ID.listSound, args: { id: row.id } } };
+    return null;
+  }
   return null;
 }
 
@@ -701,8 +735,10 @@ function jobSentence(j = {}, here = true) {
   if (j.phase === 'saving') return `Saving ${t} on this PC.`;
   if (j.phase === 'sending') return `Sending ${t} to the Orba.${prog}${j.stopRequested ? ' Stopping after this file.' : here ? ' You can stop after this file.' : ' To stop it, open My sounds and press Esc.'}`;
   if (j.phase === 'loading') return `Loading ${t} on the Orba.${prog} Keep it plugged in.`;
-  if (j.phase === 'checking') return j.kind === 'verify' ? `Checking ${t} on the Orba. It only reads.` : 'Checking the Orba. It only reads.';
-  if (j.phase === 'listing') return `${LISTING_TITLE}. ${LISTING_TEXT}`;
+  // P4b2a (plan 2.11): the remove, its pre-check (as a check of the sound) and the one-sound listing.
+  if (j.phase === 'removing') return `Removing ${t} from the Orba.${prog} Keep it plugged in.`;
+  if (j.phase === 'checking') return j.kind === 'verify' || j.kind === 'removeCheck' ? `Checking ${t} on the Orba. It only reads.` : 'Checking the Orba. It only reads.';
+  if (j.phase === 'listing') return j.kind === 'listSound' ? `Listing what is left of ${t}. It only reads. Nothing is written.` : `${LISTING_TITLE}. ${LISTING_TEXT}`;
   return '';
 }
 function nextAction(s) {
@@ -740,14 +776,23 @@ function nextAction(s) {
 //        preflight (preflightItems result, only where the checklist is enforced: realOrba, a real Orba or
 //        --mock-gates), connectOpen, restartForControl (the read-only mode is the one a transfer ended in,
 //        with nothing latched: only a restart of the app brings control back) }
-const jobBusy = s => { const p = s?.addSound?.job?.phase; return !!p && p !== 'idle'; };
+/** A job runs on the Orba (the port is held or about to be). */
+const jobRuns = s => { const p = s?.addSound?.job?.phase; return !!p && p !== 'idle'; };
+/**
+ * No new press starts: a job runs, or a remove is writing its start records on this PC (addSound.removeStarting,
+ * P4b2a: the checkers' note N5; the window between the remove's start and its run is busy for every press), or Remove
+ * or Finish removing is reading the PC copy before its pre-check or confirm (addSound.removePreparing, the checkers'
+ * DOUBLE-PRESS-PREP-WINDOW), or the statement "I switched my Orba off and on…" is being saved (addSound.removeStating, the
+ * final review's STATEMENT-SAVE-WINDOW-NOT-BUSY / RESTARTED-ROLLBACK-RACE).
+ */
+const jobBusy = s => jobRuns(s) || s?.addSound?.removeStarting === true || s?.addSound?.removePreparing === true || s?.addSound?.removeStating === true;
 const BUSY_TEXT = 'Wait until the current job on the Orba finishes.';
 const readOnlyWhy = (dv, env = {}) => `Read-only right now: ${dropDot(dv.modeReason) || 'control is paused'}.${env.restartForControl ? ` ${RESTART_TEXT}` : ''}`;
 
 /** What every send, load and resume needs from the Orba and the rest of the app. */
 export function devicePreflight(s, env = {}) {
   const a = s?.addSound || {}, dv = s?.device || {};
-  if (a.latchStopped) return 'An earlier send stopped early. Press Check the Orba first.';
+  if (a.latchStopped) return latchWords(a.latchStopped || a.latch?.reason);
   if (dv.status !== 'ready') return usbWhy(dv);
   if (dv.mode !== 'control') return readOnlyWhy(dv, env);
   const sideBusy = sidePreflight(env);
@@ -763,7 +808,7 @@ export function devicePreflight(s, env = {}) {
  */
 export function wayBackPreflight(s, env = {}) {
   const a = s?.addSound || {}, dv = s?.device || {};
-  if (a.latchStopped) return 'An earlier send stopped early. Press Check the Orba first.';
+  if (a.latchStopped) return latchWords(a.latchStopped || a.latch?.reason);
   if (dv.status !== 'ready') return usbWhy(dv);
   if (dv.mode !== 'control') return readOnlyWhy(dv, env);
   const sideBusy = sidePreflight(env);
@@ -823,6 +868,12 @@ export function sendBlocker(s, env = {}) {
 
 /** The place a row's record says (a row the last listing did not show keeps its record's place, SPEC 4.2). */
 const placeOf = (row, s) => { const st = rowState(row, s?.device?.state?.bassName); return st.recordKey || st.key; };
+/**
+ * P4b2a (plan 2.8): a row whose files are half gone (Removing stopped, Partly removed) starts no send, load, check or
+ * try again: only List what is left of {t}… and Finish removing {t}… do.
+ */
+const removePlaceWhy = (row, place) => (place === 'removing' ? `Press List what is left of ${row.title}… first.`
+  : place === 'partlyremoved' ? `${row.title} is partly removed. Press Finish removing ${row.title}… first.` : null);
 /** SPEC 4.2: the load refusals of USE and of Try again, apart from the one that tells them apart. */
 function loadRefusal(s, env, row, st) {
   if (st === 'pc') return `Put ${row.title} on your Orba first.`;
@@ -835,6 +886,8 @@ export function loadBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
   if (!row) return 'Pick a sound in My sounds first.';
   const st = placeOf(row, s);
+  const rw = removePlaceWhy(row, st);
+  if (rw) return rw;
   if (st === 'failed') return `${row.title} did not work on your Orba. Do not load it again.`;
   return loadRefusal(s, env, row, st);
 }
@@ -853,6 +906,8 @@ export function tryAgainBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
   if (!row) return 'Pick a sound in My sounds first.';
   const st = placeOf(row, s);
+  const rw = removePlaceWhy(row, st);
+  if (rw) return rw;
   // failedbass: it is the Bass already (loadRefusal says so).
   if (st !== 'failed' && st !== 'failedbass') return TRY_AGAIN_ONLY;
   return loadRefusal(s, env, row, st);
@@ -862,6 +917,8 @@ export function resumeBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
   if (!row) return 'Pick a sound in My sounds first.';
   const st = placeOf(row, s);
+  const rw = removePlaceWhy(row, st);
+  if (rw) return rw;
   if (st === 'partial') return PARTIAL_TEXT;
   if (['onorba', 'bass', 'failed', 'failedbass'].includes(st)) return `${row.title} is on your Orba already. Every file was checked.`;
   // F: finishing a sound whose bytes are counted already adds nothing to the 200 MB (env.spaceCounted).
@@ -884,6 +941,8 @@ export function verifyBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
   if (!row) return 'Pick a sound in My sounds first.';
   const rs = rowState(row, s?.device?.state?.bassName), st = rs.recordKey || rs.key;
+  const rw = removePlaceWhy(row, st);
+  if (rw) return rw;
   if (st === 'pc' && !rs.found) return `Put ${row.title} on your Orba first.`;
   if (st === 'partial') return PARTIAL_TEXT;
   if (st === 'stopped' && row.source !== 'connect') return `${row.title} is not complete on the Orba. Press ${finishName(row.title)} first.`;
@@ -910,6 +969,322 @@ export function trashBlocker(s, row = null) {
   return null;
 }
 
+// ---- P4b2a: removing one of the user's sounds (plan 2.4-2.10; SPEC 6.5, 6.7) ----------------------------------------
+/** An ISO time as iso() writes it (at most 40 characters). */
+export const isIso = v => typeof v === 'string' && v.length <= 40 && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z$/.test(v) && !Number.isNaN(Date.parse(v));
+const isoOrNull = v => (isIso(v) ? v : null);
+const name60 = v => (typeof v === 'string' && v ? v.slice(0, 60) : null);
+/** A time as milliseconds; a set time that cannot be read counts as the newest possible (the strict side). */
+const msOf = v => { const n = Date.parse(String(v)); return Number.isFinite(n) ? n : Infinity; };
+/**
+ * Plan 2.4: the remove settings, cleaned. A value that is missing or cannot be read falls back to the strict side: no
+ * removeProven (first-remove mode), removesPassed 0 (a proof before every remove), lastRemoveFull and lastRemoveCounted
+ * false (nothing is counted). restartProof is kept for the reports only and is never read as a proof.
+ */
+export function cleanRemoveState(settings = {}) {
+  const s = settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
+  const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : null);
+  const rp = obj(s.restartProof);
+  const restartProof = rp && isIso(rp.awayAt) && isIso(rp.backAt) && isIso(rp.statedAt)
+    ? { awayAt: rp.awayAt, backAt: rp.backAt, bassBeforeAway: name60(rp.bassBeforeAway), bassAfterBack: name60(rp.bassAfterBack), statedAt: rp.statedAt } : null;
+  const n = s.removesPassed;
+  const fr = obj(s.firstRemove);
+  // A firstRemove whose id is readable is kept, whatever its times: it holds every other sound (firstRemoveOther).
+  const firstRemove = fr && ledgerId(fr.id) ? { id: fr.id, title: typeof fr.title === 'string' ? fr.title.slice(0, 64) : '', startedAt: isoOrNull(fr.startedAt),
+    presetGoneAt: isoOrNull(fr.presetGoneAt), finishedAt: isoOrNull(fr.finishedAt) } : null;
+  return {
+    restartProof, removesPassed: Number.isInteger(n) && n >= 0 && n <= 99 ? n : 0, lastRemoveAt: isoOrNull(s.lastRemoveAt),
+    lastRemoveFull: s.lastRemoveFull === true, lastRemoveCounted: s.lastRemoveCounted === true, removeProven: isoOrNull(s.removeProven), firstRemove,
+  };
+}
+export const RESTART_DUE_TEXT = 'First pick another Bass, then, with this app open, unplug your Orba, switch it off and on, and plug it back in.';
+export const RESTART_STATE_TEXT = 'Press I switched my Orba off and on… first.';
+export const CONNECT_FIRST_TEXT = 'Sounds made in Artiphon Connect can be removed after your first remove has passed.';
+export const RESTARTED_LABEL = 'I switched my Orba off and on…';
+/** The rule's hint 'timeUnread': a time in the sound's record on this PC cannot be read, so no restart is ever newer. */
+export const timeUnreadText = t => `A time in the record of ${t} on this PC cannot be read, so the app cannot tell whether your Orba restarted after it. ${t} cannot be removed.`;
+/**
+ * Plan 2.5: the restart rule (SPEC 6.5 A2, A5), pure. plan is the whole plan transfer.planRemove made in this app run
+ * from the PC copy (never a stored record): bassIsAnother needs its title, stem and soundNames. proof and seen are the
+ * engine's, from the current connection only. -> { need, ok, key: null|'restartDue'|'restartState', hint, after }.
+ */
+export function restartRuleOf(row, plan, { proof = null, seen = null, removesPassed = 0, lastRemoveAt = null, firstRemove = null, leftover = false } = {}) {
+  const passed = Number.isInteger(removesPassed) ? removesPassed : 0;
+  const times = [row?.lastBassAt, row?.loadedAt, row?.keptAt, row?.failedAt, row?.unclearAt, row?.removeStartedAt];
+  if (passed < 3) times.push(lastRemoveAt);
+  if (firstRemove && row?.id != null && firstRemove.id === row.id) times.push(firstRemove.startedAt, firstRemove.presetGoneAt);
+  const set = times.filter(v => typeof v === 'string' && v);
+  const afterMs = set.length ? Math.max(...set.map(msOf)) : null;
+  const after = set.length ? set.reduce((a, b) => (msOf(b) > msOf(a) ? b : a)) : null;
+  // A row in a remove form needs a proof: by its place, or by its record when the last listing did not show it (notfound).
+  const form = k => k === 'removing' || k === 'partlyremoved';
+  const need = row?.source === 'connect' || after != null || form(row?.stateKey) || form(row?.recordKey) || !!leftover;
+  if (!need) return { need: false, ok: true, key: null, hint: null, after: null };
+  const another = name => typeof name === 'string' && !!name && bassIsAnother({ text: name }, plan);
+  const newer = at => afterMs == null || (isIso(at) && msOf(at) > afterMs);
+  const good = p => !!p && isIso(p.statedAt) && newer(p.awayAt) && another(p.bassBeforeAway) && another(p.bassAfterBack);
+  if (good(proof)) return { need, ok: true, key: null, hint: null, after };
+  if (seen && seen.layoutSame && !seen.stated && newer(seen.awayAt)) {
+    if (!another(seen.bassBeforeAway) || !another(seen.bassAfterBack)) return { need, ok: false, key: 'restartDue', hint: 'bassNotAnother', after };
+    return { need, ok: false, key: 'restartState', hint: null, after };
+  }
+  // A set time that cannot be read is the newest possible: no proof is ever newer (the strict side). The hint lets the
+  // words say why (the checkers' GARBAGE-TIME-NEVER-REMOVABLE; only a hand-edited record has one).
+  return { need, ok: false, key: 'restartDue', hint: afterMs === Infinity ? 'timeUnread' : null, after };
+}
+/** Plan 2.8 row 12: the texts of the plan's own refusals (section 4.3; P5 may reword them). */
+export const planKeyText = (key, t) => (key === 'notMine' ? 'This is not one of your sounds that the app can remove.'
+  : key === 'factory' ? `${t} is one of your Orba’s own sounds.`
+    : key === 'notPlain' ? `${t}’s settings file has letters the app cannot check, so it cannot be removed.`
+      : key === 'noPcCopy' ? 'The copy on this PC is missing, so the app cannot check the Orba’s files.'
+        : 'This sound cannot be removed by this app.');
+/** The places Remove (and Finish, for partlyremoved) may start from (plan 2.8). */
+const REMOVE_PLACES = new Set(['onorba', 'stopped', 'partial', 'failed', 'partlyremoved']);
+/**
+ * Plan 2.8: why Remove {t}… (finish false) or Finish removing {t}… (finish true) cannot run, as { key, text }, or null.
+ * The first match wins; the place, the plan and the restart rule come before the device and the gates. Every key
+ * blocks; the run checks everything again.
+ */
+export function removeBlocker(s, env = {}, row = null, { finish = false, entry = null, rule = null, version = null, removeProven = null, firstRemove = null } = {}) {
+  if (jobBusy(s)) return { key: 'busy', text: BUSY_TEXT };
+  if (!row) return { key: 'noRow', text: 'Pick a sound in My sounds first.' };
+  const t = row.title;
+  const bn = s?.device?.state?.bassName;
+  const rs = rowState(row, bn), place = rs.recordKey || rs.key;
+  if (place === 'pc') return rs.found ? { key: 'checkFirst', text: `Press Check ${t} on my Orba… first.` } : { key: 'notOnOrba', text: `${t} is not on your Orba.` };
+  if (place === 'connect') return { key: 'connectUnchecked', text: `Press Check ${t} on my Orba… first.` };
+  if (place === 'removing') return { key: 'listFirst', text: `Press List what is left of ${t}… first.` };
+  if (!finish && place === 'partlyremoved') return { key: 'useFinish', text: `Press Finish removing ${t}….` };
+  if (finish && place !== 'partlyremoved') return { key: 'notPartly', text: `${t} is not partly removed.` };
+  if (place === 'bass' || place === 'failedbass' || isBassRow(row, bn)) return { key: 'bassNow', text: `To remove ${t}, pick another Bass first.` };
+  if (!REMOVE_PLACES.has(place)) return { key: 'notOnOrba', text: `${t} is not on your Orba.` };   // a last guard (an unknown place)
+  if (row.source === 'connect' && !removeProven) return { key: 'connectFirst', text: CONNECT_FIRST_TEXT };
+  if (!removeProven && firstRemove && firstRemove.id !== row.id && !firstRemove.finishedAt) return { key: 'firstRemoveOther', text: `First finish removing ${firstRemove.title || 'the sound you started to remove'}.` };
+  if (!entry) return { key: 'planPending', text: `Reading the copy of ${t} on this PC.` };
+  if (entry.key || !entry.plan) return { key: entry.key || 'noPcCopy', text: planKeyText(entry.key || 'noPcCopy', t) };
+  if (!rule || !rule.ok) return rule?.key === 'restartState' ? { key: 'restartState', text: RESTART_STATE_TEXT } : { key: 'restartDue', hint: rule?.hint ?? null, text: rule?.hint === 'timeUnread' ? timeUnreadText(t) : RESTART_DUE_TEXT };
+  const dv = devicePreflight(s, env);
+  if (dv) return { key: 'device', text: dv };
+  const g = gateWhy(env, 'remove');
+  if (g) return { key: 'gate', text: g };
+  if (!version) return { key: 'orbaNotListed', text: ORBA_NEXT };
+  return null;
+}
+/** Plan 2.8: List what is left of {t}… (SPEC 6.4): verifyBlocker without the place refusals; the `list` gates. */
+export function listSoundBlocker(s, env = {}, row = null) {
+  if (jobBusy(s)) return { key: 'busy', text: BUSY_TEXT };
+  if (!row) return { key: 'noRow', text: 'Pick a sound in My sounds first.' };
+  const dv = wayBackPreflight(s, env);
+  if (dv) return { key: 'device', text: dv };
+  const g = gateWhy(env, 'list');
+  if (g) return { key: 'gate', text: g };
+  return null;
+}
+const isAre = n => (n === 1 ? 'is' : 'are');
+/** Plan 2.9: the remove confirm's lines, from the pre-check (SPEC 6.7; section 7 item 5). No file names. */
+export function removeConfirmLines(pre, t, { firstMode = false } = {}) {
+  const n = Array.isArray(pre?.wouldDelete) ? pre.wouldDelete.length : 0;
+  const diff = Array.isArray(pre?.leftDifferent) ? pre.leftDifferent.length : 0;
+  const out = ['Every file matches the copy on this PC. No song this app can read uses it.'];
+  if (firstMode && pre?.presetThere) {
+    out.push(n > 1 ? `This first time, only its settings file is deleted. Then you switch your Orba off and on, and Finish removing ${t}… deletes its ${plural(n - 1, 'sound file')}.`
+      : 'This first time, only its settings file is deleted.');
+  } else if (pre?.presetThere) out.push(n > 1 ? `${n} files are deleted: first the settings file, then ${plural(n - 1, 'sound file')}.` : 'Its settings file is deleted.');
+  else out.push(`${plural(n, 'sound file')} ${isAre(n)} deleted.`);
+  if (diff) out.push(`${plural(diff, 'sound file')} on your Orba ${isAre(diff)} not the ${diff === 1 ? 'one' : 'ones'} this app has, so ${diff === 1 ? 'it stays' : 'they stay'}.`);
+  out.push('This cannot be undone on the Orba. The copy on this PC stays.');
+  return out;
+}
+/** Plan 2.9: the finish confirm's lines (section 7 item 6); k is the row's 'partly removed k of n'. */
+export function finishConfirmLines(row, t, { firstFinish = false, bass = '' } = {}) {
+  const m = /^partly removed (\d+) of (\d+)$/.exec(String(row?.lastResult ?? ''));
+  const k = m ? +m[1] : 0;
+  const files = `the ${plural(k, 'file')} of ${t} that ${isAre(k)} left on your Orba`;
+  return [
+    firstFinish ? `Your Orba started again and plays ${bass || 'another Bass'}. Delete ${files}?` : `This deletes ${files}.`,
+    'Files that are not the ones this app has stay.',
+    'The copy on this PC stays.',
+  ];
+}
+const countOf = v => (Array.isArray(v) ? v.length : 0);
+const partlyText = (k, n) => `partly removed ${Math.max(0, Math.min(999, k | 0))} of ${Math.max(0, Math.min(999, n | 0))}`;
+/**
+ * Plan 2.10: what a pre-check or a remove run changes, pure (critique FLOW 16). input: { row, mode 'check'|'remove'|
+ * 'finish', res (removeOutcomeOf's result), err (a throw), before, beforeStart, startedAt, rs0 (cleanRemoveState before
+ * the run), now }. It looks at the throw, the DeleteFile count and mustList before the outcome (the checkers' notes):
+ * a row is put back only when nothing was sent (sentNothing, or no DeleteFile with an outcome the checks proved);
+ * a stop, a crash or an 'internal' after the run keeps 'removing …' until a listing; a refusal after a DeleteFile is
+ * Partly removed (changedAtDelete, with what is left from the checks) or keeps 'removing …'.
+ * -> { row, connectGone, ledger: { op: 'drop'|'set'|'keep', bytes }, settings, afterFull, orbaChanged, voidProofs, lastRemove }.
+ */
+export function removeRecordOf({ row = null, mode = 'remove', res = null, err = null, before, beforeStart, startedAt = null, rs0 = null, now = null } = {}) {
+  const at = isIso(now) ? now : new Date().toISOString();
+  const r0 = rs0 || cleanRemoveState({});
+  const prior = before !== undefined ? before : (row?.lastResult ?? null);
+  const priorStart = beforeStart !== undefined ? beforeStart : (row?.removeStartedAt ?? null);
+  const connect = row?.source === 'connect';
+  const t = row?.title || res?.title || 'the sound';
+  const frames = res == null ? 0 : Number.isFinite(res.deleteFrames) && res.deleteFrames >= 0 ? res.deleteFrames : 1;
+  const sent = frames > 0 || res?.deleteSent === true || countOf(res?.uncounted) > 0;
+  const run = mode !== 'check';
+  const putBack = { lastRemoveAt: r0.lastRemoveAt, lastRemoveFull: r0.lastRemoveFull, lastRemoveCounted: r0.lastRemoveCounted, firstRemove: r0.firstRemove };
+  const mine = !!row && r0.firstRemove?.id === row.id;
+  const first = !r0.removeProven && (mine || run);
+  // The settings file was deleted in this run, or may have been (any DeleteFile in first-remove mode: it goes first).
+  const gone = first && (res?.presetGone === true || sent);
+  const fr = mine ? r0.firstRemove : { id: row?.id ?? null, title: String(t).slice(0, 64), startedAt: startedAt || at, presetGoneAt: null, finishedAt: null };
+  const removedRow = connect ? { lastResult: 'removed', removedAt: at } : { lastResult: 'removed', removedAt: at, installedAt: null, foundAt: null };
+  const diffBytes = (res?.leftDifferent || []).reduce((k, d) => k + (Number(d?.size) || 0), 0);
+  const keepLedger = { op: 'keep', bytes: null };
+  const setLedger = b => (Number(b) > 0 ? { op: 'set', bytes: Number(b) } : { op: 'set', bytes: Number(row?.totalBytes) || Number(res?.totalBytes) || 0 });
+  // A result that says nothing was deleted (nothing there, only files that differ, the settings file already gone) but
+  // counts a DeleteFile cannot be read either way: list first (the checkers' N6; P4b1 never gives one).
+  const saysNone = !!res && (['nothing', 'heldBack'].includes(res.outcome) || res.key === 'onlyDifferent');
+  const listFirst = !!res && (res.mustList === true || res.outcome === 'stopped' || (res.key === 'internal' && res.reason === 'afterRun')
+    || (run && res.leftFrom !== 'checks' && sent) || (saysNone && sent));
+  const leftKnown = !!res && !listFirst && res.leftFrom === 'checks' && Array.isArray(res.left)
+    && (['removed', 'partly', 'heldBack', 'nothing', 'checked'].includes(res.outcome) || (res.outcome === 'refused' && ['changedAtDelete', 'onlyDifferent'].includes(res.key)));
+  const lastRemove = (outcome, key, extra = {}) => ({
+    id: row?.id ?? null, title: t, mode, outcome, key: key ?? null, hint: res?.hint ?? null, subject: res?.subject ?? null, text: null, next: null,
+    n: res?.fileCount ?? null, deleted: countOf(res?.deleted) + countOf(res?.uncounted), left: leftKnown ? res.left.length : null,
+    leftFiles: leftKnown ? (res.leftFiles || []).map(f => ({ words: String(f?.words ?? ''), different: !!f?.different })) : [],
+    leftDifferent: countOf(res?.leftDifferent), presetThere: !!res?.presetThere, wouldDelete: countOf(res?.wouldDelete), totalBytes: res?.totalBytes ?? null,
+    at, mustList: false, firstStop: false, restartDue: false, stopped: res?.stopped != null, ...extra,
+  });
+  const base = { row: null, connectGone: false, ledger: keepLedger, settings: null, afterFull: false, orbaChanged: false, voidProofs: null };
+  const restore = { lastResult: prior ?? null, removeStartedAt: priorStart ?? null };
+  // 1. A pre-check writes nothing, unless it found nothing to delete or the settings file already gone (rows 6-8).
+  if (!run && (err || !res || !['nothing', 'heldBack'].includes(res.outcome))) {
+    if (err) { const pe = plainError(err); return { ...base, orbaChanged: err?.kind === 'version', lastRemove: { ...lastRemove('refused', 'notStarted'), text: pe.text, next: pe.next } }; }
+    if (!res) return { ...base, lastRemove: lastRemove('refused', 'internal') };
+    return { ...base, orbaChanged: res.key === 'orbaChanged', lastRemove: lastRemove(res.outcome, res.key) };
+  }
+  // 2. A run that threw before anything was sent: the row and the settings as before.
+  if (err && err.sentNothing === true) {
+    const pe = plainError(err);
+    return { ...base, row: restore, settings: putBack, orbaChanged: err?.kind === 'version', lastRemove: { ...lastRemove('refused', 'notStarted'), text: pe.text, next: pe.next } };
+  }
+  // 3. Any other throw, or no result: what went out is not known. 'removing …' stays until a listing.
+  if (err || !res) {
+    return { ...base, settings: first ? { firstRemove: { ...fr, presetGoneAt: at } } : null, lastRemove: lastRemove('stopped', 'internal', { mustList: true, stopped: true }) };
+  }
+  const goneFr = gone ? { firstRemove: { ...fr, presetGoneAt: at } } : null;
+  // 4. A stop, a crash, an 'internal' after the run, or a DeleteFile whose result the checks did not give: list first.
+  if (listFirst) return { ...base, settings: goneFr, orbaChanged: res.key === 'orbaChanged' && !sent, lastRemove: lastRemove(res.outcome, res.key, { mustList: true }) };
+  const ledgerOfDiff = countOf(res.leftDifferent) ? setLedger(diffBytes) : { op: 'drop', bytes: null };
+  // 5. Every file of this app is gone (files that differ may stay).
+  if (res.outcome === 'removed' && run) {
+    const settings = { lastRemoveFull: true, ...(first ? { firstRemove: { ...fr, finishedAt: at, ...(gone ? { presetGoneAt: at } : {}) } } : {}) };
+    return { ...base, row: removedRow, connectGone: connect, ledger: ledgerOfDiff, settings, afterFull: true, lastRemove: lastRemove('removed', null) };
+  }
+  // 6. Part of it is gone (first-remove mode: the settings file alone).
+  if (res.outcome === 'partly' && run) {
+    return { ...base, row: { lastResult: partlyText(countOf(res.left), res.fileCount) }, ledger: setLedger(res.leftBytes), settings: goneFr, lastRemove: lastRemove('partly', null, { firstStop: first }) };
+  }
+  // 7. The settings file was already gone in first-remove mode: nothing ran; the row is Partly removed (open question 18).
+  if (res.outcome === 'heldBack') {
+    const k = run ? countOf(res.left) : countOf(res.wouldDelete) + countOf(res.leftDifferent);
+    const bytes = run ? res.leftBytes : (Number(res.wouldDeleteBytes) || 0) + diffBytes;
+    const firstRemove = { id: row?.id ?? null, title: String(t).slice(0, 64), startedAt: mine ? r0.firstRemove.startedAt : at, presetGoneAt: at, finishedAt: null };
+    return { ...base, row: { lastResult: partlyText(k, res.fileCount), removeStartedAt: at }, ledger: setLedger(bytes), settings: { firstRemove }, voidProofs: 'the settings file was already gone', lastRemove: lastRemove('heldBack', null) };
+  }
+  const exit = first && mine ? { firstRemove: null } : {};
+  // 8. Nothing of it was there (or only files that differ) for a row in a remove form: it is removed now.
+  if ((res.outcome === 'nothing' || (res.outcome === 'refused' && res.key === 'onlyDifferent')) && isRemoveForm(prior)) {
+    const settings = { ...(run && !sent ? putBack : {}), ...exit };
+    return { ...base, row: removedRow, connectGone: connect, ledger: ledgerOfDiff, settings: Object.keys(settings).length ? settings : null, afterFull: true, lastRemove: lastRemove(res.outcome, res.key) };
+  }
+  // 9. Nothing of it was there: as a listing that found none of it.
+  if (res.outcome === 'nothing') {
+    const settings = { ...(run && !sent ? putBack : {}), ...exit };
+    return { ...base, row: connect ? { awayCheckedAt: at, lastResult: null } : { awayCheckedAt: at, lastResult: 'not on the Orba', installedAt: null }, connectGone: connect, ledger: { op: 'drop', bytes: null },
+      settings: Object.keys(settings).length ? settings : null, lastRemove: lastRemove('nothing', null) };
+  }
+  // 10. A file changed on the Orba just before its delete, after other deletes: Partly removed, with what the checks left.
+  if (res.outcome === 'refused' && sent) {
+    if (res.key === 'changedAtDelete' && leftKnown && res.left.length > 0) {
+      return { ...base, row: { lastResult: partlyText(res.left.length, res.fileCount) }, ledger: setLedger(res.leftBytes), settings: goneFr, lastRemove: lastRemove('refused', res.key) };
+    }
+    return { ...base, settings: goneFr, lastRemove: lastRemove('refused', res.key, { mustList: true }) };
+  }
+  // 11. Refused with no DeleteFile sent (the checks gave the outcome): the row and the settings as before.
+  if (res.outcome === 'refused' && frames === 0 && !sent) {
+    return { ...base, row: restore, settings: putBack, orbaChanged: res.key === 'orbaChanged', lastRemove: lastRemove('refused', res.key) };
+  }
+  // 12. Anything else: 'removing …' stays.
+  return { ...base, settings: goneFr, lastRemove: lastRemove(res.outcome || 'stopped', res.key, { mustList: true }) };
+}
+/**
+ * Plan 2.10: what a listing (one sound, or the whole Orba) records for a row in a remove form (critique SAFETY 6). It
+ * never gives 'not on the Orba'. x: the listing's row ({ result, found, of, there }); sizes: the plan cache's
+ * Map(file name -> size); rs: cleanRemoveState now. -> { row, connectGone, ledger, settings, afterFull, changed }.
+ */
+export function removeListingOf(row, x, { at = null, sizes = null, presetName = null, rs = null } = {}) {
+  const now = isIso(at) ? at : new Date().toISOString();
+  const r = rs || cleanRemoveState({});
+  const connect = row?.source === 'connect';
+  const none = { row: null, connectGone: false, ledger: { op: 'keep', bytes: null }, settings: null, afterFull: false, changed: null };
+  const total = Number(row?.totalBytes) || 0;
+  if (x?.result === 'all') return { ...none, row: { lastResult: connect ? null : 'on the Orba' }, ledger: { op: 'set', bytes: total }, changed: 'on' };
+  if (x?.result === 'some') {
+    const th = x.there || {};
+    const names = [...(th.preset ? [presetName] : []), ...(Array.isArray(th.wavs) ? th.wavs : [])];
+    const known = sizes instanceof Map && names.every(nm => nm && sizes.has(nm));
+    const bytes = known ? names.reduce((k, nm) => k + (Number(sizes.get(nm)) || 0), 0) : total;
+    return { ...none, row: { lastResult: partlyText(Number(x.found) || 0, Number(x.of) || 0) }, ledger: { op: 'set', bytes: bytes > 0 ? bytes : total }, changed: 'partly' };
+  }
+  if (x?.result === 'none') {
+    const settings = !r.removeProven && r.firstRemove?.id === row?.id ? { firstRemove: null } : null;
+    return { ...none, row: connect ? { lastResult: 'removed', removedAt: now } : { lastResult: 'removed', removedAt: now, installedAt: null, foundAt: null },
+      connectGone: connect, ledger: { op: 'drop', bytes: null }, settings, afterFull: true, changed: 'removed' };
+  }
+  return none;
+}
+const capFirst = v => (v ? v[0].toUpperCase() + v.slice(1) : v);
+/**
+ * A refusal's plain words by its key (plan 4.3; P5 may reword them). Never a key, an 'internal: …' message or a file
+ * name: subject is removeOutcomeOf's (a name with no 32-hex id, or "the settings file" / "sound file i of n-1").
+ */
+export function removeKeyText(key, t, { subject = null, hint = null } = {}) {
+  switch (key) {
+    case 'bassIsThis': case 'bassChanged': case 'bassNow': return 'Pick another Bass first.';
+    case 'bassUnread': return 'The app could not read which sound is your Bass. Try again in a moment.';
+    case 'bassUnsure': return hint === 'bassNotPlain' ? 'The Bass name has letters the app cannot compare. Pick another Bass first.' : `Pick a Bass whose name does not start like ${t}’s.`;
+    case 'presetDiffers': case 'extraFile': case 'onlyDifferent': return 'The files on your Orba are not the ones this app has.';
+    case 'otherUses': return `${subject || 'Another sound'} uses ${t}’s sound files.`;
+    case 'otherUnread': return `The app could not read ${subject || 'another sound'}, so it cannot tell whether it uses ${t}’s sound files.`;
+    case 'songUses': return `${subject || 'A song'} uses ${t}.`;
+    case 'songUnread': return `The app could not read the song ${subject || 'on your Orba'}, so it cannot tell whether it uses ${t}.`;
+    case 'stateUses': return `Your Orba keeps ${t} in a saved slot.`;
+    case 'stateUnread': return 'The app could not read your Orba’s saved settings.';
+    case 'guards': return 'The app could not read your Orba’s list of built-in files.';
+    case 'orbaChanged': return `Your Orba changed since it was listed. ${ORBA_NEXT}`;
+    case 'notMine': case 'factory': case 'notPlain': case 'noPcCopy': return planKeyText(key, t);
+    case 'changedAtDelete': return `${capFirst(subject) || 'A file'} changed on your Orba just before it was to be removed, so it stayed.`;
+    case 'restartDue': return hint === 'timeUnread' ? timeUnreadText(t) : RESTART_DUE_TEXT;
+    case 'restartState': return RESTART_STATE_TEXT;
+    case 'internal': return 'The app stopped the remove: something in it was not as expected.';
+    default: return 'The app did not remove it.';
+  }
+}
+/** The status line after a pre-check or a remove (plan 2.9 step 8), from lastRemove: { text, next, error }. */
+export function removeResultWords(lr = {}) {
+  const t = lr.title || 'the sound';
+  const listNext = `Press List what is left of ${t}… to see what is still there.`;
+  if (lr.key === 'notStarted') return { text: lr.text || 'Nothing was removed.', next: lr.next || '', error: true };
+  switch (lr.outcome) {
+    case 'removed': return { text: `${t} is off your Orba.${lr.leftDifferent ? ` ${plural(lr.leftDifferent, 'sound file')} that ${isAre(lr.leftDifferent)} not the ${lr.leftDifferent === 1 ? 'one' : 'ones'} this app has stayed.` : ''}`, next: '', error: false };
+    case 'partly': return lr.firstStop
+      ? { text: `Only the settings file of ${t} was deleted.`, next: `First time only: play your Orba. Then, with this app open, unplug it, switch it off and on, and plug it back in. Then press ${RESTARTED_LABEL}, and Finish removing ${t}….`, error: false }
+      : { text: lr.left != null ? `${plural(lr.left, 'file')} of ${t} ${isAre(lr.left)} still on your Orba.` : `Part of ${t} is still on your Orba.`, next: lr.mustList ? listNext : '', error: false };
+    case 'nothing': return { text: `None of ${t}’s files were on your Orba, so nothing was deleted.`, next: '', error: false };
+    case 'checked': return { text: `${t} can be removed.`, next: '', error: false };
+    case 'heldBack': return { text: `${t}’s settings file is already gone from your Orba. Nothing was removed.`, next: `First time only: play your Orba. Then, with this app open, unplug it, switch it off and on, and plug it back in. Then press ${RESTARTED_LABEL}, and Finish removing ${t}….`, error: true };
+    case 'stopped': return { text: lr.mode === 'check' ? `Checking ${t} on the Orba stopped early. Nothing was removed.` : `Removing ${t} stopped early.`, next: lr.mustList ? listNext : '', error: true };
+    default: return { text: lr.mustList ? removeKeyText(lr.key, t, lr) : `Nothing was removed. ${removeKeyText(lr.key, t, lr)}`, next: lr.mustList ? listNext : '', error: true };
+  }
+}
+
 /** Lower (dir -1), Higher (+1) or back to the detected note (0). */
 export function shiftBlocker(draft, dir, env = {}) {
   if (draft?.phase !== 'ready' || !draft.analysis?.f0) return 'Choose a sound first.';
@@ -930,8 +1305,9 @@ export function jobGoesOn(job = {}) {
   const t = job.current?.title || 'the sound';
   if (job.phase === 'saving' || job.phase === 'sending') return `Sending ${t} goes on.`;
   if (job.phase === 'loading') return `Loading ${t} goes on.`;
-  if (job.phase === 'checking') return job.kind === 'verify' ? `Checking ${t} on the Orba goes on.` : 'Checking the Orba goes on.';
-  if (job.phase === 'listing') return 'Listing what is on your Orba goes on.';
+  if (job.phase === 'removing') return `Removing ${t} goes on.`;
+  if (job.phase === 'checking') return job.kind === 'verify' || job.kind === 'removeCheck' ? `Checking ${t} on the Orba goes on.` : 'Checking the Orba goes on.';
+  if (job.phase === 'listing') return job.kind === 'listSound' ? `Listing what is left of ${t} goes on.` : 'Listing what is on your Orba goes on.';
   return '';
 }
 
@@ -940,8 +1316,9 @@ export function busyEscText(job = {}) {
   if (job.phase === 'sending') return STOP_TEXT;   // Stop was pressed already (before that, Esc is Stop)
   if (job.phase === 'saving') return 'The sound is being saved on this PC. Then it is sent; Esc stops it after the file it is on.';
   if (job.phase === 'loading') return 'The load cannot be stopped. It finishes in a few seconds. Keep the Orba plugged in.';
-  if (job.phase === 'checking') return job.kind === 'verify' ? 'The check cannot be stopped. It only reads.' : 'The check cannot be stopped. It only reads, and finishes in a few seconds.';
-  if (job.phase === 'listing') return 'The list cannot be stopped. It only reads, and finishes in about 20 seconds.';
+  if (job.phase === 'removing') return 'A remove cannot be stopped. Keep your Orba plugged in until it ends.';
+  if (job.phase === 'checking') return job.kind === 'verify' || job.kind === 'removeCheck' ? 'The check cannot be stopped. It only reads.' : 'The check cannot be stopped. It only reads, and finishes in a few seconds.';
+  if (job.phase === 'listing') return job.kind === 'listSound' ? 'The list cannot be stopped. It only reads, and finishes in a few seconds.' : 'The list cannot be stopped. It only reads, and finishes in about 20 seconds.';
   return '';
 }
 
@@ -1045,8 +1422,9 @@ export const cleanOrbaSeen = v => {
   if (!cv) return null;
   return { layout: typeof v.layout === 'string' ? v.layout.slice(0, 20) : null, contentVersion: cv, at: typeof v.at === 'string' ? v.at.slice(0, 40) : null };
 };
-const CONNECT_KEYS = Object.freeze(['checkedAt', 'loadedAt', 'lastBassAt', 'failedAt', 'failedWhy', 'unclearAt', 'awayCheckedAt', 'removedAt']);
-/** settings.connectSounds = { [Connect preset file]: { checkedAt, loadedAt, lastBassAt, failedAt, failedWhy, unclearAt, awayCheckedAt, removedAt } } (D6). */
+// P4b2a (plan 2.2): lastResult (only the remove forms, REMOVE_RESULT_RE) and removeStartedAt (the restart rule's time).
+const CONNECT_KEYS = Object.freeze(['checkedAt', 'loadedAt', 'lastBassAt', 'failedAt', 'failedWhy', 'unclearAt', 'awayCheckedAt', 'removedAt', 'lastResult', 'removeStartedAt']);
+/** settings.connectSounds = { [Connect preset file]: { checkedAt, loadedAt, lastBassAt, failedAt, failedWhy, unclearAt, awayCheckedAt, removedAt, lastResult, removeStartedAt } } (D6). */
 export const cleanConnectSounds = v => {
   const out = {};
   if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
@@ -1057,6 +1435,7 @@ export const cleanConnectSounds = v => {
     for (const key of CONNECT_KEYS) {
       const x = r[key];
       if (typeof x !== 'string' || !x) continue;
+      if (key === 'lastResult' && !REMOVE_RESULT_RE.test(x)) continue;   // a Connect record only ever holds the remove forms
       if (key === 'failedWhy' ? Object.hasOwn(FAILED_WHY_TEXT, x) : x.length <= 40) rec[key] = x;
     }
     if (Object.keys(rec).length) out[k] = rec;
@@ -1236,6 +1615,83 @@ export default {
     /** A row whose bytes the space count has already: in the ledger, or listed as on the Orba. */
     const spaceCounted = row => !!row && (Object.hasOwn(readLedger(), row.id) || countedOnOrba(row));
 
+    // ---- P4b2a (plan 2.4): the remove's memory and settings -------------------------------------------------------------
+    // Memory only, never read back from settings: the connection count, the last Bass polled while ready, an away and a
+    // back seen in this app run, the statement made in it, and the version of a complete listing made in it.
+    let connId = 0;             // +1 on every device status other than 'ready' once the Orba was ready (also during a hold)
+    let polled = null;          // { name, conn, layout }: the last Bass name the store showed while ready
+    let away = null;            // { awayAt, bassBeforeAway, layout, conn }: a 'searching' after a ready, never inside a hold
+    let seenBack = null;        // { awayAt, backAt, bassBeforeAway, bassAfterBack, layoutSame, conn, stated }
+    let proofMem = null;        // { awayAt, backAt, bassBeforeAway, bassAfterBack, statedAt, conn }: stated in this app run
+    let listedVersion = null;   // the content version of the last complete listing in this app run (plan 2.7)
+    const removePlans = new Map();   // id -> the plan cache entry (plan 2.7): display and the rule only, never a run
+    const planReading = new Map();   // id -> true while its read runs; 'again' when asked again during it
+    let leftoverRemove = null;  // { ids, at } from a remove marker left at start (plan 2.11)
+    let removeRunning = false, removeCancel = false;
+    let removeMem = {};         // a mock run keeps the remove settings in memory only
+    // Open question 9: in a --mock run the seeded orbaSeen counts as listed in this app run.
+    if (!persist && flags.mock) listedVersion = orbaSeenMem?.contentVersion ?? null;
+    /** Plan 2.7 (checker note SS3): the version a remove runs against: a complete listing of this app run, still the one known. */
+    const removeVersion = () => (listedVersion && listedVersion === expectedVersion() && !orbaChanged ? listedVersion : null);
+    const readRemove = () => cleanRemoveState(persist ? settingsNow() : removeMem);
+    /**
+     * Plan 2.4: settings saved and flushed to disk now; throws when either fails (the caller then runs nothing). Only a
+     * real run calls it (persist), and a real run must flush: settings that cannot be flushed refuse before any save (the
+     * checkers' FLUSH-OPTIONAL-IN-REAL-RUN). A --mock run keeps the remove settings in memory (saveRemoveNow).
+     */
+    const saveSettingsNow = async patch => {
+      if (!settingsApi) throw new Error('settings cannot be saved in this window');
+      if (typeof settingsApi.flush !== 'function') throw new Error('settings cannot be flushed in this window');
+      settingsApi.save(patch);
+      await settingsApi.flush();
+    };
+    /** The remove settings: saved and flushed in a real run, kept in memory in a mock run. Throws when the save fails. */
+    const saveRemoveNow = async patch => {
+      if (!patch || !Object.keys(patch).length) return;
+      if (persist) await saveSettingsNow(patch);
+      // A real run with no settings to save to refuses (nothing runs), never keeps them in memory (checkers' PERSIST nit).
+      else if (realRun) throw new Error('settings cannot be saved in this window');
+      else removeMem = { ...removeMem, ...patch };
+      memVer++;
+    };
+    /** A Connect record patched and saved now (plan 2.9 step 2): throws when the save fails, as saveSettingsNow. */
+    const writeConnectRecordNow = async (fileName, patch) => {
+      if (!PRESET_RE.test(String(fileName || ''))) throw new Error('not a Connect sound');
+      const cur = readConnectSounds();
+      const rec = { ...(cur[fileName] || {}) };
+      for (const [k, v] of Object.entries(patch || {})) { if (v == null) delete rec[k]; else rec[k] = v; }
+      const next = cleanConnectSounds({ ...cur, [fileName]: rec });
+      if (persist) settingsApi.save({ connectSounds: next }); else connectSoundsMem = next;
+      memVer++;
+    };
+    /** Plan 2.4: the remove settings and this connection's away-and-back, as the rule and P5 read them. */
+    const removeState = () => {
+      const r = readRemove();
+      const sb = seenBack && seenBack.conn === connId ? seenBack : null;
+      return {
+        removeProven: r.removeProven, removesPassed: r.removesPassed, lastRemoveAt: r.lastRemoveAt, lastRemoveFull: r.lastRemoveFull,
+        lastRemoveCounted: r.lastRemoveCounted, firstRemove: r.firstRemove, seen: !!sb, stated: !!sb?.stated, bassAfterBack: sb?.bassAfterBack ?? null,
+        due: r.removesPassed < 3 && !!r.lastRemoveAt && proofMem?.conn !== connId,
+      };
+    };
+    /** Plan 2.4: every proof that exists was made after every event that voids it (no clock is needed). */
+    const voidProofs = why => {
+      if (proofMem || seenBack || away) log(`restart proof voided: ${why}`);
+      proofMem = null; seenBack = null; away = null;
+      bump();
+    };
+    /** The first Bass name the store shows as ready on the connection of the back (open question 11). */
+    const captureBack = () => {
+      if (!seenBack || seenBack.conn !== connId || seenBack.bassAfterBack) return;
+      const st = store.get().device;
+      if (st?.status === 'ready' && st.state?.bassName) { seenBack.bassAfterBack = st.state.bassName; bump(); }
+    };
+    /** The Bass changed after the back: a proof (or a back) says nothing of the new one. Only once bassAfterBack is read. */
+    const checkBassSame = bn => {
+      if (!bn) return;
+      if ((seenBack?.bassAfterBack && seenBack.bassAfterBack !== bn) || (proofMem?.bassAfterBack && proofMem.bassAfterBack !== bn)) voidProofs('the Bass changed after the Orba came back');
+    };
+
     // ---- store slice -----------------------------------------------------------------------
     // errorKind: what kind of problem error is (H2: the file list never offers a retry for one that a retry
     // cannot fix): 'empty', 'tooBig', 'tooLong', 'notAudio' or 'sound' (the analysis found no usable note).
@@ -1247,6 +1703,15 @@ export default {
       checklist: null, latch: null, stoppedRun: null, lastCheck: null, recovery: null, backWay: null,
       // lastList: the last listing of this session ({ at, version, complete, rows, unnamedFolders }).
       lastList: null,
+      // P4b2a (plan 4.2): the last remove's result (lastRemove) and the last List what is left of {t}… (lastListSound).
+      lastRemove: null, lastListSound: null,
+      // P4b2a (N5): true while a remove writes its start records (before its run holds the port): every press is busy.
+      removeStarting: false,
+      // P4b2a (the checkers' DOUBLE-PRESS-PREP-WINDOW): true while Remove or Finish removing reads the PC copy, before
+      // the pre-check's job or the confirm: every press is busy, so a second press starts no second flow.
+      removePreparing: false,
+      // The final review (STATEMENT-SAVE-WINDOW-NOT-BUSY): true while the restart statement is saved and flushed.
+      removeStating: false,
       // The right column's panel changes only on a user press (addsound.panel); set once here.
       panel: 'sounds',
       helpSection: null,
@@ -1298,8 +1763,9 @@ export default {
       const connectId = PRESET_RE.test(p) ? `connect:${p}` : null;
       const rowId = appId || connectId;
       const altId = appId && connectId ? connectId : null;
-      const kind = ['install', 'load', 'verify'].includes(m?.kind) ? m.kind : null;
-      return { rowId, altId, kind, title: null };
+      const kind = ['install', 'load', 'verify', 'remove'].includes(m?.kind) ? m.kind : null;
+      // P4b2a (plan 2.11): a remove marker carries the sound's title (soundtransfer.js 1.12).
+      return { rowId, altId, kind, title: kind === 'remove' ? strOrNull(m?.title, 64) : null };
     };
     // ---- names already in use (the Orba's Bass, My sounds, stock and library Bass sounds) ----
     let libCache = { key: null, names: [], loadable: [], files: new Map() };
@@ -1367,6 +1833,7 @@ export default {
       // The plain simulated Orba needs no backup (the checklist is information there, not a gate).
       backup: !realOrba ? { id: 'simulated', completedAt: null, files: 0, bytes: 0, simulated: true } : backupInfo,
       orba: orbaItem(), ticked, ledger: readLedger(),
+      listedThisRun: !!removeVersion(),   // P4b2a (plan 2.3): the `listed` item, for `remove` only
     });
     let memo = { s: null, ver: -1, pf: null };
     const memoFor = s => { if (memo.s !== s || memo.ver !== memVer) memo = { s, ver: memVer, pf: null }; return memo; };
@@ -1395,9 +1862,29 @@ export default {
       const st = rowState(marked, bn);
       // A10: the last listing found only part of it (or other sizes): said for this session only.
       const text = listNotComplete.has(r.id) && !['pc', 'connect', 'notfound'].includes(st.key) ? 'Not complete on your Orba' : st.text;
-      return { ...marked, state: text, stateKey: st.key, found: !!st.found, recordKey: st.recordKey || null };
+      return { ...marked, state: text, stateKey: st.key, found: !!st.found, recordKey: st.recordKey || null, removed: !!st.removed };
     };
     const rowById = id => (id ? A().mySounds.find(r => r.id === id) || null : null);
+    /**
+     * The final review's PUTBACK-LIBRARY-WAYBACK (2026-12-07): the remove words when a file (a library ref or a row's
+     * file) is a sound in a remove form (Removing stopped, Partly removed, or one the last listing did not show), found by
+     * its My sounds row or, for a Connect sound not listed in My sounds yet, by its Connect record; else null. Such a sound
+     * is never the way back and is never loaded as one.
+     */
+    const removeFormWhyOfFile = (file, s = store.get()) => {
+      const f = String(file || '').toLowerCase();
+      if (!f) return null;
+      const rows = s?.addSound?.mySounds || A().mySounds;
+      const row = rows.find(r => (r.source === 'connect' ? String(r.fileName || '') : `${r.id}.artipreset`).toLowerCase() === f);
+      if (row) { const rw = removePlaceWhy(row, placeOf(row, s)); if (rw) return rw; }
+      let rec = null;
+      try { rec = Object.entries(readConnectSounds() || {}).find(([k]) => k.toLowerCase() === f)?.[1] || null; } catch { rec = null; }
+      if (rec && isRemoveForm(rec.lastResult)) {
+        const title = String(file).replace(/_[0-9a-f]{32}\.artipreset$/i, '').replace(/\.artipreset$/i, '');
+        return removePlaceWhy({ title }, /^removing /.test(String(rec.lastResult)) ? 'removing' : 'partlyremoved');
+      }
+      return null;
+    };
     const strOrNull = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
     const appRow = ({ id, manifest: m } = {}) => {
       if (!SOUND_ID_RE.test(String(id || ''))) return null;
@@ -1408,6 +1895,8 @@ export default {
         failedAt: strOrNull(m?.failedAt, 40), failedWhy: Object.hasOwn(FAILED_WHY_TEXT, m?.failedWhy ?? '') ? m.failedWhy : null,
         unclearAt: strOrNull(m?.unclearAt, 40), lastBassAt: strOrNull(m?.lastBassAt, 40),
         awayCheckedAt: strOrNull(m?.awayCheckedAt, 40), foundAt: strOrNull(m?.foundAt, 40),
+        // P4b2a (plan 2.2): a remove of this app deleted every file (removedAt); a remove ran on it (removeStartedAt).
+        removedAt: strOrNull(m?.removedAt, 40), removeStartedAt: strOrNull(m?.removeStartedAt, 40),
         noteName: String(m?.noteName || ''), count: Number(m?.count) || null, totalBytes: Number(m?.totalBytes) || 0,
         createdAt: m?.createdAt || null, installedAt: m?.installedAt || null, loadedAt: m?.loadedAt || null,
         lastResult: typeof m?.lastResult === 'string' ? m.lastResult : null,
@@ -1434,11 +1923,14 @@ export default {
       // it is on the Orba any more (foundGone) is taken out. The row being sent now waits for its result.
       for (const r of rows) {
         if (r.stateKey === 'sending') continue;
+        // P4b2a (plan 2.2): the bytes a remove left (or files that differ after it) stay as recorded, never reset to totalBytes.
+        if ((r.stateKey === 'removing' || r.stateKey === 'partlyremoved' || r.removed) && Object.hasOwn(readLedger(), r.id)) continue;
         if (countedOnOrba(r)) ledgerSet(r.id, r.totalBytes);
         else if (foundGone(r)) ledgerDrop(r.id);
       }
       noteLeftoverUnclear();
       checkStartUndecided();
+      if (!listError) afterListRemove(rows);
     }
     /** B3: a load the app was closed in (the leftover marker) is unclear, never failed: unclearAt on its row, once. */
     let leftoverNoted = false;
@@ -1466,6 +1958,10 @@ export default {
     store.subscribe(s => {
       if (noControlReason != null && s.device?.mode === 'control') noControlReason = null;
       const bn = s.device?.state?.bassName ?? null;
+      // P4b2a (plan 2.4): the Bass polled while ready (the Bass before an away), the Bass after a back, and a change after it.
+      if (s.device?.status === 'ready' && bn) polled = { name: bn, conn: connId, layout: currentLayout() };
+      captureBack();
+      if (s.device?.status === 'ready') checkBassSame(bn);
       if (s.device?.status === 'ready' && bn && listLoaded && (bn !== polledBass || goneSeq !== polledSeq)) {
         // To the new name, and (on the same connection) from the one before.
         noteLastBass(goneSeq === polledSeq ? [bn, polledBass] : [bn]);
@@ -1543,6 +2039,9 @@ export default {
       if (store.get().library !== lib) return;   // a newer scan will run
       connectRows = out;
       connectScanned = true;
+      // P4b2a (plan 2.7; the checkers' N4): a Connect file may have changed under its name: its remove plan is read again.
+      for (const id of [...removePlans.keys()]) if (id.startsWith('connect:')) removePlans.delete(id);
+      for (const id of [...planReading.keys()]) if (id.startsWith('connect:')) planReading.set(id, 'again');
       memVer++;
       await refreshList();
     }
@@ -2010,7 +2509,9 @@ export default {
       }
       for (const [ref, e] of libraryBass().files) if (e.keys.has(k)) files.set(ref, { ...files.get(ref), lib: e });
       if (files.size !== 1) return goBackLine(before);   // not known, or namesakes: no way back by name
-      const [{ row = null, lib = null }] = files.values();
+      const [[ref1, { row = null, lib = null }]] = [...files.entries()];
+      // The final review's PUTBACK-LIBRARY-WAYBACK: a sound in a remove form is no way back, by My sounds or by the library.
+      if ((row && removePlaceWhy(row, placeOf(row, store.get()))) || removeFormWhyOfFile(ref1) || (lib && removeFormWhyOfFile(lib.ref))) return goBackLine(before);
       const evidence = !!row && (row.source === 'app' ? !!row.loadedAt : row.stateKey === 'onorba' || row.stateKey === 'bass');
       if (evidence) return goBackLine(before, { mine: [{ name: row.title, ref: row.id }] });
       if (lib?.canLoad) return goBackLine(before, { library: [{ name: before, ref: lib.ref }] });
@@ -2023,6 +2524,7 @@ export default {
      * The load's record (B3, loadRecord) is written for the row whatever the mode. -> { ok, res, err, assignSent, controlBack }
      */
     async function runLoad({ row, sound, plan, mode = 'user', before = '', back = { kind: null, ref: null }, doneText = null, doneStatus = null, onLoaded = null }) {
+      voidProofs('a load starts');   // P4b2a (plan 2.4): an assign may go out, so no earlier restart proof counts
       const title = row.title;
       lastRun = { rowId: row.id, kind: 'load', title };
       const seq0 = goneSeq;   // B3: an unplug during the load makes it unclear, never failed
@@ -2114,10 +2616,16 @@ export default {
         // Files of the sound are missing on the Orba (nothing was loaded): the row says so, and its
         // own button finishes it (Finish sending, or Send <title> to my Orba for a Connect sound).
         if (!assignSent && NOT_COMPLETE_RE.test(err?.message || '')) {
-          // A sound that did not work keeps that mark, whatever a later run finds.
-          if (row.source === 'app') { if (!loadFailed(row)) await update(row.id, { lastResult: 'incomplete' }); }
-          else if (row.fileName) connectOnOrba.delete(row.fileName);
-          pe.next = `Press ${finishName(row.title, row.source)} first.`;
+          const cur = rowById(row.id) || row;
+          // P4b2a (the checkers' PUTBACK-HALF-REMOVED, defence in depth): a row in a remove form keeps it (no load starts
+          // on one); its next step is List what is left or Finish removing, never Finish sending.
+          if (isRemoveForm(cur.lastResult)) pe.next = removePlaceWhy(cur, placeOf(cur, store.get())) || `Press List what is left of ${cur.title}… first.`;
+          else {
+            // A sound that did not work keeps that mark, whatever a later run finds.
+            if (row.source === 'app') { if (!loadFailed(row)) await update(row.id, { lastResult: 'incomplete' }); }
+            else if (row.fileName) connectOnOrba.delete(row.fileName);
+            pe.next = `Press ${finishName(row.title, row.source)} first.`;
+          }
         }
         showError(pe);
       }
@@ -2172,12 +2680,22 @@ export default {
         if (!orbaItem().ok) return ORBA_WHY;
         const row = rowById(ll.backRef);
         if (!row) return `${ll.bassBefore} is not in My sounds here any more. Use the stock Bass instead.`;
-        if (['pc', 'connect', 'stopped', 'partial', 'failed', 'failedbass'].includes(row.stateKey)) return `${row.title} cannot be loaded from here. Use the stock Bass instead.`;
+        // P4b2a (plan 2.8 SAFETY 10; the checkers' PUTBACK-HALF-REMOVED): a way back whose files are half gone (Removing
+        // stopped, Partly removed, also a row the last listing did not show) is never loaded: List what is left or Finish
+        // removing first. The place is the record's (placeOf), as every other blocker reads it.
+        const place = placeOf(row, s);
+        const rw = removePlaceWhy(row, place);
+        if (rw) return rw;
+        if (['pc', 'connect', 'stopped', 'partial', 'failed', 'failedbass'].includes(place)) return `${row.title} cannot be loaded from here. Use the stock Bass instead.`;
         // J: a sound of this app is "played before" only if this app loaded it on this Orba (loadedAt);
         // a namesake that was never loaded is not the way back.
         if (row.source === 'app' && !row.loadedAt) return `This app cannot tell which ${ll.bassBefore} was your Bass. Use the stock Bass now.`;
         return loadBatteryWhy(s);
       }
+      // The library way back (the final review's PUTBACK-LIBRARY-WAYBACK): a file that is a sound in a remove form, also one
+      // stored before a restart, is never loaded.
+      const rwl = removeFormWhyOfFile(ll.backRef, s);
+      if (rwl) return rwl;
       return null;
     }
     async function putBack() {
@@ -2618,6 +3136,7 @@ export default {
       if (!r) throw own('That sound is not in My sounds.');
       setA({ selected: id, page: pageOf(rows, id) });
       ui.status(`${r.title}. ${r.state}.`);
+      ensureRemovePlan(r);   // P4b2a (plan 2.7): the plan cache, not awaited
     }
     const pages = () => Math.max(1, Math.ceil(A().mySounds.length / pageSize));
     function turnPage(dir) {
@@ -2688,6 +3207,8 @@ export default {
           if (controlBack(res)) {
             if (news) writeOrbaSeen({ layout, contentVersion: res.version, at: iso() });
             orbaChanged = false;
+            // P4b2a (plan 2.7): a complete listing of this app run is the version a remove runs against.
+            if (res.complete) listedVersion = res.version;
           }
           setA({ lastList: { at: iso(), version: res.version, complete: !!res.complete, unnamedFolders: Number(res.unnamedFolders) || 0,
             rows: (res.rows || []).map(x => ({ id: x.id, result: x.result ?? null, found: x.found ?? null, of: x.of ?? null })) } });
@@ -2744,6 +3265,13 @@ export default {
         if (!row || !x.result) continue;
         const st = rowState(row, bassNow());
         const place = st.recordKey || st.key;
+        // P4b2a (plan 2.10, critique SAFETY 6): a row in a remove form is placed by removeListingOf, never 'not on the Orba'.
+        if (place === 'removing' || place === 'partlyremoved') {
+          if (news) { listNotComplete.add(row.id); continue; }
+          const d = await applyRemoveListing(row, x, at);
+          if (d.changed === 'removed') changed.push(row.title);
+          continue;
+        }
         if (x.result === 'none') {
           if (place === 'pc' || (row.source === 'connect' && place === 'connect')) {
             // Already On this PC only (or a Connect sound not checked here). A found one whose files are gone now
@@ -2776,6 +3304,486 @@ export default {
       const next = carryLoadedCounts({ loadedCounts: settingsNow().loadedCounts, loadedCountsBy: loadedCountsBy() }, version, backupVersion);
       if (next) saveSetting('loadedCountsBy', cleanLoadedCountsBy(next));
     }
+    // ---- P4b2a (plan 2.5-2.12): removing one of the user's sounds -----------------------------------------------------
+    // The plan cache (plan 2.7): transfer.planRemove's plan of the PC copy, for the restart rule and the screens only. The
+    // runs never use it: prepareRemove reads the sound fresh and plans again, and soundtransfer.js plans once more inside.
+    const removeEntryOf = p => (p?.plan
+      ? { at: Date.now(), plan: p.plan, title: p.title, fileCount: p.plan.wavs.length + 1, totalBytes: p.plan.totalBytes, presetName: p.plan.preset.name,
+        sizes: new Map([[p.plan.preset.name, p.plan.preset.size], ...p.plan.wavs.map(w => [w.name, w.size])]), key: null, reason: null }
+      : { at: Date.now(), plan: null, title: null, fileCount: null, totalBytes: null, presetName: null, sizes: null, key: p?.key || 'notMine', reason: p?.reason ?? null });
+    /** Read the row's PC copy and plan its remove for the cache; the old entry stays until the new one is set. */
+    function ensureRemovePlan(row, { again = true } = {}) {
+      if (!row?.id || typeof transfer.planRemove !== 'function') return;
+      if (planReading.has(row.id)) { if (again) planReading.set(row.id, 'again'); return; }
+      planReading.set(row.id, true);
+      (async () => {
+        let entry;
+        try { entry = removeEntryOf(transfer.planRemove(await readRowSound(row))); }
+        catch (e) { log(`remove plan ${row.id}: ${logSafe(e)}`); entry = { ...removeEntryOf(null), key: 'noPcCopy' }; }
+        removePlans.set(row.id, entry);
+      })().catch(e => log(`remove plan ${row.id}: ${logSafe(e)}`)).finally(() => {
+        const more = planReading.get(row.id) === 'again';
+        planReading.delete(row.id);
+        bump();
+        const r = more ? rowById(row.id) : null;
+        if (r) ensureRemovePlan(r);
+      });
+    }
+    /** After each read of My sounds: the cache drops rows that are gone, a leftover remove is noted, first-remove mode ends for a gone row. */
+    function afterListRemove(rows) {
+      const ids = new Set(rows.map(r => r.id));
+      for (const id of [...removePlans.keys()]) if (!ids.has(id)) removePlans.delete(id);
+      noteLeftoverRemove();
+      // Plan 2.6 exit 3: firstRemove.id is no longer in My sounds (a Connect row only once Connect was read).
+      const fr = readRemove().firstRemove;
+      if (fr && !ids.has(fr.id) && (!String(fr.id).startsWith('connect:') || connectScanned)) {
+        saveRemoveNow({ firstRemove: null }).then(() => { log(`first remove ended: ${fr.title || fr.id} is no longer in My sounds`); bump(); }).catch(e => log(`first remove: ${logSafe(e)}`));
+      }
+      const sel = rows.find(r => r.id === A().selected);
+      if (sel) ensureRemovePlan(sel);
+    }
+    /** Plan 2.11: a remove the app was closed in (the marker) is Removing stopped on its row, once, until List what is left. */
+    let leftoverRemoveNoted = false;
+    function noteLeftoverRemove() {
+      if (leftoverRemoveNoted || !leftoverRemove) return;
+      const row = A().mySounds.find(r => leftoverRemove.ids.includes(r.id));
+      if (!row) return;
+      leftoverRemoveNoted = true;
+      log(`start: ${row.title}: the app was closed while it was being removed; List what is left of it first`);
+      if (/^removing /.test(String(row.lastResult || ''))) return;
+      recordFor(row, { lastResult: `removing ${leftoverRemove.at}`, removeStartedAt: leftoverRemove.at }).then(() => refreshList()).catch(e => log(`leftover remove: ${logSafe(e)}`));
+    }
+    /** Plan 2.5: the rule for a row with a whole plan, from the current connection only. */
+    const ruleFor = (row, plan) => {
+      const r = readRemove();
+      return restartRuleOf(row, plan, {
+        proof: proofMem && proofMem.conn === connId ? proofMem : null, seen: seenBack && seenBack.conn === connId ? seenBack : null,
+        removesPassed: r.removesPassed, lastRemoveAt: r.lastRemoveAt, firstRemove: r.firstRemove, leftover: !!row && !!leftoverRemove?.ids.includes(row.id),
+      });
+    };
+    /** Plan 2.8: the engine's wrappers; { key, text } or null. */
+    const removeWhy = (s, row, { finish = false } = {}) => {
+      const r = readRemove();
+      const entry = row ? removePlans.get(row.id) || null : null;
+      if (row && !entry && !planReading.has(row.id)) ensureRemovePlan(row, { again: false });
+      const rule = entry?.plan && row ? ruleFor(row, entry.plan) : null;
+      // A first remove whose row says removed is finished, also when its finishedAt could not be saved (the checkers'
+      // FINISHEDAT nit): every file of it is gone, so it holds no other sound back (firstRemoveOther).
+      const fr = r.firstRemove, frRow = fr && !fr.finishedAt ? rowById(fr.id) : null;
+      const firstRemove = frRow?.lastResult === 'removed' ? { ...fr, finishedAt: isIso(frRow.removedAt) ? frRow.removedAt : iso() } : fr;
+      return removeBlocker(s, env(s), row, { finish, entry, rule, version: removeVersion(), removeProven: r.removeProven, firstRemove });
+    };
+    const listSoundWhy = (s, row) => listSoundBlocker(s, env(s), row);
+    const restartedWhy = (s = store.get()) => {
+      if (jobBusy(s)) return { key: 'busy', text: BUSY_TEXT };
+      if (s?.device?.status !== 'ready') return { key: 'device', text: usbWhy(s?.device) };
+      const sb = seenBack && seenBack.conn === connId ? seenBack : null;
+      if (!sb) return { key: 'notSeen', text: RESTART_DUE_TEXT };
+      // A Bass not read before the away means its USB setting was not read either: bassUnread names what is missing.
+      if (!sb.bassBeforeAway || !sb.bassAfterBack) return { key: 'bassUnread', text: 'The app could not read which sound was your Bass. Unplug your Orba and plug it back in.' };
+      if (!sb.layoutSame) return { key: 'layout', text: 'Your Orba came back on another USB setting. Unplug it and plug it back in.' };
+      if (sb.stated) return { key: 'stated', text: 'Done already.' };
+      return null;
+    };
+    const lastRemoveOf = (row, mode, outcome, key, extra = {}) => ({
+      id: row?.id ?? null, title: row?.title || '', mode, outcome, key: key ?? null, hint: null, subject: null, text: null, next: null, n: null, deleted: 0, left: null,
+      leftFiles: [], leftDifferent: 0, presetThere: false, wouldDelete: 0, totalBytes: null, at: iso(), mustList: false, firstStop: false, restartDue: removeState().due, stopped: false, ...extra,
+    });
+    /** The result words on the status line, and as the job's error when it is a refusal or a stop. */
+    const tellRemove = lr => {
+      const w = removeResultWords(lr);
+      if (w.error) showError({ text: w.text, next: w.next });
+      else { const said = [w.text, w.next].filter(Boolean).join(' '); setJob({ progress: doneProgress(said) }); ui.status(said); }
+    };
+    /** Plan 2.9: the PC copy read fresh, planned again, and the rule checked with that plan. -> { sound, plan, title } | null. */
+    async function prepareRemove(row, { finish = false } = {}) {
+      const mode = finish ? 'finish' : 'remove';
+      let sound;
+      try { sound = await readRowSound(row); } catch (e) {
+        log(`remove read ${row.id}: ${logSafe(e)}`);
+        removePlans.set(row.id, { ...removeEntryOf(null), key: 'noPcCopy' });
+        bump();
+        showErrorFor('remove', row, { text: 'The copy of this sound on this PC could not be read. Nothing was removed.', next: 'Make the sound again from its sound file.' });
+        return null;
+      }
+      const p = transfer.planRemove(sound);
+      removePlans.set(row.id, removeEntryOf(p));
+      bump();
+      if (!p?.plan) {
+        log(`remove ${row.title}: refused before the check: ${p?.key} (${p?.reason ?? ''})`);
+        const lr = lastRemoveOf(row, mode, 'refused', p?.key || 'notMine');
+        setA({ lastRemove: lr });
+        showErrorFor('remove', row, removeResultWords(lr));
+        return null;
+      }
+      const rule = ruleFor(rowById(row.id) || row, p.plan);
+      if (!rule.ok) {
+        const lr = lastRemoveOf(row, mode, 'refused', rule.key, { hint: rule.hint });
+        setA({ lastRemove: lr });
+        showErrorFor('remove', row, removeResultWords(lr));
+        return null;
+      }
+      return { sound, plan: p.plan, title: p.title || row.title };
+    }
+    /** Plan 2.9: the read-only pre-check (SPEC 6.7 step 2). -> removeOutcomeOf's result, or null after a throw. */
+    async function runPrecheck(row, prep) {
+      const t = prep.title;
+      lastRun = { rowId: row.id, kind: 'verify', title: t };
+      setJob({ ...idleJob(), phase: 'checking', kind: 'removeCheck', current: { id: row.id, title: t },
+        progress: { ...progressView({ phase: 'check', label: `Checking ${t} on the Orba…` }), text: `Checking ${t} on the Orba…` } });
+      setBusy(`Checking ${t} on the Orba`);
+      keepAwake(true);
+      ui.status(`Checking ${t} on the Orba. Only reading, nothing is written.`);
+      let res = null, err = null;
+      try {
+        res = await transfer.checkRemoveOnOrba(prep.sound, { kind: 'removeCheck', presetName: prep.plan.preset.name, at: Date.now() }, { expectedVersion: removeVersion(), onStep: stepper() });
+      } catch (e) {
+        log(`remove check ${t}: ${logSafe(e)}`);
+        err = e;
+      } finally {
+        setBusy(null);
+        keepAwake(false);
+        setJob({ phase: 'idle' });
+        syncLatch();
+      }
+      const d = await recordRemove(row, prep, res, err, { mode: 'check' });
+      // A pre-check that found nothing of it changed the row (as a listing's none): My sounds is read again.
+      if (d.row) { memVer++; await refreshList().catch(() => {}); }
+      if (err || res?.outcome !== 'checked') tellRemove(A().lastRemove);
+      return err ? null : res;
+    }
+    /** Plan 2.9: the remove run; the start records are saved and flushed first, or nothing runs. -> true when it passed. */
+    async function runRemove(row, prep, { stopAfterPreset, holdIfPresetGone, mode }) {
+      const t = prep.title;
+      const cur = rowById(row.id) || row;
+      const before = cur.lastResult ?? null, beforeStart = cur.removeStartedAt ?? null, rs0 = readRemove(), startedAt = iso();
+      // The remove settings as they are now, to put back if the start records fail (START-SETTINGS-KEPT-ON-START-FAIL).
+      const START_KEYS = ['lastRemoveAt', 'lastRemoveFull', 'lastRemoveCounted', 'firstRemove'];
+      const settingsBefore = persist ? Object.fromEntries(START_KEYS.map(k => [k, settingsNow()[k] ?? null])) : null, memBefore = { ...removeMem };
+      // The connection the checks after the confirm saw (the caller checked just now, with no wait in between): the run
+      // checks it, the Orba and the gates again after the start records (the checkers' NO-RECHECK-AFTER-START-RECORDS).
+      const conn0 = connId;
+      // A close asked from here on stops this remove (stopRemove looks at removeStarting too; STOP-IN-START-WINDOW).
+      removeCancel = false;
+      // N5: from here until the run holds the port, every press is busy (no second start, no statement, no load).
+      setA({ removeStarting: true });
+      voidProofs('a remove starts');
+      let connectWritten = false;
+      try {
+        const firstNew = !rs0.removeProven && rs0.firstRemove?.id !== cur.id;
+        const rec = { lastResult: `removing ${startedAt}`, removeStartedAt: startedAt };
+        if (cur.source === 'connect') { connectWritten = true; await writeConnectRecordNow(cur.fileName, rec); }
+        await saveRemoveNow({ lastRemoveAt: startedAt, lastRemoveFull: false, lastRemoveCounted: false,
+          ...(firstNew ? { firstRemove: { id: cur.id, title: String(t).slice(0, 64), startedAt, presetGoneAt: null, finishedAt: null } } : {}) });
+        if (cur.source !== 'connect') await host.sounds.update(cur.id, rec);
+      } catch (e) {
+        // Nothing was sent: a Connect record written before the settings failed is put back as it was (the checkers'
+        // CONNECT-START-RECORD-LEFT-ON-FLUSH-FAIL, CONNECT-MEM-BEFORE-THROW), so the row never reads Removing stopped.
+        if (connectWritten) { try { writeConnectRecord(cur.fileName, { lastResult: before, removeStartedAt: beforeStart }); } catch (e2) { log(`remove ${t}: the Connect record: ${logSafe(e2)}`); } }
+        // The settings the start record changed go back as they were (the final review's START-SETTINGS-KEPT-ON-START-FAIL):
+        // nothing ran, so no other sound is held by this remove (best effort; a failing save is logged). Only when they
+        // did change: a start record refused before anything was saved writes nothing (A14 durability (b)).
+        if (settingsBefore) {
+          try {
+            const nowS = settingsNow();
+            if (START_KEYS.some(k => JSON.stringify(nowS[k] ?? null) !== JSON.stringify(settingsBefore[k]))) settingsApi.save(settingsBefore);
+          } catch (e3) { log(`remove ${t}: the settings: ${logSafe(e3)}`); }
+        }
+        else removeMem = memBefore;
+        setA({ removeStarting: false });
+        log(`remove ${t}: the start record: ${logSafe(e)}`);
+        showErrorFor('remove', cur, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' });
+        if (removeCancel) { removeCancel = false; closeReady(); }
+        return false;
+      }
+      removeRunning = true;
+      lastRun = { rowId: cur.id, kind: 'remove', title: t };
+      setJob({ ...idleJob(), phase: 'removing', kind: 'remove', current: { id: cur.id, title: t },
+        progress: { ...progressView({ phase: 'precheck', label: `Removing ${t}…` }), text: `Removing ${t}…` } });
+      setA({ removeStarting: false });   // the job is busy now
+      setBusy({ text: `Removing ${t}`, kind: 'removing', title: t });
+      keepAwake(true);
+      ui.status(`Removing ${t} from the Orba. Keep it plugged in.`);
+      let res = null, err = null, recorded = false;
+      try {
+        // What the checks after the confirm saw still holds after the start records were written: no close asked, the
+        // same connection (no unplug or lost connection in between), the Orba and every gate (an unplug resets the tick).
+        // If not, nothing runs, and the end records put the row and the settings back (a throw that sent nothing). The
+        // version needs no check here: removeAndVerify gets removeVersion() as it is now, and refuses a null or another one.
+        const s2 = store.get(), e2 = env(s2);
+        const changed = removeCancel ? 'The app is closing.' : connId !== conn0 ? 'Your Orba was disconnected while the remove was starting.'
+          : devicePreflight(s2, e2) || gateWhy(e2, 'remove');
+        if (changed) throw Object.assign(own(`${changed} Nothing was removed.`), { sentNothing: true });
+        res = await transfer.removeAndVerify(prep.sound, { kind: 'remove', presetName: prep.plan.preset.name, fileCount: prep.plan.wavs.length + 1, at: Date.now() },
+          { expectedVersion: removeVersion(), stopAfterPreset, holdIfPresetGone, isCancelled: () => removeCancel, onStep: stepper() });
+      } catch (e) {
+        log(`remove ${t}: ${logSafe(e)}`);
+        err = e;
+      } finally {
+        voidProofs('a remove ended');
+        try { await recordRemove(cur, prep, res, err, { before, beforeStart, startedAt, rs0, mode }); recorded = true; } catch (e) {
+          log(`remove ${t}: the end record: ${logSafe(e)}`);
+          showError({ text: 'The app could not note on this PC what the remove did.', next: `Press List what is left of ${t}….` });
+        }
+        removeRunning = false;   // only now: a close asked during the writes waits for them
+        setBusy(null);
+        keepAwake(false);
+        setJob({ phase: 'idle' });
+        syncLatch();
+        if (removeCancel) { removeCancel = false; closeReady(); }
+      }
+      memVer++;
+      await refreshList().catch(() => {});
+      // Only this run's own result words: after records that could not be written, their error stays on screen.
+      if (recorded && A().lastRemove) tellRemove(A().lastRemove);
+      return res?.ok === true;
+    }
+    /** Plan 2.10: apply removeRecordOf's decision, in this order. */
+    async function recordRemove(row, prep, res, err, { mode = 'remove', before, beforeStart, startedAt = null, rs0 = null } = {}) {
+      const cur = rowById(row.id) || row;
+      const d = removeRecordOf({ row: cur, mode, res, err, before, beforeStart, startedAt, rs0: rs0 || readRemove(), now: iso() });
+      if (d.row) {
+        if (cur.source === 'connect') writeConnectRecord(cur.fileName, d.row);
+        else await host.sounds.update(cur.id, d.row);
+        listNotFound.delete(cur.id);
+        listNotComplete.delete(cur.id);
+      }
+      if (d.connectGone && cur.fileName) connectOnOrba.delete(cur.fileName);
+      if (d.ledger.op === 'drop') ledgerDrop(cur.id);
+      else if (d.ledger.op === 'set') ledgerSet(cur.id, d.ledger.bytes);
+      if (d.settings) await saveRemoveNow(d.settings);
+      if (d.afterFull) await afterFullRemove(cur, prep?.plan ?? null);
+      if (d.orbaChanged) noteOrbaChanged();
+      if (d.voidProofs) voidProofs(d.voidProofs);
+      setA({ lastRemove: { ...d.lastRemove, restartDue: removeState().due } });
+      bump();
+      return d;
+    }
+    /** Plan 2.10: once every file of this app is gone: favorites, recents, the file list, the ways back, the session marks. */
+    async function afterFullRemove(row, plan) {
+      const file = String(plan?.preset?.name || removePlans.get(row.id)?.presetName || (row.source === 'connect' ? row.fileName : `${row.id}.artipreset`) || '').toLowerCase();
+      // A simulated run keeps everything in memory: the user's favorites and file list are never changed by it.
+      if (persist && file) {
+        const st = settingsNow();
+        const nameOf = x => (typeof x === 'string' ? x : x && typeof x === 'object' ? String(x.file ?? x.fileName ?? x.filename ?? '') : '');
+        const patch = {};
+        for (const k of ['favorites', 'recents', 'confirmedFiles']) {
+          if (!Array.isArray(st[k])) continue;
+          const next = st[k].filter(x => nameOf(x).toLowerCase() !== file);
+          if (next.length !== st[k].length) patch[k] = next;
+        }
+        if (Object.keys(patch).length) { try { settingsApi.save(patch); } catch (e) { log(`settings: ${e?.message || e}`); } }
+      }
+      // A way back to this sound, by its id or (the library kind, the final review's PUTBACK-LIBRARY-WAYBACK) its file name.
+      const isGone = ref => !!ref && (ref === row.id || (!!file && String(ref).toLowerCase() === file));
+      for (const r of A().mySounds) if (r.source === 'app' && r.id !== row.id && isGone(r.backRef)) await update(r.id, { backRef: null });
+      const ll = A().lastLoad;
+      if (ll && isGone(ll.backRef)) setA({ lastLoad: { ...ll, backRef: null, backKind: null } });
+      const pr = readPendingRecord();
+      if (isGone(pr?.backRef)) writePendingRecord({ ...pr, backRef: null });
+      syncPending();
+      listNotFound.delete(row.id);
+      listNotComplete.delete(row.id);
+    }
+    /** Plan 2.10: apply removeListingOf's decision for a row in a remove form. */
+    async function applyRemoveListing(row, x, at) {
+      const e = removePlans.get(row.id);
+      const d = removeListingOf(row, x, { at, sizes: e?.sizes ?? null, presetName: e?.presetName ?? null, rs: readRemove() });
+      if (d.row) {
+        if (row.source === 'connect') writeConnectRecord(row.fileName, d.row);
+        else await update(row.id, d.row);
+        listNotFound.delete(row.id);
+        listNotComplete.delete(row.id);
+      }
+      if (d.connectGone && row.fileName) connectOnOrba.delete(row.fileName);
+      if (d.ledger.op === 'drop') ledgerDrop(row.id);
+      else if (d.ledger.op === 'set') ledgerSet(row.id, d.ledger.bytes);
+      if (d.settings) { try { await saveRemoveNow(d.settings); } catch (err) { log(`first remove: ${logSafe(err)}`); } }
+      if (d.afterFull) await afterFullRemove(row, null);
+      return d;
+    }
+    /** The PC copy is read with every press busy (removePreparing; the checkers' DOUBLE-PRESS-PREP-WINDOW), and only then. */
+    async function preparing(fn) {
+      setA({ removePreparing: true });
+      try { return await fn(); } finally { setA({ removePreparing: false }); }
+    }
+    // The four presses (plan 2.1): each confirm is in the press's own function (the invariant-2 source scan).
+    async function removeRow(args = {}) {
+      const s0 = store.get();
+      const row = args?.id ? rowById(args.id) : selOf(s0);
+      const b = removeWhy(s0, row, { finish: false });
+      if (b) throw own(b.text);
+      const prep = await preparing(() => prepareRemove(row, { finish: false }));
+      if (!prep) return false;
+      // Only promise steps run between the end of preparing and the pre-check's job (runPrecheck sets it before its first
+      // await), so no press starts in between.
+      const pre = await runPrecheck(row, prep);
+      if (pre?.outcome !== 'checked') return false;
+      if (transfer.stopped) return false;   // after any stop no new run starts outside the stop flow (SS2)
+      const rs = removeState(), firstMode = !rs.removeProven, finishing = firstMode && rs.firstRemove?.id === row.id && rs.firstRemove.presetGoneAt != null;
+      if (firstMode && !pre.presetThere && !finishing) {
+        // Plan 2.6: the first sight of the settings file already gone in first-remove mode: nothing runs.
+        await recordRemove(row, prep, { ...pre, outcome: 'heldBack' }, null, { mode: 'check' });
+        memVer++;
+        await refreshList().catch(() => {});
+        tellRemove(A().lastRemove);
+        return false;
+      }
+      const t = prep.title;
+      const ok = await confirmHere({ title: `Remove ${t} from your Orba?`, lines: removeConfirmLines(pre, t, { firstMode }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it' });
+      if (!ok) { ui.status('Nothing was removed.'); return false; }
+      const s1 = store.get(), row1 = rowById(row.id);
+      const b2 = removeWhy(s1, row1, { finish: false });
+      const rs1 = removeState(), first1 = !rs1.removeProven, finishing1 = first1 && rs1.firstRemove?.id === row.id && rs1.firstRemove.presetGoneAt != null;
+      const rule = row1 ? ruleFor(row1, prep.plan) : null;
+      if (b2 || first1 !== firstMode || finishing1 !== finishing || !rule?.ok) {
+        ui.status(b2?.text || (rule && !rule.ok ? removeKeyText(rule.key, t) : 'Something changed while you were asked. Nothing was removed.'), 'warn');
+        return false;
+      }
+      return runRemove(row1, prep, { stopAfterPreset: firstMode, holdIfPresetGone: firstMode && !finishing, mode: 'remove' });
+    }
+    async function finishRemoveRow(args = {}) {
+      const s0 = store.get();
+      const row = args?.id ? rowById(args.id) : selOf(s0);
+      const b = removeWhy(s0, row, { finish: true });
+      if (b) throw own(b.text);
+      const prep = await preparing(() => prepareRemove(row, { finish: true }));
+      if (!prep) return false;
+      const rs = removeState(), firstMode = !rs.removeProven, firstFinish = rs.firstRemove?.id === row.id;
+      const t = prep.title;
+      const ok = await confirmHere({ title: `Finish removing ${t}?`, lines: finishConfirmLines(rowById(row.id) || row, t, { firstFinish, bass: bassNow() }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it' });
+      if (!ok) { ui.status('Nothing was removed.'); return false; }
+      const s1 = store.get(), row1 = rowById(row.id);
+      const b2 = removeWhy(s1, row1, { finish: true });
+      const rule = row1 ? ruleFor(row1, prep.plan) : null;
+      if (b2 || !removeState().removeProven !== firstMode || !rule?.ok) {
+        ui.status(b2?.text || (rule && !rule.ok ? removeKeyText(rule.key, t) : 'Something changed while you were asked. Nothing was removed.'), 'warn');
+        return false;
+      }
+      return runRemove(row1, prep, { stopAfterPreset: firstMode, holdIfPresetGone: false, mode: 'finish' });
+    }
+    async function listSoundRow(args = {}) {
+      const s0 = store.get();
+      const row = args?.id ? rowById(args.id) : selOf(s0);
+      const b = listSoundWhy(s0, row);
+      if (b) throw own(b.text);
+      let preset;
+      try { preset = await readRowPreset(row); } catch (e) {
+        log(`list sound read ${row.id}: ${logSafe(e)}`);
+        showErrorFor('listSound', row, { text: 'The copy of this sound on this PC could not be read. Nothing was listed.', next: 'Make the sound again from its sound file.' });
+        return false;
+      }
+      const t = row.title;
+      // It only reads: its Yes is not red.
+      const ok = await confirmHere({ title: `List what is left of ${t} on your Orba?`, danger: false, lines: ['The app only reads: nothing is written or removed.', 'Keep your Orba plugged in.'], confirmLabel: 'List it', cancelLabel: 'Not now' });
+      if (!ok) { ui.status('Cancelled. Nothing was read.'); return false; }
+      const b2 = listSoundWhy(store.get(), rowById(row.id));
+      if (b2) { ui.status(b2.text, 'warn'); return false; }
+      lastRun = { rowId: row.id, kind: 'list', title: t };
+      setJob({ ...idleJob(), phase: 'listing', kind: 'listSound', current: { id: row.id, title: t },
+        progress: { ...progressView({ phase: 'check', label: `Listing what is left of ${t}…` }), text: `Listing what is left of ${t}…` } });
+      setBusy(`Listing what is left of ${t}`);
+      keepAwake(true);
+      ui.status(`Listing what is left of ${t}. It only reads. Nothing is written.`);
+      let res = null, err = null;
+      try {
+        res = await transfer.listSoundOnOrba({ id: row.id, ...preset }, { consent: { kind: 'list', at: Date.now() }, expectedVersion: expectedVersion(), onStep: stepper() });
+      } catch (e) {
+        log(`list sound ${t}: ${logSafe(e)}`);
+        err = e;
+      } finally {
+        setBusy(null);
+        keepAwake(false);
+        setJob({ phase: 'idle' });
+        syncLatch();
+      }
+      const at = iso();
+      const x = res?.row ?? null;
+      const last = { id: row.id, at, result: x?.result ?? null, found: x?.found ?? null, of: x?.of ?? null, there: res?.there ?? null, versionOk: res?.versionOk === true, complete: res?.complete === true, changed: null };
+      setA({ lastListSound: last });
+      if (err) { showError(!err.details?.stopped && /control did not come back/i.test(err?.message || '') ? noControlVerify() : plainError(err)); return false; }
+      if (!controlBack(res)) { noteNoControl(); showError(noControlVerify()); return false; }
+      // Open question 10: another version changes no record, and orbaSeen is not written here.
+      if (res?.versionOk !== true) { noteOrbaChanged(); showError({ text: 'Your Orba changed since it was listed.', next: ORBA_NEXT }); return false; }
+      if (res.complete !== true || !x) { showError({ text: `The list of ${t} did not read every folder.`, next: 'Nothing was changed. Press it again.' }); return false; }
+      listedVersion = res.version;
+      bump();
+      const cur = rowById(row.id) || row;
+      let changed = null;
+      if (isRemoveForm(cur.lastResult)) changed = (await applyRemoveListing(cur, x, at)).changed;
+      else if (x.result === 'none') {
+        // SPEC 6.4: as recordListing's none.
+        const st = rowState(cur, bassNow()), place = st.recordKey || st.key;
+        if (place !== 'pc' && !(cur.source === 'connect' && place === 'connect')) {
+          if (cur.source === 'app') await update(cur.id, { awayCheckedAt: at, lastResult: 'not on the Orba', installedAt: null });
+          else if (cur.fileName) { writeConnectRecord(cur.fileName, { awayCheckedAt: at }); connectOnOrba.delete(cur.fileName); }
+          ledgerDrop(cur.id);
+          changed = 'none';
+        }
+        const rs = readRemove();
+        if (!rs.removeProven && rs.firstRemove?.id === cur.id) { try { await saveRemoveNow({ firstRemove: null }); } catch (e) { log(`first remove: ${logSafe(e)}`); } }
+      }
+      setA({ lastListSound: { ...last, changed } });
+      memVer++;
+      await refreshList().catch(() => {});
+      const text = x.result === 'all' ? `All of ${t} is on your Orba.` : x.result === 'some' ? `${x.found} of the ${x.of} files of ${t} are on your Orba.`
+        : x.result === 'none' ? `None of ${t} is on your Orba.` : `The files of ${t} on your Orba are not the ones this app has.`;
+      setJob({ progress: doneProgress(text) });
+      ui.status(text);
+      return true;
+    }
+    async function restartedNow() {
+      const b = restartedWhy(store.get());
+      if (b) throw own(b.text);
+      const sb = seenBack;
+      const ok = await confirmHere({ title: `Did your Orba start again normally, and does it play ${sb.bassAfterBack} as the Bass?`, danger: false, lines: [], confirmLabel: 'Yes, it did', cancelLabel: 'Not yet' });
+      if (!ok) { ui.status('Nothing was changed.'); return false; }
+      // An away, a load or a Bass change during the confirm voided seenBack.
+      if (seenBack !== sb || sb.conn !== connId || restartedWhy(store.get())) {
+        ui.status(restartedWhy(store.get())?.text ?? 'Unplug your Orba and plug it back in.', 'warn');
+        return false;
+      }
+      const statedAt = iso();
+      proofMem = { awayAt: sb.awayAt, backAt: sb.backAt, bassBeforeAway: sb.bassBeforeAway, bassAfterBack: sb.bassAfterBack, statedAt, conn: sb.conn };
+      sb.stated = true;
+      const r = readRemove();
+      const patch = { restartProof: { awayAt: sb.awayAt, backAt: sb.backAt, bassBeforeAway: sb.bassBeforeAway, bassAfterBack: sb.bassAfterBack, statedAt } };
+      // Plan 2.5 step 8: only a statement after a full remove of this app counts, once.
+      if (r.lastRemoveFull && !r.lastRemoveCounted) {
+        patch.removesPassed = Math.min(99, r.removesPassed + 1);
+        patch.lastRemoveCounted = true;
+        if (!r.removeProven) { patch.removeProven = statedAt; patch.firstRemove = null; }
+      }
+      const prev = persist ? Object.fromEntries(Object.keys(patch).map(k => [k, settingsNow()[k] ?? null])) : null;
+      setA({ removeStating: true });
+      try { await saveRemoveNow(patch); } catch (e) {
+        setA({ removeStating: false });
+        // Not noted (the checkers' RESTARTED-NOTED-ON-FAIL): no proof is kept, nothing is counted, and the statement is
+        // offered again. The settings may hold the patch already (the save worked, the flush did not): they go back.
+        log(`restart proof: ${logSafe(e)}`);
+        if (prev) { try { settingsApi.save(prev); } catch (e2) { log(`restart proof: ${logSafe(e2)}`); } }
+        if (proofMem?.statedAt === statedAt) proofMem = null;
+        sb.stated = false;
+        bump();
+        showError({ text: 'The app could not note this on this PC.', next: `Nothing was changed. Press ${RESTARTED_LABEL} again.` });
+        return false;
+      }
+      setA({ removeStating: false });
+      bump();
+      ui.status('Noted: your Orba started again.');
+      return true;
+    }
+    // Plan 2.12: the close flow's engine side. A close asked while a remove runs stops it after the file it is on; the
+    // window is closed (closeReady) only after the end records, or at once when nothing runs.
+    const closeReady = () => { try { host.closeReady?.()?.catch?.(() => {}); } catch { /* best effort */ } };
+    function stopRemove() {
+      // While the start records are written (removeStarting) the remove is starting: it is stopped before its run, and
+      // closeReady comes after its records, as for a run (the checkers' STOP-IN-START-WINDOW).
+      if (removeRunning || A().removeStarting) { removeCancel = true; log('close asked: the remove stops after the file it is on'); }
+      else closeReady();
+    }
+    try { host.onStopRemove?.(() => stopRemove()); } catch (e) { log(`onStopRemove: ${e?.message || e}`); }
+
     // ---- F3: the checklist's own refreshes (Artiphon Connect, the backup) ---------------------------
     let shown = false, refreshTimer = null;
     async function refreshConnect() {
@@ -2911,6 +3919,25 @@ export default {
     // yet) followed by the first 'ready' is not a replug.
     let seenReady = device.status === 'ready', gone = false;
     device.on('status', st => {
+      // P4b2a (plan 2.4): an away and a back for the restart rule. Never inside a hold (a run, the port held): an unplug
+      // during a run is never an away-and-back. Every status other than 'ready' after a ready starts a new connection.
+      // A remove writing its start records (removeStarting) holds no port: an unplug then is an away, and the end of
+      // that remove voids any back seen after it (voidProofs('a remove ended')), so it never counts.
+      const inHold = device.held != null || removeRunning || jobRuns(store.get());
+      if (st === 'searching' && seenReady) {
+        const prev = connId;
+        connId += 1;
+        away = inHold ? null : { awayAt: iso(), bassBeforeAway: polled?.conn === prev ? polled.name : null, layout: polled?.conn === prev ? polled.layout : null, conn: prev };
+        bump();
+      } else if ((st === 'connecting' || st === 'error') && seenReady) {
+        connId += 1;
+        bump();
+      } else if (st === 'ready' && away && !inHold && away.conn < connId) {
+        seenBack = { awayAt: away.awayAt, backAt: iso(), bassBeforeAway: away.bassBeforeAway, bassAfterBack: null, layoutSame: !!away.layout && away.layout === currentLayout(), conn: connId, stated: false };
+        away = null;
+        captureBack();
+        bump();
+      }
       if (st === 'searching') {
         if (!seenReady) return;   // the start of the app, not a disconnect
         gone = true;
@@ -3012,6 +4039,11 @@ export default {
     def({ id: 'addsound.panel', label: 'New sound: show a panel', external: false, noKey: true, burstMs: 150, run: quiet(({ panel } = {}) => setPanel(panel)) });
     def({ id: 'addsound.tick', label: 'Check four things: all four are true', external: false, noKey: true, burstMs: 800, run: args => tick(args) });
     def({ id: 'addsound.listOrba', label: LIST_ORBA_LABEL, external: false, noKey: true, enabled: s => !listBlocker(s, env(s)), run: quiet(checkOrba) });
+    // P4b2a (plan 2.1): the remove's four presses. Remove and Finish only open the engine's confirm (focus on Keep it).
+    def({ id: 'addsound.remove', label: 'Remove the chosen sound from the Orba', external: false, noKey: true, enabled: s => !removeWhy(s, selOf(s)), run: quiet(args => removeRow(args)) });
+    def({ id: 'addsound.finishRemove', label: 'Finish removing the chosen sound', external: false, noKey: true, enabled: s => !removeWhy(s, selOf(s), { finish: true }), run: quiet(args => finishRemoveRow(args)) });
+    def({ id: 'addsound.listSound', label: 'List what is left of the chosen sound', external: false, noKey: true, enabled: s => !listSoundWhy(s, selOf(s)), run: quiet(args => listSoundRow(args)) });
+    def({ id: 'addsound.restarted', label: 'I switched my Orba off and on', external: false, noKey: true, enabled: s => !restartedWhy(s), run: quiet(restartedNow) });
     def({ id: 'addsound.report', label: 'Save a problem report', external: false, noKey: true, enabled: s => !jobBusy(s), run: quiet(report) });
     def({ id: 'addsound.say', label: 'Say where I am and what comes next', keys: ['KeyI'], burstMs: 500, run: () => say() });
 
@@ -3045,7 +4077,23 @@ export default {
         case 'addsound.hear': return d.phase === 'ready' ? null : 'Choose a sound first.';
         case 'addsound.clear': return d.phase === 'empty' ? 'No sound file is chosen.' : null;
         case 'addsound.pageNext': case 'addsound.pagePrev': return pages() > 1 ? null : 'All your sounds fit on this page.';
+        case 'addsound.remove': case 'addsound.finishRemove': case 'addsound.listSound': case 'addsound.restarted': return whyNotKey(id, args)?.text ?? null;
         default: return actions.isEnabled(id) ? null : `${actions.get(id)?.label || id} is not available right now.`;
+      }
+    }
+    /**
+     * P4b2a (plan 2.8): the same reasons as { key, text } (null when it can run) for the four remove presses; args.id
+     * explains that row, without it the chosen one. Any other id gives whyNot's text as { key: 'other', text }.
+     */
+    function whyNotKey(id, args = {}) {
+      const s = store.get();
+      const row = args?.id ? rowById(args.id) : selOf(s);
+      switch (id) {
+        case 'addsound.remove': return removeWhy(s, row, { finish: false });
+        case 'addsound.finishRemove': return removeWhy(s, row, { finish: true });
+        case 'addsound.listSound': return listSoundWhy(s, row);
+        case 'addsound.restarted': return restartedWhy(s);
+        default: { const t = whyNot(id, args); return t ? { key: 'other', text: t } : null; }
       }
     }
 
@@ -3055,6 +4103,22 @@ export default {
     if (leftover?.kind === 'load') {
       const run = runOfMarker(leftover);
       leftoverLoad = { ids: [run.rowId, run.altId].filter(Boolean) };
+    }
+    // P4b2a (plan 2.11, critique SAFETY 2): a remove the app was closed or crashed in. Any delete of it may have gone out:
+    // the start time of this app run is later than all of them, so every remove needs a proof made in this app run.
+    if (leftover?.kind === 'remove') {
+      const run = runOfMarker(leftover);
+      const ids = [run.rowId, run.altId].filter(Boolean);
+      const at = iso();
+      leftoverRemove = { ids, at };
+      const rs = readRemove();
+      const first = {};
+      if (!rs.removeProven && ids.length) {
+        if (rs.firstRemove && ids.includes(rs.firstRemove.id)) first.firstRemove = { ...rs.firstRemove, presetGoneAt: rs.firstRemove.presetGoneAt ?? at };
+        else if (!rs.firstRemove) first.firstRemove = { id: ids[0], title: run.title || '', startedAt: at, presetGoneAt: at, finishedAt: null };
+      }
+      try { await saveRemoveNow({ lastRemoveAt: at, lastRemoveFull: false, lastRemoveCounted: false, ...first }); } catch (e) { log(`leftover remove: ${logSafe(e)}`); }
+      log(`start: a remove of ${run.title || 'a sound'} was cut off; every remove needs a restart proof made in this app run`);
     }
 
     // SPEC 7 item 2: the records the removed setup steps left in settings (read only by migrateRecords) become My
@@ -3145,6 +4209,17 @@ export default {
       preflight: () => preflightNow(),
       /** B1: what this app knows of the Orba: orbaSeen, the changed mark, and the `orba` item now. */
       orba: () => ({ seen: readOrbaSeen(), changed: orbaChanged, item: orbaItem(), expectedVersion: expectedVersion() }),
+      /** P4b2a (plan 2.8): { key, text } for the remove presses (null when it can run). */
+      whyNotKey,
+      /** P4b2a (plan 4.2): the remove settings and this connection's away-and-back (never a proof itself). */
+      removeState,
+      /** P4b2a (plan 4.2): the plan cache entry of a row for the REMOVE screen: exact is false where fewer files may be there. */
+      removeInfo(id) {
+        const row = rowById(id), e = row ? removePlans.get(row.id) : null;
+        if (!e) return null;
+        const st = rowState(row, bassNow()), place = st.recordKey || st.key;
+        return { title: e.title, fileCount: e.fileCount, totalBytes: e.totalBytes, presetName: e.presetName, key: e.key, exact: !['stopped', 'partial'].includes(place) };
+      },
     };
   },
 };
