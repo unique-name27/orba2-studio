@@ -47,6 +47,8 @@ function makeSound({ stem = 'Bassy', presetHex = 'a', poolHex = 'b', count = 3, 
     keptAt: null, bassBefore: null, backRef: null,   // v1: the stored manifest always has these (missing reads as null)
     // P1 (SPEC 5.5 [B3], 4.3): the load and listing marks, null until set (missing reads as null too).
     failedAt: null, failedWhy: null, unclearAt: null, lastBassAt: null, awayCheckedAt: null, foundAt: null,
+    // P4b2a (SPEC 6.5 D3/D4, plan 2.2): the remove marks, null until set (missing reads as null too).
+    removedAt: null, removeStartedAt: null,
   };
   return { id, poolFolder, presetBytes, samples, manifest };
 }
@@ -328,7 +330,7 @@ const INCEPTION_FILE = 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset';
 
 test('v1 keep fields: keptAt, bassBefore and backRef read as null when missing and round-trip through update -> list -> update', async () => {
   assert.deepEqual(UPDATE_KEYS, ['installedAt', 'loadedAt', 'lastResult', 'keptAt', 'bassBefore', 'backRef',
-    'failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt']);
+    'failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt', 'removedAt', 'removeStartedAt']);
   assert.ok(PRESET_FILE_RE.test(STOCK_FILE) && PRESET_FILE_RE.test(INCEPTION_FILE));
   const root = tempDir();
   const store = createSoundStore(root);
@@ -518,6 +520,47 @@ test('P1 marks (SPEC 5.5, 4.3): failedAt, failedWhy, unclearAt, lastBassAt, away
   // A stored sound.json with a bad mark is not listed as a good sound (cleanManifest refuses it).
   const bad = readDoc(root, s.id);
   bad.manifest.failedWhy = 'broken';
+  writeDoc(root, s.id, bad);
+  await assert.rejects(createSoundStore(root).read(s.id), refused(/^refused: /));
+});
+
+test('P4b2a marks (SPEC 6.5 D3/D4, plan 2.2): removedAt and removeStartedAt read as null when missing, round-trip with the remove forms of lastResult, and are checked', async () => {
+  const root = tempDir();
+  const store = createSoundStore(root);
+  const s = makeSound();
+  await store.save(s);
+  const MARKS = ['removedAt', 'removeStartedAt'];
+  // A sound.json from before P4b2a (no such fields) reads with nulls.
+  const doc0 = readDoc(root, s.id);
+  for (const k of MARKS) delete doc0.manifest[k];
+  writeDoc(root, s.id, doc0);
+  for (const fresh of [store, createSoundStore(root)]) {
+    const m = (await fresh.list())[0].manifest;
+    assert.deepEqual(MARKS.map(k => m[k]), [null, null]);
+  }
+  const at = '2026-12-06T10:05:00.000Z', later = '2026-12-06T10:06:00.000Z';
+  // The remove's own forms: written before the first delete, then Partly removed, then removed.
+  let r = await store.update(s.id, { lastResult: `removing ${at}`, removeStartedAt: at });
+  assert.deepEqual([r.manifest.lastResult, r.manifest.removeStartedAt, r.manifest.removedAt], [`removing ${at}`, at, null]);
+  r = await store.update(s.id, { lastResult: 'partly removed 9 of 10' });
+  assert.deepEqual([r.manifest.lastResult, r.manifest.removeStartedAt], ['partly removed 9 of 10', at], 'every later form keeps removeStartedAt');
+  await store.update(s.id, { lastResult: 'removed', removedAt: later, installedAt: null, foundAt: null });
+  let m = (await createSoundStore(root).list())[0].manifest;
+  assert.deepEqual([m.lastResult, m.removedAt, m.removeStartedAt, m.installedAt], ['removed', later, at, null]);
+  // Put back exactly as before (a refusal with nothing sent): null is a value too.
+  await store.update(s.id, { lastResult: null, removeStartedAt: null });
+  m = (await store.read(s.id)).manifest;
+  assert.deepEqual([m.lastResult, m.removeStartedAt, m.removedAt], [null, null, later]);
+  // Refused: a mark that is not a time; nothing changes.
+  const before = readDoc(root, s.id);
+  for (const [what, patch] of Object.entries({
+    'removedAt not a time': { removedAt: 'soon' }, 'removedAt a number': { removedAt: Date.now() }, 'removedAt empty': { removedAt: '' },
+    'removeStartedAt an object': { removeStartedAt: {} }, 'removeStartedAt not a time': { removeStartedAt: 'x' },
+  })) await assert.rejects(store.update(s.id, patch), refused(/^refused: /), what);
+  assert.deepEqual(readDoc(root, s.id), before, 'refused updates changed nothing');
+  // A stored sound.json with a bad remove mark is not listed as a good sound (cleanManifest refuses it).
+  const bad = readDoc(root, s.id);
+  bad.manifest.removeStartedAt = 'yesterday';
   writeDoc(root, s.id, bad);
   await assert.rejects(createSoundStore(root).read(s.id), refused(/^refused: /));
 });
