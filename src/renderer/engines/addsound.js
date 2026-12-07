@@ -979,9 +979,7 @@ const msOf = v => { const n = Date.parse(String(v)); return Number.isFinite(n) ?
 /**
  * Plan 2.4: the remove settings, cleaned. A value that is missing or cannot be read falls back to the strict side: no
  * removeProven (first-remove mode), removesPassed 0 (a proof before every remove), lastRemoveFull and lastRemoveCounted
- * false (nothing is counted). restartProof is kept for the reports only and is never read as a proof. restartKept is the
- * last statement with what the Orba held then (its content version, USB setting and listing print): a later app run
- * reads it as a proof only while all three and the Bass are the same (keptProofOk).
+ * false (nothing is counted). restartProof is kept for the reports only and is never read as a proof.
  */
 export function cleanRemoveState(settings = {}) {
   const s = settings && typeof settings === 'object' && !Array.isArray(settings) ? settings : {};
@@ -989,42 +987,15 @@ export function cleanRemoveState(settings = {}) {
   const rp = obj(s.restartProof);
   const restartProof = rp && isIso(rp.awayAt) && isIso(rp.backAt) && isIso(rp.statedAt)
     ? { awayAt: rp.awayAt, backAt: rp.backAt, bassBeforeAway: name60(rp.bassBeforeAway), bassAfterBack: name60(rp.bassAfterBack), statedAt: rp.statedAt } : null;
-  const rk = obj(s.restartKept);
-  const short = (v, max) => (typeof v === 'string' && v && v.length <= max ? v : null);
-  const restartKept = rk && isIso(rk.awayAt) && isIso(rk.backAt) && isIso(rk.statedAt)
-    ? { awayAt: rk.awayAt, backAt: rk.backAt, bassBeforeAway: name60(rk.bassBeforeAway), bassAfterBack: name60(rk.bassAfterBack), statedAt: rk.statedAt,
-      contentVersion: short(rk.contentVersion, 80), layout: short(rk.layout, 20), listPrint: short(rk.listPrint, 40) } : null;
   const n = s.removesPassed;
   const fr = obj(s.firstRemove);
   // A firstRemove whose id is readable is kept, whatever its times: it holds every other sound (firstRemoveOther).
   const firstRemove = fr && ledgerId(fr.id) ? { id: fr.id, title: typeof fr.title === 'string' ? fr.title.slice(0, 64) : '', startedAt: isoOrNull(fr.startedAt),
     presetGoneAt: isoOrNull(fr.presetGoneAt), finishedAt: isoOrNull(fr.finishedAt) } : null;
   return {
-    restartProof, restartKept, removesPassed: Number.isInteger(n) && n >= 0 && n <= 99 ? n : 0, lastRemoveAt: isoOrNull(s.lastRemoveAt),
+    restartProof, removesPassed: Number.isInteger(n) && n >= 0 && n <= 99 ? n : 0, lastRemoveAt: isoOrNull(s.lastRemoveAt),
     lastRemoveFull: s.lastRemoveFull === true, lastRemoveCounted: s.lastRemoveCounted === true, removeProven: isoOrNull(s.removeProven), firstRemove,
   };
-}
-/**
- * A short print of a complete listing: which of the app's sounds are on the Orba, how much of each, and how many folders
- * it has no name for. The same print in a later app run means the Orba holds the same sounds (a sound added by another
- * app adds a folder; one removed or changed changes a row).
- */
-export function listPrintOf(res) {
-  const rows = (Array.isArray(res?.rows) ? res.rows : []).filter(x => x && x.result != null && x.result !== 'none')
-    .map(x => `${x.id}:${x.result}:${x.found ?? ''}:${x.of ?? ''}`).sort();
-  const text = `${rows.join('|')}#${Number(res?.unnamedFolders) || 0}`;
-  let a = 0x811c9dc5, b = 0x9747b28c;
-  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x5bd1e995); }
-  return `${(a >>> 0).toString(16).padStart(8, '0')}${(b >>> 0).toString(16).padStart(8, '0')}`;
-}
-/**
- * A statement kept from an earlier app run (or connection) is a proof now only when this app run's complete listing
- * reads the same content version and print, on the same USB setting, and the Bass now is the Bass after that back.
- * now: { version (removeVersion()), print, layout, bass }. Anything missing is the strict side: no proof.
- */
-export function keptProofOk(kept, now = {}) {
-  if (!kept || !kept.contentVersion || !kept.listPrint || !kept.layout || !kept.bassAfterBack) return false;
-  return now.version === kept.contentVersion && now.print === kept.listPrint && now.layout === kept.layout && now.bass === kept.bassAfterBack;
 }
 export const RESTART_DUE_TEXT = 'First pick another Bass, then, with this app open, unplug your Orba, switch it off and on, and plug it back in.';
 export const RESTART_STATE_TEXT = 'Press I switched my Orba off and on… first.';
@@ -1646,16 +1617,13 @@ export default {
 
     // ---- P4b2a (plan 2.4): the remove's memory and settings -------------------------------------------------------------
     // Memory only, never read back from settings: the connection count, the last Bass polled while ready, an away and a
-    // back seen in this app run, the statement made in it, and the version and print of a complete listing made in it.
-    // The one thing read back is restartKept (the last statement), and only through keptProofOk.
+    // back seen in this app run, the statement made in it, and the version of a complete listing made in it.
     let connId = 0;             // +1 on every device status other than 'ready' once the Orba was ready (also during a hold)
     let polled = null;          // { name, conn, layout }: the last Bass name the store showed while ready
     let away = null;            // { awayAt, bassBeforeAway, layout, conn }: a 'searching' after a ready, never inside a hold
     let seenBack = null;        // { awayAt, backAt, bassBeforeAway, bassAfterBack, layoutSame, conn, stated }
     let proofMem = null;        // { awayAt, backAt, bassBeforeAway, bassAfterBack, statedAt, conn }: stated in this app run
     let listedVersion = null;   // the content version of the last complete listing in this app run (plan 2.7)
-    let listPrint = null;       // listPrintOf that listing; null again once a proof is voided (a load or a remove may follow)
-    let listPrintConn = -1;     // the connection that listing ran on: a kept statement counts only with a listing on this one
     const removePlans = new Map();   // id -> the plan cache entry (plan 2.7): display and the rule only, never a run
     const planReading = new Map();   // id -> true while its read runs; 'again' when asked again during it
     let leftoverRemove = null;  // { ids, at } from a remove marker left at start (plan 2.11)
@@ -1696,43 +1664,20 @@ export default {
       if (persist) settingsApi.save({ connectSounds: next }); else connectSoundsMem = next;
       memVer++;
     };
-    /** The statement kept from an earlier app run or connection, while the Orba still holds what it held then; or null. */
-    const keptNow = (r = readRemove()) => {
-      const k = r.restartKept;
-      if (!k) return null;
-      const dv = store.get().device;
-      const bass = dv?.status === 'ready' ? dv.state?.bassName ?? null : null;
-      // The print of a listing on an earlier connection says nothing of what the Orba holds now (the review's KEPT-PRINT-NOT-THIS-CONN).
-      const print = listPrintConn === connId ? listPrint : null;
-      return keptProofOk(k, { version: removeVersion(), print, layout: currentLayout(), bass: name60(bass) }) ? k : null;
-    };
-    /** The proof the rule reads: the statement of this connection, else a kept one that still holds. */
-    const proofNow = (r = readRemove()) => (proofMem && proofMem.conn === connId ? proofMem : keptNow(r));
     /** Plan 2.4: the remove settings and this connection's away-and-back, as the rule and P5 read them. */
     const removeState = () => {
       const r = readRemove();
-      const kept = proofMem?.conn === connId ? null : keptNow(r);
       const sb = seenBack && seenBack.conn === connId ? seenBack : null;
       return {
         removeProven: r.removeProven, removesPassed: r.removesPassed, lastRemoveAt: r.lastRemoveAt, lastRemoveFull: r.lastRemoveFull,
         lastRemoveCounted: r.lastRemoveCounted, firstRemove: r.firstRemove, seen: !!sb, stated: !!sb?.stated, bassAfterBack: sb?.bassAfterBack ?? null,
-        due: r.removesPassed < 3 && !!r.lastRemoveAt && proofMem?.conn !== connId && !(kept && msOf(kept.awayAt) > msOf(r.lastRemoveAt)),
+        due: r.removesPassed < 3 && !!r.lastRemoveAt && proofMem?.conn !== connId,
       };
     };
     /** Plan 2.4: every proof that exists was made after every event that voids it (no clock is needed). */
-    /** The kept statement ends (saved now, flushed with the next save): no later app run reads it again. */
-    const dropKept = why => {
-      if (!readRemove().restartKept) return;
-      log(`kept restart statement ended: ${why}`);
-      if (persist) saveSetting('restartKept', null);
-      else removeMem = { ...removeMem, restartKept: null };
-      memVer++;
-      bump();
-    };
     const voidProofs = why => {
       if (proofMem || seenBack || away) log(`restart proof voided: ${why}`);
-      proofMem = null; seenBack = null; away = null; listPrint = null; listPrintConn = -1;
-      dropKept(why);
+      proofMem = null; seenBack = null; away = null;
       bump();
     };
     /** The first Bass name the store shows as ready on the connection of the back (open question 11). */
@@ -1745,9 +1690,6 @@ export default {
     const checkBassSame = bn => {
       if (!bn) return;
       if ((seenBack?.bassAfterBack && seenBack.bassAfterBack !== bn) || (proofMem?.bassAfterBack && proofMem.bassAfterBack !== bn)) voidProofs('the Bass changed after the Orba came back');
-      // A kept statement of another Bass ends by itself: an away and back seen now stays (the review's KEPT-BASS-VOIDS-BACK).
-      const kb = readRemove().restartKept?.bassAfterBack ?? null;
-      if (kb && kb !== name60(bn)) dropKept('the Bass is not the one of the kept statement');
     };
 
     // ---- store slice -----------------------------------------------------------------------
@@ -3266,19 +3208,7 @@ export default {
             if (news) writeOrbaSeen({ layout, contentVersion: res.version, at: iso() });
             orbaChanged = false;
             // P4b2a (plan 2.7): a complete listing of this app run is the version a remove runs against.
-            if (res.complete) {
-              listedVersion = res.version;
-              listPrint = listPrintOf(res);
-              listPrintConn = connId;
-              // The statement of this connection is kept with what this listing read (it was made before any listing, or
-              // the Orba changed since through this app, as the in-memory proof allows).
-              const k = readRemove().restartKept;
-              if (k && proofMem && proofMem.conn === connId && k.statedAt === proofMem.statedAt
-                && (k.listPrint !== listPrint || k.contentVersion !== res.version)) {
-                const next = { ...k, contentVersion: res.version, listPrint, layout: currentLayout() };
-                if (persist) saveSetting('restartKept', next); else removeMem = { ...removeMem, restartKept: next };
-              }
-            }
+            if (res.complete) listedVersion = res.version;
           }
           setA({ lastList: { at: iso(), version: res.version, complete: !!res.complete, unnamedFolders: Number(res.unnamedFolders) || 0,
             rows: (res.rows || []).map(x => ({ id: x.id, result: x.result ?? null, found: x.found ?? null, of: x.of ?? null })) } });
@@ -3427,7 +3357,7 @@ export default {
     const ruleFor = (row, plan) => {
       const r = readRemove();
       return restartRuleOf(row, plan, {
-        proof: proofNow(r), seen: seenBack && seenBack.conn === connId ? seenBack : null,
+        proof: proofMem && proofMem.conn === connId ? proofMem : null, seen: seenBack && seenBack.conn === connId ? seenBack : null,
         removesPassed: r.removesPassed, lastRemoveAt: r.lastRemoveAt, firstRemove: r.firstRemove, leftover: !!row && !!leftoverRemove?.ids.includes(row.id),
       });
     };
@@ -3563,7 +3493,7 @@ export default {
             if (START_KEYS.some(k => JSON.stringify(nowS[k] ?? null) !== JSON.stringify(settingsBefore[k]))) settingsApi.save(settingsBefore);
           } catch (e3) { log(`remove ${t}: the settings: ${logSafe(e3)}`); }
         }
-        else removeMem = { ...memBefore, restartKept: null };   // the kept statement stays voided, as in a real run
+        else removeMem = memBefore;
         setA({ removeStarting: false });
         log(`remove ${t}: the start record: ${logSafe(e)}`);
         showErrorFor('remove', cur, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' });
@@ -3822,11 +3752,6 @@ export default {
       sb.stated = true;
       const r = readRemove();
       const patch = { restartProof: { awayAt: sb.awayAt, backAt: sb.backAt, bassBeforeAway: sb.bassBeforeAway, bassAfterBack: sb.bassAfterBack, statedAt } };
-      // Kept for a later app run with what the Orba holds now; without a complete listing in this run the version and print
-      // stay empty until one (the listing fills them while this statement still holds).
-      const v = removeVersion();
-      // The listing may be from before the away: a later app run counts it only when its own fresh listing reads the same.
-      patch.restartKept = { ...patch.restartProof, contentVersion: v, listPrint: v ? listPrint : null, layout: currentLayout() };
       // Plan 2.5 step 8: only a statement after a full remove of this app counts, once.
       if (r.lastRemoveFull && !r.lastRemoveCounted) {
         patch.removesPassed = Math.min(99, r.removesPassed + 1);

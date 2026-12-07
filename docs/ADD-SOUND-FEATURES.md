@@ -51,10 +51,7 @@ use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with 
   app open, the user plays the Orba, unplugs it, switches it off and on, plugs it back in, and presses "I switched
   my Orba off and on…"; only then "Finish removing {t}…" shows. After each of the first three removes the same
   is needed before the next one. A sound that was ever the Bass can be removed only after another Bass was picked
-  and the Orba was switched off and on. The app keeps that statement when it is closed: in a later app run it
-  still counts once a fresh listing reads the same sounds on the Orba (the same content version, and the same
-  sounds of this app on it with no new folders), on the same USB setting and with the same Bass. A load, a remove
-  or a Bass change seen by the app ends it for good.
+  and the Orba was switched off and on.
 - **If it stops.** A lost answer leads to the usual stop screens; "List what is left of {t}…" then reads what is
   still there. The copy on this PC always stays (On this PC only, removed on that date), so the sound can be sent
   again. Help has an 11th topic, "Removing a sound". A problem report says how many sounds were removed.
