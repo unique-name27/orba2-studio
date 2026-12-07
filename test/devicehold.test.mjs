@@ -578,3 +578,28 @@ test('U after a new Bass and then a later Bass load: the block lifts, so U reach
     assert.equal(dev.journal.length, 0);
   } finally { dev._stopPolling(); }
 });
+
+// P4b2b (P4B-PLAN 2.15; SPEC 6.4, plan open question 5): the remove's hold reason holds and releases like the others.
+test('P4b2b holdForFiles(HOLD_REASONS.remove) holds and releases like every other reason; device.held is that text', async () => {
+  const { HOLD_REASONS, VERIFY_HOLD_REASON } = await import('../src/renderer/soundtransfer.js');
+  assert.equal(HOLD_REASONS.remove, 'Removing a sound');
+  assert.ok(HOLD_REASONS.remove.length <= 28, 'short enough for the grid’s read-only line');
+  assert.deepEqual(Object.keys(HOLD_REASONS), ['install', 'load', 'check', 'list', 'remove']);
+  const { dev, t } = await controlDevice();
+  try {
+    for (const reason of [...Object.values(HOLD_REASONS), VERIFY_HOLD_REASON]) {
+      assert.ok(dev._pollTimer, `${reason}: polling runs before the hold`);
+      const h = await dev.holdForFiles(reason);
+      assert.equal(dev.held, reason);
+      assert.deepEqual([dev.mode, dev.modeReason, dev._pollTimer], ['observe', reason, null], reason);
+      await assert.rejects(dev.set('tempo', 9000), { message: `The Orba is busy: ${reason}` });
+      await assert.rejects(dev.holdForFiles(HOLD_REASONS.remove), { message: `The Orba is busy: ${reason}` }, 'one hold at a time');
+      assert.equal(dev.sendToPart('lead', [0x90, 60, 100]), false, `${reason}: no notes while held`);
+      const r = await h.release();
+      assert.equal(r.mode, 'control', reason);
+      assert.deepEqual([dev.held, dev.mode], [null, 'control'], reason);
+      assert.ok(dev._pollTimer, `${reason}: polling is back`);
+      assert.ok(!Object.hasOwn(t, 'setPartOrder'), reason);
+    }
+  } finally { dev._stopPolling(); }
+});

@@ -221,3 +221,54 @@ test('P2 3.1: key A is My sounds (sounds.mine); All sounds (sounds.all) has no k
     if (had) globalThis.window = prev; else delete globalThis.window;
   }
 });
+
+// ---- P4b2b (P4B-PLAN 2.13, 2.14, 2.15; SPEC 6.5 D11): the close while removing, source checks (the behaviour is in
+// reports.test.mjs M1-M8, where the stand-in electron is; plan open question 6). -----------------------------------
+const mainSrc = () => readFileSync(new URL('../src/main/main.js', import.meta.url), 'utf8');
+const codeOnly = s => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+
+test('P4b2b main.js: main defers a close only for the busy kind removing (twice: the close and will-prevent-unload); BUSY_KINDS, the 30 s, one app:stopRemove; SPEC 6.5’s words', () => {
+  const main = mainSrc(), code = codeOnly(main);
+  assert.equal(code.split("busyKind === 'removing'").length - 1, 2, "busyKind === 'removing' exactly twice");
+  const close = /\n {2}win\.on\('close', e => \{\n([\s\S]*?)\n {2}\}\);\n/.exec(main)[1];
+  assert.ok(close.includes("    if (busyKind === 'removing') { e.preventDefault(); startRemoveClose('close'); return; }"), 'the close: called off, then the remove question');
+  const wpu = /\n {2}win\.webContents\.on\('will-prevent-unload', e => \{\n([\s\S]*?)\n {2}\}\);\n/.exec(main)[1];
+  assert.ok(wpu.includes("    if (!closeConfirmed && (busyKind === 'removing' || removeClose)) { startRemoveClose('reload'); return; }"), 'will-prevent-unload: the page stays (no preventDefault)');
+  assert.ok(wpu.indexOf("startRemoveClose('reload')") < wpu.indexOf('askCloseAnyway()'), 'before today’s question');
+  assert.ok(main.includes("\nconst BUSY_KINDS = Object.freeze(['removing']);\n"));
+  assert.ok(main.includes('\nconst REMOVE_CLOSE_MS = 30000;\n'));
+  assert.equal(code.split('REMOVE_CLOSE_MS').length - 1, 2, 'the 30 s is set once and used once');
+  assert.ok(main.includes("removeClose = { action, timer: setTimeout(() => endRemoveClose('timeout'), REMOVE_CLOSE_MS) };"));
+  assert.equal(code.split("'app:stopRemove'").length - 1, 1, 'app:stopRemove in one place');
+  assert.ok(code.includes("win.webContents.send('app:stopRemove');"));
+  assert.ok(code.indexOf('if (!askCloseRemove()) return;') < code.indexOf("win.webContents.send('app:stopRemove');"), 'sent only after Close anyway');
+  assert.ok(code.indexOf('if (removeClose) return;') < code.indexOf('if (!askCloseRemove()) return;'), 'asked once');
+  // SPEC 6.5 D11, as written: the title, the text and the two buttons; Keep it open is the default (Enter and Esc).
+  assert.ok(main.includes('const REMOVE_QUESTION = t => `Close the app while it removes ${t}?`;'));
+  assert.ok(main.includes("const REMOVE_DETAIL = 'The app stops after the file it is deleting now. Some files may stay on your Orba. The next start offers to check them.';"));
+  assert.ok(main.includes("buttons: ['Keep it open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true,"));
+  assert.ok(main.includes("ipcMain.handle('app:closeReady', mainOnly(() => endRemoveClose('ready')));"));
+  // clearBusy (a crashed or reloaded page, a closed window) ends a close that waits, with its timer.
+  assert.ok(main.includes('  if (removeClose) { clearTimeout(removeClose.timer); removeClose = null; }\n}'));
+  // The plain-words rules hold for the words added here.
+  const words = main.match(/^const REMOVE_(QUESTION|DETAIL) = [^\n]*$/gm);
+  assert.equal(words.length, 2);
+  for (const w of ['preset', 'sample', 'rung', 'latch', 'transcript']) assert.doesNotMatch(words.join('\n'), new RegExp(w, 'i'), w);
+});
+
+test('P4b2b app.js: UNLOAD_GUARDED has removing, and a remove writing its start records (removeStarting) counts as removing', () => {
+  const app = src('app.js'), code = codeOnly(app);
+  assert.ok(code.includes("const UNLOAD_GUARDED = new Set(['sending', 'loading', 'checking', 'listing', 'removing']);"));
+  const m = /\nconst unloadPhase = (as => \([^\n]*\));\n/.exec(code);
+  assert.ok(m, 'unloadPhase is one arrow function');
+  const unloadPhase = new Function(`return ${m[1]};`)();
+  const guarded = new Set(['sending', 'loading', 'checking', 'listing', 'removing']);
+  for (const [as, want] of [[{ removeStarting: true, job: { phase: 'idle' } }, 'removing'], [{ removeStarting: true }, 'removing'], [{ job: { phase: 'removing' } }, 'removing'],
+    [{ job: { phase: 'sending' }, removeStarting: false }, 'sending'], [{ job: { phase: 'idle' } }, 'idle'], [{ removeStarting: 'yes', job: { phase: 'idle' } }, 'idle'], [undefined, undefined], [null, undefined]]) {
+    assert.equal(unloadPhase(as), want, JSON.stringify(as));
+  }
+  assert.equal(guarded.has(unloadPhase({ removeStarting: true, job: { phase: 'idle' } })), true);
+  const bu = code.slice(code.indexOf("window.addEventListener('beforeunload'"));
+  assert.match(bu.slice(0, 200), /^window\.addEventListener\('beforeunload', e => \{\n {2}const jp = unloadPhase\(store\.get\(\)\.addSound\);\n {2}if \(UNLOAD_GUARDED\.has\(jp\)\) \{ e\.preventDefault\(\); e\.returnValue = ''; \}/);
+  assert.equal(code.split('unloadPhase(').length - 1, 1, 'used once, in beforeunload');
+});

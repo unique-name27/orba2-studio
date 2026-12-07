@@ -511,8 +511,8 @@ test('app.js: Undo is off unless the Add sound job is idle; closing or reloading
   assert.ok(start > app.indexOf('const addSoundIdle'), 'defined before Undo');
   const undo = app.slice(start, app.indexOf('run:', start));
   assert.match(undo, /enabled: s => control\(s\) && s\.device\.journal > 0 && addSoundIdle\(s\)/);
-  // P1 (4.3): a listing reads the Orba too, so closing or reloading asks then as well.
-  assert.match(app, /const UNLOAD_GUARDED = new Set\(\['sending', 'loading', 'checking', 'listing'\]\);/);
+  // P1 (4.3): a listing reads the Orba too, so closing or reloading asks then as well. P4b2b (plan 2.14): and a remove.
+  assert.match(app, /const UNLOAD_GUARDED = new Set\(\['sending', 'loading', 'checking', 'listing', 'removing'\]\);/);
   const bu = app.slice(app.indexOf("window.addEventListener('beforeunload'"));
   assert.match(bu.slice(0, 200), /if \(UNLOAD_GUARDED\.has\(jp\)\) \{ e\.preventDefault\(\); e\.returnValue = ''; \}/);
   // When a job starts or ends the action buttons show their availability again.
@@ -715,7 +715,7 @@ test('confirm: Yes is placed away from the press by the button row\'s own middle
   assert.match(src, /const yesLeft = lastPointer\.x >= row\.left \+ row\.width \/ 2;/);
 });
 
-test('P2 (P1 check watch item): a confirm whose Yes changes nothing (danger: false) has a plain Yes, not a red one; every Yes has data-yes; only the listing asks so', async () => {
+test('P2 (P1 check watch item): a confirm whose Yes changes nothing (danger: false) has a plain Yes, not a red one; every Yes has data-yes; only the two listings and the restart statement ask so', async () => {
   const { ui } = makeUI({ speakOn: false });
   screen('addsound.listOrba');
   let p = ui.confirm({ title: 'List what is on your Orba?', body: 'The app only reads.', confirmLabel: 'List it', cancelLabel: 'Not now', danger: false });
@@ -734,9 +734,20 @@ test('P2 (P1 check watch item): a confirm whose Yes changes nothing (danger: fal
   assert.equal(byText('Not now').getAttribute('data-yes'), null, 'Not now is not the Yes');
   runEscape();
   assert.equal(await p, false);
-  // The engine: only "List what is on my Orba…" passes danger: false; confirmHere passes it on only when false.
+  // The engine: three confirms pass danger: false, each one that only reads or only notes the user's answer (P4b2a,
+  // OWN_CONFIRM_IDS): "List what is on my Orba…" (LIST_CONFIRM, the one call that ends with it), "List what is left of
+  // {t}…" and the statement "I switched my Orba off and on…". Every other confirm (a send, a load, a remove, Finish
+  // removing) keeps the red Yes. confirmHere passes it on only when false.
   const engine = readFileSync(new URL('../src/renderer/engines/addsound.js', import.meta.url), 'utf8');
   assert.equal(engine.match(/danger: false \}\);/g)?.length, 1);
+  const plainYes = engine.split('\n').filter(l => /confirmHere\(\{/.test(l) && /\bdanger: false\b/.test(l));
+  assert.equal(plainYes.length, 3, plainYes.join('\n'));
+  assert.ok(plainYes.some(l => l.includes('confirmHere({ title: LIST_CONFIRM.title,')), 'List what is on my Orba…');
+  assert.ok(plainYes.some(l => l.includes('confirmHere({ title: `List what is left of ${t} on your Orba?`, danger: false,')), 'List what is left of {t}…');
+  assert.ok(plainYes.some(l => l.includes('confirmHere({ title: `Did your Orba start again normally, and does it play ${sb.bassAfterBack} as the Bass?`, danger: false,')), 'the statement');
+  const removes = engine.split('\n').filter(l => /confirmHere\(\{/.test(l) && l.includes('confirmLabel: `Remove ${t}`'));
+  assert.equal(removes.length, 2, 'Remove and Finish removing');
+  for (const l of removes) assert.doesNotMatch(l, /danger/, 'a remove keeps the red Yes');
   assert.match(engine, /confirmHere\(\{ title: LIST_CONFIRM\.title, lines: \[\.\.\.LIST_CONFIRM\.lines\], confirmLabel: LIST_CONFIRM\.confirmLabel, cancelLabel: LIST_CONFIRM\.cancelLabel, danger: false \}\);/);
   assert.match(engine, /async function confirmHere\(\{ title, lines: ls = null, body = null, confirmLabel, cancelLabel = 'Not now', danger = true \}\)/);
   assert.match(engine, /\.\.\.\(danger \? \{\} : \{ danger: false \}\)/);
