@@ -31,7 +31,30 @@ Part 1 replaces the Add sound screen. It has run on the simulated Orba only, not
   picture is grey on this page. The top line says "Bass now: X, one of your sounds" when the Bass is one of yours.
   A sound made in Artiphon Connect that My sounds lists shows "In My sounds", and Load's spot becomes "Open in My
   sounds" for it.
-- **Remove stays "Not yet"** (see the table at the end). It is part 2, after a test step on a throwaway sound.
+- **Remove is part 2** (below). It is no longer under "Not yet".
+
+## Part 2 of "My sounds": remove one of my sounds, built 2026-12-07, simulator only
+
+Part 2 removes one of the user's own sounds from the Orba. It has run on the simulated Orba only; its first real
+use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with the user at the Orba.
+
+- **Where.** Remove is on the screen of one of your sounds in My sounds, never its main button. It is hidden, with
+  the reason on the line under the text, when it cannot run: the sound is your Bass now, the Orba must first be
+  switched off and on, or the copy on this PC is still being read.
+- **Two steps.** "Remove {t} from your Orba?" says how many files go and how much space that frees ("up to" for
+  a send that stopped part way). Its main button first only reads ("Checking {t} on your Orba"), then asks. The
+  remove deletes the settings file first, then the sound files, file by file, and cannot be stopped part way.
+- **Nothing is removed** when any check fails, and the screen says why in plain words: the Bass, a song, a saved
+  slot or another sound that uses it, files that are not the ones this app has, a file the app cannot check, or the
+  restart rule.
+- **The restart rule.** The first remove stops after the settings file ("{t} is partly removed"). Then, with the
+  app open, the user plays the Orba, unplugs it, switches it off and on, plugs it back in, and presses "I switched
+  my Orba off and on…"; only then "Finish removing {t}…" shows. After each of the first three removes the same
+  is needed before the next one. A sound that was ever the Bass can be removed only after another Bass was picked
+  and the Orba was switched off and on.
+- **If it stops.** A lost answer leads to the usual stop screens; "List what is left of {t}…" then reads what is
+  still there. The copy on this PC always stays (On this PC only, removed on that date), so the sound can be sent
+  again. Help has an 11th topic, "Removing a sound". A problem report says how many sounds were removed.
 
 ## v1 (before the first real use): built 2026-11-30, simulator only
 
@@ -106,7 +129,6 @@ What they said (their memory, not checked on this Orba), and what it means here:
 
 | Feature | Why not yet |
 |---|---|
-| Remove one of my sounds from the Orba | Deleting files from an earlier session is outside the current safety rule; preset delete has never run on firmware 1.1.17. Needs its own test step on a throwaway sound. |
 | Load sounds into Drum, Chord or Lead | The per-part select registers (03@0021/0023/0024) have never been sent by this app. Needs a test step with stock presets first. |
 | Install missing factory sounds | The first factory install (R10) has never run, and every first load carries the boot-loop risk (F1). |
 | Install missing factory songs | Song writes and song select are unproven; one song can mean four first loads at once. |

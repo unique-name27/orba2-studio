@@ -373,12 +373,26 @@ export const SHOTS = Object.freeze({
   'stop-wait': ['stop', 'stop-wait'], 'stop-check': ['stop', 'stop-check'], finish: ['stop', 'finish'],
   // L1: Help over the longest STOP title ("Unplug the Orba, then plug it back in"): its one-line result fits.
   'help-stop-unplug': ['stop', 'help-stop'],
+  // P5 (SPEC 6.7, 8.2): a remove on the simulated Orba (REMOVE_SHOTS, from MINE: a starter sound sent as a user
+  // does, its screen in My sounds, Remove in ans0, then REMOVE's Main). A --mock run keeps the remove settings in
+  // memory, so its first remove is a first remove. stop-remove needs --mock-fault=delete-noanswer.
+  remove: ['mine', 'remove'], 'run-remove-check': ['mine', 'run-remove-check'], 'remove-confirm': ['mine', 'remove', true],
+  'run-remove': ['mine', 'run-remove'], 'removed-first': ['mine', 'removed-first'],
+  'partly-removed': ['mine', 'sound', false, null, 'partlyremoved'], 'restart-confirm': ['mine', 'sound', true, null, 'partlyremoved'],
+  'finish-confirm': ['mine', 'sound', true, null, 'partlyremoved'], removed: ['mine', 'removed'],
+  'refused-bass': ['mine', 'refused'], 'refused-song': ['mine', 'refused'], 'refused-restart': ['mine', 'refused'],
+  'stop-remove': ['mine', 'stop-wait'],
+  // SOUND of the Bass: Remove is hidden, and the result line says why (--mock-sounds=5).
+  'sound-removehidden': ['mine', 'sound', false, null, 'bass'],
 });
 // A WAV's first chunk going out: RxBulkTransfer (03 01 00 04) at buffer offset 0, type FILE_TRANSFER
 // (00 0c), file offset 0, data starting with RIFF.
 const isWavStart = p => p[0] === 0x03 && p[1] === 0x01 && p[2] === 0x00 && p[3] === 0x04 && p[4] === 0 && p[5] === 0 && p[6] === 0 && p[7] === 0x0c
   && p[12] === 0 && p[13] === 0 && p[14] === 0 && p[15] === 0 && p[16] === 0x52 && p[17] === 0x49 && p[18] === 0x46 && p[19] === 0x46;
 
+/** P5: the shots of a remove (removeWalk); each starts on MINE. */
+const REMOVE_SHOTS = Object.freeze(new Set(['remove', 'run-remove-check', 'remove-confirm', 'run-remove', 'removed-first', 'partly-removed', 'restart-confirm',
+  'finish-confirm', 'removed', 'refused-bass', 'refused-song', 'refused-restart', 'stop-remove']));
 /** The record a P2 recipe gives the first sound of the list (simulated store, this run only); bass: it is the Bass. */
 const SOUND_SEEDS = Object.freeze({
   'sound-found': { patch: at => ({ foundAt: at }) },
@@ -389,6 +403,7 @@ const SOUND_SEEDS = Object.freeze({
   'sound-failed': { patch: at => ({ installedAt: at, lastResult: 'on the Orba', failedAt: at, failedWhy: 'noAnswer' }) },
   'sound-failedbass': { patch: at => ({ installedAt: at, lastResult: 'on the Orba', failedAt: at, failedWhy: 'noAnswer' }), bass: true },
   'try-confirm': { patch: at => ({ installedAt: at, lastResult: 'on the Orba', failedAt: at, failedWhy: 'error' }) },
+  'sound-removehidden': { patch: at => ({ installedAt: at, lastResult: 'on the Orba' }), bass: true },
 });
 
 async function runShotHook(el, ctx, want, view) {
@@ -686,6 +701,7 @@ async function runShotHook(el, ctx, want, view) {
 
   // MINE and one sound (P2): the list, a listing, and each place of SOUND (SPEC 4.2).
   async function mineWalk(to) {
+    if (REMOVE_SHOTS.has(to)) return removeWalk(to);
     if (!(await onMine())) return;
     if (to === 'sounds-empty') {
       // The Connect-made sounds on this PC are left out of this window's library (the store only), so the list is empty.
@@ -727,6 +743,109 @@ async function runShotHook(el, ctx, want, view) {
     }
     if (!(await pressCell(i)) || !(await screenIs('sound', 5000))) return;
     if (to === 'try-confirm') { await pressSpot('alt'); await leaveOpen('try again'); }
+  }
+
+  // P5 (SPEC 6.7): a remove on the simulated Orba's remove seeds, as a user does it. Only the simulated Orba and
+  // this window's store are touched; the refused-* shots set up their reason on the simulated Orba (or, for the
+  // restart rule, the remove's record in this window), and log it.
+  async function removeWalk(to) {
+    const t = ctx.device?.t;
+    if (!ctx.flags?.mock || !t?.fs) { log(`${want.name} needs --mock (the simulated Orba)`); return; }
+    if (to === 'stop-remove' && !String(ctx.flags?.mockFault || '').startsWith('delete-noanswer')) log('stop-remove needs --mock-fault=delete-noanswer');
+    if (!(await toFiles())) return;
+    if (!(await useStarter())) return;
+    if (!(await screenIs('send', 10000))) return;
+    await pressSpot('main'); await confirmYes('send');
+    if (!(await screenIs('use', 120000))) { log('send error:', jobErr()); return; }
+    await pressSpot('sounds');
+    if (!(await screenIs('sounds', 5000))) return;
+    const rows = A().mySounds || [], cells = view.screen()?.list?.cells || [];
+    const i = cells.findIndex(c => c && rows.some(r => r.id === c.args?.id && r.source === 'app'));
+    if (i < 0) { log(`${to}: the sound just sent is not on ${key()}`); return; }
+    const row = rows.find(r => r.id === cells[i].args.id);
+    if (!(await pressCell(i)) || !(await screenIs('sound', 5000))) return;
+    // Remove is in ans0 once the copy on this PC is read (the plan cache).
+    const ans0 = () => view.screen()?.spots?.ans0 || null;
+    if (!(await until(() => ans0()?.wz === 'removeOpen' && !ans0().why, 10000))) { log(`Remove on ${key()}: ${vn(ans0()?.label || '-')} ${ans0()?.why || ''}`); return; }
+    await pressSpot('ans0');
+    if (!(await screenIs('remove', 5000))) return;
+    log('remove info:', JSON.stringify(ctx.engines.addsound?.removeInfo?.(row.id) || null));
+    if (to === 'remove') return;
+    if (to === 'refused-restart') {
+      // The restart rule refuses at the press (a remove passed, and the Orba was not switched off and on since): set as
+      // the engine records it, in this window only.
+      const lr = { id: row.id, title: row.title, mode: 'remove', outcome: 'refused', key: 'restartDue', hint: 'bassNotAnother', subject: null, text: null, next: null, n: null,
+        deleted: 0, left: null, leftFiles: [], leftDifferent: 0, presetThere: false, wouldDelete: 0, totalBytes: null, at: new Date().toISOString(), mustList: false, firstStop: false, restartDue: true, stopped: false };
+      log('simulated: the remove\'s record says the restart rule refused it (in this window only):', lr.key, lr.hint);
+      store.set({ addSound: { ...A(), lastRemove: lr } });
+      await screenIs('refused', 5000);
+      return;
+    }
+    if (to === 'refused-song') {
+      // A song on the simulated Orba that names this sound (made here, on the simulated Orba only).
+      const info = ctx.engines.addsound?.removeInfo?.(row.id) || {};
+      const attr = t.fs.get('/Songs', 'DefaultSavedSong.artisong')?.attr ?? 0;
+      const name = `MockSong4_4d6f636b536f6e67${'4'.padStart(16, '0')}.artisong`;
+      const xml = `<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<SongEntry name="Mock Song 4" tempo="100.0" tagList="#mock" uuid="0">\r\n  <PresetRef fileName="${info.presetName || ''}" name="${row.title}" fileHash="0"/>\r\n</SongEntry>\r\n`;
+      t.fs.addFile('/Songs', name, Uint8Array.from(xml, c => c.charCodeAt(0)), { attr });
+      log(`simulated: a song on the simulated Orba uses ${row.title}`);
+    }
+    if (to === 'refused-bass') {
+      // The Orba's Bass becomes this sound as the check starts (the simulated Orba only): the check reads it.
+      t.regs.bassName = row.title;
+      log(`simulated: the simulated Orba plays ${row.title} as its Bass from now on`);
+    }
+    if (to === 'run-remove-check') {
+      await pressSpot('main');
+      if (await until(() => A().job?.phase === 'checking' && A().job?.kind === 'removeCheck', 8000)) slow(2500);
+      await screenIs('run-remove-check', 5000);
+      return;
+    }
+    await pressSpot('main');
+    if (to === 'refused-bass' || to === 'refused-song') {
+      await screenIs('refused', 30000);
+      log('the check:', A().lastRemove?.outcome || '-', A().lastRemove?.key || '-', A().lastRemove?.subject || '');
+      return;
+    }
+    if (!(await until(modalOpen, 30000))) { log(`the check: ${A().lastRemove?.outcome || '-'} ${A().lastRemove?.key || '-'} | ${jobErr()}`); return; }
+    if (to === 'remove-confirm') { await leaveOpen('remove'); return; }
+    await confirmYes('remove');
+    if (to === 'run-remove') {
+      if (await until(() => A().job?.phase === 'removing', 8000)) slow(2500);
+      await screenIs('run-remove', 5000);
+      return;
+    }
+    if (to === 'stop-remove') {
+      if (!(await screenIs(k => k.startsWith('stop-'), 60000))) return;
+      log('latch:', A().latch?.reason || '-', '| file may be open', A().latch?.fileMayBeOpen);
+      return;
+    }
+    if (!(await screenIs(k => k === 'removed-first' || k === 'removed' || k === 'refused', 30000))) return;
+    log('the remove:', A().lastRemove?.outcome || '-', `${A().lastRemove?.deleted ?? '-'} deleted`, '| first stop', !!A().lastRemove?.firstStop);
+    if (to === 'removed-first') return;
+    // Back to the sound: Partly removed (first time only), Finish removing hidden until the Orba was switched off and on.
+    await pressSpot('main');
+    if (!(await screenIs('sound', 5000))) return;
+    if (to === 'partly-removed') return;
+    log('simulated Orba: unplugged, switched off and on, and plugged back in');
+    t.emit('disconnected');
+    await until(() => store.get().device?.status !== 'ready', 5000);
+    await wait(600);
+    t.emit('connected', t.ports);
+    await until(() => store.get().device?.status === 'ready', 15000);
+    if (!(await until(() => ans0()?.id === 'addsound.restarted' && !ans0().why, 15000))) { log(`ans0 on ${key()}: ${vn(ans0()?.label || '-')} ${ans0()?.why || ''}`); return; }
+    await wait(SCREEN_ARM_MS + 200);   // a button that just became pressable has its own arm guard
+    await pressSpot('ans0');
+    if (to === 'restart-confirm') { await leaveOpen('the restart'); return; }
+    await confirmYes('the restart');
+    const main = () => view.screen()?.spots?.main || null;
+    if (!(await until(() => main()?.id === 'addsound.finishRemove' && !main().why && !main().gone, 10000))) { log(`Main on ${key()}: ${vn(main()?.label || '-')} ${main()?.why || ''}`); return; }
+    await wait(SCREEN_ARM_MS + 200);
+    await pressSpot('main');
+    if (to === 'finish-confirm') { await leaveOpen('finish'); return; }
+    await confirmYes('finish');
+    await screenIs('removed', 30000);
+    log('the finish:', A().lastRemove?.outcome || '-', `${A().lastRemove?.deleted ?? '-'} deleted`);
   }
 
   // ---- what the capture should show, and the layout audits ----
@@ -1061,6 +1180,12 @@ const mySounds = {
       claimed: () => eng.claimed?.() || null,
       takenBy: n => eng.takenBy?.(n) || null,
       rangeText: () => (typeof eng.rangeText === 'function' ? eng.rangeText() : eng.rangeText),
+      // P5 (plan 4.2): the remove keys, the remove settings and the plan cache entry. A throw is a refusal.
+      ...(typeof eng.whyNotKey === 'function' ? {
+        whyNotKey: (id, args) => { try { return eng.whyNotKey(id, args) || null; } catch (e) { console.error(e); return { key: 'other', text: 'This cannot run now. See Diagnostics.' }; } },
+        removeState: () => { try { return eng.removeState?.() || null; } catch (e) { console.error(e); return null; } },
+        removeInfo: id => { try { return eng.removeInfo?.(id) || null; } catch (e) { console.error(e); return null; } },
+      } : {}),
       // C4: MINE's notice shows until Main was pressed there once (settings.mineMainSeen).
       mineMainSeen: !!ctx.settings?.get?.()?.mineMainSeen,
       flags, now: Date.now,
@@ -1367,6 +1492,8 @@ const mySounds = {
         libPoll = setInterval(() => { const o = !!ui.confirmOpen?.(); if (o !== open) { open = o; paint(); } }, 100);
         paint();
       }
+      // P5: Finish removing {t}… on SOUND shows its result on the remove place (REMOVED or REFUSED).
+      if (p.id === 'addsound.finishRemove' && V.place === 'sound') { V.place = 'remove'; V.removeAfter = Date.now(); }
       const holds = HOLDS_PRESSES.has(p.id);
       if (holds) pressing = true;
       try {
@@ -1384,6 +1511,8 @@ const mySounds = {
       // A sound moved to the Recycle Bin: back to the list. (The engine chose the next row; its own screen
       // would put another sound's "Move to the Recycle Bin…" where this one was.) The engine's line ("Moved X
       // to the Recycle Bin.") is the one left on the status line, not the list's name.
+      // P5: from REMOVED (the remove place) as from the sound's own screen.
+      if (trashed && V.place === 'remove' && !(A().mySounds || []).some(r => r.id === trashed)) V.place = 'sound';
       if (trashed && V.place === 'sound' && !(A().mySounds || []).some(r => r.id === trashed)) {
         const said = store.get().status;
         V.place = 'sounds'; V.soundFocus = A().selected ?? null;
@@ -1419,6 +1548,8 @@ const mySounds = {
           if (V.place !== 'help') V.helpFrom = V.place;
           V.place = 'help'; V.helpTopic = a.topic || null; break;
         case 'helpTopic': V.helpTopic = a.key || null; break;
+        // P5 (SPEC 6.7): Remove {t}… opens the REMOVE screen of the chosen sound; a run's result from here on shows.
+        case 'removeOpen': if (a.id && A().selected !== a.id) return; V.place = 'remove'; V.removeAfter = Date.now(); break;
         case 'say': ui.status(a.text || '', 'info', { speak: 'now' }); return;
         case 'where': sayWhere(); return;
         case 'recheck': await checkAgain(); return;

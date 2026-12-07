@@ -427,4 +427,4 @@ showView(store.get().ui.view);
 paintChrome(store.get());
 host.scanLibrary().then(lib => store.set({ library: { ...lib, loaded: true } })).catch(e => ui.status(`Could not read the sound library: ${e.message}`, 'warn'));
 device.init().catch(e => ui.status(`MIDI is not available: ${e.message}`, 'error'));
-window.__orba = ctx;   // for debugging and UI tests
+if (flags.mock) window.__orba = ctx;   // for debugging and UI tests: simulated runs only (P5), never with a real Orba

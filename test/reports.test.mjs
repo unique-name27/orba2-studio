@@ -1130,3 +1130,34 @@ test('P4b2b preload.js: closeReady calls app:closeReady; onStopRemove gets app:s
   off();
   assert.equal(listeners.get('app:stopRemove').size, 0);
 });
+
+test('P5 (SPEC 6.7 C5): README.txt says "Sounds removed: {n}", counted from the page\'s own files; "not known" when they cannot tell', async () => {
+  const { removedCount, readmeText } = require('../src/main/reports.js');
+  const mine = list => ({ name: 'my-sounds.json', text: JSON.stringify(list) });
+  const state = cs => ({ name: 'checks-and-orba.json', text: JSON.stringify({ at: 'x', connectSounds: cs }) });
+  const app = (id, lastResult) => ({ id, manifest: { title: id, lastResult } });
+  // Two sounds of this app removed (one sent again later is not: its record says so), one Connect sound removed.
+  const files = [mine([app('A', 'removed'), app('B', 'on the Orba'), app('C', 'removed'), app('D', 'partly removed 9 of 10'), app('E', `removing ${AT.toISOString()}`)]),
+    state({ 'X.artipreset': { lastResult: 'removed' }, 'Y.artipreset': { lastResult: 'partly removed 3 of 10' }, 'Z.artipreset': {} })];
+  assert.equal(removedCount(files), 3);
+  assert.equal(removedCount([mine([]), state({})]), 0);
+  assert.equal(removedCount([mine([app('A', 'removed')]), { name: 'checks-and-orba.json', text: JSON.stringify({ at: 'x' }) }]), 1, 'no Connect records: only the app sounds');
+  // Missing, cut (cap) or odd files: not known, never a guess.
+  for (const [what, f] of [['no files', []], ['no my-sounds.json', [state({})]], ['no checks-and-orba.json', [mine([])]],
+    ['my-sounds.json cut', [{ name: 'my-sounds.json', text: '[{"id":"A","manifest":{"lastRe' }, state({})]], ['the list could not be read', [mine([{ error: 'EIO' }]), state({})]],
+    ['connectSounds not an object', [mine([]), state([1, 2])]], ['not a list', [{ name: 'my-sounds.json', text: '{}' }, state({})]]]) {
+    assert.equal(removedCount(f), null, what);
+  }
+  assert.match(readmeText({ at: AT, written: [], skipped: [], removed: 3 }), /\r\nSounds removed: 3\r\n/);
+  assert.match(readmeText({ at: AT, written: [], skipped: [], removed: null }), /\r\nSounds removed: not known\r\n/);
+  assert.match(readmeText({ at: AT, written: [], skipped: [] }), /\r\nSounds removed: not known\r\n/);
+  // saveReport counts from the page files it got, and the line stays plain.
+  const x = makeInputs();
+  const r = await saveReport({ root: x.root, files, transcriptsDir: x.tdir, transferStateFile: x.marker, versions: VERSIONS, now: () => AT });
+  const readme = fs.readFileSync(path.join(r.dir, 'README.txt'), 'utf8');
+  assert.ok(readme.includes('\r\nSounds removed: 3\r\n'), readme);
+  assert.ok(readme.startsWith(`Orba 2 Studio problem report\r\nSaved on 30 November 2026 at 10:42 (UTC).\r\nSounds removed: 3\r\n\r\n`), readme);
+  assert.doesNotMatch(readme, /preset|sample|transcript|Left out/i);
+  const none = await saveReport({ root: path.join(x.base, 'none'), files: [], now: () => AT });
+  assert.ok(fs.readFileSync(path.join(none.dir, 'README.txt'), 'utf8').includes('\r\nSounds removed: not known\r\n'));
+});

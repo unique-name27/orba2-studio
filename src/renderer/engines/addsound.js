@@ -115,14 +115,14 @@ const USB_WHY = 'Connect your Orba with USB first.';
 /** Why the Orba cannot be used now because of its USB connection: not connected, or connected but not answering. */
 export const usbWhy = dv => (dv?.status === 'error' ? NO_ANSWER_PLUGGED : USB_WHY);
 /** Help's "After an Orba update" (SPEC 4.7, B1). */
-export const UPDATE_HELP_TEXT = 'After an update, or with another Orba, this app first asks you to press List what is on my Orba… before it sends, uses or checks one of your sounds. That list only reads. Then the first load of each size of sound warns you again.';
+export const UPDATE_HELP_TEXT = 'After an update, or with another Orba, this app first asks you to press List what is on my Orba… before it sends, uses, checks or removes one of your sounds. That list only reads. Then the first load of each size of sound warns you again.';
 export const TICK_LABEL = 'All four are true for this session';
 export const TICK_STATEMENTS = Object.freeze([
   'No phone or tablet is connected to the Orba by Bluetooth.',
   'The USB cable goes straight into this PC, not through a hub.',
   'This PC is plugged in and will not restart for updates.',
   // Before a send or a load alike (the same four come before both): never a screen only one of them has.
-  'I will keep my hands off the cable while the app sends or loads a sound.',
+  'I will keep my hands off the cable while the app sends, loads or removes a sound.',
 ]);
 export const PANELS = Object.freeze(['sounds', 'checklist', 'help']);
 const PANEL_NAMES = Object.freeze({ sounds: 'My sounds', checklist: 'Before you send', help: 'Help' });
@@ -1035,7 +1035,7 @@ export function restartRuleOf(row, plan, { proof = null, seen = null, removesPas
 /** Plan 2.8 row 12: the texts of the plan's own refusals (section 4.3; P5 may reword them). */
 export const planKeyText = (key, t) => (key === 'notMine' ? 'This is not one of your sounds that the app can remove.'
   : key === 'factory' ? `${t} is one of your Orba’s own sounds.`
-    : key === 'notPlain' ? `${t}’s settings file has letters the app cannot check, so it cannot be removed.`
+    : key === 'notPlain' ? `${t} has signs in its files that this app cannot check, so it cannot remove it.`
       : key === 'noPcCopy' ? 'The copy on this PC is missing, so the app cannot check the Orba’s files.'
         : 'This sound cannot be removed by this app.');
 /** The places Remove (and Finish, for partlyremoved) may start from (plan 2.8). */

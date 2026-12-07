@@ -272,3 +272,21 @@ test('P4b2b app.js: UNLOAD_GUARDED has removing, and a remove writing its start 
   assert.match(bu.slice(0, 200), /^window\.addEventListener\('beforeunload', e => \{\n {2}const jp = unloadPhase\(store\.get\(\)\.addSound\);\n {2}if \(UNLOAD_GUARDED\.has\(jp\)\) \{ e\.preventDefault\(\); e\.returnValue = ''; \}/);
   assert.equal(code.split('unloadPhase(').length - 1, 1, 'used once, in beforeunload');
 });
+
+test('P5: window.__orba only on a simulated run; while a sound is removed the app says it goes on and cannot be stopped', async () => {
+  // app.js (P5, left open by P4b2a): the debugging handle exists only with --mock, never with a real Orba.
+  const app = readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  const lines = app.split('\n').filter(l => /window\.__orba/.test(l));
+  assert.equal(lines.length, 1, lines.join('\n'));
+  assert.match(lines[0], /^if \(flags\.mock\) window\.__orba = ctx;/);
+  // The words shown and said while a remove runs (the close question itself is main.js's, P4b2b): it goes on, and
+  // a remove cannot be stopped part way, also by Esc; the RUN screen says the same.
+  const E = await import('../src/renderer/engines/addsound.js');
+  const M = await import('../src/renderer/views/mysounds-model.js');
+  const job = { phase: 'removing', kind: 'remove', current: { id: 'x', title: 'Bass1' } };
+  assert.equal(E.jobGoesOn(job), 'Removing Bass1 goes on.');
+  assert.equal(E.busyEscText(job), 'A remove cannot be stopped. Keep your Orba plugged in until it ends.');
+  assert.match(M.REMOVE_RUN_TEXT, /A remove cannot be stopped part way\./);
+  assert.equal(M.JOB_WORD.removing, 'remove');
+  for (const t of [E.jobGoesOn(job), E.busyEscText(job), M.REMOVE_RUN_TEXT]) assert.doesNotMatch(t, /preset|sample|transcript/i, t);
+});
