@@ -25,7 +25,7 @@ It never touches firmware, storage, the serial port or undocumented registers.
    never from hotkeys, the pipe, the CLI, macros or the Remote. Defence in depth:
    `device.transport('eraseActiveLoop' | 'eraseSong')` throws unless called with
    `{ confirmed: true }`, which only the two `danger: 'confirm'` actions in `app.js` pass.
-5. Preset select only for filenames in `src/core/vendor/stock-library.json` (183 presets on a
+5. Preset select only for filenames in `src/core/vendor/stock-library.json` (177 presets on a
    stock Orba 2) or per-unit confirmed files, **and only into their own part**: `app.js` builds
    `allowedByPart` (`stock.presets[part]` filenames, songs under `song`, plus
    `settings.confirmedFiles` with their part) and passes it to `OrbaDevice`; `selectPreset`
@@ -53,8 +53,13 @@ It never touches firmware, storage, the serial port or undocumented registers.
    `writeFile` / `mkdir` / `deleteFile` need `{ allowWrite: true }`; a `readOnly` session cannot
    encode OpenForWrite, DeleteFile, CreateDirectory or ProcessRx at all. Its users: the read-only
    `files-*` self-tests (rungs R2-R5, R7), the step-by-step tests in `filewrite.js`, and the Add sound
-   screen through `src/renderer/soundtransfer.js`. That module makes exactly three sessions (write,
-   load-only, look), never deletes, and never sends GetFileCRC. On a real Orba, Add sound sends and
+   screen through `src/renderer/soundtransfer.js`. That module makes exactly four kinds of session (write,
+   load-only, look and remove-only) and never sends GetFileCRC. It deletes only one of the user's own sounds,
+   only in a `removeOnly` session and only through `deleteCheckedFile` (rule K7b in docs/SOUND-TRANSFER-SPEC.md):
+   each file listed and read back byte-identical to the PC copy in that session, not in the factory list read in
+   it, no song, saved slot or other sound using it, the Bass another sound, and the restart rule met. One
+   DeleteFile per file, the settings file first, never resent; DeleteDirectory is never sent. My sounds starts a
+   remove only from a sound's own screen, after a read-only pre-check and a confirm. On a real Orba, Add sound sends and
    loads the user's own sounds only after the five first-time checks (spec R13) passed, with the
    checklist ticked in this app session.
 

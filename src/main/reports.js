@@ -138,11 +138,36 @@ const ABOUT_OWN = {
 };
 const ABOUT_TRANSCRIPT = 'A transfer record: every message to and from the Orba in one transfer, with times. It holds parts of the sound data and the names of files on the Orba.';
 
-/** README.txt: names every file in the folder (itself too) and every file left out. */
-function readmeText({ at, written, skipped, notes = [] }) {
+/**
+ * P5 (SPEC 6.7 C5): how many of the user's sounds are off the Orba by a remove of this app, from the page's own files:
+ * the sounds of this app whose record says 'removed' (my-sounds.json) and the Artiphon Connect sounds whose record says so
+ * (checks-and-orba.json, connectSounds). null ("not known") when a file is missing, cut or not as expected.
+ */
+function removedCount(files = []) {
+  const read = name => {
+    const f = (Array.isArray(files) ? files : []).find(x => isPlain(x) && x.name === name);
+    if (!f || typeof f.text !== 'string') return undefined;
+    try { return JSON.parse(f.text); } catch { return undefined; }
+  };
+  const mine = read('my-sounds.json'), state = read('checks-and-orba.json');
+  if (!Array.isArray(mine) || !isPlain(state)) return null;
+  let n = 0;
+  for (const x of mine) {
+    if (!isPlain(x) || !isPlain(x.manifest)) return null;
+    if (x.manifest.lastResult === 'removed') n++;
+  }
+  const cs = state.connectSounds ?? {};
+  if (!isPlain(cs)) return null;
+  for (const r of Object.values(cs)) if (isPlain(r) && r.lastResult === 'removed') n++;
+  return n;
+}
+
+/** README.txt: names every file in the folder (itself too) and every file left out. removed: removedCount's. */
+function readmeText({ at, written, skipped, notes = [], removed = null }) {
   const lines = [
     'Orba 2 Studio problem report',
     `Saved on ${whenText(at)}.`,
+    `Sounds removed: ${Number.isInteger(removed) && removed >= 0 ? removed : 'not known'}`,
     '',
     'This folder was made on this PC. Nothing was uploaded. It goes to someone only if you send it.',
     'Before you share it: the transfer records (the files whose names start with app-) hold parts of the sound data and the names of files on the Orba.',
@@ -233,8 +258,8 @@ async function saveReport({ root, files, transcriptsDir = null, transferStateFil
     }
   }
 
-  await put('README.txt', readmeText({ at, written, skipped, notes }), 'This list.');
+  await put('README.txt', readmeText({ at, written, skipped, notes, removed: removedCount(page) }), 'This list.');
   return { dir, written: written.map(w => w.name), skipped };
 }
 
-module.exports = { LIMITS, README_RESERVE, OWN_NAMES, TRANSCRIPT_RE, okName, checkFiles, newestTranscripts, versionsText, readmeText, saveReport, redactText, redactFiles };
+module.exports = { LIMITS, README_RESERVE, OWN_NAMES, TRANSCRIPT_RE, okName, checkFiles, newestTranscripts, versionsText, readmeText, removedCount, saveReport, redactText, redactFiles };

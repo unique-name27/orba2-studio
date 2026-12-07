@@ -315,7 +315,7 @@ const CASES = [
   { name: 'sound, the Orba is unplugged', f: () => fx({ device: { status: 'disconnected' }, addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' } }),
     want: { key: 'orbawait-usb', main: null, back: 'wz:place|Back', report: true } },
   { name: 'help', f: () => SENDING({ V: { place: 'help' } }), want: { key: 'help', main: 'wz:place|Back to Put Bass1 on your Orba', alt: null, back: 'wz:place|Back', report: true },
-    more: sc => { assert.equal(sc.kicker, 'Help · 1 of 10'); assert.equal(sc.title, 'What to do now'); assert.equal(sc.focus, 'helpbox'); assert.equal(sc.result, '');
+    more: sc => { assert.equal(sc.kicker, 'Help · 1 of 11'); assert.equal(sc.title, 'What to do now'); assert.equal(sc.focus, 'helpbox'); assert.equal(sc.result, '');
       assert.equal(sc.spots.help, null, 'G3: Help on Help is gone'); assert.deepEqual(sc.extras.map(x => x.label), ['Previous topic', 'Next topic'], 'P1: no Start the setup again');
       assert.deepEqual(sc.extras.map(x => x.args?.key ?? null), ['keys', 'pick']); assert.ok(sc.helpText.startsWith('New sound 2 of 3. Put Bass1 on your Orba.'), sc.helpText); } },
   { name: 'help over a send', f: () => fx({ V: { place: 'help', helpTopic: 'stop' }, addSound: { job: { phase: 'sending', kind: 'install', current: { title: 'Bass1' }, progress } } }),
@@ -708,18 +708,18 @@ test('R: "Go back to the app" shows the flow and focuses the spot holding the wa
 });
 
 test('Help: the same sentences, from HELP_TOPICS (the update, the Recycle Bin, the checks), in order, with each screen\'s topic', () => {
-  assert.deepEqual(M.HELP_TOPICS.map(t => t.key), ['now', 'pick', 'checks', 'stop', 'restart', 'update', 'space', 'backups', 'report', 'keys']);
+  assert.deepEqual(M.HELP_TOPICS.map(t => t.key), ['now', 'pick', 'checks', 'stop', 'restart', 'update', 'space', 'remove', 'backups', 'report', 'keys']);
   // 4.7: the titles of the checks and the stop.
   assert.equal(M.HELP_TOPICS.find(t => t.key === 'checks').title, 'Checks before a change');
-  assert.equal(M.HELP_TOPICS.find(t => t.key === 'stop').title, 'If a send or load stops early');
+  assert.equal(M.HELP_TOPICS.find(t => t.key === 'stop').title, 'If a send, load or remove stops early');
   const f = SENDING();
   const text = k => M.helpText(k, f.s, f.V, f.env);
   // The update topic is the listing's (B1), the same on a real and a simulated Orba; no button under it.
   assert.equal(text('update'), E.UPDATE_HELP_TEXT);
   assert.equal(M.helpText('update', fx().s, {}, fx().env), E.UPDATE_HELP_TEXT);
-  assert.match(text('update'), /press List what is on my Orba… before it sends, uses or checks one of your sounds\. That list only reads\./);
+  assert.match(text('update'), /press List what is on my Orba… before it sends, uses, checks or removes one of your sounds\. That list only reads\./);
   assert.deepEqual(screenOf(SENDING({ V: { place: 'help', helpTopic: 'update' } })).extras.map(x => x.slot), ['helpPrev', 'helpNext']);
-  assert.equal(text('space'), 'Your sounds may use at most 200 MB on your Orba. This counts every sound of yours that is on it: the ones this app sent, a send that stopped part way, and sounds made in Artiphon Connect that were checked there. Only a sound with no files on your Orba can go to the Recycle Bin.');
+  assert.equal(text('space'), 'Your sounds may use at most 200 MB on your Orba. This counts every sound of yours that is on it: the ones this app sent, a send that stopped part way, and sounds made in Artiphon Connect that were checked there. Only a sound with no files on your Orba can go to the Recycle Bin. Removing a sound from your Orba frees its space.');
   // The checks topic lists every automatic item, the `orba` item too, then the four ticks.
   const lines = text('checks').split('\n');
   assert.equal(lines.length, f.s.addSound.checklist.auto.length + 1);
@@ -1645,17 +1645,17 @@ test('step 12: one sound: its own presses go through the engine (each with its c
   assert.match(busyTrash.result, /Wait until the current job on the Orba finishes\./);
 });
 
-test('step 12: Help has 10 topics that wrap, and goes back to the place it was opened from', () => {
+test('step 12: Help has 11 topics that wrap, and goes back to the place it was opened from', () => {
   const keys = M.HELP_TOPICS.map(t => t.key);
   for (const [i, k] of keys.entries()) {
     const sc = screenOf(SENDING({ V: { place: 'help', helpTopic: k } }));
-    assert.equal(sc.kicker, `Help · ${i + 1} of 10`, k);
+    assert.equal(sc.kicker, `Help · ${i + 1} of 11`, k);
     assert.equal(sc.key, k === 'now' ? 'help' : `help-${k}`);
     assert.equal(sc.help, k);
     assert.equal(sc.focus, 'helpbox');
     assert.ok(sc.helpText.length > 20, k);
     const [prev, next] = sc.extras;
-    assert.deepEqual([prev.args.key, next.args.key], [keys[(i + 9) % 10], keys[(i + 1) % 10]], k);
+    assert.deepEqual([prev.args.key, next.args.key], [keys[(i + 10) % 11], keys[(i + 1) % 11]], k);
     assert.deepEqual([prev.slot, next.slot], ['helpPrev', 'helpNext']);
   }
   // From My sounds: Back and "Back to My sounds" go there; "What to do now" says My sounds' line.
@@ -1684,7 +1684,7 @@ test('step 12: Help has 10 topics that wrap, and goes back to the place it was o
   const ms = screenOf(mock);
   assert.ok(ms.helpText.startsWith('New sound 2 of 3. Put Bass1 on your Orba.'), ms.helpText);
   assert.equal(M.where(ms, mock.s, mock.env).split('Simulated Orba.').length - 1, 1);
-  assert.ok(M.where(ms, mock.s, mock.env).startsWith('Simulated Orba. Help, 1 of 10: What to do now. New sound 2 of 3.'));
+  assert.ok(M.where(ms, mock.s, mock.env).startsWith('Simulated Orba. Help, 1 of 11: What to do now. New sound 2 of 3.'));
   // P1: Help has only its paging, from anywhere; the engine has no "Start the setup again".
   assert.equal(screenOf(from('sounds')).extras.length, 2);
   assert.equal(ms.extras.length, 2);
@@ -2128,7 +2128,7 @@ test('final F: the words the reviewers found: battery on a load, Connect not che
   assert.match(M.where(run, {}, {}), /Waiting 10 seconds for the Orba, then tidying up\. Keep it plugged in\./);
   // The fourth check holds for a send and a load alike (the same four come before both, TICK_NEEDS):
   // the RUN screens say Sending or Loading, so it never names a screen only a send has.
-  assert.equal(E.TICK_STATEMENTS[3], 'I will keep my hands off the cable while the app sends or loads a sound.');
+  assert.equal(E.TICK_STATEMENTS[3], 'I will keep my hands off the cable while the app sends, loads or removes a sound.');
   assert.equal(E.TICK_NEEDS.load, true); assert.equal(E.TICK_NEEDS.rungLoad, undefined, 'the setup kinds are gone (4.5)');
   for (const k of ['verify', 'list', 'putBack']) assert.equal(E.TICK_NEEDS[k], false, k);
   for (const t of E.TICK_STATEMENTS) assert.doesNotMatch(t, /sending screen/);
@@ -2834,7 +2834,7 @@ test('round 6 K3: Help\'s "What to do now" with the focus off Main still says th
   // "Press Enter to go back, then press Enter again to use it." becomes its next step by name.
   const f = fx({ V: { place: 'help' } });
   const sc = screenOf(f), line = M.where(sc, f.s, f.env);
-  const files = 'Help, 1 of 10: What to do now. Choose a sound. Starter sounds, page 1 of 1, 4 files. Saw bass A1, Made by the app, 2.0 s.';
+  const files = 'Help, 1 of 11: What to do now. Choose a sound. Starter sounds, page 1 of 1, 4 files. Saw bass A1, Made by the app, 2.0 s.';
   const tail = 'Press Next topic for the next one. Press Back to go back to Choose a sound.';
   assert.equal(line, `${files} Press Enter to go back, then press Enter again to use it. ${tail}`, 'with the focus on Main or the text box: as before');
   assert.equal(M.mainSentence(sc), 'Press Back to go back, then press Use Saw bass A1.');
@@ -3160,4 +3160,343 @@ test('P2 plain words (8.6): no screen, label, line or Help topic says preset, sa
   assert.doesNotMatch(backups, /INCEPTION/);
   assert.doesNotMatch(M.helpText('backups', s.s, s.V, s.env), /Artiphon folder/, 'none: not said');
   assert.match(M.helpText('keys', s.s, s.V, s.env), /^Key A opens My sounds\./);
+});
+
+// =====================================================================================================
+// P5 (SPEC 6.7, 4.7; plan 4.1-4.5): the remove screens, the statement's home in ans0, Help topic 11
+// =====================================================================================================
+const { REMOVE_REFUSALS } = await import('../src/core/install.js');
+const RM_AT = new Date(NOW).toISOString();
+const NOT_SEEN = Object.freeze({ key: 'notSeen', text: E.RESTART_DUE_TEXT });
+/**
+ * A P5 fixture: fx() with the engine's remove keys. keys: { [id]: { key, text } | null } give whyNotKey and whyNot
+ * (the statement is refused, notSeen, unless keys name it); rs: removeState; info: removeInfo (undefined: 10 files, exact).
+ */
+function p5({ keys = {}, rs = {}, info, ...o } = {}) {
+  const K = { 'addsound.restarted': NOT_SEEN, ...keys };
+  const why = (id, args) => {
+    if (Object.hasOwn(K, id)) return K[id] ? K[id].text : null;
+    if (typeof o.why === 'function') return o.why(id, args);
+    return o.why && Object.hasOwn(o.why, id) ? o.why[id] : undefined;
+  };
+  return fx({ ...o, why, pf: { listedThisRun: true, ...(o.pf || {}) }, env: {
+    whyNotKey: id => (Object.hasOwn(K, id) ? K[id] : null),
+    removeState: () => ({ removeProven: null, removesPassed: 0, lastRemoveAt: null, firstRemove: null, seen: false, stated: false, bassAfterBack: null, due: false, ...rs }),
+    removeInfo: () => (info === undefined ? { title: 'Bass1', fileCount: 10, totalBytes: 1_000_000, presetName: `${ID}.artipreset`, key: null, exact: true } : info),
+    ...(o.env || {}) } });
+}
+const onSound = (r, o = {}) => p5({ ...o, addSound: { mySounds: [r], selected: r.id, ...(o.addSound || {}) }, V: { place: 'sound', ...(o.V || {}) } });
+const onRemove = (r, o = {}) => p5({ ...o, addSound: { mySounds: [r], selected: r.id, ...(o.addSound || {}) }, V: { place: 'remove', removeAfter: NOW - 1000, ...(o.V || {}) } });
+/** addSound.lastRemove as recordRemove sets it (plan 4.2). */
+const LR = (o = {}) => ({ id: ID, title: 'Bass1', mode: 'remove', outcome: 'removed', key: null, hint: null, subject: null, text: null, next: null, n: 10, deleted: 10, left: 0,
+  leftFiles: [], leftDifferent: 0, presetThere: true, wouldDelete: 0, totalBytes: 1_000_000, at: RM_AT, mustList: false, firstStop: false, restartDue: true, stopped: false, ...o });
+const PC_REMOVED = () => row({ stateKey: 'pc', state: 'On this PC only (removed 7 December 2026)', removed: true, lastResult: 'removed', removedAt: RM_AT, installedAt: null });
+const PARTLY_ROW = (k = 9) => row({ stateKey: 'partlyremoved', state: 'Partly removed', lastResult: `partly removed ${k} of 10` });
+const REMOVING_ROW = () => row({ stateKey: 'removing', state: 'Removing stopped', lastResult: `removing ${RM_AT}` });
+const FIRST = Object.freeze({ id: ID, title: 'Bass1', startedAt: RM_AT, presetGoneAt: RM_AT, finishedAt: null });
+const REMOVE_ANS0 = 'wz:removeOpen|Remove Bass1…';
+const STATEMENT = `addsound.restarted|${E.RESTARTED_LABEL}`;
+const LIST_LEFT = 'addsound.listSound|List what is left of Bass1…';
+const BASS_NOW = Object.freeze({ 'addsound.remove': { key: 'bassNow', text: 'To remove Bass1, pick another Bass first.' } });
+const jobOf = (phase, kind, progress) => ({ phase, kind, current: { id: ID, title: 'Bass1' }, progress });
+const P5_CASES = [
+  // SOUND (plan 4.1): Remove in ans0 from the places a remove may start from; the statement first whenever it can be said.
+  { name: 'p5 sound onorba', f: () => onSound(row()), want: { key: 'sound', main: 'addsound.load|Use Bass1 as my Bass…', alt: 'addsound.verify|Check Bass1 on my Orba…', ans0: REMOVE_ANS0 } },
+  { name: 'p5 sound failed', f: () => onSound(row({ stateKey: 'failed', state: 'Did not work', failedAt: RM_AT, failedWhy: 'noAnswer' })), want: { key: 'sound', ans0: REMOVE_ANS0 } },
+  { name: 'p5 sound stopped', f: () => onSound(STOPPED_ROW()), want: { key: 'sound', main: 'addsound.resume|Finish sending Bass1…', alt: LIST_LEFT, ans0: 'wz:removeOpen|Remove what is there…' } },
+  { name: 'p5 sound partial', f: () => onSound(row({ stateKey: 'partial', state: 'Cannot be finished' })), want: { key: 'sound', main: null, alt: LIST_LEFT, ans0: 'wz:removeOpen|Remove what is there…' } },
+  { name: 'p5 sound bass', f: () => onSound(row({ stateKey: 'bass', state: 'Your Bass sound now' }), { keys: BASS_NOW }),
+    want: { key: 'sound', ans0: null }, more: sc => assert.match(sc.result, /To remove Bass1, pick another Bass first\./) },
+  { name: 'p5 sound failedbass', f: () => onSound(row({ stateKey: 'failedbass', state: 'Did not work' }), { keys: BASS_NOW }),
+    want: { key: 'sound', ans0: null }, more: sc => assert.match(sc.result, /To remove Bass1, pick another Bass first\./) },
+  { name: 'p5 sound restart due', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'restartDue', text: E.RESTART_DUE_TEXT } } }),
+    want: { key: 'sound', ans0: null }, more: sc => assert.ok(sc.result.includes(E.RESTART_DUE_TEXT), sc.result) },
+  { name: 'p5 sound plan pending', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'planPending', text: 'Reading the copy of Bass1 on this PC.' } } }),
+    want: { key: 'sound', ans0: null }, more: sc => assert.match(sc.result, /Reading the copy of Bass1 on this PC\./) },
+  { name: 'p5 sound gate key keeps Remove', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'gate', text: E.TICK_TEXT } } }), want: { key: 'sound', ans0: REMOVE_ANS0 } },
+  { name: 'p5 sound device key keeps Remove', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'device', text: 'Plug in your Orba.' } } }), want: { key: 'sound', ans0: REMOVE_ANS0 } },
+  { name: 'p5 sound not listed keeps Remove', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'orbaNotListed', text: E.ORBA_NEXT } } }), want: { key: 'sound', ans0: REMOVE_ANS0 } },
+  { name: 'p5 sound statement', f: () => onSound(row(), { keys: { 'addsound.restarted': null } }), want: { key: 'sound', ans0: STATEMENT } },
+  { name: 'p5 sound pc statement before the Recycle Bin', f: () => onSound(row({ stateKey: 'pc', state: 'On this PC only', installedAt: null }), { keys: { 'addsound.restarted': null } }), want: { key: 'sound', ans0: STATEMENT } },
+  { name: 'p5 sound connect first', f: () => onSound(connectRow({ stateKey: 'onorba', state: 'On your Orba' }), { keys: { 'addsound.remove': { key: 'connectFirst', text: E.CONNECT_FIRST_TEXT } } }),
+    want: { key: 'sound', ans0: null }, more: sc => assert.ok(sc.result.includes(E.CONNECT_FIRST_TEXT), sc.result) },
+  { name: 'p5 sound removing', f: () => onSound(REMOVING_ROW()), want: { key: 'sound', main: LIST_LEFT, alt: null, ans0: null },
+    more: sc => { assert.equal(sc.text, 'Removing Bass1 did not end. Some of its files may still be on your Orba.'); assert.equal(sc.spots.help.args.topic, 'remove'); } },
+  { name: 'p5 sound removing, its listing odd', f: () => onSound(REMOVING_ROW(), { addSound: { lastListSound: { id: ID, at: RM_AT, result: 'odd', found: 0, of: 10, versionOk: true, complete: true, changed: null } } }),
+    want: { key: 'sound', main: LIST_LEFT, ans0: null },
+    more: sc => assert.equal(sc.text, `The files of Bass1 on your Orba are not the ones this app has, so the app cannot tell what is left of it. In My sounds, press ${E.LIST_ORBA_LABEL}.`) },
+  { name: 'p5 sound removing, another sound\'s listing odd', f: () => onSound(REMOVING_ROW(), { addSound: { lastListSound: { id: ID2, at: RM_AT, result: 'odd' } } }),
+    want: { key: 'sound', main: LIST_LEFT }, more: sc => assert.equal(sc.text, 'Removing Bass1 did not end. Some of its files may still be on your Orba.') },
+  { name: 'p5 sound removing statement', f: () => onSound(REMOVING_ROW(), { keys: { 'addsound.restarted': null } }), want: { key: 'sound', main: LIST_LEFT, ans0: STATEMENT } },
+  { name: 'p5 sound partly removed, first time', f: () => onSound(PARTLY_ROW(), { rs: { firstRemove: FIRST }, keys: { 'addsound.finishRemove': { key: 'restartDue', text: E.RESTART_DUE_TEXT } } }),
+    want: { key: 'sound', main: 'addsound.finishRemove|Finish removing Bass1…', alt: LIST_LEFT, ans0: null },
+    more: sc => { assert.equal(sc.main.gone, true); assert.equal(sc.result, 'Finish removing Bass1 shows after that.'); assert.ok(!sc.result.includes(E.RESTART_DUE_TEXT));
+      assert.equal(sc.text, `First time only: play your Orba. Then, with this app open, unplug it, switch it off and on, and plug it back in. If it starts and the Bass still plays Epic, press ${E.RESTARTED_LABEL}, then Finish removing Bass1….`); } },
+  { name: 'p5 sound partly removed, first time, the statement', f: () => onSound(PARTLY_ROW(), { rs: { firstRemove: FIRST, seen: true }, keys: { 'addsound.restarted': null, 'addsound.finishRemove': { key: 'restartState', text: E.RESTART_STATE_TEXT } } }),
+    want: { key: 'sound', alt: LIST_LEFT, ans0: STATEMENT }, more: sc => assert.equal(sc.result, 'Finish removing Bass1 shows after that.') },
+  { name: 'p5 sound partly removed, first time, unplugged', f: () => onSound(PARTLY_ROW(), { device: { status: 'disconnected' }, rs: { firstRemove: FIRST }, keys: { 'addsound.finishRemove': { key: 'device', text: E.usbWhy({ status: 'disconnected' }) } } }),
+    want: { key: 'orbawait-usb' } },
+  { name: 'p5 sound partly removed', f: () => onSound(PARTLY_ROW(3), { rs: { removeProven: RM_AT, removesPassed: 1 } }),
+    want: { key: 'sound', main: 'addsound.finishRemove|Finish removing Bass1…', alt: LIST_LEFT, ans0: null }, more: sc => { assert.equal(sc.text, '3 files of Bass1 are still on your Orba.'); assert.ok(!sc.main.gone); } },
+  { name: 'p5 sound removed, on this PC only', f: () => onSound(PC_REMOVED()), want: { key: 'sound', main: 'addsound.resume|Send Bass1 to my Orba…', ans0: 'addsound.trash|Move to the Recycle Bin…' },
+    more: sc => assert.ok(sc.text.endsWith('On this PC only (removed 7 December 2026). Not on your Orba.'), sc.text) },
+  // REMOVE (Remove 1 of 2): "up to" where fewer files may be there; Main through gated().
+  { name: 'p5 remove', f: () => onRemove(row()), want: { key: 'remove', main: 'addsound.remove|Remove Bass1 from my Orba…', alt: 'wz:place|Keep it', back: 'wz:place|Back', ans0: null },
+    more: sc => { assert.equal(sc.title, 'Remove Bass1 from your Orba?'); assert.equal(sc.kicker, 'Remove 1 of 2'); assert.equal(sc.focus, 'main'); assert.equal(sc.help, 'remove');
+      assert.equal(sc.text, 'This deletes Bass1’s 10 files from your Orba and frees 1.0 MB. The copy on this PC stays, so you can send it again later.');
+      assert.deepEqual(sc.alt.args, { place: 'sound' }); assert.deepEqual(sc.back.args, { place: 'sound' }); assert.equal(sc.result, ''); assert.equal(M.enterFor(sc), 'main'); } },
+  { name: 'p5 remove, up to', f: () => onRemove(STOPPED_ROW(), { info: { title: 'Bass1', fileCount: 10, totalBytes: 1_000_000, presetName: 'x', key: null, exact: false } }), want: { key: 'remove' },
+    more: sc => assert.equal(sc.text, 'This deletes up to 10 files of Bass1 from your Orba and frees up to 1.0 MB. The copy on this PC stays, so you can send it again later.') },
+  { name: 'p5 remove, plan not read yet', f: () => onRemove(row(), { info: null }), want: { key: 'remove' },
+    more: sc => assert.equal(sc.text, 'This deletes the files of Bass1 from your Orba. The copy on this PC stays, so you can send it again later.') },
+  { name: 'p5 remove, the tick', f: () => onRemove(row(), { pf: { ticked: false }, keys: { 'addsound.remove': { key: 'gate', text: E.TICK_TEXT } } }), want: { key: 'checklist', main: `addsound.tick|${E.TICK_LABEL}…` },
+    more: sc => assert.equal(sc.kicker, 'Remove 1 of 2') },
+  { name: 'p5 remove, not listed in this app run', f: () => onRemove(row(), { pf: { listedThisRun: false }, keys: { 'addsound.remove': { key: 'gate', text: E.LISTED_WHY } } }),
+    want: { key: 'orbawait-listed', main: `addsound.listOrba|${E.LIST_ORBA_LABEL}` }, more: sc => { assert.equal(sc.title, 'List what is on your Orba first'); assert.equal(sc.help, 'remove'); assert.equal(sc.text, E.LISTED_WHY); } },
+  { name: 'p5 remove, no version', f: () => onRemove(row(), { keys: { 'addsound.remove': { key: 'orbaNotListed', text: E.ORBA_NEXT } } }), want: { key: 'orbawait-listed', main: `addsound.listOrba|${E.LIST_ORBA_LABEL}` } },
+  { name: 'p5 remove, unplugged', f: () => onRemove(row(), { device: { status: 'disconnected' }, keys: { 'addsound.remove': { key: 'device', text: E.usbWhy({ status: 'disconnected' }) } } }), want: { key: 'orbawait-usb' } },
+  { name: 'p5 remove, another reason', f: () => onRemove(row(), { keys: { 'addsound.remove': { key: 'bassNow', text: 'To remove Bass1, pick another Bass first.' } } }), want: { key: 'remove' },
+    more: sc => { assert.equal(sc.main.gone, true); assert.equal(sc.result, 'To remove Bass1, pick another Bass first.'); assert.equal(M.enterFor(sc), 'where'); } },
+  { name: 'p5 remove, Keep it in the confirm', f: () => onRemove(row(), { addSound: { lastRemove: LR({ mode: 'check', outcome: 'checked', deleted: 0, wouldDelete: 10 }) } }), want: { key: 'remove' },
+    more: sc => assert.equal(sc.result, 'Nothing was removed.') },
+  { name: 'p5 remove, an older result', f: () => onRemove(row(), { addSound: { lastRemove: LR({ at: new Date(NOW - 5000).toISOString() }) } }), want: { key: 'remove' }, more: sc => assert.equal(sc.result, '') },
+  { name: 'p5 remove, another sound\'s result', f: () => onRemove(row(), { addSound: { lastRemove: LR({ id: ID2, title: 'Deep' }) } }), want: { key: 'remove' } },
+  // RUN: the pre-check reads only; the remove counts files and has no Stop.
+  { name: 'p5 run remove check', f: () => p5({ addSound: { mySounds: [row()], selected: ID, job: jobOf('checking', 'removeCheck', { ...E.progressView({ phase: 'check', label: 'Checking Bass1 on the Orba…' }), text: 'Checking Bass1 on the Orba…' }) }, V: { place: 'remove', removeAfter: NOW - 1000 } }),
+    want: { key: 'run-remove-check', main: null }, more: sc => { assert.equal(sc.title, 'Checking Bass1 on your Orba'); assert.equal(sc.text, 'It only reads. Nothing is written.'); assert.equal(sc.spots.stop, null); assert.equal(sc.kicker, 'Remove 1 of 2'); } },
+  { name: 'p5 run remove', f: () => p5({ addSound: { mySounds: [row()], selected: ID, job: jobOf('removing', 'remove', E.progressView({ phase: 'delete', file: { i: 3, n: 10 }, bytesDone: 3, bytesTotal: 10 })) }, V: { place: 'remove', removeAfter: NOW - 1000 } }),
+    want: { key: 'run-remove', main: null }, more: sc => { assert.equal(sc.title, 'Removing Bass1'); assert.equal(sc.progress.line, 'File 3 of 10'); assert.equal(sc.spots.stop, null); assert.equal(sc.text, M.REMOVE_RUN_TEXT);
+      assert.equal(M.escapeFor({ phase: 'removing', screen: sc }), 'busy'); assert.match(sc.sayLine, /A remove cannot be stopped\./); assert.equal(sc.kicker, 'Remove 2 of 2'); } },
+  { name: 'p5 run list what is left', f: () => p5({ addSound: { mySounds: [row()], selected: ID, job: jobOf('listing', 'listSound', { ...E.progressView({ phase: 'check', label: 'Listing what is left of Bass1…' }), text: 'Listing what is left of Bass1…' }) }, V: { place: 'sound' } }),
+    want: { key: 'run-list', main: null }, more: sc => { assert.equal(sc.title, 'Listing what is left of Bass1'); assert.equal(sc.text, 'It only reads. Nothing is written.'); } },
+  // REMOVED (Remove 2 of 2) and its variants.
+  { name: 'p5 removed', f: () => onRemove(PC_REMOVED(), { addSound: { lastRemove: LR() } }), want: { key: 'removed', main: 'wz:place|Back to my sounds', alt: 'addsound.trash|Move Bass1 to the Recycle Bin…', ans0: null },
+    more: sc => { assert.equal(sc.title, 'Bass1 is off your Orba'); assert.equal(sc.kicker, 'Remove 2 of 2');
+      assert.match(sc.text, /^Your sounds now use [\d.]+ MB of 200 MB\. Bass1 stays in My sounds as On this PC only\. Do not change sounds on the Orba itself until you have switched it off and on\.$/); } },
+  { name: 'p5 removed, a proof due', f: () => onRemove(PC_REMOVED(), { rs: { due: true, lastRemoveAt: RM_AT }, addSound: { lastRemove: LR() } }), want: { key: 'removed', ans0: null },
+    more: sc => assert.ok(sc.result.includes(`Then, with this app open, unplug your Orba, switch it off and on, and plug it back in. Then press ${E.RESTARTED_LABEL}`), sc.result) },
+  { name: 'p5 removed, the statement', f: () => onRemove(PC_REMOVED(), { rs: { due: true, seen: true }, keys: { 'addsound.restarted': null }, addSound: { lastRemove: LR() } }), want: { key: 'removed', ans0: STATEMENT } },
+  { name: 'p5 removed, files left', f: () => onRemove(PC_REMOVED(), { addSound: { lastRemove: LR({ leftDifferent: 2, leftFiles: [{ words: 'sound file 3 of 9', different: true }, { words: 'sound file 4 of 9', different: true }] }) } }),
+    want: { key: 'removed' }, more: sc => assert.equal(sc.result, '2 sound files on your Orba were not the ones this app has, so they stay: sound file 3 of 9, sound file 4 of 9.') },
+  { name: 'p5 removed, nothing there', f: () => onRemove(PC_REMOVED(), { addSound: { lastRemove: LR({ outcome: 'nothing', deleted: 0 }) } }), want: { key: 'removed', main: 'wz:place|Back to my sounds' },
+    more: sc => assert.equal(sc.text, 'None of Bass1’s files were on your Orba, so nothing was deleted.') },
+  { name: 'p5 removed, first time', f: () => onRemove(PARTLY_ROW(), { rs: { firstRemove: FIRST, due: true }, addSound: { lastRemove: LR({ outcome: 'partly', firstStop: true, deleted: 1, left: 9 }) } }),
+    want: { key: 'removed-first', main: 'wz:place|Back to Bass1', alt: null, ans0: null },
+    more: sc => { assert.equal(sc.title, 'Bass1 is partly removed'); assert.equal(sc.result, 'Only the settings file of Bass1 was deleted.'); assert.ok(sc.text.startsWith('First time only: play your Orba.'), sc.text); } },
+  { name: 'p5 removed, partly', f: () => onRemove(PARTLY_ROW(2), { addSound: { lastRemove: LR({ outcome: 'partly', deleted: 8, left: 2 }) } }),
+    want: { key: 'removed-partly', main: 'wz:place|Back to Bass1' }, more: sc => assert.equal(sc.text, '2 files of Bass1 are still on your Orba.') },
+  // REFUSED ("Nothing was removed"), a stop and the remove forms.
+  { name: 'p5 refused', f: () => onRemove(row(), { addSound: { lastRemove: LR({ mode: 'check', outcome: 'refused', key: 'songUses', subject: 'Mock Song 2', deleted: 0 }) } }), want: { key: 'refused', main: 'wz:place|Back to Bass1', back: 'wz:place|Back', ans0: null },
+    more: sc => { assert.equal(sc.title, 'Nothing was removed'); assert.equal(sc.text, 'Mock Song 2 uses Bass1, or a sound with the same name. To be safe, Bass1 stays.'); assert.equal(sc.help, 'remove'); } },
+  { name: 'p5 refused, held back', f: () => onRemove(PARTLY_ROW(), { addSound: { lastRemove: LR({ mode: 'check', outcome: 'heldBack', deleted: 0 }) } }),
+    want: { key: 'refused', main: 'wz:place|Back to Bass1' }, more: sc => assert.equal(sc.text, M.heldBackText('Bass1')) },
+  { name: 'p5 refused, the statement', f: () => onRemove(row(), { keys: { 'addsound.restarted': null }, addSound: { lastRemove: LR({ outcome: 'refused', key: 'bassIsThis', deleted: 0 }) } }), want: { key: 'refused', ans0: STATEMENT } },
+  { name: 'p5 a stopped remove: SOUND after the check', f: () => onRemove(REMOVING_ROW(), { addSound: { lastRemove: LR({ outcome: 'stopped', key: 'internal', mustList: true, stopped: true }) } }),
+    want: { key: 'sound', main: LIST_LEFT } },
+  // A stop in the pre-check (nothing was deleted, the row still On your Orba): SOUND, never REMOVE's Main again.
+  { name: 'p5 a stopped pre-check: SOUND', f: () => onRemove(row(), { addSound: { lastRemove: LR({ mode: 'check', outcome: 'stopped', key: 'internal', deleted: 0, stopped: true }) } }),
+    want: { key: 'sound', main: 'addsound.load|Use Bass1 as my Bass…', ans0: REMOVE_ANS0 } },
+  { name: 'p5 finish asked, Keep it: SOUND', f: () => onRemove(PARTLY_ROW()), want: { key: 'sound', main: 'addsound.finishRemove|Finish removing Bass1…' } },
+  { name: 'p5 Help on the remove place', f: () => onRemove(row(), { V: { place: 'help', helpFrom: 'remove', helpTopic: 'remove' } }), want: { key: 'help-remove', main: 'wz:place|Back to Remove Bass1 from your Orba?' },
+    more: sc => { assert.deepEqual(sc.back.args, { place: 'remove' }); assert.equal(sc.helpText, M.REMOVE_HELP_TEXT); } },
+];
+const P5_ALL = () => P5_CASES.map(c => { const f = c.f(); return { name: c.name, c, f, sc: screenOf(f) }; });
+
+test('P5 (SPEC 6.7, plan 4.1-4.4): every remove screen and place, as the table says', () => {
+  for (const { name, c, f, sc } of P5_ALL()) {
+    const w = c.want;
+    assert.equal(sc.key, w.key, `${name}: key`);
+    for (const k of ['main', 'alt', 'ans0', 'ans1', 'back']) if (k in w) assert.equal(bt(sc.spots[k]), w[k], `${name}: ${k}`);
+    c.more?.(sc, f);
+  }
+});
+
+test('P5: Remove is never Main and never Alt on SOUND; ans0 is never what Enter or the automatic focus presses', () => {
+  const targets = [...Object.values(E.BACK_TARGET), ...ORBA_IDS, ...M.OWN_CONFIRM_IDS, 'addsound.remove', 'addsound.restarted'];
+  for (const { name, f, sc } of P5_ALL()) {
+    if (sc.id === 'sound') {
+      for (const n of ['main', 'alt']) {
+        const b = sc.spots[n];
+        assert.ok(!b || (b.id !== 'addsound.remove' && b.wz !== 'removeOpen'), `${name}: ${n} is ${b?.id || b?.wz}`);
+      }
+      const a = sc.spots.ans0;
+      if (a) assert.ok(a.wz === 'removeOpen' || a.id === 'addsound.restarted' || a.id === 'addsound.trash', `${name}: ans0 ${a.id || a.wz}`);
+    }
+    assert.ok(!M.ANSWER_SPOTS.includes(sc.focus), `${name}: focus ${sc.focus}`);
+    assert.ok(['main', 'where'].includes(M.enterFor(sc)), name);
+    for (const t of targets) assert.ok(!M.ANSWER_SPOTS.includes(M.goBackSpot(sc, t)), `${name}: go back to ${t}`);
+    // Enter on the frame never presses ans0: with Main hidden it says where you are.
+    if (sc.spots.main?.gone) assert.equal(M.enterFor(sc), 'where', name);
+    assert.ok(M.where(sc, f.s, f.env), name);
+  }
+  // Without the engine's remove keys (part 1's env) SOUND has no remove press at all: the Recycle Bin rule, as before.
+  const old = fx({ addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' } });
+  assert.equal(screenOf(old).spots.ans0, null);
+  assert.ok(screenOf(old).result.includes(E.TRASH_ON_ORBA_WHY), screenOf(old).result);
+  // ... and the remove place is SOUND there.
+  assert.equal(screenOf(fx({ addSound: { mySounds: [row()], selected: ID }, V: { place: 'remove', removeAfter: NOW } })).key, 'sound');
+  // No sound chosen: My sounds.
+  assert.equal(screenOf(p5({ addSound: { mySounds: [row()], selected: null }, V: { place: 'remove' } })).id, 'sounds');
+  // An engine whose whyNotKey throws: Remove is hidden (a refusal), never shown by mistake.
+  const thrown = onSound(row(), { env: { whyNotKey: id => { if (id === 'addsound.remove') throw new Error('x'); return id === 'addsound.restarted' ? NOT_SEEN : null; } } });
+  assert.equal(screenOf(thrown).spots.ans0, null);
+  assert.match(screenOf(thrown).result, /This cannot run now\. See Diagnostics\./);
+});
+
+test('P5: the invariants on every remove screen (places, words, sizes, presses, the report spot)', () => {
+  const view = VIEW_SRC();
+  const body = view.slice(view.indexOf('async function doWz(p)'), view.indexOf('// ---- ORBAWAIT-connect "Check again"'));
+  const cases = new Set([...body.matchAll(/case '(\w+)':/g)].map(m => m[1]));
+  const ids = ENGINE_IDS();
+  for (const { name, sc, f } of P5_ALL()) {
+    for (const { b, at } of pressesOf(sc)) {
+      if (ORBA_IDS.has(b.id)) assert.ok(['main', 'alt'].includes(at) && M.CONFIRMED_IDS.includes(b.id), `${name}: ${b.id} in ${at}`);
+      if (M.OWN_CONFIRM_IDS.includes(b.id)) assert.ok(at === 'main' || at === 'alt' || (b.id === 'addsound.restarted' && at === 'ans0'), `${name}: ${b.id} in ${at}`);
+      if (b.id === 'addsound.restarted') assert.equal(at, 'ans0', `${name}: the statement's one home`);
+      if (b.wz) assert.ok(cases.has(b.wz), `${name}: ${vn(b.label)} (${b.wz}) has no case in doWz`);
+      if (b.id) assert.ok(ids.has(b.id), `${name}: ${b.id}`);
+      if (b.aria) assert.ok(b.aria.startsWith(vn(b.label)), name);
+    }
+    const names = pressesOf(sc).map(({ b }) => vn(b.label));
+    assert.equal(new Set(names).size, names.length, `${name}: ${names.join(' | ')}`);
+    for (const t of textsOf(sc, f)) {
+      assert.doesNotMatch(t, BANNED, `${name}: ${t}`);
+      assert.doesNotMatch(t, PLAIN_P2, `${name}: ${t}`);
+      assert.doesNotMatch(t, /undefined|\bnull\b|\[object|NaN|internal:|[0-9a-f]{32}/, `${name}: ${t}`);
+    }
+    assert.doesNotMatch(M.where(sc, f.s, f.env), /\.\s*\./, `${name}: no sentence ends with two dots`);
+    assert.ok(sc.kicker && sc.title, name);
+    assert.ok(sc.title.length <= 40, `${name}: title "${sc.title}"`);
+    if (!sc.block) assert.ok(sc.text.length <= 240, `${name}: text ${sc.text.length}`);
+    if (sc.main) assert.ok(sc.main.label.length <= 60, `${name}: main "${sc.main.label}"`);
+    assert.equal(!!sc.report, M.REPORT_SCREENS.includes(sc.id), `${name}: ${sc.id}`);
+  }
+  // The widest name the Orba takes (9 letters) and a longer Bass name: the remove texts still fit.
+  const W = 'WWWWWWWWW', wide = r => ({ ...r, title: W });
+  for (const f of [onRemove(wide(row())), onRemove(wide(PARTLY_ROW()), { device: { state: { bassName: 'Orba 2 Bass' } }, rs: { firstRemove: { ...FIRST, title: W } }, addSound: { lastRemove: LR({ title: W, outcome: 'partly', firstStop: true }) } }),
+    onSound(wide(PARTLY_ROW()), { device: { state: { bassName: 'Orba 2 Bass' } }, rs: { firstRemove: { ...FIRST, title: W } } }),
+    onRemove(wide(PARTLY_ROW()), { addSound: { lastRemove: LR({ title: W, outcome: 'heldBack' }) } }),
+    onRemove(wide(PC_REMOVED()), { addSound: { lastRemove: LR({ title: W }) } })]) {
+    const sc = screenOf(f);
+    assert.ok(sc.title.length <= 40, sc.title);
+    assert.ok(sc.text.length <= 240, `${sc.key}: ${sc.text.length} ${sc.text}`);
+    if (sc.main) assert.ok(sc.main.label.length <= 60, sc.main.label);
+  }
+});
+
+test('P5 REFUSED (SPEC 6.7, plan 4.3-4.4): a text for every reason key, never a key, an internal message or a file name', () => {
+  const keys = [...REMOVE_REFUSALS, 'onlyDifferent', 'notStarted', 'restartDue', 'restartState', 'bassNow'];
+  const seen = new Map();
+  const kinds = [...keys.map(k => [k, {}]), ['bassUnsure', { hint: 'bassLike' }], ['bassUnsure', { hint: 'bassNotPlain' }], ['restartDue', { hint: 'timeUnread' }],
+    ['restartDue', { hint: 'bassNotAnother' }], ['internal', { mustList: true }], ['notStarted', { text: 'The Orba was unplugged.', next: 'Plug it in and try again.' }],
+    ['otherUses', { subject: 'Other Bass' }], ['songUnread', { subject: 'Mock Song 3' }], ['changedAtDelete', { subject: 'sound file 3 of 9' }]];
+  for (const [key, o] of kinds) {
+    const lr = LR({ outcome: 'refused', key, deleted: 0, ...o });
+    const t = M.refusedText(lr, 'Bass1');
+    assert.ok(t && t.length > 10, `${key}: ${t}`);
+    assert.notEqual(t, 'The app did not remove it.', `${key}: its own text`);
+    // Never a key (camelCase), an 'internal: …' message, a file name or a 32-hex id.
+    assert.doesNotMatch(t, /\b[a-z]+[A-Z][A-Za-z]*\b|internal:|\.artipreset|\.wav\b|[0-9a-f]{32}/, `${key}: ${t}`);
+    assert.doesNotMatch(t, PLAIN_P2, `${key}: ${t}`);
+    const sc = screenOf(onRemove(row(), { addSound: { lastRemove: lr } }));
+    assert.equal(sc.key, 'refused', key);
+    assert.equal(sc.text, t, key);
+    assert.equal(bt(sc.main), 'wz:place|Back to Bass1', key);
+    if (!Object.keys(o).length || o.hint) seen.set(`${key}${o.hint ? `/${o.hint}` : ''}`, t);
+  }
+  // The texts the SPEC and the plan name.
+  assert.equal(M.refusedText(LR({ outcome: 'refused', key: 'notPlain' }), 'Bass1'), 'Bass1 has signs in its files that this app cannot check, so it cannot remove it.');
+  assert.equal(seen.get('bassIsThis'), 'Pick another Bass first.');
+  assert.equal(seen.get('bassChanged'), 'Pick another Bass first.');
+  assert.equal(seen.get('bassUnread'), 'The app could not read which sound is your Bass. Try again in a moment.');
+  assert.equal(seen.get('presetDiffers'), 'The files on your Orba are not the ones this app has.');
+  assert.equal(seen.get('extraFile'), 'The files on your Orba are not the ones this app has.');
+  assert.equal(seen.get('onlyDifferent'), 'The files on your Orba are not the ones this app has.');
+  assert.equal(seen.get('restartDue'), E.RESTART_DUE_TEXT);
+  assert.equal(seen.get('restartState'), E.RESTART_STATE_TEXT);
+  assert.equal(seen.get('restartDue/timeUnread'), E.timeUnreadText('Bass1'));
+  assert.equal(seen.get('guards'), 'The app could not read your Orba’s list of built-in files.');
+  assert.equal(seen.get('noPcCopy'), 'The copy on this PC is missing, so the app cannot check the Orba’s files.');
+  assert.equal(seen.get('stateUnread'), 'The app could not read your Orba’s saved settings.');
+  assert.equal(seen.get('notMine'), 'This is not one of your sounds that the app can remove.');
+  assert.equal(seen.get('factory'), 'Bass1 is one of your Orba’s own sounds.');
+  assert.match(seen.get('orbaChanged'), /^Your Orba changed since it was listed\. Press List what is on my Orba… first\.$/);
+  assert.equal(seen.get('internal'), 'The app stopped the remove: something in it was not as expected.');
+  assert.equal(M.refusedText(LR({ outcome: 'refused', key: 'internal', mustList: true, left: 3 }), 'Bass1'),
+    'The app stopped the remove: something in it was not as expected. Press List what is left of Bass1… to see what is still there.', 'never a count after internal');
+  assert.equal(M.refusedText(LR({ outcome: 'refused', key: 'notStarted', text: 'The Orba was unplugged.', next: 'Plug it in and try again.' }), 'Bass1'), 'The Orba was unplugged. Plug it in and try again.');
+  assert.equal(M.refusedText(LR({ outcome: 'refused', key: 'otherUses', subject: 'Other Bass' }), 'Bass1'), 'Other Bass uses Bass1’s sound files.');
+  assert.equal(M.refusedText(LR({ outcome: 'refused', key: 'changedAtDelete', subject: 'sound file 3 of 9' }), 'Bass1'), 'Sound file 3 of 9 changed on your Orba just before it was to be removed, so it stayed.');
+  // The over-refusals (plan 4.4) say the app keeps the sound to be safe.
+  for (const k of ['stateUses', 'songUses', 'otherUnread', 'songUnread']) assert.match(seen.get(k), /To be safe, Bass1 stays\.$/, k);
+  assert.match(seen.get('bassUnsure/bassLike'), /Pick a Bass whose name does not start like Bass1’s\.$/);
+  assert.match(seen.get('bassUnsure/bassNotPlain'), /Pick another Bass first\.$/);
+  assert.match(seen.get('restartDue/bassNotAnother'), /must play another Bass than Bass1\./);
+  // The engine says the same notPlain words where Remove is hidden (planKeyText).
+  assert.equal(E.planKeyText('notPlain', 'Bass1'), M.refusedText(LR({ outcome: 'refused', key: 'notPlain' }), 'Bass1'));
+  // heldBack: its own text, naming both presses.
+  assert.equal(M.heldBackText('Bass1'), `Bass1’s settings file is already gone. First time only: play your Orba. Then, with this app open, unplug it, switch it off and on, and plug it back in. Then press ${E.RESTARTED_LABEL}, and Finish removing Bass1….`);
+});
+
+test('P5 Help and words (SPEC 4.7, 6.7 C5): 11 topics, topic remove, the space, stop and update words, tick statement 4', () => {
+  assert.equal(M.HELP_TOPICS.length, 11);
+  const tp = M.HELP_TOPICS.find(t => t.key === 'remove');
+  assert.equal(tp.title, 'Removing a sound');
+  assert.equal(M.HELP_TOPICS.indexOf(tp), 7, 'after Space on your Orba');
+  const f = SENDING();
+  const text = M.helpText('remove', f.s, f.V, f.env);
+  assert.equal(text, M.REMOVE_HELP_TEXT);
+  // The order, what is checked, the restart rule, and that the PC copy stays.
+  assert.match(text, /First the app only reads/);
+  assert.match(text, /no song, saved slot or other sound may use it/);
+  assert.match(text, /It deletes the settings file first, then the sound files\./);
+  assert.match(text, /unplugged your Orba, switched it off and on, and plugged it back in/);
+  assert.match(text, /The copy on this PC stays in My sounds, so you can send it again later\.$/);
+  assert.doesNotMatch(text, PLAIN_P2);
+  assert.doesNotMatch(text, BANNED);
+  assert.match(M.helpText('space', f.s, f.V, f.env), / Removing a sound from your Orba frees its space\.$/);
+  assert.equal(M.HELP_TOPICS.find(t => t.key === 'stop').title, 'If a send, load or remove stops early');
+  assert.match(M.helpText('stop', f.s, f.V, f.env), /After a remove, press List what is left: it only reads\.$/);
+  assert.match(E.UPDATE_HELP_TEXT, /before it sends, uses, checks or removes one of your sounds\./);
+  assert.equal(E.TICK_STATEMENTS[3], 'I will keep my hands off the cable while the app sends, loads or removes a sound.');
+  // Help opens at 'remove' from every remove screen, and from ORBAWAIT-listed.
+  for (const { name, sc } of P5_ALL()) {
+    if (['remove', 'removed', 'refused'].includes(sc.id) || sc.key === 'orbawait-listed') assert.equal(sc.spots.help?.args?.topic, 'remove', name);
+  }
+  assert.equal(M.helpTopicFor({ id: 'removed', key: 'removed-first' }), 'remove');
+  assert.equal(M.helpTopicFor({ id: 'orbawait', key: 'orbawait-listed' }), 'remove');
+  // Help from the remove place goes back there (helpFrom 'remove').
+  assert.equal(M.helpFrom({ helpFrom: 'remove' }), 'remove');
+});
+
+test('P5 (view): the remove keys reach the model; Remove {t}… opens the remove place; Finish removing shows its result there', () => {
+  const view = VIEW_SRC();
+  assert.match(view, /whyNotKey: \(id, args\) => \{ try \{ return eng\.whyNotKey\(id, args\) \|\| null; \} catch \(e\) \{ console\.error\(e\); return \{ key: 'other', text: 'This cannot run now\. See Diagnostics\.' \}; \} \}/);
+  assert.match(view, /removeState: \(\) => \{ try \{ return eng\.removeState\?\.\(\) \|\| null;/);
+  assert.match(view, /removeInfo: id => \{ try \{ return eng\.removeInfo\?\.\(id\) \|\| null;/);
+  assert.match(view, /case 'removeOpen': if \(a\.id && A\(\)\.selected !== a\.id\) return; V\.place = 'remove'; V\.removeAfter = Date\.now\(\); break;/);
+  assert.match(view, /if \(p\.id === 'addsound\.finishRemove' && V\.place === 'sound'\) \{ V\.place = 'remove'; V\.removeAfter = Date\.now\(\); \}/);
+  // A sound moved to the Recycle Bin from REMOVED goes back to the list too.
+  assert.match(view, /if \(trashed && V\.place === 'remove' && !\(A\(\)\.mySounds \|\| \[\]\)\.some\(r => r\.id === trashed\)\) V\.place = 'sound';\n\s+if \(trashed && V\.place === 'sound' && /);
+});
+
+test('P5 (SPEC 8.2): every remove shot has a recipe from MINE, with the screen, the confirm and the place it must show; the recipe only presses', () => {
+  const want = {
+    remove: ['mine', 'remove'], 'run-remove-check': ['mine', 'run-remove-check'], 'remove-confirm': ['mine', 'remove', true], 'run-remove': ['mine', 'run-remove'],
+    removed: ['mine', 'removed'], 'removed-first': ['mine', 'removed-first'], 'partly-removed': ['mine', 'sound', false, null, 'partlyremoved'],
+    'finish-confirm': ['mine', 'sound', true, null, 'partlyremoved'], 'restart-confirm': ['mine', 'sound', true, null, 'partlyremoved'],
+    'refused-bass': ['mine', 'refused'], 'refused-song': ['mine', 'refused'], 'refused-restart': ['mine', 'refused'],
+    'sound-removehidden': ['mine', 'sound', false, null, 'bass'], 'stop-remove': ['mine', 'stop-wait'],
+  };
+  for (const [n, w] of Object.entries(want)) assert.deepEqual(VIEW.SHOTS[n], w, n);
+  assert.deepEqual(VIEW.parseShot('C:/x/mysounds-run-remove-check-1360x860.png'), { name: 'run-remove-check', raw: 'run-remove-check', focus: false });
+  const src = readFileSync(new URL('../src/renderer/views/mysounds.js', import.meta.url), 'utf8');
+  const body = src.slice(src.indexOf('  async function removeWalk(to) {'), src.indexOf('  // ---- what the capture should show'));
+  assert.ok(body.length > 1000, 'removeWalk is there');
+  // Only on the simulated Orba; the remove, the statement and the finish are pressed as a user does (the spots and the
+  // confirm's Yes), never called on the engine. removeInfo only reads the plan cache.
+  assert.match(body, /if \(!ctx\.flags\?\.mock \|\| !t\?\.fs\) \{ log\(`\$\{want\.name\} needs --mock \(the simulated Orba\)`\); return; \}/);
+  assert.deepEqual([...body.matchAll(/engines\.addsound\?\.(\w+)/g)].map(m => m[1]).filter(n => n !== 'removeInfo'), []);
+  assert.doesNotMatch(body, /actions\.|\.run\(|deleteFile|removeAndVerify|host\.sounds|settings/);
+  assert.match(src, /async function mineWalk\(to\) \{\n    if \(REMOVE_SHOTS\.has\(to\)\) return removeWalk\(to\);/);
 });
