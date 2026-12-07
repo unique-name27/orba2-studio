@@ -606,6 +606,19 @@ Answerable only with a write (listed so nobody mistakes them for read-only):
 
 ---
 
+
+### 6.6 Live result of R14, the first remove in the app, 2026-12-07 (firmware 1.1.17, USB-MIDI)
+
+With the user at the Orba, pressing on their own, in the simple flow (fbfe69c). First the Bass was swapped from TestTone1 to DeepSubE1 (**Use DeepSubE1 as my Bass…**, kept; the app had hidden Remove on TestTone1 while it was the Bass, as it should). Then, on TestTone1's screen, **Remove from my Orba…** and **Remove**. **Passed.**
+
+- **Pre-check** (read only, 11.4 s, 6,591 frames out and in, 0 timeouts, 0 resends): factory list (1,693 paths) and content version `9a06f24f…` read; Bass name read (another sound); every part folder listed; the other Bass settings files (INCEPTION, DeepSubE1) read; TestTone1's settings file and 9 sound files read back byte-identical to the PC copy. 10 files would be deleted, none differed.
+- **Remove** (18.8 s, 10,860 frames out and in, 0 timeouts, 0 resends): every check again, then 10 DeleteFile, the settings file first, each answered `01 00 00`; the listing after shows none of them (`left` 0, `leftDifferent` 0). No DeleteDirectory: the now empty pool folder `/SamplePools/User/TestTone1_ef6b7e809d7641499e09e16550e98815` stays, as the K7b rule says.
+- **Counters** 002C 8 → 9 and 002E 34 → 43: the settings file's delete raised 002C by 1 and the 9 sound-file deletes raised 002E by 9 (as R8 saw for one delete).
+- **R14b:** the user played, unplugged, switched the Orba off and on and plugged it back in: it started normally and the Bass still plays DeepSubE1.
+- TestTone1 now shows as On this PC only and no longer counts toward the 200 MB. R14c (sending it again) was not run.
+
+Transcripts: `%APPDATA%orba2-studioile-transcriptsapp-removecheck-2026-12-07T23-22-03-384Z.json` and `app-remove-2026-12-07T23-22-22-665Z.json`.
+
 ## 7. Judge evidence files
 
 All under `C:\Users\dogtr\AppData\Local\Temp\claude\590096c8ae9efdea\3d6f6568-8de7-4841-978a-9b3ba05c9633\scratchpad\xfer\judge\`:
