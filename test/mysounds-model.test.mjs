@@ -3216,8 +3216,14 @@ const P5_CASES = [
   { name: 'p5 sound gate key keeps Remove', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'gate', text: E.TICK_TEXT } } }), want: { key: 'sound', ans0: REMOVE_ANS0 } },
   { name: 'p5 sound device key keeps Remove', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'device', text: 'Plug in your Orba.' } } }), want: { key: 'sound', ans0: REMOVE_ANS0 } },
   { name: 'p5 sound not listed keeps Remove', f: () => onSound(row(), { keys: { 'addsound.remove': { key: 'orbaNotListed', text: E.ORBA_NEXT } } }), want: { key: 'sound', ans0: REMOVE_ANS0 } },
-  { name: 'p5 sound statement', f: () => onSound(row(), { keys: { 'addsound.restarted': null } }), want: { key: 'sound', ans0: STATEMENT } },
-  { name: 'p5 sound pc statement before the Recycle Bin', f: () => onSound(row({ stateKey: 'pc', state: 'On this PC only', installedAt: null }), { keys: { 'addsound.restarted': null } }), want: { key: 'sound', ans0: STATEMENT } },
+  { name: 'p5 sound statement', f: () => onSound(row(), { rs: { due: true }, keys: { 'addsound.restarted': null } }), want: { key: 'sound', ans0: STATEMENT } },
+  { name: 'p5 sound pc statement before the Recycle Bin', f: () => onSound(row({ stateKey: 'pc', state: 'On this PC only', installedAt: null }), { rs: { due: true }, keys: { 'addsound.restarted': null } }), want: { key: 'sound', ans0: STATEMENT } },
+  // The review's STATEMENT-HIDES-RECYCLE-BIN: after an unplug and plug back in that no remove needs, the statement
+  // could be said but hides neither Remove nor the Recycle Bin.
+  { name: 'p5 sound statement not needed keeps Remove', f: () => onSound(row(), { keys: { 'addsound.restarted': null } }), want: { key: 'sound', ans0: REMOVE_ANS0 } },
+  { name: 'p5 sound pc statement not needed keeps the Recycle Bin', f: () => onSound(row({ stateKey: 'pc', state: 'On this PC only', installedAt: null }), { keys: { 'addsound.restarted': null } }),
+    want: { key: 'sound', ans0: 'addsound.trash|Move to the Recycle Bin…' } },
+  { name: 'p5 sound statement for the rule of this row', f: () => onSound(row(), { keys: { 'addsound.restarted': null, 'addsound.remove': { key: 'restartState', text: E.RESTART_STATE_TEXT } } }), want: { key: 'sound', ans0: STATEMENT } },
   { name: 'p5 sound connect first', f: () => onSound(connectRow({ stateKey: 'onorba', state: 'On your Orba' }), { keys: { 'addsound.remove': { key: 'connectFirst', text: E.CONNECT_FIRST_TEXT } } }),
     want: { key: 'sound', ans0: null }, more: sc => assert.ok(sc.result.includes(E.CONNECT_FIRST_TEXT), sc.result) },
   { name: 'p5 sound removing', f: () => onSound(REMOVING_ROW()), want: { key: 'sound', main: LIST_LEFT, alt: null, ans0: null },
@@ -3227,7 +3233,7 @@ const P5_CASES = [
     more: sc => assert.equal(sc.text, `The files of Bass1 on your Orba are not the ones this app has, so the app cannot tell what is left of it. In My sounds, press ${E.LIST_ORBA_LABEL}.`) },
   { name: 'p5 sound removing, another sound\'s listing odd', f: () => onSound(REMOVING_ROW(), { addSound: { lastListSound: { id: ID2, at: RM_AT, result: 'odd' } } }),
     want: { key: 'sound', main: LIST_LEFT }, more: sc => assert.equal(sc.text, 'Removing Bass1 did not end. Some of its files may still be on your Orba.') },
-  { name: 'p5 sound removing statement', f: () => onSound(REMOVING_ROW(), { keys: { 'addsound.restarted': null } }), want: { key: 'sound', main: LIST_LEFT, ans0: STATEMENT } },
+  { name: 'p5 sound removing statement', f: () => onSound(REMOVING_ROW(), { rs: { due: true }, keys: { 'addsound.restarted': null } }), want: { key: 'sound', main: LIST_LEFT, ans0: STATEMENT } },
   { name: 'p5 sound partly removed, first time', f: () => onSound(PARTLY_ROW(), { rs: { firstRemove: FIRST }, keys: { 'addsound.finishRemove': { key: 'restartDue', text: E.RESTART_DUE_TEXT } } }),
     want: { key: 'sound', main: 'addsound.finishRemove|Finish removing Bass1…', alt: LIST_LEFT, ans0: null },
     more: sc => { assert.equal(sc.main.gone, true); assert.equal(sc.result, 'Finish removing Bass1 shows after that.'); assert.ok(!sc.result.includes(E.RESTART_DUE_TEXT));
@@ -3291,6 +3297,13 @@ const P5_CASES = [
   { name: 'p5 refused, held back', f: () => onRemove(PARTLY_ROW(), { addSound: { lastRemove: LR({ mode: 'check', outcome: 'heldBack', deleted: 0 }) } }),
     want: { key: 'refused', main: 'wz:place|Back to Bass1' }, more: sc => assert.equal(sc.text, M.heldBackText('Bass1')) },
   { name: 'p5 refused, the statement', f: () => onRemove(row(), { keys: { 'addsound.restarted': null }, addSound: { lastRemove: LR({ outcome: 'refused', key: 'bassIsThis', deleted: 0 }) } }), want: { key: 'refused', ans0: STATEMENT } },
+  // The review's REFUSED-AFTER-DELETES: files were deleted before the refusal, or only a listing can tell what is left:
+  // never "Nothing was removed". SOUND shows the row's remove form, the refusal's words on its result line.
+  { name: 'p5 refused after deletes: SOUND, partly removed', f: () => onRemove(PARTLY_ROW(7), { rs: { removeProven: RM_AT, removesPassed: 1 }, addSound: { lastRemove: LR({ outcome: 'refused', key: 'changedAtDelete', subject: 'sound file 3 of 9', deleted: 3, left: 7 }) } }),
+    want: { key: 'sound', main: 'addsound.finishRemove|Finish removing Bass1…' },
+    more: sc => { assert.notEqual(sc.title, 'Nothing was removed'); assert.equal(sc.result, M.refusedText(LR({ outcome: 'refused', key: 'changedAtDelete', subject: 'sound file 3 of 9', deleted: 3, left: 7 }), 'Bass1')); assert.doesNotMatch(sc.result, /Nothing was removed/); } },
+  { name: 'p5 refused, must list: SOUND, removing stopped', f: () => onRemove(REMOVING_ROW(), { addSound: { lastRemove: LR({ outcome: 'refused', key: 'internal', mustList: true, deleted: 1 }) } }),
+    want: { key: 'sound', main: LIST_LEFT }, more: sc => { assert.notEqual(sc.title, 'Nothing was removed'); assert.match(sc.result, /List what is left of Bass1…/); } },
   { name: 'p5 a stopped remove: SOUND after the check', f: () => onRemove(REMOVING_ROW(), { addSound: { lastRemove: LR({ outcome: 'stopped', key: 'internal', mustList: true, stopped: true }) } }),
     want: { key: 'sound', main: LIST_LEFT } },
   // A stop in the pre-check (nothing was deleted, the row still On your Orba): SOUND, never REMOVE's Main again.
@@ -3399,9 +3412,15 @@ test('P5 REFUSED (SPEC 6.7, plan 4.3-4.4): a text for every reason key, never a 
     assert.doesNotMatch(t, /\b[a-z]+[A-Z][A-Za-z]*\b|internal:|\.artipreset|\.wav\b|[0-9a-f]{32}/, `${key}: ${t}`);
     assert.doesNotMatch(t, PLAIN_P2, `${key}: ${t}`);
     const sc = screenOf(onRemove(row(), { addSound: { lastRemove: lr } }));
-    assert.equal(sc.key, 'refused', key);
-    assert.equal(sc.text, t, key);
-    assert.equal(bt(sc.main), 'wz:place|Back to Bass1', key);
+    if (o.mustList) {
+      // REFUSED-AFTER-DELETES: only a listing can tell what is left, so never "Nothing was removed": SOUND, the words on its line.
+      assert.equal(sc.key, 'sound', key);
+      assert.equal(sc.result, t, key);
+    } else {
+      assert.equal(sc.key, 'refused', key);
+      assert.equal(sc.text, t, key);
+      assert.equal(bt(sc.main), 'wz:place|Back to Bass1', key);
+    }
     if (!Object.keys(o).length || o.hint) seen.set(`${key}${o.hint ? `/${o.hint}` : ''}`, t);
   }
   // The texts the SPEC and the plan name.
@@ -3475,7 +3494,11 @@ test('P5 (view): the remove keys reach the model; Remove {t}… opens the remove
   assert.match(view, /removeState: \(\) => \{ try \{ return eng\.removeState\?\.\(\) \|\| null;/);
   assert.match(view, /removeInfo: id => \{ try \{ return eng\.removeInfo\?\.\(id\) \|\| null;/);
   assert.match(view, /case 'removeOpen': if \(a\.id && A\(\)\.selected !== a\.id\) return; V\.place = 'remove'; V\.removeAfter = Date\.now\(\); break;/);
-  assert.match(view, /if \(p\.id === 'addsound\.finishRemove' && V\.place === 'sound'\) \{ V\.place = 'remove'; V\.removeAfter = Date\.now\(\); \}/);
+  assert.match(view, /const finishFrom = p\.id === 'addsound\.finishRemove' && V\.place === 'sound' \? A\(\)\.selected \?\? null : undefined;\n\s+if \(finishFrom !== undefined\) \{ V\.place = 'remove'; V\.removeAfter = Date\.now\(\); \}/);
+  // The review's STALE-REMOVE-PLACE-AFTER-FINISH-CANCEL: a Finish removing with no result of its own (Keep it, or
+  // refused before the run) goes back to SOUND, in the press's finally (also when the press throws).
+  const fin = view.slice(view.indexOf('} finally {', view.indexOf('const finishFrom')));
+  assert.match(fin.slice(0, 900), /if \(finishFrom !== undefined && V\.place === 'remove'\) \{\n\s+const lr = A\(\)\.lastRemove;\n\s+if \(!\(lr && lr\.id === finishFrom && Date\.parse\(lr\.at\) >= V\.removeAfter\)\) V\.place = 'sound';\n\s+\}/);
   // A sound moved to the Recycle Bin from REMOVED goes back to the list too.
   assert.match(view, /if \(trashed && V\.place === 'remove' && !\(A\(\)\.mySounds \|\| \[\]\)\.some\(r => r\.id === trashed\)\) V\.place = 'sound';\n\s+if \(trashed && V\.place === 'sound' && /);
 });

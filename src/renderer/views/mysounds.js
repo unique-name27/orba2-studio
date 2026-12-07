@@ -1493,7 +1493,8 @@ const mySounds = {
         paint();
       }
       // P5: Finish removing {t}… on SOUND shows its result on the remove place (REMOVED or REFUSED).
-      if (p.id === 'addsound.finishRemove' && V.place === 'sound') { V.place = 'remove'; V.removeAfter = Date.now(); }
+      const finishFrom = p.id === 'addsound.finishRemove' && V.place === 'sound' ? A().selected ?? null : undefined;
+      if (finishFrom !== undefined) { V.place = 'remove'; V.removeAfter = Date.now(); }
       const holds = HOLDS_PRESSES.has(p.id);
       if (holds) pressing = true;
       try {
@@ -1501,6 +1502,13 @@ const mySounds = {
       } finally {
         if (holds) pressing = false;
         if (lib) { clearInterval(libPoll); libPoll = null; libraryBusy = false; V.libLoad = null; }
+        // A Finish removing that ended with no result of its own (Keep it, or refused before the run): back to SOUND,
+        // so a later change of the row never opens a REMOVE screen the user did not ask for (the review's
+        // STALE-REMOVE-PLACE-AFTER-FINISH-CANCEL).
+        if (finishFrom !== undefined && V.place === 'remove') {
+          const lr = A().lastRemove;
+          if (!(lr && lr.id === finishFrom && Date.parse(lr.at) >= V.removeAfter)) V.place = 'sound';
+        }
       }
       if (backLl) {
         const st = store.get().status, ll = A().lastLoad;

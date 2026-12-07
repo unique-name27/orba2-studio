@@ -1131,12 +1131,24 @@ const infoOf = (env, id) => { try { return (typeof env?.removeInfo === 'function
 export const restartedPress = () => act(RESTARTED_LABEL, 'addsound.restarted', null, { why: null });
 const statementNow = c => (typeof c.env.whyNot === 'function' && !c.env.whyNot('addsound.restarted') ? restartedPress() : null);
 /**
+ * On SOUND the statement takes ans0 only when a restart is what stands in the way: a proof is due, a first remove waits
+ * for one, or this row's Remove or Finish removing is held by the rule. After any other unplug and plug back in it does
+ * not hide Remove or the Recycle Bin (the review's STATEMENT-HIDES-RECYCLE-BIN).
+ */
+const RESTART_KEYS = new Set(['restartDue', 'restartState']);
+const statementWanted = (sel, place, c) => {
+  const st = stateOf(c.env);
+  if (st?.due || (st?.firstRemove && !st.removeProven)) return true;
+  if (REMOVE_FROM.has(place) && RESTART_KEYS.has(keyNow(c.env, 'addsound.remove', { id: sel.id })?.key)) return true;
+  return place === 'partlyremoved' && RESTART_KEYS.has(keyNow(c.env, 'addsound.finishRemove', sel.id)?.key);
+};
+/**
  * SOUND's ans0 with the remove keys (plan 4.1): the statement whenever it can be said; else, from a place a remove may
  * start from, Remove {t}… (Remove what is there… where fewer files may be there). It opens the REMOVE screen; a key
  * that is not one of OPEN_KEYS hides it, with the key's text on the result line. null: no remove press here.
  */
 function soundAns0(sel, place, c) {
-  const st = statementNow(c);
+  const st = statementWanted(sel, place, c) ? statementNow(c) : null;
   if (st) return st;
   if (!REMOVE_FROM.has(place)) return null;
   const t = sel.title, k = keyNow(c.env, 'addsound.remove', { id: sel.id });
@@ -1265,7 +1277,14 @@ function REMOVE_PLACE(c) {
   const lr = freshRemove(c, sel);
   if (lr) {
     if (lr.outcome === 'removed' || lr.outcome === 'nothing' || lr.outcome === 'partly') return REMOVED(c, sel, lr);
-    if (lr.outcome === 'refused' || lr.outcome === 'heldBack') return REFUSED(c, sel, lr);
+    if (lr.outcome === 'refused' || lr.outcome === 'heldBack') {
+      // Files were deleted before the refusal, or only a listing can tell what is left: never "Nothing was removed".
+      // The row's remove form on SOUND says what is next; the refusal's own words go on its result line (the review's
+      // REFUSED-AFTER-DELETES).
+      if (!(Number(lr.deleted) > 0 || lr.mustList)) return REFUSED(c, sel, lr);
+      const g = gated(SOUND(c), c.s, c.env);
+      return g.id === 'sound' && !g.result ? { ...g, result: refusedText(lr, sel.title), resultCls: 'warn' } : g;
+    }
   }
   if (lr?.outcome === 'stopped' || REMOVE_FORMS.has(sel.recordKey || sel.stateKey)) return gated(SOUND(c), c.s, c.env);
   return REMOVE(c, sel, lr);
