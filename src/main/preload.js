@@ -67,7 +67,12 @@ contextBridge.exposeInMainWorld('host', {
     clear: () => ipcRenderer.invoke('transfer:clear'),
   },
   keepAwake: (on) => ipcRenderer.invoke('power:keepAwake', !!on),
+  // The busy note: text, null, or a remove's { text, kind: 'removing', title } (passed on as it is; main checks it).
   setBusy: (text) => ipcRenderer.invoke('app:busy', text ?? null),
+  // P4b2b (SPEC 6.5 D11): after "Close anyway" during a remove, main asks the page to stop it (onStopRemove; returns an
+  // unsubscribe), and the page says closeReady once the run has stopped and its records are written.
+  closeReady: () => ipcRenderer.invoke('app:closeReady'),
+  onStopRemove: (cb) => { const fn = () => cb(); ipcRenderer.on('app:stopRemove', fn); return () => ipcRenderer.removeListener('app:stopRemove', fn); },
   // The loaded sound that is not kept yet ({ id, title, before, way } or null; way: the way back on
   // screen, putBack | stock): closing asks first and names that button.
   setPendingBass: (obj) => ipcRenderer.invoke('app:pendingBass', obj ?? null),

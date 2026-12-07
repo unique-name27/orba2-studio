@@ -234,9 +234,12 @@ def({ id: 'panic', label: 'Stop all sound', group: 'General', enabled: () => tru
 // and a settings save still waiting on its debounce (a mute's saved level, a key remap) goes out now.
 // While a sound is being sent, loaded or checked on the Orba (a check reads files, so one can be
 // open), or the Orba is listed, closing or reloading asks first (the main process shows the question).
-const UNLOAD_GUARDED = new Set(['sending', 'loading', 'checking', 'listing']);
+// P4b2b: a remove too ('removing'), also while it writes its start records before its job starts (removeStarting), so
+// a reload then asks the remove question in main and waits for the run to stop.
+const UNLOAD_GUARDED = new Set(['sending', 'loading', 'checking', 'listing', 'removing']);
+const unloadPhase = as => (as?.removeStarting === true ? 'removing' : as?.job?.phase);
 window.addEventListener('beforeunload', e => {
-  const jp = store.get().addSound?.job?.phase;
+  const jp = unloadPhase(store.get().addSound);
   if (UNLOAD_GUARDED.has(jp)) { e.preventDefault(); e.returnValue = ''; }
   try { device.panic(); } catch { /* no ports */ }
   if (saveTimer) {

@@ -6236,3 +6236,196 @@ test('P4b2a A14 app.js ctx.settings.flush (plan 2.14): it ends the 300 ms wait a
   const g = make({ saveTimer: null, store: { get: () => ({ settings }) }, host: { setSettings: async () => { throw new Error('disk full'); } } });
   await assert.rejects(g.flushSettings(), /disk full/);
 });
+
+// ==== P4b2b: the close flow end to end (P4B-PLAN 2.12-2.14; the checkers' BUSY-OBJECT-REJECTED, STOP-IN-START-WINDOW) ====
+// The real engine in a real run (rmReal: flags {}) talks to the real main.js, loaded with a stand-in electron (as in
+// reports.test.mjs): the engine's busy note, closeReady and onStopRemove go through main's own handlers and its window.
+const { createRequire: p4b2bRequire, default: P4b2bModule } = await import('node:module');
+const p4b2bFs = await import('node:fs'), p4b2bOs = await import('node:os'), p4b2bPath = await import('node:path');
+const p4b2bReq = p4b2bRequire(import.meta.url);
+/** main.js (fresh, --mock: a temp userData) with a stand-in electron; showMessageBoxSync answers from `answers`. */
+async function mainForEngine() {
+  const temp = p4b2bFs.mkdtempSync(p4b2bPath.join(p4b2bOs.tmpdir(), 'orba-p4b2b-'));
+  const ELECTRON = p4b2bReq.resolve('electron'), MAIN = p4b2bReq.resolve('../src/main/main.js'), MAIN_DIR = p4b2bPath.dirname(MAIN);
+  const ipc = new Map(), ready = [], listeners = new Map(), calls = { boxSync: [], sent: [] }, answers = [];
+  const paths = { temp, documents: p4b2bPath.join(temp, 'Documents'), userData: p4b2bPath.join(temp, 'userData'), appData: temp };
+  let win = null;
+  const emitter = () => { const ev = {}; return { on(n, fn) { (ev[n] ??= []).push(fn); return this; }, once(n, fn) { return this.on(n, fn); }, emit(n, ...a) { for (const fn of ev[n] || []) fn(...a); } }; };
+  class FakeWindow {
+    constructor() {
+      Object.assign(this, emitter());
+      this.destroyed = false;
+      win = this;
+      this.webContents = Object.assign(emitter(), {
+        id: 7, session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, on() {} },
+        setWindowOpenHandler() {}, isDestroyed: () => this.destroyed, getURL: () => 'file:///index.html', reload() {},
+        // As Electron: the page gets the message later, never inside main's own handler.
+        send: (ch, ...a) => { calls.sent.push(ch); setImmediate(() => { for (const fn of listeners.get(ch) || []) fn(...a); }); },
+      });
+    }
+    loadFile() {}
+    isDestroyed() { return this.destroyed; }
+    isMinimized() { return false; }
+    restore() {}
+    focus() {}
+    close() {
+      if (this.destroyed) return false;
+      const e = { prevented: false, preventDefault() { this.prevented = true; } };
+      this.emit('close', e);
+      if (e.prevented) return false;
+      this.destroyed = true;
+      this.emit('closed');
+      return true;
+    }
+  }
+  const fake = {
+    app: Object.assign(emitter(), {
+      getPath: n => paths[n] ?? p4b2bPath.join(temp, n), setPath: (n, p) => { paths[n] = p; }, getVersion: () => '1.0.0',
+      whenReady() { return new Promise(r => ready.push(r)); }, quit() {}, exit() {}, isReady: () => true, isPackaged: false, requestSingleInstanceLock: () => true,
+    }),
+    BrowserWindow: FakeWindow,
+    ipcMain: { handle: (ch, fn) => ipc.set(ch, fn), on() {}, removeHandler: ch => ipc.delete(ch) },
+    protocol: { registerSchemesAsPrivileged() {}, handle() {} }, net: { fetch: async () => null }, session: {},
+    dialog: {
+      showMessageBoxSync: (_w, o) => { calls.boxSync.push(o); return answers.shift() ?? 0; },
+      showMessageBox: async () => ({ response: 0 }), showOpenDialog: async () => ({ canceled: true }), showSaveDialog: async () => ({ canceled: true }),
+    },
+    shell: { openPath: async () => '', trashItem: async () => {}, showItemInFolder() {}, openExternal() {} },
+    powerSaveBlocker: { start: () => 1, isStarted: () => false, stop() {} },
+    screen: { getPrimaryDisplay: () => ({ workArea: { x: 0, y: 0, width: 1920, height: 1080 } }), getAllDisplays: () => [] },
+    globalShortcut: { register: () => true, unregisterAll() {} },
+  };
+  const m = new P4b2bModule(ELECTRON, null);
+  m.filename = ELECTRON; m.loaded = true; m.exports = fake;
+  p4b2bReq.cache[ELECTRON] = m;
+  for (const k of Object.keys(p4b2bReq.cache)) if (k.startsWith(MAIN_DIR)) delete p4b2bReq.cache[k];
+  const argv = process.argv;
+  process.argv = [argv[0], MAIN, '--mock'];
+  try { p4b2bReq(MAIN); } finally { process.argv = argv; }
+  ready.at(-1)();   // only main's whenReady goes on (automation's never does: no named pipe, no hotkeys)
+  for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
+  assert.ok(win, 'main made its window');
+  const invoke = (ch, ...a) => Promise.resolve().then(() => ipc.get(ch)({ sender: { id: 7 } }, ...a));
+  const on = (ch, cb) => { const fn = () => cb(); (listeners.get(ch) ?? listeners.set(ch, new Set()).get(ch)).add(fn); return () => listeners.get(ch).delete(fn); };
+  return {
+    calls, answers, invoke, get win() { return win; },
+    // What preload.js hands the page (reports.test.mjs pins preload itself).
+    host: { setBusy: v => invoke('app:busy', v ?? null), closeReady: () => invoke('app:closeReady'), onStopRemove: cb => on('app:stopRemove', cb) },
+    done() { p4b2bFs.rmSync(temp, { recursive: true, force: true }); },
+  };
+}
+/** rmReal with the engine's host wired to main; box.log also gets 'closeReady' and the window's 'closed'. */
+async function rmWithMain(box, o = {}) {
+  const mn = await mainForEngine();
+  const h = await rmReal(box, { ...o, hostExtra: { setBusy: mn.host.setBusy, closeReady: async () => { box.log?.push('closeReady'); return mn.host.closeReady(); }, onStopRemove: mn.host.onStopRemove } });
+  mn.win.on('closed', () => box.log?.push('closed'));
+  return { h, mn };
+}
+const KEEP_IT_OPEN = 0, CLOSE_ANYWAY = 1;
+/** No write of the run (a row update, a settings save or the flush) comes after the window closed. */
+const writesBefore = (log, mark) => {
+  const last = Math.max(...log.map((x, i) => (/^(update|save|flush)\b/.test(x) ? i : -1)));
+  return last >= 0 && log.indexOf(mark) > last;
+};
+
+test('P4b2b A10 e2e: a real remove with the real main.js: main holds the remove’s note; a close asks the remove question; Close anyway stops the run after its file, and the window closes only after the end records (BUSY-OBJECT-REJECTED)', async () => {
+  const box = {};
+  const { h, mn } = await rmWithMain(box);
+  let release = null, opts = null;
+  box.remove = (t, p, o) => new Promise(r => { opts = o; release = () => r(rmOut(p, 'remove', { deleted: rmPaths(p).slice(0, 4) }, { frames: 4, why: ST.REMOVE_CANCEL_WHY })); });
+  try {
+    box.log = [];
+    const run = h.run('addsound.remove');
+    for (let i = 0; i < 100 && !release; i++) await tick(1);
+    assert.ok(release, 'the run is waiting');
+    // Main holds the remove's note: the report is refused as a transfer, a reload key does nothing, a close asks.
+    await assert.rejects(mn.invoke('report:save', { files: [{ name: 'a.txt', text: 'x' }] }), /refused: a transfer is running/);
+    const key = { prevented: false, preventDefault() { this.prevented = true; } };
+    mn.win.webContents.emit('before-input-event', key, { type: 'keyDown', key: 'r', code: 'KeyR', control: true });
+    assert.equal(key.prevented, true, 'Ctrl+R does nothing while it removes');
+    mn.answers.push(KEEP_IT_OPEN);
+    assert.equal(mn.win.close(), false);
+    assert.equal(mn.calls.boxSync.at(-1).message, 'Close the app while it removes Bass1?');
+    assert.deepEqual(mn.calls.boxSync.at(-1).buttons, ['Keep it open', 'Close anyway']);
+    await settle(3);
+    assert.equal(opts.isCancelled(), false, 'Keep it open: the remove goes on');
+    mn.answers.push(CLOSE_ANYWAY);
+    assert.equal(mn.win.close(), false, 'the window waits for the remove to stop');
+    await settle(3);
+    assert.equal(opts.isCancelled(), true, 'the stop reached the transfer: it stops after the file it is on');
+    assert.equal(mn.win.isDestroyed(), false, 'not while it runs');
+    assert.equal(mn.win.close(), false, 'a second close waits too');
+    release();
+    await run;
+    await settle();
+    assert.equal(mn.win.isDestroyed(), true, 'closed once the run had stopped');
+    const at = k => box.log.findIndex(x => x.startsWith(k));
+    assert.ok(at('removed') >= 0 && at('removed') < box.log.lastIndexOf('busy null') && box.log.lastIndexOf('busy null') < at('closeReady') && at('closeReady') < at('closed'), box.log.join(' | '));
+    assert.ok(writesBefore(box.log, 'closed'), `every write came before the close: ${box.log.join(' | ')}`);
+    assert.equal(mn.calls.boxSync.length, 2, 'asked twice: Keep it open, then Close anyway');
+    assert.deepEqual(mn.calls.sent, ['app:stopRemove']);
+    assert.match(rmRow(h).lastResult, /^removing /, 'a close is a stop: List what is left of it next');
+  } finally { h.done(); mn.done(); }
+});
+
+test('P4b2b A10 e2e (b): a close while the start records are written asks the remove question; the run never starts, the records go back, and only then does the window close (STOP-IN-START-WINDOW)', async () => {
+  for (const fails of [false, true]) {
+    const box = {};
+    const { h, mn } = await rmWithMain(box);
+    let open = null;
+    box.updateGate = (id, p) => (/^removing /.test(p.lastResult || '') ? new Promise((r, j) => { open = () => (fails ? j(new Error('disk full')) : r()); }) : null);
+    try {
+      box.log = [];
+      const run = h.run('addsound.remove');
+      for (let i = 0; i < 100 && !open; i++) await tick(1);
+      assert.ok(open, 'the start record is being written');
+      assert.equal(h.A().removeStarting, true);
+      assert.equal(h.A().job.phase, 'idle', 'the run has not started');
+      mn.answers.push(CLOSE_ANYWAY);
+      assert.equal(mn.win.close(), false, `fails ${fails}: main already holds the remove's note: the close waits`);
+      assert.equal(mn.calls.boxSync.at(-1).message, 'Close the app while it removes Bass1?');
+      await settle(3);
+      assert.equal(mn.win.isDestroyed(), false, 'not while the start records are written');
+      open();
+      await run;
+      await settle();
+      assert.deepEqual(rmRuns(box), [], `fails ${fails}: nothing ran`);
+      assert.equal(mn.win.isDestroyed(), true, `fails ${fails}: closed after the records`);
+      assert.equal(rmRow(h).lastResult, 'on the Orba', 'the row as before');
+      assert.ok(writesBefore(box.log, 'closed'), box.log.join(' | '));
+      assert.ok(box.log.lastIndexOf('busy null') < box.log.indexOf('closed'), box.log.join(' | '));
+      if (!fails) assert.equal(h.api.removeState().lastRemoveAt, null, 'the settings as before');
+    } finally { h.done(); mn.done(); }
+  }
+});
+
+test('P4b2b A10 e2e (c): a remove that ends, one whose start records fail, and Keep it open in the start window each leave main with nothing busy: the next close goes at once and asks nothing', async () => {
+  for (const how of ['passes', 'startFails', 'keepOpenInStart']) {
+    const box = {};
+    const { h, mn } = await rmWithMain(box);
+    let open = null;
+    if (how !== 'passes') box.updateGate = (id, p) => (/^removing /.test(p.lastResult || '') ? new Promise((r, j) => { open = () => (how === 'startFails' ? j(new Error('disk full')) : r()); }) : null);
+    try {
+      box.log = [];
+      const run = h.run('addsound.remove');
+      if (how !== 'passes') {
+        for (let i = 0; i < 100 && !open; i++) await tick(1);
+        assert.ok(open, how);
+        if (how === 'keepOpenInStart') {
+          mn.answers.push(KEEP_IT_OPEN);
+          assert.equal(mn.win.close(), false, how);
+          assert.equal(mn.calls.boxSync.length, 1, how);
+        }
+        open();
+      }
+      await run;
+      await settle();
+      assert.equal(mn.win.isDestroyed(), false, how);
+      const asked = mn.calls.boxSync.length;
+      assert.equal(mn.win.close(), true, `${how}: nothing busy: the window closes at once`);
+      assert.equal(mn.calls.boxSync.length, asked, `${how}: nothing asked`);
+      assert.deepEqual(mn.calls.sent, [], `${how}: no stop was sent`);
+      assert.equal(rmRuns(box).length, how === 'startFails' ? 0 : 1, how);
+    } finally { h.done(); mn.done(); }
+  }
+});

@@ -3467,6 +3467,10 @@ export default {
       removeCancel = false;
       // N5: from here until the run holds the port, every press is busy (no second start, no statement, no load).
       setA({ removeStarting: true });
+      // P4b2b (plan 2.12; the checkers' STOP-IN-START-WINDOW, BUSY-OBJECT-REJECTED): main hears of the remove before its start
+      // records are written, so a close or reload asked while they are written asks the remove question, and the window
+      // waits for them and the run (closeReady); main's note is cleared only after the end records, or here on a refusal.
+      setBusy({ text: `Removing ${t}`, kind: 'removing', title: t });
       voidProofs('a remove starts');
       let connectWritten = false;
       try {
@@ -3493,6 +3497,7 @@ export default {
         setA({ removeStarting: false });
         log(`remove ${t}: the start record: ${logSafe(e)}`);
         showErrorFor('remove', cur, { text: 'The app could not note on this PC that the remove starts.', next: 'Nothing was removed. Try again.' });
+        setBusy(null);
         if (removeCancel) { removeCancel = false; closeReady(); }
         return false;
       }
@@ -3500,8 +3505,7 @@ export default {
       lastRun = { rowId: cur.id, kind: 'remove', title: t };
       setJob({ ...idleJob(), phase: 'removing', kind: 'remove', current: { id: cur.id, title: t },
         progress: { ...progressView({ phase: 'precheck', label: `Removing ${t}…` }), text: `Removing ${t}…` } });
-      setA({ removeStarting: false });   // the job is busy now
-      setBusy({ text: `Removing ${t}`, kind: 'removing', title: t });
+      setA({ removeStarting: false });   // the job is busy now (main's busy note was set before the start records)
       keepAwake(true);
       ui.status(`Removing ${t} from the Orba. Keep it plugged in.`);
       let res = null, err = null, recorded = false;

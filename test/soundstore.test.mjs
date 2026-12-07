@@ -607,9 +607,10 @@ test('main.js and preload.js: the v1 handlers are main-window only; the close qu
   const backupBlock = /\n {2}backup: \{([^}]*)\}/.exec(pre)[1];
   assert.match(backupBlock, /\blatest: \(\) => ipcRenderer\.invoke\('backup:latest'\)/);
   assert.equal(main.split("win.webContents.send('app:showPutBack')").length, 2, 'only the main window is told');
-  // the close handler: a confirmed close goes; the busy question first (it wins); then the pending Bass
+  // the close handler: a confirmed close goes; the busy question first (it wins; P4b2b, plan 2.15: a remove's own
+  // question before today's); then the pending Bass
   const close = /\n {2}win\.on\('close', e => \{\n([\s\S]*?)\n {2}\}\);\n/.exec(main)[1];
-  const order = ['if (closeConfirmed) return;', 'if (busyText) {', 'askCloseAnyway()', 'if (!pendingBass) return;', 'e.preventDefault();   // asked', 'askPendingBass();'].map(t => close.indexOf(t));
+  const order = ['if (closeConfirmed) return;', 'if (busyText) {', "if (busyKind === 'removing')", 'askCloseAnyway()', 'if (!pendingBass) return;', 'e.preventDefault();   // asked', 'askPendingBass();'].map(t => close.indexOf(t));
   assert.ok(order.every((v, i) => v >= 0 && (i === 0 || v > order[i - 1])), `close handler order ${order}`);
   const ask = /\nasync function askPendingBass\(\) \{\n([\s\S]*?)\n\}\n/.exec(main)[1];
   assert.match(ask, /dialog\.showMessageBox\(win, bassQuestion\(pendingBass\)\)/);
@@ -639,6 +640,28 @@ test('main.js and preload.js: the v1 handlers are main-window only; the close qu
   const ways = /\nconst BACK_WAY_DETAIL = Object\.freeze\(\{\n([\s\S]*?)\n\}\);/.exec(main)[1];
   assert.deepEqual([...ways.matchAll(/^ {2}(\w+): /gm)].map(m => m[1]), ['putBack', 'stock']);
   assert.doesNotMatch(main.replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, ''), /Add sound screen|First time|Setup \d/, 'no user text names them (comments aside)');
+});
+
+test('P4b2b main.js and preload.js (plan 2.15): app:closeReady is main-window only, handled once and in preload once; onStopRemove is pinned; a close that waits is called off first; the remove’s close writes nothing', () => {
+  const main = src('main.js'), pre = src('preload.js');
+  assert.equal(main.split("ipcMain.handle('app:closeReady', mainOnly(").length, 2, 'app:closeReady is handled once, mainOnly');
+  assert.equal(main.split("'app:closeReady'").length, 2, 'and named nowhere else in main');
+  assert.equal(pre.split("ipcRenderer.invoke('app:closeReady'").length, 2, 'app:closeReady is in preload once');
+  assert.ok(pre.includes("\n  closeReady: () => ipcRenderer.invoke('app:closeReady'),\n"));
+  assert.ok(pre.includes("\n  onStopRemove: (cb) => { const fn = () => cb(); ipcRenderer.on('app:stopRemove', fn); return () => ipcRenderer.removeListener('app:stopRemove', fn); },\n"));
+  assert.equal(pre.split("'app:stopRemove'").length, 3, 'app:stopRemove only in onStopRemove (on and off)');
+  // setBusy is unchanged: it passes the remove's { text, kind, title } on as it is (main checks it).
+  assert.ok(pre.includes("\n  setBusy: (text) => ipcRenderer.invoke('app:busy', text ?? null),\n"));
+  const close = /\n {2}win\.on\('close', e => \{\n([\s\S]*?)\n {2}\}\);\n/.exec(main)[1];
+  const at = t => close.indexOf(t);
+  assert.ok(at('if (closeConfirmed) return;') >= 0 && at('if (closeConfirmed) return;') < at('if (removeClose) { e.preventDefault(); return; }')
+    && at('if (removeClose) { e.preventDefault(); return; }') < at('if (busyText) {'), 'a close that waits for a remove asks nothing more');
+  // The remove's close writes nothing itself: the page writes its records before it says closeReady.
+  for (const name of ['askCloseRemove', 'startRemoveClose', 'endRemoveClose']) {
+    const m = new RegExp(`\\nfunction ${name}\\(\\w*\\) \\{\\n([\\s\\S]*?)\\n\\}\\n`).exec(main);
+    assert.ok(m, name);
+    assert.doesNotMatch(m[1], /sounds\(\)|\.update\(|writeFile|appendFile|transferState|writeSettings|fsp?\./, `${name} writes nothing`);
+  }
 });
 
 test('trash: only through the injected function, only for a sound that checks out', async () => {

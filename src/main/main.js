@@ -170,6 +170,41 @@ function askCloseAnyway() {
   });
   return choice === 0;
 }
+// P4b2b (SPEC 6.5 D11, plan 2.13): a remove has its own close question, and "Close anyway" waits for it. The page's
+// busy note is then { text, kind: 'removing', title } (kind from BUSY_KINDS). Main keeps the window open, tells the
+// page (app:stopRemove; it stops after the file it is deleting), and closes or reloads when the page says its run
+// and records are done (app:closeReady), or after REMOVE_CLOSE_MS, whichever comes first. Asked once per close.
+const BUSY_KINDS = Object.freeze(['removing']);
+const BUSY_NOTE_KEYS = Object.freeze(['text', 'kind', 'title']);
+const REMOVE_CLOSE_MS = 30000;
+let busyKind = null, busyTitle = null;
+let removeClose = null;   // { action: 'close' | 'reload', timer } after "Close anyway" during a remove
+const REMOVE_QUESTION = t => `Close the app while it removes ${t}?`;
+const REMOVE_DETAIL = 'The app stops after the file it is deleting now. Some files may stay on your Orba. The next start offers to check them.';
+function askCloseRemove() {
+  if (!win || win.isDestroyed()) return false;
+  const choice = dialog.showMessageBoxSync(win, {
+    type: 'warning', title: 'Orba 2 Studio', message: REMOVE_QUESTION(busyTitle || 'a sound'), detail: REMOVE_DETAIL,
+    buttons: ['Keep it open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true,
+  });
+  return choice === 1;
+}
+function startRemoveClose(action) {
+  if (removeClose) return;   // asked once: the remove is stopping
+  if (!askCloseRemove()) return;
+  removeClose = { action, timer: setTimeout(() => endRemoveClose('timeout'), REMOVE_CLOSE_MS) };
+  try { win.webContents.send('app:stopRemove'); } catch (err) { process.stdout.write(`[close] the page could not be told to stop: ${err.message}\n`); }
+}
+function endRemoveClose(why) {
+  const rc = removeClose;
+  if (!rc) return false;
+  clearTimeout(rc.timer);
+  removeClose = null;
+  closeConfirmed = true;
+  if (why === 'timeout') process.stdout.write('[close] the remove did not say it stopped within 30 s; the window goes on anyway\n');
+  if (win && !win.isDestroyed()) { if (rc.action === 'reload') win.webContents.reload(); else win.close(); }
+  return true;
+}
 function keepAwake(on) {
   if (on) {
     if (awakeId === null || !powerSaveBlocker.isStarted(awakeId)) awakeId = powerSaveBlocker.start('prevent-app-suspension');
@@ -179,7 +214,12 @@ function keepAwake(on) {
   }
   return awakeId !== null;
 }
-function clearBusy() { busyText = null; closeConfirmed = false; keepAwake(false); }
+// A crashed or reloaded page, or a closed window, also ends a remove's close that waits (plan open question 14: after
+// a crash the window stays open, and the next close asks nothing).
+function clearBusy() {
+  busyText = null; busyKind = null; busyTitle = null; closeConfirmed = false; keepAwake(false);
+  if (removeClose) { clearTimeout(removeClose.timer); removeClose = null; }
+}
 // The menu's Reload and Force Reload keys: Ctrl+R and Ctrl+Shift+R. On a Latin layout the letter
 // counts (on Dvorak, Ctrl+R is the key marked O; the key marked R types p and is Ctrl+P, left alone).
 // Where the key types no Latin letter, the physical R key counts: on a Cyrillic layout Ctrl+R types
@@ -248,7 +288,9 @@ function createWindow() {
   // Add sound busy guard, then the close question while a loaded sound is not kept yet (see above).
   win.on('close', e => {
     if (closeConfirmed) return;
+    if (removeClose) { e.preventDefault(); return; }   // "Close anyway" was answered: it closes on closeReady or the timer
     if (busyText) {
+      if (busyKind === 'removing') { e.preventDefault(); startRemoveClose('close'); return; }
       if (askCloseAnyway()) closeConfirmed = true;
       else e.preventDefault();
       return;
@@ -259,6 +301,9 @@ function createWindow() {
   });
   win.webContents.on('will-prevent-unload', e => {
     // The page asks to stay only while a sound is being sent or loaded; preventDefault lets it go.
+    // P4b2b: a reload during a remove asks the remove question and the page stays (no preventDefault) until the run has
+    // stopped (closeReady reloads it) or 30 s have passed. The window's own close never comes here: 'close' was called off.
+    if (!closeConfirmed && (busyKind === 'removing' || removeClose)) { startRemoveClose('reload'); return; }
     if (closeConfirmed || askCloseAnyway()) { closeConfirmed = true; e.preventDefault(); }
   });
   win.webContents.on('before-input-event', (e, input) => {
@@ -571,13 +616,30 @@ ipcMain.handle('transfer:get', mainOnly(() => transferState().get()));
 ipcMain.handle('transfer:set', mainOnly((_e, obj) => transferState().set(obj)));
 ipcMain.handle('transfer:clear', mainOnly(() => transferState().clear()));
 ipcMain.handle('power:keepAwake', mainOnly((_e, on) => keepAwake(on === true)));
-ipcMain.handle('app:busy', mainOnly((_e, text) => {
+// The busy note: text, null, or (P4b2b, plan 2.13) the remove's { text, kind: 'removing', title }. A note that is
+// refused changes nothing. null does not end a remove's close that waits: the page clears its note after the run's
+// records and only then says closeReady, so main never cuts off those writes.
+ipcMain.handle('app:busy', mainOnly((_e, v) => {
+  const o = v !== null && typeof v === 'object' && !Array.isArray(v) ? v : null;
+  const text = o ? o.text : v;
   if (text !== null && text !== undefined && typeof text !== 'string') throw new Error('busy text must be text or null');
+  if (o) {
+    if (typeof o.text !== 'string') throw new Error('busy text must be text or null');
+    if (!BUSY_KINDS.includes(o.kind)) throw new Error('busy kind is not known');
+    if (o.title !== undefined && o.title !== null && typeof o.title !== 'string') throw new Error('busy title must be text');
+    if (Object.keys(o).some(k => !BUSY_NOTE_KEYS.includes(k))) throw new Error('busy note has fields that are not known');
+  }
   const clean = String(text ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 200);
+  if (o && !clean) throw new Error('busy note needs its text');
   busyText = clean || null;
+  busyKind = busyText && o ? o.kind : null;
+  busyTitle = busyText && o ? String(o.title ?? '').replace(/[\u0000-\u001f\u007f]+/g, ' ').trim().slice(0, 60) || null : null;
   if (!busyText) closeConfirmed = false;
   return busyText !== null;
 }));
+// P4b2b (plan 2.13): the page's remove has stopped and its records are written: the close or reload asked during it
+// goes on now. false when no close waits.
+ipcMain.handle('app:closeReady', mainOnly(() => endRemoveClose('ready')));
 // The loaded sound that is not kept yet (the close question above): { id, title, before, way? } or null.
 ipcMain.handle('app:pendingBass', mainOnly((_e, obj) => {
   pendingBass = soundstore.cleanPendingBass(obj);

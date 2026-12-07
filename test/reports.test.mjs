@@ -283,6 +283,8 @@ async function loadMain(args) {
         session: { setPermissionRequestHandler() {}, setPermissionCheckHandler() {}, setDevicePermissionHandler() {}, on() {} },
         setWindowOpenHandler() {}, isDestroyed: () => this.destroyed, getURL: () => 'file:///index.html',
         send: (ch, ...a) => calls.sent.push([ch, ...a]),
+        // P4b2b (plan 2.15): a reload asked during a remove happens only on closeReady or after 30 s.
+        reload() { calls.reload = (calls.reload || 0) + 1; },
       });
       state.win = this;
     }
@@ -824,4 +826,307 @@ test('main.js M1 --mock: audio:list never reads a folder, and audio:openListed o
     assert.deepEqual(await h.invoke('audio:openListed', '0123456789abcdef'), NOT_LISTED_REFUSAL);
   } finally { realFsp.opendir = opendir; }
   assert.equal(reads, 0, 'no folder was read (the page uses MOCK_LISTING)');
+});
+
+// ---- P4b2b (P4B-PLAN 2.13, 2.15 M1-M8; SPEC 6.5 D11): the close while a sound is being removed -------------------
+// The page's busy note is { text, kind: 'removing', title }. "Close anyway" keeps the window open, sends app:stopRemove
+// once, and the window closes (or reloads) on app:closeReady or after 30 s, whichever comes first.
+const REMOVING = Object.freeze({ text: 'Removing Bass1', kind: 'removing', title: 'Bass1' });
+const REMOVE_BOX = Object.freeze({
+  type: 'warning', title: 'Orba 2 Studio', message: 'Close the app while it removes Bass1?',
+  detail: 'The app stops after the file it is deleting now. Some files may stay on your Orba. The next start offers to check them.',
+  buttons: ['Keep it open', 'Close anyway'], defaultId: 0, cancelId: 0, noLink: true,
+});
+const KEEP_OPEN = 0, CLOSE_ANYWAY = 1;
+/** A will-prevent-unload as Electron sends it: the page asked to stay; preventDefault lets the unload go. */
+const unloadAsked = h => { const e = { prevented: false, preventDefault() { this.prevented = true; } }; h.win.webContents.emit('will-prevent-unload', e); return e; };
+/** The 30 s timer on a stand-in clock (no test waits for it, and none is left running). */
+const mockClock = t => t.mock.timers.enable({ apis: ['setTimeout'] });
+/** main.js with a remove's busy note, closed once with "Close anyway": the close waits. */
+async function closingWhileRemoving() {
+  const h = await loadMain(['--mock']);
+  assert.equal(await h.invoke('app:busy', REMOVING), true);
+  h.answers.boxSync.push(CLOSE_ANYWAY);
+  assert.equal(h.win.close(), false, 'the close waits for the remove to stop');
+  assert.deepEqual(h.calls.sent, [['app:stopRemove']]);
+  return h;
+}
+
+test('P4b2b M1 main.js app:busy: text, null or the remove’s { text, kind, title }; an unknown kind, a text that is not text and odd fields are refused and change nothing; null clears the kind', async t => {
+  mockClock(t);
+  const h = await loadMain(['--mock']);
+  await assert.rejects(h.invokeFrom(99, 'app:busy', REMOVING), /not allowed from this window/);
+  assert.equal(await h.invoke('app:busy', REMOVING), true);
+  h.answers.boxSync.push(KEEP_OPEN);
+  assert.equal(h.win.close(), false);
+  assert.deepEqual(h.calls.boxSync.at(-1), REMOVE_BOX, 'the object form is the remove’s note');
+  // Refused, each with its own words; the note stays the remove’s.
+  for (const [bad, re] of [
+    [{ text: 'Removing Bass1', kind: 'sending', title: 'Bass1' }, /^Error: busy kind is not known$/], [{ text: 'Removing Bass1' }, /^Error: busy kind is not known$/],
+    [{ text: 'Removing Bass1', kind: 'Removing' }, /^Error: busy kind is not known$/], [{ text: 'x', kind: '__proto__' }, /^Error: busy kind is not known$/],
+    [{ text: 5, kind: 'removing' }, /^Error: busy text must be text or null$/], [{ text: null, kind: 'removing' }, /^Error: busy text must be text or null$/],
+    [{ kind: 'removing', title: 'Bass1' }, /^Error: busy text must be text or null$/], [{ text: ['Removing'], kind: 'removing' }, /^Error: busy text must be text or null$/],
+    [{ text: 'Removing Bass1', kind: 'removing', title: 5 }, /^Error: busy title must be text$/], [{ text: 'Removing Bass1', kind: 'removing', title: {} }, /^Error: busy title must be text$/],
+    [{ text: 'Removing Bass1', kind: 'removing', title: 'Bass1', why: 'x' }, /^Error: busy note has fields that are not known$/],
+    [{ text: ' \u0007 ', kind: 'removing', title: 'Bass1' }, /^Error: busy note needs its text$/],
+    [5, /^Error: busy text must be text or null$/], [true, /^Error: busy text must be text or null$/], [['Removing Bass1'], /^Error: busy text must be text or null$/],
+  ]) await assert.rejects(h.invoke('app:busy', bad), re, JSON.stringify(bad));
+  h.answers.boxSync.push(KEEP_OPEN);
+  assert.equal(h.win.close(), false);
+  assert.deepEqual(h.calls.boxSync.at(-1), REMOVE_BOX, 'a refused note changed nothing');
+  // The title: control characters become spaces, at most 60 characters; none or empty: "a sound".
+  await h.invoke('app:busy', { text: 'Removing X', kind: 'removing', title: `Ba\u0007ss\n1${'x'.repeat(80)}` });
+  h.answers.boxSync.push(KEEP_OPEN);
+  h.win.close();
+  assert.equal(h.calls.boxSync.at(-1).message, `Close the app while it removes ${`Ba ss 1${'x'.repeat(80)}`.slice(0, 60)}?`);
+  for (const note of [{ text: 'Removing X', kind: 'removing' }, { text: 'Removing X', kind: 'removing', title: ' \n ' }, { text: 'Removing X', kind: 'removing', title: null }]) {
+    await h.invoke('app:busy', note);
+    h.answers.boxSync.push(KEEP_OPEN);
+    h.win.close();
+    assert.equal(h.calls.boxSync.at(-1).message, 'Close the app while it removes a sound?', JSON.stringify(note));
+  }
+  // Text clears the kind and the title: today’s question again.
+  assert.equal(await h.invoke('app:busy', 'Sending Bassy to the Orba'), true);
+  h.answers.boxSync.push(1);   // No
+  assert.equal(h.win.close(), false);
+  assert.match(h.calls.boxSync.at(-1).message, /^A sound is still being sent to the Orba\./);
+  assert.deepEqual(h.calls.boxSync.at(-1).buttons, ['Yes, close anyway', 'No']);
+  // null clears the kind: nothing is asked and the window closes.
+  await h.invoke('app:busy', REMOVING);
+  assert.equal(await h.invoke('app:busy', null), false);
+  const asked = h.calls.boxSync.length;
+  assert.equal(h.win.close(), true, 'nothing busy: the window just closes');
+  assert.equal(h.calls.boxSync.length, asked, 'nothing asked');
+  assert.deepEqual(h.calls.sent, [], 'no stop was ever sent');
+  // A note that cleans to nothing clears the kind too.
+  const g = await loadMain(['--mock']);
+  await g.invoke('app:busy', REMOVING);
+  assert.equal(await g.invoke('app:busy', ' \u0000 '), false);
+  assert.equal(g.win.close(), true);
+  assert.deepEqual([g.calls.boxSync.length, g.calls.sent.length], [0, 0]);
+});
+
+test('P4b2b M2 main.js: a close while removing asks the remove question; Keep it open keeps the window and sends nothing; Close anyway calls the close off, sends app:stopRemove once and asks once', async t => {
+  mockClock(t);
+  const h = await loadMain(['--mock']);
+  await h.invoke('app:busy', REMOVING);
+  h.answers.boxSync.push(KEEP_OPEN);
+  assert.equal(h.win.close(), false);
+  assert.deepEqual(h.calls.boxSync, [REMOVE_BOX], 'the message, the detail, the buttons, and Keep it open is the default (Enter and Esc)');
+  assert.deepEqual(h.calls.sent, [], 'Keep it open sends nothing');
+  assert.equal(h.win.isDestroyed(), false);
+  h.answers.boxSync.push(CLOSE_ANYWAY);
+  assert.equal(h.win.close(), false, 'Close anyway: the close is called off until the remove has stopped');
+  assert.deepEqual(h.calls.sent, [['app:stopRemove']]);
+  assert.equal(h.win.isDestroyed(), false);
+  for (let i = 0; i < 3; i++) assert.equal(h.win.close(), false, 'another close waits too');
+  assert.equal(h.calls.boxSync.length, 2, 'asked once: the remove is stopping');
+  assert.deepEqual(h.calls.sent, [['app:stopRemove']], 'sent once');
+  // A reload asked meanwhile asks nothing either, and the page stays.
+  assert.equal(unloadAsked(h).prevented, false);
+  assert.equal(h.calls.boxSync.length, 2);
+  // The report is refused while it removes (as for any transfer).
+  await assert.rejects(h.invoke('report:save', { files: [{ name: 'a.txt', text: 'x' }] }), /^Error: refused: a transfer is running/);
+  // A loaded sound not kept yet does not ask its own question under a remove.
+  await h.invoke('app:pendingBass', PENDING);
+  assert.equal(h.win.close(), false);
+  assert.deepEqual([h.calls.boxSync.length, h.calls.box.length], [2, 0]);
+});
+
+test('P4b2b M3 main.js: app:closeReady closes the window after Close anyway; with no close waiting it does nothing; only the main window may say it', async t => {
+  mockClock(t);
+  const h = await closingWhileRemoving();
+  await assert.rejects(h.invokeFrom(99, 'app:closeReady'), /not allowed from this window/);
+  assert.equal(h.win.isDestroyed(), false);
+  assert.equal(await h.invoke('app:closeReady'), true);
+  assert.equal(h.win.isDestroyed(), true, 'closed');
+  assert.equal(h.calls.boxSync.length, 1, 'asked nothing more');
+  assert.equal(h.calls.reload, undefined);
+  // Nothing waits: closeReady changes nothing (the page also says it when a stop came with nothing running).
+  const g = await loadMain(['--mock']);
+  assert.equal(await g.invoke('app:closeReady'), false);
+  await g.invoke('app:busy', REMOVING);
+  assert.equal(await g.invoke('app:closeReady'), false, 'busy, but no close was asked');
+  assert.equal(g.win.isDestroyed(), false);
+  g.answers.boxSync.push(KEEP_OPEN);
+  g.win.close();
+  assert.equal(await g.invoke('app:closeReady'), false, 'Keep it open: nothing waits');
+  assert.equal(g.win.isDestroyed(), false);
+  // After the close, the closed window can say nothing more.
+  await assert.rejects(h.invoke('app:closeReady'), /not allowed from this window/);
+});
+
+test('P4b2b M4 main.js: with no closeReady the window is still open at 29 999 ms and closed at 30 000 ms, also while the note still says removing', async t => {
+  mockClock(t);
+  const h = await closingWhileRemoving();
+  t.mock.timers.tick(29999);
+  assert.equal(h.win.isDestroyed(), false, 'open at 29 999 ms');
+  t.mock.timers.tick(1);
+  assert.equal(h.win.isDestroyed(), true, 'closed at 30 000 ms');
+  assert.equal(h.calls.boxSync.length, 1, 'asked nothing more');
+  // closeReady first: the timer is gone (nothing closes twice, nothing more is asked).
+  const g = await closingWhileRemoving();
+  assert.equal(await g.invoke('app:closeReady'), true);
+  assert.equal(g.win.isDestroyed(), true);
+  t.mock.timers.tick(30000);
+  assert.equal(g.calls.boxSync.length, 1);
+});
+
+test('P4b2b M5 main.js: will-prevent-unload while removing is not let go: it asks and sends app:stopRemove; then closeReady reloads once, and the page’s own stay is let go', async t => {
+  mockClock(t);
+  const h = await loadMain(['--mock']);
+  await h.invoke('app:busy', REMOVING);
+  // Keep it open: the page stays, nothing is sent.
+  h.answers.boxSync.push(KEEP_OPEN);
+  assert.equal(unloadAsked(h).prevented, false, 'the page stays');
+  assert.deepEqual([h.calls.boxSync, h.calls.sent, h.calls.reload], [[REMOVE_BOX], [], undefined]);
+  // Close anyway: the page still stays until the remove has stopped.
+  h.answers.boxSync.push(CLOSE_ANYWAY);
+  assert.equal(unloadAsked(h).prevented, false, 'not let go: the remove stops first');
+  assert.deepEqual(h.calls.sent, [['app:stopRemove']]);
+  assert.equal(unloadAsked(h).prevented, false);
+  assert.equal(h.win.close(), false, 'a close meanwhile waits too');
+  assert.equal(h.calls.boxSync.length, 2, 'asked once');
+  assert.equal(h.calls.reload, undefined);
+  await h.invoke('app:busy', null);   // the run's end records are written, then its note is cleared
+  assert.equal(await h.invoke('app:closeReady'), true);
+  assert.equal(h.calls.reload, 1, 'reloaded once');
+  assert.equal(h.win.isDestroyed(), false, 'a reload, not a close');
+  assert.equal(unloadAsked(h).prevented, true, 'the reload’s own stay is let go (asked already)');
+  h.win.webContents.emit('did-navigate');
+  t.mock.timers.tick(30000);
+  assert.equal(h.calls.reload, 1, 'no second reload from the timer');
+  assert.equal(h.win.isDestroyed(), false);
+  assert.equal(h.calls.boxSync.length, 2);
+  // The timer reloads too.
+  const g = await loadMain(['--mock']);
+  await g.invoke('app:busy', REMOVING);
+  g.answers.boxSync.push(CLOSE_ANYWAY);
+  unloadAsked(g);
+  t.mock.timers.tick(29999);
+  assert.equal(g.calls.reload, undefined);
+  t.mock.timers.tick(1);
+  assert.equal(g.calls.reload, 1);
+  assert.equal(unloadAsked(g).prevented, true, 'the page still running its remove is let go after 30 s');
+});
+
+test('P4b2b M6 main.js: any other busy note keeps today’s question; Yes closes at once, and app:stopRemove is never sent', async t => {
+  mockClock(t);
+  for (const busy of ['Sending Bassy to the Orba', 'Checking Bass1 on the Orba', 'Listing what is left of Bass1', 'Removing Bass1']) {
+    const h = await loadMain(['--mock']);
+    await h.invoke('app:busy', busy);   // text, not the remove's object: no remove question
+    h.answers.boxSync.push(0);   // Yes, close anyway
+    assert.equal(h.win.close(), true, busy);
+    assert.deepEqual(h.calls.boxSync.map(o => [o.buttons, o.defaultId, o.cancelId]), [[['Yes, close anyway', 'No'], 1, 1]], busy);
+    assert.deepEqual(h.calls.sent, [], busy);
+    const g = await loadMain(['--mock']);
+    await g.invoke('app:busy', busy);
+    g.answers.boxSync.push(0);
+    assert.equal(unloadAsked(g).prevented, true, `${busy}: a reload is let go at once`);
+    assert.deepEqual(g.calls.sent, [], busy);
+  }
+});
+
+test('P4b2b M7 main.js: the note cleared while a close waits keeps it waiting until closeReady (or 30 s), so the run’s writes after it are never cut off', async t => {
+  mockClock(t);
+  const h = await closingWhileRemoving();
+  assert.equal(await h.invoke('app:busy', null), false);
+  assert.equal(h.win.isDestroyed(), false, 'still open: closeReady comes after the records');
+  assert.equal(h.win.close(), false, 'a close now still waits');
+  await h.invoke('app:pendingBass', PENDING);
+  assert.equal(h.win.close(), false);
+  assert.equal(unloadAsked(h).prevented, false, 'and a reload');
+  assert.deepEqual([h.calls.boxSync.length, h.calls.box.length, h.calls.sent.length], [1, 0, 1], 'nothing more asked or sent');
+  t.mock.timers.tick(29999);
+  assert.equal(h.win.isDestroyed(), false);
+  assert.equal(await h.invoke('app:closeReady'), true);
+  assert.equal(h.win.isDestroyed(), true);
+  // With no closeReady, the timer still closes it.
+  const g = await closingWhileRemoving();
+  await g.invoke('app:busy', null);
+  t.mock.timers.tick(30000);
+  assert.equal(g.win.isDestroyed(), true);
+  // Another busy note meanwhile (a later job) does not end the wait either.
+  const k = await closingWhileRemoving();
+  await k.invoke('app:busy', 'Listing what is left of Bass1');
+  assert.equal(k.win.close(), false);
+  assert.equal(k.calls.boxSync.length, 1);
+  assert.equal(await k.invoke('app:closeReady'), true);
+  assert.equal(k.win.isDestroyed(), true);
+});
+
+test('P4b2b M8 main.js: a crashed or reloaded page ends a close that waits: nothing closes at 30 s, and the next close asks nothing', async t => {
+  mockClock(t);
+  for (const ev of ['render-process-gone', 'did-navigate']) {
+    const h = await closingWhileRemoving();
+    h.win.webContents.emit(ev);
+    t.mock.timers.tick(30000);
+    assert.equal(h.win.isDestroyed(), false, `${ev}: the timer was cleared`);
+    assert.equal(await h.invoke('app:closeReady'), false, `${ev}: nothing waits`);
+    assert.equal(h.win.isDestroyed(), false);
+    assert.equal(h.win.close(), true, `${ev}: nothing busy: the next close goes at once`);
+    assert.equal(h.calls.boxSync.length, 1, `${ev}: asked nothing`);
+  }
+  // A closed window clears it too: the timer never acts on it.
+  const g = await closingWhileRemoving();
+  await g.invoke('app:closeReady');
+  t.mock.timers.tick(30000);
+  assert.deepEqual([g.win.isDestroyed(), g.calls.reload], [true, undefined]);
+});
+
+test('P4b2b M9 main.js: the timer of a close that ended (closeReady, a crashed or reloaded page) never ends a later close early', async t => {
+  mockClock(t);
+  for (const end of ['closeReady', 'render-process-gone', 'did-navigate']) {
+    const h = await loadMain(['--mock']);
+    await h.invoke('app:busy', REMOVING);
+    h.answers.boxSync.push(CLOSE_ANYWAY);
+    unloadAsked(h);   // a reload asked during a remove, at 0 ms
+    t.mock.timers.tick(10000);
+    if (end === 'closeReady') { await h.invoke('app:busy', null); assert.equal(await h.invoke('app:closeReady'), true, end); } else h.win.webContents.emit(end);
+    h.win.webContents.emit('did-navigate');   // the new page
+    await h.invoke('app:busy', REMOVING);   // and a new remove
+    h.answers.boxSync.push(CLOSE_ANYWAY);
+    assert.equal(h.win.close(), false, `${end}: a new close at 10 000 ms waits`);
+    t.mock.timers.tick(20000);
+    assert.equal(h.win.isDestroyed(), false, `${end}: the first close's timer (30 000 ms) did not end the second`);
+    t.mock.timers.tick(9999);
+    assert.equal(h.win.isDestroyed(), false, end);
+    t.mock.timers.tick(1);
+    assert.equal(h.win.isDestroyed(), true, `${end}: the second close's own 30 s`);
+    assert.equal(h.calls.reload ?? 0, end === 'closeReady' ? 1 : 0, end);
+  }
+});
+
+test('P4b2b preload.js: closeReady calls app:closeReady; onStopRemove gets app:stopRemove with no event and unsubscribes; setBusy passes the remove’s note as it is', () => {
+  const invoked = [], listeners = new Map();
+  let host = null;
+  const fake = {
+    contextBridge: { exposeInMainWorld: (name, api) => { assert.equal(name, 'host'); host = api; } },
+    ipcRenderer: {
+      invoke: (ch, ...a) => { invoked.push([ch, ...a]); return Promise.resolve(null); },
+      send() {},
+      on: (ch, fn) => { (listeners.get(ch) ?? listeners.set(ch, new Set()).get(ch)).add(fn); },
+      removeListener: (ch, fn) => { listeners.get(ch)?.delete(fn); },
+    },
+  };
+  const m = new Module(ELECTRON, null);
+  m.filename = ELECTRON; m.loaded = true; m.exports = fake;
+  require.cache[ELECTRON] = m;
+  delete require.cache[require.resolve('../src/main/preload.js')];
+  require('../src/main/preload.js');
+  assert.ok(host);
+  const note = { ...REMOVING };
+  host.setBusy(note);
+  host.setBusy(null);
+  host.setBusy();
+  host.closeReady();
+  assert.deepEqual(invoked, [['app:busy', REMOVING], ['app:busy', null], ['app:busy', null], ['app:closeReady']]);
+  assert.equal(invoked[0][1], note, 'the same object: main checks it');
+  const got = [];
+  const off = host.onStopRemove((...a) => got.push(a));
+  assert.equal(listeners.get('app:stopRemove').size, 1);
+  for (const fn of listeners.get('app:stopRemove')) fn({ sender: 'event' }, 'ignored');
+  assert.deepEqual(got, [[]], 'the callback gets no event object');
+  off();
+  assert.equal(listeners.get('app:stopRemove').size, 0);
 });
