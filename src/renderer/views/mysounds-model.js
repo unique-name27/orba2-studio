@@ -189,11 +189,10 @@ export const OWN_ARGS = new Set(['addsound.resume', 'addsound.load', 'addsound.v
 /** Every action that changes the Orba. Each one opens the engine's own confirm first. */
 export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep', 'addsound.remove', 'addsound.finishRemove']);
 /**
- * Presses that change nothing on the Orba but still ask first (SPEC 4.3): their run holds the Orba's port (P4b2a:
- * addsound.restarted, the restart statement, holds none). Each one's engine function calls confirmHere( (the same source
- * scan as CONFIRMED_IDS).
+ * Presses that change nothing on the Orba but still ask first (SPEC 4.3): their run holds the Orba's port. Each one's
+ * engine function calls confirmHere( (the same source scan as CONFIRMED_IDS).
  */
-export const OWN_CONFIRM_IDS = Object.freeze(['addsound.listOrba', 'addsound.listSound', 'addsound.restarted']);
+export const OWN_CONFIRM_IDS = Object.freeze(['addsound.listOrba', 'addsound.listSound']);
 /** The screens with the fixed "Save a problem report…" spot (the R cards of §4). */
 export const REPORT_SCREENS = Object.freeze(['decide', 'soundfailed', 'finish', 'checklist', 'orbawait', 'stop', 'help']);
 const REPORT_ON = new Set(REPORT_SCREENS);
@@ -266,7 +265,7 @@ export const onHelp = line => String(line || '').replace(/\bPress Enter (for|to)
   .replace(/\bPress Esc to stop after this file\./g, 'To stop after this file, press Stop after this file at the top right.')
   .replace(/\bEsc stops it after the file it is on\./g, 'Stop after this file stops it after the file it is on.');
 /** P5 (SPEC 4.7): Help topic 11, "Removing a sound". */
-export const REMOVE_HELP_TEXT = 'Remove is on the screen of one of your sounds in My sounds. First the app only reads: every file on your Orba must be the same as the copy on this PC, and no song, saved slot or other sound may use it. Then it asks you. It deletes the settings file first, then the sound files. A sound that was ever your Bass can be removed only after you picked another Bass and then, with this app open, unplugged your Orba, switched it off and on, and plugged it back in. The first time, the app stops after the settings file until you have done that. After each of your first three removes, the same is needed before the next one. The copy on this PC stays in My sounds, so you can send it again later.';
+export const REMOVE_HELP_TEXT = 'Open one of your sounds in My sounds and press Remove from my Orba…, then Remove. The app checks first that no song, saved slot or other sound uses it, and removes nothing if one does. Your Bass sound cannot be removed: pick another Bass first. The copy on this PC stays in My sounds, so you can send it again later.';
 /**
  * The 11 Help topics (10 in part 1; P5 adds 'remove'), in order. text({ s, env, behind }) -> the topic's text; behind is the screen
  * behind Help (the 'now' topic says its where line).
@@ -1127,32 +1126,15 @@ const keyNow = (env, id, args) => {
 };
 const stateOf = env => { try { return (typeof env?.removeState === 'function' ? env.removeState() : env?.removeState) || null; } catch { return null; } };
 const infoOf = (env, id) => { try { return (typeof env?.removeInfo === 'function' ? env.removeInfo(id) : null) || null; } catch { return null; } };
-/** The restart statement, when it can be said now (plan 4.1: its one home is ans0). */
-export const restartedPress = () => act(RESTARTED_LABEL, 'addsound.restarted', null, { why: null });
-const statementNow = c => (typeof c.env.whyNot === 'function' && !c.env.whyNot('addsound.restarted') ? restartedPress() : null);
 /**
- * On SOUND the statement takes ans0 only when a restart is what stands in the way: a proof is due, a first remove waits
- * for one, or this row's Remove or Finish removing is held by the rule. After any other unplug and plug back in it does
- * not hide Remove or the Recycle Bin (the review's STATEMENT-HIDES-RECYCLE-BIN).
- */
-const RESTART_KEYS = new Set(['restartDue', 'restartState']);
-const statementWanted = (sel, place, c) => {
-  const st = stateOf(c.env);
-  if (st?.due || (st?.firstRemove && !st.removeProven)) return true;
-  if (REMOVE_FROM.has(place) && RESTART_KEYS.has(keyNow(c.env, 'addsound.remove', { id: sel.id })?.key)) return true;
-  return place === 'partlyremoved' && RESTART_KEYS.has(keyNow(c.env, 'addsound.finishRemove', sel.id)?.key);
-};
-/**
- * SOUND's ans0 with the remove keys (plan 4.1): the statement whenever it can be said; else, from a place a remove may
- * start from, Remove {t}… (Remove what is there… where fewer files may be there). It opens the REMOVE screen; a key
- * that is not one of OPEN_KEYS hides it, with the key's text on the result line. null: no remove press here.
+ * SOUND's ans0 with the remove keys (plan 4.1): from a place a remove may start from, Remove from my Orba…. It opens the
+ * REMOVE screen; a key that is not one of OPEN_KEYS hides it, with the key's text on the result line. null: no remove
+ * press here. Simple removing (2026-12-07): no off-and-on statement is ever offered.
  */
 function soundAns0(sel, place, c) {
-  const st = statementWanted(sel, place, c) ? statementNow(c) : null;
-  if (st) return st;
   if (!REMOVE_FROM.has(place)) return null;
   const t = sel.title, k = keyNow(c.env, 'addsound.remove', { id: sel.id });
-  const label = place === 'stopped' || place === 'partial' ? 'Remove what is there…' : `Remove ${t}…`;
+  const label = 'Remove from my Orba…';
   return wz(label, 'removeOpen', { id: sel.id }, { cls: 'danger', why: OPEN_KEYS.has(k?.key ?? null) ? null : k.text || 'This cannot run now.' });
 }
 const removingText = t => `Removing ${t} did not end. Some of its files may still be on your Orba.`;
@@ -1209,16 +1191,16 @@ const usedNow = c => {
 /** REMOVE, "Remove {t} from your Orba?" (Remove 1 of 2). "up to" where fewer files may be there (plan 4.2). */
 function REMOVE(c, sel, lr) {
   const t = sel.title, info = infoOf(c.env, sel.id);
-  const n = Number(info?.fileCount) || 0, bytes = Number(info?.totalBytes) || 0;
+  const bytes = Number(info?.totalBytes) || 0;
   const exact = info?.exact === true;
-  const what = !n ? `This deletes the files of ${t} from your Orba` : exact ? `This deletes ${t}’s ${plural(n, 'file')} from your Orba` : `This deletes up to ${plural(n, 'file')} of ${t} from your Orba`;
-  const frees = bytes > 0 ? ` and frees ${exact ? '' : 'up to '}${mbText(bytes)}` : '';
+  const frees = bytes > 0 ? `This frees ${exact ? '' : 'up to '}${mbText(bytes)} on your Orba. ` : '';
   const X = {
     id: 'remove', key: 'remove', armKey: `remove:${sel.id}`, ...plainKicker('Remove 1 of 2'), title: `Remove ${t} from your Orba?`,
-    text: `${what}${frees}. The copy on this PC stays, so you can send it again later.`,
-    // After the confirm's Keep it (the pre-check passed): nothing was removed.
+    text: `${frees}${t} stays on this PC, so you can send it again later.`,
+    // After a Keep it in a confirm (the pre-check passed): nothing was removed.
     result: lr?.outcome === 'checked' ? 'Nothing was removed.' : '', resultCls: 'info',
-    main: act(`Remove ${t} from my Orba…`, 'addsound.remove', { id: sel.id }),
+    // This screen is the question: the press does not ask again (sure).
+    main: act('Remove', 'addsound.remove', { id: sel.id, sure: true }, { cls: 'danger' }),
     alt: wz('Keep it', 'place', { place: 'sound' }), back: backTo('sound'),
     facts: facts('remove', c.s, undefined, c.now), help: 'remove',
   };
@@ -1230,7 +1212,6 @@ function REMOVE(c, sel, lr) {
 /** REMOVED, "{t} is off your Orba" (Remove 2 of 2), and its variants for nothing deleted and a partly removed sound. */
 function REMOVED(c, sel, lr) {
   const t = sel.title;
-  const st = statementNow(c), due = !!stateOf(c.env)?.due;
   let title = `${t} is off your Orba`, text, key = 'removed', result = '', main = wz('Back to my sounds', 'place', { place: 'sounds' }), alt = null;
   if (lr.outcome === 'partly') {
     title = `${t} is partly removed`;
@@ -1240,7 +1221,7 @@ function REMOVED(c, sel, lr) {
     main = wz(`Back to ${t}`, 'place', { place: 'sound' });
   } else {
     text = lr.outcome === 'nothing' ? `None of ${t}’s files were on your Orba, so nothing was deleted.`
-      : `Your sounds now use ${usedNow(c) > 0 ? mbText(usedNow(c)) : '0 MB'} of 200 MB. ${t} stays in My sounds as On this PC only. Do not change sounds on the Orba itself until you have switched it off and on.`;
+      : `Your sounds now use ${usedNow(c) > 0 ? mbText(usedNow(c)) : '0 MB'} of 200 MB. ${t} stays on this PC, so you can send it again later.`;
     // D5: files left that are not this app's: named by their plain words (never a file name).
     const diff = (lr.leftFiles || []).filter(f => f?.different).map(f => f.words).filter(Boolean);
     const k = diff.length || Number(lr.leftDifferent) || 0;
@@ -1248,14 +1229,9 @@ function REMOVED(c, sel, lr) {
     const trash = act(`Move ${t} to the Recycle Bin…`, 'addsound.trash', null, { cls: 'danger' });
     if (typeof c.env.whyNot === 'function' && !c.env.whyNot(trash.id)) alt = trash;
   }
-  // ans0 (SPEC 6.7): the statement while a restart proof is due; until the Orba was away and back it is hidden, and
-  // the line says what to do.
-  let ans0 = st;
-  if (!ans0 && due) ans0 = { ...restartedPress(), why: c.env.whyNot?.('addsound.restarted') || RESTART_DUE_TEXT, sayAs: `Then, with this app open, unplug your Orba, switch it off and on, and plug it back in. Then press ${RESTARTED_LABEL}` };
-  if (lr.outcome === 'partly' && lr.firstStop && !st) ans0 = null;   // the text names the statement already
   return {
     id: 'removed', key, armKey: `${key}:${sel.id}`, ...plainKicker('Remove 2 of 2'), title, text, result, resultCls: result ? 'warn' : 'info',
-    main, alt, ans0, back: backTo('sound'), help: 'remove',
+    main, alt, ans0: null, back: backTo('sound'), help: 'remove',
   };
 }
 /** REFUSED, "Nothing was removed": the reason by its key (SPEC 6.7), and heldBack's variant (plan 4.3). */
@@ -1263,7 +1239,7 @@ function REFUSED(c, sel, lr) {
   const t = sel.title;
   return {
     id: 'refused', key: 'refused', armKey: `refused:${sel.id}`, ...plainKicker('My sounds'), title: 'Nothing was removed',
-    text: refusedText(lr, t), main: wz(`Back to ${t}`, 'place', { place: 'sound' }), ans0: statementNow(c), back: backTo('sound'), help: 'remove',
+    text: refusedText(lr, t), main: wz(`Back to ${t}`, 'place', { place: 'sound' }), ans0: null, back: backTo('sound'), help: 'remove',
   };
 }
 /**

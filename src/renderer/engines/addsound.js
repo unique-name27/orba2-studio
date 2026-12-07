@@ -527,7 +527,6 @@ export const NEEDS_FOR = Object.freeze({
   battery: needs('send', 'resume', 'load', 'remove'), backup: needs('send', 'resume', 'load', 'remove'),
   space: needs('send', 'resume'),
   orba: needs('send', 'resume', 'load', 'verify', 'remove'),
-  listed: needs('remove'),
 });
 export const TICK_NEEDS = needs('send', 'resume', 'load', 'remove');
 /** P4b2a (plan 2.3): the `listed` item: the Orba was listed in this app run, with the version the app knows (removeVersion). */
@@ -586,8 +585,6 @@ export function preflightItems(s = {}, env = {}) {
     item('space', `Your sounds use ${mbOrZero(used)} of 200 MB on your Orba`, used < SPACE_LIMIT, used < SPACE_LIMIT ? 'There is room for more.' : 'The limit is reached.',
       'Your sounds use 200 MB on your Orba already. No more sounds can be sent.'),
     item('orba', ORBA_LABEL, !!orba.ok, orba.detail || (orba.ok ? 'Listed.' : 'Not listed yet.'), ORBA_WHY),
-    // P4b2a (plan 2.3): a remove only; the engine sets listedThisRun to !!removeVersion().
-    item('listed', LISTED_LABEL, env.listedThisRun === true, env.listedThisRun === true ? 'Listed.' : 'Not listed since the app started.', LISTED_WHY),
   ];
   // except: item ids this one call does not need (finishing a row whose bytes are counted: 'space').
   const whyNot = (kind, { except = [] } = {}) => {
@@ -997,7 +994,11 @@ export function cleanRemoveState(settings = {}) {
     lastRemoveFull: s.lastRemoveFull === true, lastRemoveCounted: s.lastRemoveCounted === true, removeProven: isoOrNull(s.removeProven), firstRemove,
   };
 }
+/** The day removing became simple: the remove settings read as proven since then (readRemove). */
+export const SIMPLE_REMOVE_SINCE = '2026-12-07T00:00:00.000Z';
 export const RESTART_DUE_TEXT = 'First pick another Bass, then, with this app open, unplug your Orba, switch it off and on, and plug it back in.';
+/** What ruleFor gives now that removing is simple (restartRuleOf stays for its own tests). */
+const RULE_HOLDS = Object.freeze({ need: false, ok: true, key: null, hint: null, after: null });
 export const RESTART_STATE_TEXT = 'Press I switched my Orba off and on… first.';
 export const CONNECT_FIRST_TEXT = 'Sounds made in Artiphon Connect can be removed after your first remove has passed.';
 export const RESTARTED_LABEL = 'I switched my Orba off and on…';
@@ -1633,7 +1634,14 @@ export default {
     if (!persist && flags.mock) listedVersion = orbaSeenMem?.contentVersion ?? null;
     /** Plan 2.7 (checker note SS3): the version a remove runs against: a complete listing of this app run, still the one known. */
     const removeVersion = () => (listedVersion && listedVersion === expectedVersion() && !orbaChanged ? listedVersion : null);
-    const readRemove = () => cleanRemoveState(persist ? settingsNow() : removeMem);
+    /**
+     * Removing is simple (the user's call, 2026-12-07): one confirm removes the whole sound. No first-remove mode, no
+     * off-and-on proof and no count of removes, so the remove settings always read as proven and passed often.
+     */
+    const readRemove = () => {
+      const r = cleanRemoveState(persist ? settingsNow() : removeMem);
+      return { ...r, removeProven: r.removeProven || SIMPLE_REMOVE_SINCE, removesPassed: Math.max(3, r.removesPassed), firstRemove: null };
+    };
     /**
      * Plan 2.4: settings saved and flushed to disk now; throws when either fails (the caller then runs nothing). Only a
      * real run calls it (persist), and a real run must flush: settings that cannot be flushed refuse before any save (the
@@ -3166,14 +3174,14 @@ export default {
      * (recordListing, A10: awayCheckedAt, foundAt, the ledger; D1: it never writes to the Orba) and says what it
      * found. A listing that stopped latches like a stopped check; one that ends without control changes nothing.
      */
-    async function checkOrba() {
+    async function checkOrba(args = {}) {
       const s0 = store.get();
       const why = listBlocker(s0, env(s0));
       if (why) throw own(why);
       ctx.engines.library?.stopAudition?.();
       stopPreview();
-      // It only reads: its Yes ("List it") is not red (P1 check).
-      const ok = await confirmHere({ title: LIST_CONFIRM.title, lines: [...LIST_CONFIRM.lines], confirmLabel: LIST_CONFIRM.confirmLabel, cancelLabel: LIST_CONFIRM.cancelLabel, danger: false });
+      // It only reads: its Yes ("List it") is not red (P1 check). A remove that lists first (auto) asks nothing more.
+      const ok = args?.auto === true || await confirmHere({ title: LIST_CONFIRM.title, lines: [...LIST_CONFIRM.lines], confirmLabel: LIST_CONFIRM.confirmLabel, cancelLabel: LIST_CONFIRM.cancelLabel, danger: false });
       if (!ok) { ui.status('Cancelled. Nothing was read.'); return false; }
       const s1 = store.get();
       const why2 = listBlocker(s1, env(s1));
@@ -3354,13 +3362,8 @@ export default {
       recordFor(row, { lastResult: `removing ${leftoverRemove.at}`, removeStartedAt: leftoverRemove.at }).then(() => refreshList()).catch(e => log(`leftover remove: ${logSafe(e)}`));
     }
     /** Plan 2.5: the rule for a row with a whole plan, from the current connection only. */
-    const ruleFor = (row, plan) => {
-      const r = readRemove();
-      return restartRuleOf(row, plan, {
-        proof: proofMem && proofMem.conn === connId ? proofMem : null, seen: seenBack && seenBack.conn === connId ? seenBack : null,
-        removesPassed: r.removesPassed, lastRemoveAt: r.lastRemoveAt, firstRemove: r.firstRemove, leftover: !!row && !!leftoverRemove?.ids.includes(row.id),
-      });
-    };
+    /** Simple removing: no off-and-on is ever asked for, so the restart rule always holds. */
+    const ruleFor = () => RULE_HOLDS;
     /** Plan 2.8: the engine's wrappers; { key, text } or null. */
     const removeWhy = (s, row, { finish = false } = {}) => {
       const r = readRemove();
@@ -3371,20 +3374,13 @@ export default {
       // FINISHEDAT nit): every file of it is gone, so it holds no other sound back (firstRemoveOther).
       const fr = r.firstRemove, frRow = fr && !fr.finishedAt ? rowById(fr.id) : null;
       const firstRemove = frRow?.lastResult === 'removed' ? { ...fr, finishedAt: isIso(frRow.removedAt) ? frRow.removedAt : iso() } : fr;
-      return removeBlocker(s, env(s), row, { finish, entry, rule, version: removeVersion(), removeProven: r.removeProven, firstRemove });
+      const b = removeBlocker(s, env(s), row, { finish, entry, rule, version: removeVersion(), removeProven: r.removeProven, firstRemove });
+      // Simple removing: a listing in this app run is missing, so the press lists the Orba first by itself.
+      return b?.key === 'orbaNotListed' ? null : b;
     };
     const listSoundWhy = (s, row) => listSoundBlocker(s, env(s), row);
-    const restartedWhy = (s = store.get()) => {
-      if (jobBusy(s)) return { key: 'busy', text: BUSY_TEXT };
-      if (s?.device?.status !== 'ready') return { key: 'device', text: usbWhy(s?.device) };
-      const sb = seenBack && seenBack.conn === connId ? seenBack : null;
-      if (!sb) return { key: 'notSeen', text: RESTART_DUE_TEXT };
-      // A Bass not read before the away means its USB setting was not read either: bassUnread names what is missing.
-      if (!sb.bassBeforeAway || !sb.bassAfterBack) return { key: 'bassUnread', text: 'The app could not read which sound was your Bass. Unplug your Orba and plug it back in.' };
-      if (!sb.layoutSame) return { key: 'layout', text: 'Your Orba came back on another USB setting. Unplug it and plug it back in.' };
-      if (sb.stated) return { key: 'stated', text: 'Done already.' };
-      return null;
-    };
+    /** Simple removing: the statement "I switched my Orba off and on…" is never asked for, so it is never offered. */
+    const restartedWhy = () => ({ key: 'notNeeded', text: 'Not needed.' });
     const lastRemoveOf = (row, mode, outcome, key, extra = {}) => ({
       id: row?.id ?? null, title: row?.title || '', mode, outcome, key: key ?? null, hint: null, subject: null, text: null, next: null, n: null, deleted: 0, left: null,
       leftFiles: [], leftDifferent: 0, presetThere: false, wouldDelete: 0, totalBytes: null, at: iso(), mustList: false, firstStop: false, restartDue: removeState().due, stopped: false, ...extra,
@@ -3612,11 +3608,23 @@ export default {
       try { return await fn(); } finally { setA({ removePreparing: false }); }
     }
     // The four presses (plan 2.1): each confirm is in the press's own function (the invariant-2 source scan).
+    /** Simple removing: the Orba is listed first, without its own question, when this app run has no listing yet. */
+    async function listFirst(id, finish = false) {
+      if (removeVersion()) return true;
+      const ok = await checkOrba({ auto: true });
+      if (!ok) return false;
+      if (!removeVersion()) { ui.status('Nothing was removed: the list of your Orba was not complete. Press it again.', 'warn'); return false; }
+      const b = removeWhy(store.get(), rowById(id), { finish });
+      if (b) { ui.status(b.text, 'warn'); return false; }
+      return true;
+    }
     async function removeRow(args = {}) {
       const s0 = store.get();
-      const row = args?.id ? rowById(args.id) : selOf(s0);
+      let row = args?.id ? rowById(args.id) : selOf(s0);
       const b = removeWhy(s0, row, { finish: false });
       if (b) throw own(b.text);
+      if (!(await listFirst(row.id))) return false;
+      row = rowById(row.id) || row;
       const prep = await preparing(() => prepareRemove(row, { finish: false }));
       if (!prep) return false;
       // Only promise steps run between the end of preparing and the pre-check's job (runPrecheck sets it before its first
@@ -3634,7 +3642,8 @@ export default {
         return false;
       }
       const t = prep.title;
-      const ok = await confirmHere({ title: `Remove ${t} from your Orba?`, lines: removeConfirmLines(pre, t, { firstMode }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it' });
+      // Pressed on the Remove screen (sure), that screen was the question: it is not asked twice.
+      const ok = args?.sure === true || await confirmHere({ title: `Remove ${t} from your Orba?`, lines: removeConfirmLines(pre, t, { firstMode }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it' });
       if (!ok) { ui.status('Nothing was removed.'); return false; }
       const s1 = store.get(), row1 = rowById(row.id);
       const b2 = removeWhy(s1, row1, { finish: false });
@@ -3648,9 +3657,11 @@ export default {
     }
     async function finishRemoveRow(args = {}) {
       const s0 = store.get();
-      const row = args?.id ? rowById(args.id) : selOf(s0);
+      let row = args?.id ? rowById(args.id) : selOf(s0);
       const b = removeWhy(s0, row, { finish: true });
       if (b) throw own(b.text);
+      if (!(await listFirst(row.id, true))) return false;
+      row = rowById(row.id) || row;
       const prep = await preparing(() => prepareRemove(row, { finish: true }));
       if (!prep) return false;
       const rs = removeState(), firstMode = !rs.removeProven, firstFinish = rs.firstRemove?.id === row.id;
@@ -4047,7 +4058,6 @@ export default {
     def({ id: 'addsound.remove', label: 'Remove the chosen sound from the Orba', external: false, noKey: true, enabled: s => !removeWhy(s, selOf(s)), run: quiet(args => removeRow(args)) });
     def({ id: 'addsound.finishRemove', label: 'Finish removing the chosen sound', external: false, noKey: true, enabled: s => !removeWhy(s, selOf(s), { finish: true }), run: quiet(args => finishRemoveRow(args)) });
     def({ id: 'addsound.listSound', label: 'List what is left of the chosen sound', external: false, noKey: true, enabled: s => !listSoundWhy(s, selOf(s)), run: quiet(args => listSoundRow(args)) });
-    def({ id: 'addsound.restarted', label: 'I switched my Orba off and on', external: false, noKey: true, enabled: s => !restartedWhy(s), run: quiet(restartedNow) });
     def({ id: 'addsound.report', label: 'Save a problem report', external: false, noKey: true, enabled: s => !jobBusy(s), run: quiet(report) });
     def({ id: 'addsound.say', label: 'Say where I am and what comes next', keys: ['KeyI'], burstMs: 500, run: () => say() });
 

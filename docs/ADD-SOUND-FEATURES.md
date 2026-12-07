@@ -38,20 +38,19 @@ Part 1 replaces the Add sound screen. It has run on the simulated Orba only, not
 Part 2 removes one of the user's own sounds from the Orba. It has run on the simulated Orba only; its first real
 use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with the user at the Orba.
 
-- **Where.** Remove is on the screen of one of your sounds in My sounds, never its main button. It is hidden, with
-  the reason on the line under the text, when it cannot run: the sound is your Bass now, the Orba must first be
-  switched off and on, or the copy on this PC is still being read.
-- **Two steps.** "Remove {t} from your Orba?" says how many files go and how much space that frees ("up to" for
-  a send that stopped part way). Its main button first only reads ("Checking {t} on your Orba"), then asks. The
-  remove deletes the settings file first, then the sound files, file by file, and cannot be stopped part way.
+- **Where.** "Remove from my Orba…" is on the screen of one of your sounds in My sounds, never its main button. It
+  is hidden, with the reason on the line under the text, when it cannot run: the sound is your Bass now, or the
+  copy on this PC is still being read.
+- **One question.** "Remove {t} from your Orba?" says how much space it frees and that the copy on this PC stays.
+  Its one button, Remove, lists the Orba first if the app has not listed it since it started, then only reads
+  ("Checking {t} on your Orba"), then removes without asking again: the settings file first, then the sound files,
+  file by file. It cannot be stopped part way.
 - **Nothing is removed** when any check fails, and the screen says why in plain words: the Bass, a song, a saved
-  slot or another sound that uses it, files that are not the ones this app has, a file the app cannot check, or the
-  restart rule.
-- **The restart rule.** The first remove stops after the settings file ("{t} is partly removed"). Then, with the
-  app open, the user plays the Orba, unplugs it, switches it off and on, plugs it back in, and presses "I switched
-  my Orba off and on…"; only then "Finish removing {t}…" shows. After each of the first three removes the same
-  is needed before the next one. A sound that was ever the Bass can be removed only after another Bass was picked
-  and the Orba was switched off and on.
+  slot or another sound that uses it, files that are not the ones this app has, or a file the app cannot check.
+- **Simple since 2026-12-07.** The first version had a restart rule (the first remove stopped after the settings
+  file, and the Orba had to be switched off and on with the app watching before the rest). The user chose a
+  simple remove instead: the whole sound in one go, with nothing more to do. The engine keeps the rule's pure
+  function for its tests, but never asks for it.
 - **If it stops.** A lost answer leads to the usual stop screens; "List what is left of {t}…" then reads what is
   still there. The copy on this PC always stays (On this PC only, removed on that date), so the sound can be sent
   again. Help has an 11th topic, "Removing a sound". A problem report says how many sounds were removed.
