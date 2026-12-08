@@ -123,10 +123,10 @@ What they said (their memory, not checked on this Orba), and what it means here:
 
 | Point | What it means for this app |
 |---|---|
-| Firmware 1.1.17 was "pretty OK"; 1.1.19 "might have been a tad better". | This Orba runs 1.1.17. The app never changes firmware (a safety rule). Note: docs/RESEARCH.md says the final release was 1.3.1; the numbering is not settled. |
+| Firmware 1.1.17 was "pretty OK"; 1.1.19 "might have been a tad better". | This Orba runs 1.1.17. The app never changes firmware (a safety rule). Checked 2026-12-08 against Artiphon's firmware listings: there is no 1.1.19. After 1.1.17 came 1.2.2 (2023-11), 1.2.3 (2024-03), 1.3.0 (beta) and 1.3.1 (2024-07-01, the last). |
 | Saving songs is "the biggy" most people need. | Moves up: **Save my songs to the PC** (read the /Songs files, which is the same read-only path as the backup, rungs R5 and R7, already proven). Saving the Orba's own autosave and writing songs back stay in "Not yet". |
 | Custom Chord presets: the chords are defined in the preset, and an app would make them easier than editing by hand. | New idea, but under "Not yet": it edits a preset (edited presets have bricked units), and loading into the Chord part (03@0028) has never been sent by this app. First it needs a Connect-made Chord template and its own test step, as the Bass sound had. |
-| Other scales, such as modal ones. | Already built: all 11 scales, Dorian to Locrian included, through the scale register 03@0013. No preset is touched. |
+| Other scales, such as modal ones. | Built: all 11 scales, Dorian to Locrian included, through the scale register 03@0013 and the pad tables. No preset is touched. Round 2 (below): on Lead the modes were thinned to 5 notes, so they sounded like pentatonic; Lead can now play all 7. |
 | A preset can be followed by a "portion" preset that changes some of its settings. | "Not yet": unproven, and a load of an unusual preset shape carries the first-load risk (F1). Worth collecting the community's shared files first. |
 | Firmware after the Chorda and the Orba 3 ignores the chords and scales in presets and reads them from the firmware. | Any Chord-preset feature must be checked on this Orba's firmware first, so the user does not edit something the Orba ignores. |
 | They have a spare Orba 2 with the last firmware, can test the app on it, and might try a Chorda (which may need a handshake). | A second unit for risky first loads and other firmware. To use it, the app has to be shared with them (the repo is local, not pushed); that is the user's call. |
@@ -176,3 +176,22 @@ What they said (their memory, not checked on this Orba), and what it means here:
 The built-in stock list claims 6 presets this Orba does not have (Drum FakearDrum and Pieces, Bass Micronoise,
 Lead BackandFourth, BackRoads and ChordaLead; checked against the 2026-11-29 backup), so the Sounds screen can ask
 the Orba to load a file it does not have. The backup's file list is enough to remove them, with no device traffic.
+
+## Community feedback (r/orba, TabYoYoTab, received 2026-12-08, on firmware newer than 1.1.17)
+
+| Point | What changed |
+|---|---|
+| An old Surface 3 did not find the Orba; a Surface Pro 8 did, and could change modes. | No cause is known (Windows version, a 32-bit system, the cable or a hub could each do it). The README now states the Windows needed and has an "If the app does not find your Orba" list. After 8 seconds of looking, the status line says what to try. Diagnostics lists every MIDI port Windows shows, and the Windows version and bitness. |
+| Sounds not loaded on his Orba gave silence until a restart; sounds that were on it loaded fine. | The cause was the app, not the firmware: Load was offered for the whole stock list (the "Also found" item above). List what is on my Orba… now also reads /Presets and its four part folders (names only, read-only). After a listing, Load is offered only for those sounds. A load the Orba does not confirm (its name stays the same, or goes blank) now says so. |
+| Only stock sounds were shown; his own User sounds could not be loaded. | The listing's sounds that are not on the stock list or this PC show by their file name ("only on your Orba"), and Load works for them. |
+| Visuals fine, could be prettier. | No change for now. |
+| Nothing worrying, no crashes. | Kept as a data point: finding the Orba, every register read, writes and preset loads work on newer firmware. |
+
+### Round 2 (same tester, 2026-12-08, firmware 1.3.1)
+
+| Point | What changed |
+|---|---|
+| The scale only switches between major and minor pentatonic; modal scales do not seem to be recognised. "Do they really work with the old firmware?" | Partly the app's own rule: like the official app and the holofermes console, it thinned Lead to 5 notes, so on Lead Dorian and Phrygian became minor pentatonic and Lydian and Mixolydian major pentatonic. Chord and Bass always got all 7. Play now has **Lead: all 7 notes** (saved, off by default; same register and table shape, only the notes differ). Restore the original settings puts Lead back to 5 notes. Honest answer to his question: the pad-table writes were acknowledged on firmware 1.0.8, but no scale, modal or not, has been checked by ear on any firmware. |
+| On 1.3.1, presets are treated as pentatonic; on older firmware a preset's diatonic scale was used. | Firmware behaviour, not the app's. Firmware 1.3 has its own per-part scale setting (Chromatic, Diatonic, Pentatonic). Connect 1.0.670 reads it at 03@003A on 1.3.0 and later, but its write address and values are not documented anywhere, so the app does not touch it (registers.js rule: no address that is not documented). Play says the app's scales are not yet tried on firmware 1.3. |
+| Custom presets: point the app at `Documents\Artiphon\Common\Presets`. | The app already reads it (and a Documents folder moved to OneDrive), one level deep: `Presets\Drum`, `Bass`, `Chord`, `Lead`. They were hidden because, before a listing, only stock sounds count as on the Orba and **On my Orba** is on by default. Before a listing, every library sound off the stock list (his own, and sound packs, which newer firmware may also carry) now shows as "Not checked", with "may be on your Orba, but the app has not checked yet", never "not on your Orba"; the header says how many are not checked. After **List what is on my Orba…** they load. |
+| The app named the custom preset that was playing, but its sound list did not have it. | Play and Mix show the name the Orba reports from its name register. The Sounds list comes from the stock list until a listing, as above. |

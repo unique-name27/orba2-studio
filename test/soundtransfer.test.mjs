@@ -18,7 +18,7 @@ import { USER_POOLS, planUserPresetInstall, parseSampleRefs } from '../src/core/
 import { presetTextToBytes, presetBytesToText, parseXml, writeXml } from '../src/core/artipreset.js';
 import { buildPresetText, buildBassSound, analyzeSource, connectT0, sampleCount } from '../src/core/soundbuild.js';
 import { testWav } from '../src/renderer/filewrite.js';
-import { createSoundTransfer, listTargetOf, listResultOf, VERSION_FILE, VERSION_STEP, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP, LIST_STEP_TEXT } from '../src/renderer/soundtransfer.js';
+import { createSoundTransfer, listTargetOf, listResultOf, VERSION_FILE, VERSION_STEP, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP, LIST_STEP_TEXT, presetNamesOf } from '../src/renderer/soundtransfer.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../src/core/device.js';
 import { LEFTOVER_REMOVE, leftoverRemoveText, REMOVE_CANCEL_WHY, REMOVE_OUTCOMES, REMOVE_TRANSFER_KEYS, REMOVE_STEP_TEXT, removeOutcomeOf, removeTitleOf, removeFileWords } from '../src/renderer/soundtransfer.js';
 
@@ -1275,7 +1275,13 @@ test('listOnOrba: the version first, then /Presets/Bass, /SamplePools, /SamplePo
   assert.equal(r.unnamedFolders, 1, 'one user sound folder no row names');
   const saved = JSON.parse(x.saved.at(-1).text);
   assert.deepEqual(saved.result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools', `list ${USER_POOLS}`,
-    `list ${planUserPresetInstall(a).poolDir}`, `list ${pb.poolDir}`, `list ${pd.poolDir}`, `list ${pf.poolDir}`], 'NOTHERE\'s folder is not there, so it is not listed');
+    `list ${planUserPresetInstall(a).poolDir}`, `list ${pb.poolDir}`, `list ${pd.poolDir}`, `list ${pf.poolDir}`,
+    'list /Presets', 'list /Presets/Drum', 'list /Presets/Chord', 'list /Presets/Lead'], 'NOTHERE\'s folder is not there, so it is not listed; then every part folder (Bass is listed already)');
+  // Feedback 2026-12-08: every sound file in each part folder, so the Sounds screen offers what is really there.
+  assert.deepEqual(Object.keys(r.presets), ['drum', 'bass', 'chord', 'lead']);
+  for (const p of [a, b, d, f]) assert.ok(r.presets.bass.includes(planUserPresetInstall(p).preset.name), p.title);
+  assert.ok(!r.presets.bass.includes(planUserPresetInstall(c).preset.name), 'NOTHERE is not there');
+  for (const k of ['drum', 'chord', 'lead']) assert.deepEqual(r.presets[k], presetNamesOf(t.fs.list(`/Presets/${k[0].toUpperCase()}${k.slice(1)}`)), k);
   assert.deepEqual(opened(t), [VERSION_PATH], 'names only: no file is read but the version');
   assert.match(x.saved.at(-1).file, /^app-list-/);
   assert.deepEqual(x.h.calls.map(k => k.reason), ['Listing what is on the Orba']);
@@ -1453,7 +1459,7 @@ test('P2 listOnOrba: an Orba with no /SamplePools/User folder (no sound of its o
   assert.deepEqual(r.rows.map(x2 => [x2.id, x2.result]), [[sound.title, 'none']]);
   assert.equal(r.unnamedFolders, 0);
   const saved = JSON.parse(x.saved.at(-1).text);
-  assert.deepEqual(saved.result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools'], 'User is not asked for');
+  assert.deepEqual(saved.result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools', 'list /Presets', 'list /Presets/Drum', 'list /Presets/Chord', 'list /Presets/Lead'], 'User is not asked for');
   assert.deepEqual(fileMutations(t), [], 'it still writes nothing (no folder is made)');
   assert.equal(x.tr.stopped, null);
   // A file (not a folder) called User is not the folder either.
@@ -1463,7 +1469,7 @@ test('P2 listOnOrba: an Orba with no /SamplePools/User folder (no sound of its o
   const x2 = await harness({ t: t2 });
   const l2 = await x2.list([rowOf(sound)]);
   assert.equal(l2.e, undefined, l2.e?.message);
-  assert.deepEqual(JSON.parse(x2.saved.at(-1).text).result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools']);
+  assert.deepEqual(JSON.parse(x2.saved.at(-1).text).result.steps.map(s => s.label).slice(0, 3), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools']);
   assert.equal(l2.r.rows[0].result, 'none');
 });
 
@@ -1474,6 +1480,8 @@ test('P2 LIST_STEP_TEXT (4.3): the listing\'s run says what it reads, in plain w
   assert.equal(LIST_STEP_TEXT(`list ${USER_POOLS}`), 'Listing the sound folders');
   assert.equal(LIST_STEP_TEXT(`list ${USER_POOLS}/Bass1_${'b'.repeat(32)}`), 'Listing the files of your sounds');
   assert.equal(LIST_STEP_TEXT('something else'), 'Listing what is on your Orba');
+  assert.equal(LIST_STEP_TEXT('list /Presets'), 'Listing the parts');
+  for (const p of ['Drum', 'Chord', 'Lead']) assert.equal(LIST_STEP_TEXT(`list /Presets/${p}`), `Listing the ${p} sounds`);
   // The run: each step's words reach onStep (the clock moves on after each one, past the progress throttle).
   const a = makeSound();
   const t = installedMock(a);
@@ -1482,9 +1490,34 @@ test('P2 LIST_STEP_TEXT (4.3): the listing\'s run says what it reads, in plain w
   const { e } = await x.list([rowOf(a)], { onStep: s => { steps.push(s); x.advance(PROGRESS_MS); } });
   assert.equal(e, undefined, e?.message);
   const labels = [...new Set(steps.map(s => s.label))];
-  assert.deepEqual(labels, ['Reading your Orba’s version', 'Listing the Bass sounds', 'Listing the sound folders', 'Listing the files of your sounds', 'Done']);
+  assert.deepEqual(labels, ['Reading your Orba’s version', 'Listing the Bass sounds', 'Listing the sound folders', 'Listing the files of your sounds',
+    'Listing the parts', 'Listing the Drum sounds', 'Listing the Chord sounds', 'Listing the Lead sounds', 'Done']);
   assert.ok(steps.filter(s => s.phase !== 'done').every(s => s.phase === 'check'));
   assert.ok(!steps.some(s => /Checking|preset|sample/i.test(s.label)), steps.map(s => s.label).join(' | '));
+});
+
+test('listOnOrba (feedback 2026-12-08): presets per part: only part folders that are there, sound files only (no tmp_, ._, folders or other files)', async () => {
+  const a = makeSound();
+  const t = installedMock(a);
+  assert.ok(t.fs.getDir('/Presets').children.delete('drum'), 'no Drum folder');
+  const hex = '7'.repeat(32);
+  t.fs.addFile('/Presets/Lead', `Electro-Acoustic_${hex}.artipreset`, new Uint8Array([1]));
+  t.fs.addFile('/Presets/Lead', `tmp_Half_${hex}.artipreset`, new Uint8Array([1]));
+  t.fs.addFile('/Presets/Lead', `._Mac_${hex}.artipreset`, new Uint8Array([1]));
+  t.fs.addFile('/Presets/Lead', 'notes.txt', new Uint8Array([1]));
+  t.fs.addFile(`/Presets/Lead/Sub_${hex}.artipreset`, 'x.wav', new Uint8Array([1]));
+  const x = await harness({ t, releaseValue: { mode: 'control', modeReason: '' } });
+  const { r, e } = await x.list([rowOf(a)]);
+  assert.equal(e, undefined, e?.message);
+  assert.deepEqual(r.presets.drum, [], 'a part folder that is not there is not listed');
+  const labels = JSON.parse(x.saved.at(-1).text).result.steps.map(s => s.label);
+  assert.ok(!labels.includes('list /Presets/Drum'), labels.join(' | '));
+  assert.ok(r.presets.lead.includes(`Electro-Acoustic_${hex}.artipreset`), 'a name with - is a sound file (as stock names are)');
+  for (const n of [`tmp_Half_${hex}.artipreset`, `._Mac_${hex}.artipreset`, 'notes.txt', `Sub_${hex}.artipreset`]) assert.ok(!r.presets.lead.includes(n), n);
+  assert.deepEqual(r.presets.lead, [...r.presets.lead].sort(), 'sorted');
+  assert.ok(r.presets.bass.includes(planUserPresetInstall(a).preset.name));
+  assert.deepEqual(fileMutations(t), [], 'it still only reads');
+  assert.deepEqual(opened(t), [VERSION_PATH], 'names only');
 });
 
 // ---- P4b1 (2026-12-06): removing a sound (SPEC 6.4): planRemove, checkRemoveOnOrba, removeAndVerify, listSoundOnOrba ----

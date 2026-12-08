@@ -89,6 +89,12 @@ export class OrbaTransport extends Emitter {
   }
 
   get connected() { return !!this.ports; }
+  /** Every MIDI port Windows shows (names and states only), for Diagnostics: an Orba that is not found may be
+   * there under another name, or not there at all (a cable, a hub, another app holding it). */
+  allPorts() {
+    const list = m => (m ? [...m.values()].map(p => ({ name: String(p.name || '?'), state: p.state || '?', connection: p.connection || '?' })) : []);
+    return { inputs: list(this.access?.inputs), outputs: list(this.access?.outputs) };
+  }
 
   _onMessage(ev) {
     const d = ev.data;

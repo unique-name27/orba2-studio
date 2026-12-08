@@ -314,8 +314,8 @@ export function installState(plan, r) {
 // its own listing, read-back and flag checks again for each file). A refusal is a result, not an error:
 // r.refused with r.refusedWhy { key, text } (REMOVE_REFUSALS). A lost reply, a file left open or a busy Orba
 // is thrown, as everywhere else (the universal stop).
-const PRESETS_DIR = '/Presets';
-const PRESET_DIRS = Object.freeze(['/Presets/Drum', '/Presets/Bass', '/Presets/Chord', '/Presets/Lead']);
+export const PRESETS_DIR = '/Presets';
+export const PRESET_DIRS = Object.freeze(['/Presets/Drum', '/Presets/Bass', '/Presets/Chord', '/Presets/Lead']);
 export const SONGS_DIR = '/Songs';
 export const STATE_FILE = Object.freeze({ dir: '/', name: 'PersistentState.xml' });
 const AUTOSAVE_RE = /^DefaultSavedSong/i;                      // the reserved autosave song: it cannot be read (files.js)

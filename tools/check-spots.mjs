@@ -4,7 +4,7 @@
 //   node tools/check-spots.mjs <folder with the shot logs> [more folders or log files]
 //
 // Reads the "[shot-hook] spots …" line of every shot log (*.log, *.txt) in the folders, groups the
-// shots by window size (the viewport and --u from the "#main scroll" line), and compares each of the
+// shots by window size (the viewport, and an older log's --u, from the "#main scroll" line), and compares each of the
 // 10 spot rectangles across the shots of one size. Exits 1 when a spot's rectangle differs between two
 // shots of the same size, when a log has a "spot drift" line other than "none", or when a log has no
 // spots line at all, or when the frame origin or the nav's Stop all sound differs between two shots of

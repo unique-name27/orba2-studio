@@ -29,12 +29,19 @@ export function leadSet(ivals) {
                         : [ivals[0], ivals[2], ivals[3], ivals[4], ivals[6]];  // minor third: drop 2nd and 6th
 }
 
-/** 8 MIDI notes for a part's pads. root 0-11, scale index 0-10. */
-export function padTable(part, root, scale) {
+/** True for the scales with 7 notes (the ones Lead thins to 5). */
+export const isSevenNote = scale => SCALE_INTERVALS[scale]?.length === 7;
+
+/**
+ * 8 MIDI notes for a part's pads. root 0-11, scale index 0-10. leadAll: Lead plays every note of a 7-note scale
+ * instead of the thinned 5 (feedback 2026-12-08: on Lead, the modes sounded like plain pentatonic). The same register
+ * and the same 8-note table shape as holofermes's custom scales, which reach Lead unthinned.
+ */
+export function padTable(part, root, scale, { leadAll = false } = {}) {
   const iv = SCALE_INTERVALS[scale];
   if (!iv) throw new Error(`bad scale ${scale}`);
   if (!(root >= 0 && root <= 11)) throw new Error(`bad root ${root}`);
-  const set = part === 'lead' ? leadSet(iv) : iv;
+  const set = part === 'lead' && leadAll !== true ? leadSet(iv) : iv;
   const out = [];
   for (let i = 0; i < 8; i++) out.push(BASE[part] + root + set[i % set.length] + 12 * Math.floor(i / set.length));
   return out;

@@ -5,6 +5,7 @@ import { MockTransport, applyMockFault, MOCK_FAULTS, REMOVE_MOCK_FAULTS } from '
 import { mockConnectSound, mockStoreSounds } from '../core/mockconnect.js';
 import { PART_KEYS, PART_NAMES, SCALES, TRANSPORT_STATE_NAMES, isRecordingState } from '../core/registers.js';
 import { keyName, rootOf } from '../core/scales.js';
+import { applyLeadAll } from './leadwords.js';
 import stock from '../core/vendor/stock-library.json' with { type: 'json' };
 import { createStore } from './store.js';
 import { createActions } from './actions.js';
@@ -14,6 +15,8 @@ import { VIEWS } from './views/index.js';
 import { ENGINES } from './engines/index.js';
 import { startUi, withSoundsMode } from './soundsmode.js';
 import { migrateUi } from '../core/mysounds-migrate.js';
+import { listFromSounds } from './views/mysounds.js';
+import { LIST_ORBA_LABEL, listedSounds, mineKeyOf } from './engines/addsound.js';
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
@@ -37,7 +40,7 @@ for (const s of stock.songs) { stockFiles.add(s.filename); stockByPart.song.add(
 
 const settings = {
   uiScale: 1, contrast: 'normal', motion: 'normal', speak: false, speakAll: false, earcons: true,
-  burstMs: 350, keymap: {}, favorites: [], recents: [], confirmedFiles: [],
+  burstMs: 350, keymap: {}, favorites: [], recents: [], confirmedFiles: [], leadAllNotes: false,
   ...savedSettings,
 };
 const allowedFiles = new Set();
@@ -55,10 +58,25 @@ const store = createStore({
 // Confirmed files: a filename string, or { file | fileName | filename, part }. A plain filename
 // gets its part from its extension (.artisong = song) or from the scanned library folder; until
 // the library says which part it belongs to, it is allowed for no part.
+// Once a listing read the Orba's part folders (addSound.orbaFiles), the sounds it found replace the stock
+// list: a stock sound that is not on this Orba loads silence, and the user's own sounds are not on the stock
+// list (feedback 2026-12-08). Each name takes the stock or library spelling when it differs only in case.
+// Songs keep the stock list. orbaListed: file -> part of the listed sounds (null without a list).
+// A listed sound that is one of My sounds is left out (listedSounds): it loads only from My sounds.
+let orbaListed = null, allowVersion = 0;
 function syncAllowed(s = store.get()) {
+  const listed = s.addSound?.orbaFiles || null;
   allowedFiles.clear();
-  for (const f of stockFiles) allowedFiles.add(f);
-  for (const t of ALLOW_TARGETS) { allowedByPart[t].clear(); for (const f of stockByPart[t]) allowedByPart[t].add(f); }
+  for (const t of ALLOW_TARGETS) allowedByPart[t].clear();
+  orbaListed = null;
+  if (listed) {
+    orbaListed = listedSounds(listed, { stock: stockFiles, library: s.library?.presets || [], rows: s.addSound?.mySounds || [] });
+    for (const [f, part] of orbaListed) { allowedFiles.add(f); allowedByPart[part].add(f); }
+    for (const f of stockByPart.song) { allowedFiles.add(f); allowedByPart.song.add(f); }
+  } else {
+    for (const f of stockFiles) allowedFiles.add(f);
+    for (const t of ALLOW_TARGETS) for (const f of stockByPart[t]) allowedByPart[t].add(f);
+  }
   const libPart = new Map((s.library?.presets || []).map(p => [p.fileName, p.part]));
   for (const c of s.settings?.confirmedFiles || []) {
     const file = typeof c === 'string' ? c : (c?.file || c?.fileName || c?.filename);
@@ -67,14 +85,17 @@ function syncAllowed(s = store.get()) {
     const part = (typeof c === 'object' && c?.part) || (/\.artisong$/i.test(file) ? 'song' : libPart.get(file));
     if (allowedByPart[part]) allowedByPart[part].add(file);
   }
+  allowVersion++;
 }
 syncAllowed();
-let lastAllowSrc = [store.get().settings.confirmedFiles, store.get().library];
+let lastAllowSrc = [store.get().settings.confirmedFiles, store.get().library, null, ''];
 store.subscribe(s => {
-  if (s.settings.confirmedFiles === lastAllowSrc[0] && s.library === lastAllowSrc[1]) return;
-  lastAllowSrc = [s.settings.confirmedFiles, s.library];
+  const listed = s.addSound?.orbaFiles || null;
+  const mine = listed ? mineKeyOf(s.addSound?.mySounds) : '';
+  if (s.settings.confirmedFiles === lastAllowSrc[0] && s.library === lastAllowSrc[1] && listed === lastAllowSrc[2] && mine === lastAllowSrc[3]) return;
+  lastAllowSrc = [s.settings.confirmedFiles, s.library, listed, mine];
   syncAllowed(s);
-}, ['settings', 'library']);
+}, ['settings', 'library', 'addSound']);
 
 // P4b1 (SPEC 6.6): the simulated Orba also holds the remove seeds (the factory list, the songs, the saved state and the
 // user sound MockUsed1). Only the --mock transport: the real Orba is never seeded.
@@ -88,6 +109,9 @@ const device = new OrbaDevice(transport, {
   allowedFiles,
   allowedByPart,
 });
+// The Play screen's Lead choice: every key or scale change (keys, Play, scenes, undo) writes Lead's pads with it.
+device.leadAllNotes = settings.leadAllNotes === true;
+store.subscribe(s => { device.leadAllNotes = s.settings.leadAllNotes === true; }, ['settings']);
 
 // ---- settings persistence -----------------------------------------------------------------
 let saveTimer = null;
@@ -119,15 +143,24 @@ ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), 
 // P4b2a (plan 2.14): flush() writes the settings now, past the 300 ms wait, and resolves once main has written the
 // file (main's settings handler answers after writeSettings); the remove's start records are flushed before any delete.
 const flushSettings = async () => { clearTimeout(saveTimer); saveTimer = null; await host.setSettings(store.get().settings); };
-const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings, flush: flushSettings }, engines: {}, stockFiles, stockByPart, allowedFiles, allowedByPart, keymap };
+const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings, flush: flushSettings }, engines: {}, stockFiles, stockByPart, allowedFiles, allowedByPart, keymap,
+  // allowVersion: counts every change of the allowed sets (a cache key). orbaListed: the listed sounds (syncAllowed).
+  get allowVersion() { return allowVersion; }, get orbaListed() { return orbaListed; } };
 actions.setContext(ctx);
 ctx.input = createInput({ actions, getKeymap: keymap, isTyping: e => /^(INPUT|TEXTAREA|SELECT)$/.test(e.target?.tagName) && !e.target.dataset.keys });
 ctx.refreshActionKeys = () => refreshActionKeys();
 
 // ---- device → store -------------------------------------------------------------------------
 const pushDevice = () => store.set({ device: { status: device.status, mode: device.mode, modeReason: device.modeReason, state: { ...device.state }, journal: device.journal.length, error: device.lastError } });
+// Feedback 2026-12-08: an older Windows tablet never found the Orba. After a while of looking, the status says what
+// to try; Diagnostics lists every MIDI port Windows shows.
+const NOT_FOUND_HINT = 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this PC (no hub) with a cable that carries data. Close other music apps. Diagnostics (Alt+9) lists every MIDI port Windows sees.';
+const NOT_FOUND_MS = 8000;
+let notFoundTimer = null;
 device.on('status', (s, err) => {
   pushDevice();
+  if (s !== 'searching') { clearTimeout(notFoundTimer); notFoundTimer = null; }
+  else if (!notFoundTimer && !flags.mock) notFoundTimer = setTimeout(() => { notFoundTimer = null; if (device.status === 'searching') ui.status(NOT_FOUND_HINT, 'warn'); }, NOT_FOUND_MS);
   if (s === 'ready') ui.status('Orba 2 connected.');
   else if (s === 'searching') ui.status('Looking for your Orba 2. Plug it in with USB and turn it on.', 'warn');
   else if (s === 'error') ui.status(`Could not talk to the Orba: ${err}. If Artiphon Connect is open, close it.`, 'error');
@@ -182,7 +215,15 @@ def({ id: 'tempo.tap', label: 'Tap tempo', group: 'Tempo', enabled: control, bur
   await setBpm(60000 / (iv.reduce((a, b) => a + b, 0) / iv.length));
 } });
 
-const keyScale = async (root, scale) => { await device.setKeyScale(root, scale); ui.status(`${keyName(root)} ${SCALES[scale]}.`); };
+// Key and scale writes from the keys, Play and the Lead choice run one after another (review 2026-12-08: a Lead press
+// right after a key change must not write the old key back while the new one is still being sent).
+let keyChain = Promise.resolve();
+const inKeyOrder = fn => { const run = keyChain.then(fn, fn); keyChain = run.catch(() => {}); return run; };
+const keyScale = (root, scale) => inKeyOrder(async () => { await device.setKeyScale(root, scale); ui.status(`${keyName(root)} ${SCALES[scale]}.`); });
+// The Play screen's Lead choice: saved even with the Orba away; sent now only with Control on (it reads the key and scale
+// the device holds when its turn comes).
+def({ id: 'key.leadAll', label: 'Lead: all 7 notes or 5', group: 'Key', noKey: true,
+  run: ({ all } = {}) => inKeyOrder(() => applyLeadAll({ all, device, control: control(store.get()), save: saveSettings, status: t => ui.status(t) })) });
 def({ id: 'key.up', label: 'Key up', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 1) % 12, st().scale ?? 0) });
 def({ id: 'key.down', label: 'Key down', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 11) % 12, st().scale ?? 0) });
 def({ id: 'key.set', label: 'Set key and scale', group: 'Key', enabled: control, noKey: true, run: ({ root, scale } = {}) => keyScale(root ?? rootOf(st().key), scale ?? st().scale ?? 0) });
@@ -280,6 +321,8 @@ function showSounds(mode) {
 ctx.showSounds = showSounds;
 def({ id: 'sounds.mine', label: 'My sounds', group: 'Screens', burstMs: 150, run: () => showSounds('mine') });
 def({ id: 'sounds.all', label: 'All sounds', group: 'Screens', burstMs: 150, noKey: true, run: () => showSounds('all') });
+// The Sounds screen's listing (feedback 2026-12-08): read-only, with its own confirm, run in My sounds.
+def({ id: 'sounds.listOrba', label: LIST_ORBA_LABEL, group: 'Sounds', burstMs: 500, noKey: true, external: false, run: () => listFromSounds(ctx) });
 // The screen buttons live in their own scroll box, so Panic and the mode box below them stay in
 // view at every window size and UI scale.
 const navList = h('div', { class: 'nav-list' });

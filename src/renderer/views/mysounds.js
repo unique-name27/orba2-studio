@@ -2,9 +2,11 @@
 // It is the Sounds page in mode 'mine' (SPEC 3.1): views/sounds.js mounts it through mountMySounds(el, ctx)
 // and unmounts it when the mode changes; it is not in VIEWS. Its state V (the place, the filter, the
 // focus) is module-level, so it survives a remount. The default place is 'sounds' (MINE, the list).
-// mount() builds one fixed frame (.as > .wz) with 10 persistent spot buttons and the text areas, all
-// placed once from SPOTS / AREAS in --u units, so the same button is always in the same place at a
-// given window size. paint() writes whatever screenFor() returns: labels, data-action / data-wz,
+// mount() builds one frame (.as > .wz) in the Sounds page's look (2026-12-08): a header row, then your
+// sounds (or the files to choose from) as cover tiles on the left and the details panel on the right, with
+// 10 persistent spot buttons (Main at the bottom right). Every rectangle comes from frameLayout() of the
+// frame's size, so the same button is always in the same place at a given window size, on every screen.
+// paint() writes whatever screenFor() returns: labels, data-action / data-wz,
 // aria-label and .as-gone (hidden, space kept). C1 (SPEC 3.3): a press that cannot run now is hidden with
 // its reason on the screen, never dimmed: no frame button ever has aria-disabled="true", and app.js's
 // generic aria-disabled loops skip the frame (.wz). Nothing here decides which screen is up.
@@ -19,128 +21,171 @@ import { prettyKey } from '../input.js';
 import { MAX_FILE_BYTES, TOO_BIG, KEEP_WAIT_MS, busyEscText, focusTargetFor } from '../engines/addsound.js';
 import { sawWav, starterWav, MOCK_LISTING, mockBytes, STARTERS } from '../../core/starters.js';
 import {
-  SPOTS, SPOT_NAMES, AREAS, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
+  SPOT_NAMES, frameLayout, panelFor, LAYOUT, PAGE_MAX, BADGE, mineList, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
   FILTERS, fileRows, fileKey, ipcMessage, visibleName, showKeepingFocus, focusStays, CONNECT_UNCHECKED_TITLE, CONFIRMED_IDS, OWN_CONFIRM_IDS,
   canRetry, needsRelist, lastingProblem, listedProblem, triedText,
 } from './mysounds-model.js';
 
-// The screen model (screenFor, SPOTS, the moved helpers and the rest) is re-exported, so the tests that
+// The screen model (screenFor, frameLayout, the moved helpers and the rest) is re-exported, so the tests that
 // load this view find everything here.
 export * from './mysounds-model.js';
 // The screenshot hook's test sound lives in core/starters.js; re-exported for the tests that load this view.
 export { sawWav };
 
 const STYLE_ID = 'as-style';
-const u = n => `calc(${n} * var(--u))`;
 const CSS = `
-#main:has(> .view > .as) { padding: 12px 16px; }
-/* While Add sound is up, the header's status line holds two lines (the slot is 44px tall, so nothing moves):
+/* While My sounds is up, the header's status line holds two lines (the slot is 44px tall, so nothing moves):
    a result said only there ("Check again", the arm guard, a refused press) is read in full, not cut at ~45 characters. */
 body:has(.as) #statusLine { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 19px; overflow-wrap: break-word; }
 #main > .view:has(> .as) { height: 100%; }
-.as { --u: 8px; height: 100%; min-height: 0; }
-@media (min-width: 1300px) and (min-height: 830px) { .as { --u: 10px; } }
-@media (max-width: 1087px), (max-height: 687px) { .as { --u: 7px; } }
+.as { height: 100%; min-height: 0; }
 .as .as-gone { visibility: hidden; }
-.wz { position: relative; width: ${u(104)}; height: ${u(62)}; color: var(--text); font-family: var(--font); }
+.wz { position: relative; width: 100%; height: 100%; min-width: ${LAYOUT.minW}px; min-height: ${LAYOUT.minH}px; color: var(--text); font-family: var(--font); }
 .wz:focus { outline: none; }
 .wz.drag { outline: 1px dashed var(--edge); outline-offset: 4px; }
 .wz > [data-spot], .wz > [data-area] { position: absolute; box-sizing: border-box; margin: 0; min-width: 0; }
 .wz :focus-visible { outline: 3px solid var(--focus); outline-offset: -4px; }
 
-/* text areas */
-.as-kick { display: flex; align-items: center; gap: ${u(1.5)}; font-size: ${u(2)}; line-height: ${u(3)}; color: var(--text-2); white-space: nowrap; overflow: hidden; }
-.as-kick .k { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+/* the header: My sounds (as the grid's Sounds), the kicker under it */
+.as-head { display: flex; flex-direction: column; justify-content: center; gap: 2px; overflow: hidden; container-type: inline-size; }
+.as-head .h1 { margin: 0; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-kick { display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 20px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
+.as-kick .k { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .as-kick .mock { flex: none; margin-left: auto; color: var(--text-3); }
-.wz .steps { flex: none; display: inline-flex; align-items: center; gap: ${u(0.5)}; }
-.wz .steps i { width: ${u(1.75)}; height: ${u(1.75)}; border: 1px solid var(--edge); display: inline-block; box-sizing: border-box; }
+/* a narrow header keeps My sounds and the kicker; the app's own header says Simulated Orba too */
+@container (max-width: 380px) { .as-kick .mock { display: none; } }
+.wz .steps { flex: none; display: inline-flex; align-items: center; gap: 4px; }
+.wz .steps i { width: 12px; height: 12px; border: 1px solid var(--edge); display: inline-block; box-sizing: border-box; }
 .wz .steps i.done { background: var(--lit); border-color: var(--lit); }
 .wz .steps i.now { border: 2px solid var(--lit); }
 .wz .steps i.bad { background: var(--warn); border-color: var(--warn); }
-.as-title { font: 600 ${u(3.5)}/${u(5)} var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
-.as-text { font-size: ${u(2.5)}; line-height: ${u(3.25)}; color: var(--text); white-space: pre-line; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
-.as-result { font-size: ${u(2.25)}; line-height: ${u(2.75)}; color: var(--text-2); overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.as-result.warn, .as-facts.warn, .as-cell.warn small { color: var(--warn); }
+
+/* the pager row's page line (as the grid's) */
+.as-info { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; overflow: hidden; }
+.as-info span { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-info .l1 { font: 600 17px/22px var(--font); }
+.as-info .l2 { font-size: 14px; line-height: 18px; color: var(--text-2); }
+.as-info span:empty { display: none; }
+.as-info.foot { align-items: flex-start; }
+.as-info.foot .l1 { font: 400 14px/24px var(--font); color: var(--text-3); }
+
+/* the cover tiles (the grid's cards: initials on the Bass colour, a badge, the name and one line) */
+.wz .btn.as-cell { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; border: 2px solid var(--line); background: var(--panel); text-align: left; overflow: hidden; }
+.wz .as-cover { position: relative; flex: 1 1 auto; min-height: 0; display: grid; place-items: center; background: var(--bass); overflow: hidden; }
+.wz .as-art { font: 700 34px var(--font); color: #151618; }
+.wz .as-badge { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 2px 7px; box-sizing: border-box; font: 600 12px/16px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: rgba(18, 19, 21, .86); color: var(--text); }
+.wz .as-badge:empty { display: none; }
+.wz .as-badge.lit { background: var(--lit); color: var(--lit-ink); }
+.wz .as-badge.warn { color: var(--warn); }
+.wz .as-ctext { flex: none; height: ${LAYOUT.tileText}px; box-sizing: border-box; display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 6px 8px 0; }
+.wz .as-cell b, .wz .as-cell small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wz .as-cell b { font: 600 15px/20px var(--font); color: var(--text); }
+.wz .as-cell small { font: 400 13px/17px var(--font); color: var(--text-3); }
+.wz .as-cell.warn small { color: var(--warn); }
+/* the tile the keyboard is on (My sounds), the open sound, or the file Main uses: the grid's mark (4 px, flat, square) */
+.wz .btn.as-cell[aria-current="true"], .wz .btn.as-cell[aria-current="true"]:hover:not(:disabled):not([aria-disabled="true"]) { border: 4px solid var(--lit); }
+.as-msg { font-size: 16px; line-height: 22px; color: var(--text-2); overflow: hidden; }
+.as-hint { font-size: 14px; line-height: 24px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-rule { background: var(--line); }
+
+/* FILES: the six places, chips over the tiles (one row, or two of three) */
+.wz [data-area="filters"] { display: grid; grid-template-columns: repeat(var(--fc, 6), minmax(0, 1fr)); grid-auto-rows: 64px; gap: 8px 8px; }
+.wz .as-filter { padding: 0 8px; font-size: 16px; }
+.wz .as-filter[aria-checked="true"] { background: var(--lit); border-color: var(--lit); color: var(--lit-ink); }
+
+/* the details panel: the card's title, text and extras; its answers, Alt and Main are the spots under it */
+/* A panel too short for its text and its buttons (a small window, a big Screen size) scrolls as a whole: the
+   text keeps at least 64 px, and no button is ever cut off. */
+.as-panel { display: flex; flex-direction: column; gap: 10px; overflow-x: hidden; overflow-y: auto; }
+.as-panel::-webkit-scrollbar { width: 12px; }
+.as-panel::-webkit-scrollbar-track { background: var(--bg-2); }
+.as-panel::-webkit-scrollbar-thumb { background: var(--edge); border: 3px solid var(--bg-2); }
+.as-panel::-webkit-scrollbar-button { display: none; }
+.as-pbody { flex: 1 1 auto; min-height: 64px; display: flex; flex-direction: column; gap: 10px; overflow-x: hidden; overflow-y: auto; }
+.as-pbody::-webkit-scrollbar { width: 12px; }
+.as-pbody::-webkit-scrollbar-track { background: var(--bg-2); }
+.as-pbody::-webkit-scrollbar-thumb { background: var(--edge); border: 3px solid var(--bg-2); }
+.as-pbody::-webkit-scrollbar-button { display: none; }
+.as-panel > .as-gone, .as-pbody > .as-gone, .as-tools > .as-gone { display: none; }
+.as-ptop { display: flex; gap: 12px; align-items: flex-start; min-width: 0; }
+.as-pcover { flex: none; width: 132px; height: 132px; display: grid; place-items: center; background: var(--bass); }
+.as-pcover .as-art { font-size: 44px; }
+.as-panel.nocover .as-pcover, .as-panel.fitnocover .as-pcover, .as-pcover:empty, .as-pcover.none { display: none; }
+.as-ptitles { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+.as-title { margin: 0; font: 600 21px/26px var(--font); color: var(--text); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.as-tag { align-self: flex-start; padding: 3px 8px; border: 1px solid var(--edge); font: 600 14px/18px var(--font); color: var(--text); }
+.as-tag:empty { display: none; }
+.as-tag.lit { background: var(--lit); border-color: var(--lit); color: var(--lit-ink); }
+.as-tag.warn { color: var(--warn); border-color: var(--warn); }
+.as-text { margin: 0; font-size: 16px; line-height: 22px; color: var(--text); white-space: pre-line; overflow-wrap: break-word; }
+.as-result { margin: 0; font-size: 15px; line-height: 21px; color: var(--text-2); overflow-wrap: break-word; }
+.as-result.warn, .as-facts.warn { color: var(--warn); }
 .as-result.bad { color: var(--danger); }
-.as-block { font-size: ${u(2.25)}; line-height: ${u(3)}; color: var(--text); white-space: pre-line; overflow: hidden; }
-.as-facts { font-size: ${u(2)}; line-height: ${u(3.5)}; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.as-msg { font-size: ${u(2.25)}; line-height: ${u(3)}; color: var(--text-2); overflow: hidden; }
-/* MINE's part line (SPEC 4.1): two lines in the count area, in the frame's own text colour (no part colours) */
-.as-count { font-size: ${u(2.25)}; line-height: ${u(3)}; padding-top: ${u(1)}; color: var(--text); overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.as-bar { background: var(--panel-2); }
+.as-block { margin: 0; font-size: 15px; line-height: 21px; color: var(--text); white-space: pre-line; }
+.as-count { margin: 0; font-size: 15px; line-height: 21px; color: var(--text-2); overflow-wrap: break-word; }
+.as-facts { margin: 0; flex: none; font-size: 14px; line-height: 20px; color: var(--text-2); overflow-wrap: break-word; }
+.as-bar { flex: none; height: 12px; background: var(--panel-2); }
 .as-bar > i { display: block; height: 100%; width: 0; background: var(--lit); }
-.as-barline { font-size: ${u(2)}; line-height: ${u(3)}; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.as-helpbox { overflow-y: auto; padding: ${u(0.5)} ${u(1)} ${u(0.5)} 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: ${u(2.25)}; line-height: ${u(3)}; color: var(--text); white-space: pre-line; overflow-wrap: break-word; }
+.as-barline { margin: 0; font-size: 15px; line-height: 20px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-helpbox { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 8px 4px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 15px; line-height: 22px; color: var(--text); white-space: pre-line; overflow-wrap: break-word; }
 .as-helpbox::-webkit-scrollbar { width: 12px; }
 .as-helpbox::-webkit-scrollbar-track { background: var(--bg-2); }
 .as-helpbox::-webkit-scrollbar-thumb { background: var(--edge); border: 3px solid var(--bg-2); }
 .as-helpbox::-webkit-scrollbar-button { display: none; }
+/* the panel's own buttons (Open the folder, the name box and notes, Change name or note, Help's topics): at its foot */
+.as-tools { flex: none; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px; container-type: inline-size; }
+/* a narrow panel (300 px): the three note buttons drop their arrow and some padding, so their names fit on two lines */
+@container (max-width: 330px) {
+  .as-tools > [data-area="edLower"], .as-tools > [data-area="edHigher"], .as-tools > [data-area="edDetected"] { padding: 0 6px; }
+  .as-tools > [data-area="edLower"] .as-ic, .as-tools > [data-area="edHigher"] .as-ic, .as-tools > [data-area="edDetected"] .as-ic { display: none; }
+}
+.as-tools > * { grid-column: span 6; height: 64px; box-sizing: border-box; }
+.as-tools > [data-area="edLower"] { grid-column: 1 / span 2; }
+.as-tools > [data-area="edHigher"] { grid-column: 3 / span 2; }
+.as-tools > [data-area="edDetected"] { grid-column: 5 / span 2; }
 
-/* buttons: every rectangle comes from SPOTS / AREAS (inline left, top, width, height) */
-.wz .btn { min-height: 0; min-width: 0; padding: 0 ${u(1.5)}; gap: ${u(1)}; line-height: 1.2; font-size: ${u(2.25)}; }
+/* buttons */
+.wz .btn { min-height: 0; min-width: 0; padding: 0 12px; gap: 8px; line-height: 1.2; font-size: 16px; }
 /* line-height 1.3: the font's own height fits in the line box, so a one-line label never scrolls */
 .wz .btn .lab { flex: 1 1 auto; min-width: 0; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: break-word; text-align: center; }
-.wz .btn .kb { flex: none; font: 600 ${u(1.75)} var(--font); opacity: .75; }
+.wz .btn .kb { flex: none; font: 600 13px var(--font); opacity: .75; }
 .wz .btn .kb:empty { display: none; }
 /* a spot never moves, also while it is pressed (styles.css nudges .btn:active by 1px) */
 .wz .btn:active, .wz .btn:active:not(:disabled):not([aria-disabled="true"]) { transform: none; }
-.wz [data-spot="ans0"], .wz [data-spot="ans1"] { font-size: ${u(2.5)}; font-weight: 700; border: 2px solid var(--edge); }
-.wz [data-spot="alt"], .wz [data-spot="main"] { font-size: ${u(2.75)}; font-weight: 700; }
+.wz [data-spot="ans0"], .wz [data-spot="ans1"] { font-size: 16px; font-weight: 700; border: 2px solid var(--edge); }
+.wz [data-spot="alt"], .wz [data-spot="main"] { font-size: 18px; font-weight: 700; }
 .wz [data-spot="alt"] { border: 2px solid var(--edge); }
 .wz .btn[data-spot="main"] { background: var(--lit); color: var(--lit-ink); border: 2px solid var(--lit); }
 .wz .btn[data-spot="main"]:hover:not([aria-disabled="true"]) { background: var(--text); border-color: var(--text); }
-.wz .btn[data-spot="stop"] { border: 1px solid var(--danger); }
+.wz .btn[data-spot="stop"] { border: 2px solid var(--danger); }
 .wz .btn.danger { color: var(--danger); }
-.as-ic { flex: none; width: ${u(1.5)}; height: ${u(1.5)}; background: currentColor; }
+.as-ic { flex: none; width: 12px; height: 12px; background: currentColor; }
 .as-ic.none { display: none; }
 .as-ic.down { clip-path: polygon(0 18%, 100% 18%, 50% 88%); }
 .as-ic.up { clip-path: polygon(50% 12%, 100% 82%, 0 82%); }
 .as-ic.play { clip-path: polygon(12% 0, 100% 50%, 12% 100%); }
-.as-ic.stop { width: ${u(1.4)}; height: ${u(1.4)}; }
+.as-ic.stop { width: 11px; height: 11px; }
 .as-ic.left { clip-path: polygon(100% 0, 100% 100%, 0 50%); }
 .as-ic.right { clip-path: polygon(0 0, 100% 50%, 0 100%); }
-.wz .as-input { width: 100%; height: 100%; min-width: 0; padding: 0 ${u(1.5)}; border: 1px solid var(--edge); background: var(--bg-2); color: var(--text); font-size: ${u(2.5)}; user-select: text; }
-.wz .as-filter { position: absolute; box-sizing: border-box; padding: 0 ${u(0.5)}; font-size: ${u(2)}; }
-.wz .as-filter[aria-checked="true"] { background: var(--lit); border-color: var(--lit); color: var(--lit-ink); }
-.wz .as-cell { flex-direction: column; align-items: stretch; justify-content: center; gap: ${u(0.25)}; padding: 0 ${u(1.5)}; text-align: left; }
-.wz .as-cell b, .wz .as-cell small { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wz .as-cell b { font-size: ${u(2.25)}; font-weight: 700; }
-.wz .as-cell small { font-size: ${u(1.75)}; font-weight: 400; color: var(--text-2); }
-/* a row that gave a problem: its line 2 says it in the warning colour (after the rule above, so it wins),
-   in up to two lines, so a long reason ("This file is too long (over 10 minutes). Cut it shorter first.") is not cut.
-   Its three lines are set closer (no gap, line height 1.1: 6.3u of the cell's 8u), so they sit inside the border
-   with room above and below, centred as every row's text is, at every size (H1). The rectangle stays the same. */
-.wz .as-cell.warn { gap: 0; }
-.wz .as-cell.warn b { line-height: 1.1; }
-.wz .as-cell.warn small { color: var(--warn); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.1; }
-/* FILES and My sounds: the row Main uses (thick, flat, square); 3px less padding than look.css's 1px edge, so its text stays put */
-.wz .btn.as-cell[aria-current="true"], .wz .btn.as-cell[aria-current="true"]:hover:not(:disabled):not([aria-disabled="true"]) { border: 4px solid var(--text); padding: 0 calc(${u(1.5)} - 3px); }
-/* J6: the row Main uses with a problem (a file that could not be read, or is no longer listed) inside the 4 px mark:
-   its three lines are set at line height 1 (name 2.25u + 2 x 1.75u = 5.75u of the cell's 8u less 8 px), so at least
-   5 px of room stays above and below at 1088x688 and 1360x860. The ink of a descender may go past a line box, so
-   the clip is moved out by 3 px (overflow-clip-margin), which is still inside the room. The rectangle stays the same. */
-.wz .as-cell.warn[aria-current="true"] b, .wz .as-cell.warn[aria-current="true"] small { line-height: 1; overflow: clip; overflow-clip-margin: 3px; }
-/* F11 + K2: a confirm over this screen is placed by the frame, never by the window or by the length of its text,
-   so neither Yes nor No ever lies over a spot's centre (the shot report checks every spot's centre).
-   --fx, --fy: the frame's top left in the window: the nav column (216px; 92px from 900px wide down, 88px from
-   600px) and the header row (64px; 60px from 560px high down), plus #main's padding on this screen (16px, 12px).
-   --u: the frame's own unit, at the same window sizes as .as. The dialog is centred over the frame's middle
-   (52u). Its row of two buttons is centred there too, at most 54u - 32px wide, so it ends 16px or more from
-   Alt's and Main's middles (25u and 79u from the frame's left: the answers' are there too). The row's bottom is
-   level with Main's bottom (52u from the frame's top): the bar's middles are below it, Stop's above it. 25px:
-   the dialog's padding (24px) and border (1px, look.css) under the row. A longer text makes the dialog grow
+.wz .as-input { width: 100%; height: 100%; min-width: 0; box-sizing: border-box; padding: 0 12px; border: 1px solid var(--edge); background: var(--bg-2); color: var(--text); font-size: 17px; user-select: text; }
+/* F11 + K2: a confirm over this screen sits over the left column, its foot level with the frame's foot (the view
+   sets --as-mx, --as-mw, --as-mb from the frame): its Yes and No are over the cover tiles, never over a spot's
+   middle, and never under Main, Alt or an answer (the presses that open one). A longer text makes it grow
    upward; once it would pass the top of the window (8px), the text scrolls inside it. */
-body:has(.as) .modal-back { --u: 8px; --fx: 232px; --fy: 76px; }
-@media (min-width: 1300px) and (min-height: 830px) { body:has(.as) .modal-back { --u: 10px; } }
-@media (max-width: 1087px), (max-height: 687px) { body:has(.as) .modal-back { --u: 7px; } }
-@media (max-width: 900px) { body:has(.as) .modal-back { --fx: 108px; } }
-@media (max-width: 600px) { body:has(.as) .modal-back { --fx: 104px; } }
-@media (max-height: 560px) { body:has(.as) .modal-back { --fy: 72px; } }
-body:has(.as) .modal { position: absolute; left: calc(var(--fx) + 52 * var(--u) - min(320px, 46vw)); bottom: calc(100% - var(--fy) - 52 * var(--u) - 25px); max-height: calc(var(--fy) + 52 * var(--u) + 25px - 8px); display: flex; flex-direction: column; }
+body:has(.as) .modal { position: absolute; left: var(--as-mx, 50%); width: var(--as-mw, 640px); bottom: var(--as-mb, 24px); max-height: calc(100vh - var(--as-mb, 24px) - 8px); box-sizing: border-box; display: flex; flex-direction: column; }
 body:has(.as) .modal > h3, body:has(.as) .modal > .actions { flex: none; }
 body:has(.as) .modal > p { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
-body:has(.as) .modal .actions { width: min(400px, calc(54 * var(--u) - 32px)); margin: 0 auto; }
+body:has(.as) .modal .actions { width: min(400px, 100%); margin: 0 auto; }
 `;
+
+/** A cover's letters (as the grid's): the first two of one word, else the first of words 1 and 2. */
+const initials = name => {
+  const w = String(name || '?').replace(/[^\p{L}\p{N} ]+/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  if (!w.length) return '?';
+  return (w.length === 1 ? w[0].slice(0, 2) : w[0][0] + w[1][0]).toUpperCase();
+};
+const NO_RECT = Object.freeze({ x: 0, y: 0, w: 0, h: 0 });
+const WARN_TAG = new Set(['stopped', 'partial', 'failed', 'failedbass', 'notfound', 'removing', 'partlyremoved']);
 
 // A sentence with one full stop (a title that is a question keeps its "?").
 const sent = t => { const x = String(t ?? '').replace(/\s+/g, ' ').trim(); return !x ? '' : /[.?!…]$/.test(x) ? x : `${x}.`; };
@@ -305,8 +350,8 @@ export const whereForFocus = (line, focusedName, enter = '', how = '', main = ''
 // simulated Orba to its screen by pressing the screen's own spots as a user does (it waits out the arm
 // guard) and presses Yes in the confirms like settings.js does; the test sound is the Starter sounds row
 // "Saw bass A1" (never the file dialog). The gates walk needs --mock-gates. report() logs the screen,
-// the 10 spot rectangles and their drift from SPOTS x --u, the where line, the focus and the layout
-// audits; tools/check-spots.mjs compares the spot lines of every shot of one window size.
+// the 10 spot rectangles and their drift from frameLayout() of the frame's size, the where line, the focus and
+// the layout audits; tools/check-spots.mjs compares the spot lines of every shot of one window size.
 export const SHOT_RE = /(?:mysounds|addsound)-([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/i;
 const SIZE_SEGMENT = /^\d{3,4}(x\d{3,4})?$/;
 /** The shot names from before the one-step screen -> the new ones. */
@@ -562,7 +607,7 @@ async function runShotHook(el, ctx, want, view) {
     if (to === 'run-send' || to === 'run-stopping' || to === 'help-send') slow(4);
     await confirmYes('send');
     if (to === 'run-send') { await until(() => A().job?.phase === 'sending', 8000); return; }
-    // J1: Help over a running send: Stop stays at the top right (without the Esc key: Esc only closes Help).
+    // J1: Help over a running send: Stop stays above the big button (without the Esc key: Esc only closes Help).
     if (to === 'help-send') {
       if (!(await until(() => A().job?.phase === 'sending', 8000))) return;
       await pressSpot('help');
@@ -809,8 +854,9 @@ async function runShotHook(el, ctx, want, view) {
     const sc = view.screen();
     const frame = el.querySelector('.wz');
     const fr = frame.getBoundingClientRect();
-    const uPx = parseFloat(getComputedStyle(el.querySelector('.as')).getPropertyValue('--u')) || 0;
-    const below = uPx > 0 && uPx < 8;   // the narrow fallback: not a target size
+    // Under 1088 x 688 the window is below the target sizes: the small-button audit is skipped there.
+    const below = innerWidth < 1088 || innerHeight < 688;
+    const layNow = frameLayout(frame.clientWidth, frame.clientHeight, innerWidth, 0);
     const modal = document.querySelector('.modal');
     const ok = sc?.key === wantKey && !!modal === !!wantModal && (!wantFilter || sc?.list?.filter === wantFilter) && (!wantPlace || sc?.place === wantPlace);
     log(`screen=${sc?.key || '-'}${sc?.place ? ` place=${sc.place}` : ''}${wantFilter ? ` filter=${sc?.list?.filter || '-'}` : ''} want=${want.name} ${ok ? 'ok' : 'MISMATCH'}${modal ? ` | confirm open: ${modal.querySelector('h3')?.textContent || '-'}` : ''}${below ? ' | below target size' : ''}`);
@@ -829,10 +875,10 @@ async function runShotHook(el, ctx, want, view) {
       const st = b.classList.contains('as-gone') ? 'gone' : b.getAttribute('aria-disabled') === 'true' ? 'off' : 'on';
       return `${n}=${Math.round(r.x)},${Math.round(r.y)},${Math.round(r.w)},${Math.round(r.h)}|${b.dataset.action || b.dataset.wz || '-'}|${nameOf(b)}|${st}`;
     }).join(' '));
-    // Each spot against its SPOTS rectangle x --u from the frame's origin (0.5 px either way is fine).
+    // Each spot against its frameLayout() rectangle from the frame's origin (0.5 px either way is fine).
     const drift = SPOT_NAMES.map(n => {
-      const r = rel(frame.querySelector(`[data-spot="${n}"]`)), s = SPOTS[n];
-      const d = [r.x - s.x * uPx, r.y - s.y * uPx, r.w - s.w * uPx, r.h - s.h * uPx].map(v => Math.round(v * 10) / 10);
+      const r = rel(frame.querySelector(`[data-spot="${n}"]`)), s = layNow.spots[n];
+      const d = [r.x - s.x, r.y - s.y, r.w - s.w, r.h - s.h].map(v => Math.round(v * 10) / 10);
       return d.some(v => Math.abs(v) > 0.5) ? `${n} ${d.join(',')}` : null;
     }).filter(Boolean);
     log(`spot drift: ${drift.length ? drift.join(' | ') : 'none'}`);
@@ -849,15 +895,20 @@ async function runShotHook(el, ctx, want, view) {
     // Help never answers.
     let helpOverAns0 = [];
     if (sc?.id === 'help') {
-      const a = SPOTS.ans0, ax = a.x * uPx, ay = a.y * uPx, aw = a.w * uPx, ah = a.h * uPx;
+      const a = layNow.spots.ans0, ax = a.x, ay = a.y, aw = a.w, ah = a.h;
+      const panelEl = frame.querySelector('.as-panel'), pv = rel(panelEl);
       helpOverAns0 = btns.filter(b => b !== frame.querySelector('[data-spot="ans0"]') && frame.contains(b)).filter(b => {
-        const r = rel(b);
+        let r = rel(b);
+        if (panelEl.contains(b)) {
+          const y0 = Math.max(r.y, pv.y), y1 = Math.min(r.y + r.h, pv.y + pv.h);
+          r = { ...r, y: y0, h: Math.max(0, y1 - y0) };
+        }
         return Math.min(r.x + r.w, ax + aw) - Math.max(r.x, ax) > 0.5 && Math.min(r.y + r.h, ay + ah) - Math.max(r.y, ay) > 0.5;
       }).map(nameOf);
       log(`help: topic ${sc.help} | ${(sc.extras || []).map(x => `${vn(x.label)} at ${x.slot}`).join(', ')} | in the ans0 rectangle: ${helpOverAns0.length ? helpOverAns0.join(', ') : 'nothing'}`);
     }
     const vScroll = main.scrollHeight - main.clientHeight, hScroll = main.scrollWidth - main.clientWidth;
-    log('#main scroll:', vScroll, '| horizontal:', hScroll, '| viewport', `${innerWidth}x${innerHeight}`, '| --u', `${uPx}px`, '| frame at', `${Math.round(fr.left)},${Math.round(fr.top)}`);
+    log('#main scroll:', vScroll, '| horizontal:', hScroll, '| viewport', `${innerWidth}x${innerHeight}`, '| frame', `${layNow.W}x${layNow.H}`, `| tiles ${layNow.cols} x ${layNow.rows}`, '| frame at', `${Math.round(fr.left)},${Math.round(fr.top)}`);
     const navOver = nav ? nav.scrollHeight - nav.clientHeight : 0, listOver = navList ? navList.scrollHeight - navList.clientHeight : 0;
     log('nav overflow:', nav ? navOver : 'n/a', '| nav list overflow:', navList ? listOver : 'n/a');
     const small = below ? [] : btns.filter(b => b.offsetHeight < 64 || b.offsetWidth < 64);
@@ -867,17 +918,37 @@ async function runShotHook(el, ctx, want, view) {
     const badAria = btns.filter(b => { const l = b.getAttribute('aria-label'); return l != null && !l.startsWith(nameOf(b)); });
     log('aria-labels not starting with the name:', badAria.length, badAria.slice(0, 4).map(b => `${nameOf(b)} / ${b.getAttribute('aria-label')}`).join(' | '));
     const vis = n => n.offsetParent && getComputedStyle(n).visibility !== 'hidden';
-    const clamped = [...el.querySelectorAll('.as-text, .as-result, .as-block, .as-msg, .wz .btn .lab')]
+    const clamped = [...el.querySelectorAll('.as-title, .as-msg, .wz .btn .lab')]
       .filter(n => vis(n) && n.scrollHeight > n.clientHeight + 1).map(n => `${n.textContent.slice(0, 48)} (${n.scrollHeight}/${n.clientHeight})`);
-    const cutLines = [...el.querySelectorAll('.as-title, .as-facts, .as-kick .k, .as-cell b, .as-cell small, .as-barline, .as-count')]
+    // The panel: its text scrolls in a window too small for it (the buttons stay at the foot); in a smaller one
+    // the whole panel scrolls (nothing is cut off). Either is a fault only from 1300 x 800 (the app's own
+    // window is 1360 x 860).
+    const pnl = el.querySelector('.as-panel'), pb = el.querySelector('.as-pbody');
+    const big = innerWidth >= 1300 && innerHeight >= 800;
+    const pnlScroll = pnl && pnl.scrollHeight > pnl.clientHeight + 1 ? `${pnl.scrollHeight}/${pnl.clientHeight}` : null;
+    if (pnlScroll && big) clamped.push(`the panel (${pnlScroll})`);
+    const pScroll = pb && pb.scrollHeight > pb.clientHeight + 1 ? `${pb.scrollHeight}/${pb.clientHeight}` : null;
+    if (pScroll && big) clamped.push(`the panel's text (${pScroll})`);
+    // Help's text box scrolls on its own: at least 4 lines of it show at the target sizes, all of it from 1300 x 800.
+    const hb = el.querySelector('.as-helpbox');
+    const hbShown = hb && vis(hb) && !hb.classList.contains('as-gone');
+    const hScrollTxt = hbShown && hb.scrollHeight > hb.clientHeight + 1 ? `${hb.scrollHeight}/${hb.clientHeight}` : null;
+    if (hbShown && !below && hb.clientHeight < 4 * 22) clamped.push(`Help's text shows under 4 lines (${hb.clientHeight}px)`);
+    if (hScrollTxt && big) clamped.push(`Help's text (${hScrollTxt})`);
+    log(`panel text: ${pScroll ? `scrolls (${pScroll})` : 'fits'}${pnlScroll ? ` | the whole panel scrolls (${pnlScroll})` : ''}${hbShown ? ` | help text: ${hScrollTxt ? `scrolls (${hScrollTxt})` : 'fits'}` : ''}`);
+    // A tile's name and line end in "…" as the grid's covers do (its aria-label and the panel say it in full).
+    const cutLines = [...el.querySelectorAll('.as-kick .k, .as-barline, .as-info span')]
       .filter(n => vis(n) && n.scrollWidth > n.clientWidth + 1).map(n => `${n.textContent.slice(0, 48)} (${n.scrollWidth}/${n.clientWidth})`);
     log('cut text boxes:', clamped.length, clamped.join(' | '), '| cut lines:', cutLines.length, cutLines.join(' | '));
     // H1: each shown list row's text inside its border: the room above and below its lines (px; * the row
     // Main uses). A row whose text comes within 2 px of its border, or past it, fails the audit.
     const cellRoom = [...el.querySelectorAll('.wz .as-cell')].filter(n => vis(n) && !n.classList.contains('as-gone')).map(n => {
       const r = n.getBoundingClientRect(), cs = getComputedStyle(n);
-      const top = r.top + parseFloat(cs.borderTopWidth), bottom = r.bottom - parseFloat(cs.borderBottomWidth);
-      const kids = [...n.children].filter(k => vis(k) && k.getBoundingClientRect().height > 0).map(k => k.getBoundingClientRect());
+      // A tile: its cover starts at the border by design, so the room is the name's and the line's: above them
+      // the cover's foot, below them the tile's border.
+      const cover = n.querySelector('.as-cover'), txt = n.querySelector('.as-ctext');
+      const top = cover && vis(cover) ? cover.getBoundingClientRect().bottom : r.top + parseFloat(cs.borderTopWidth), bottom = r.bottom - parseFloat(cs.borderBottomWidth);
+      const kids = [...(txt || n).children].filter(k => vis(k) && k.getBoundingClientRect().height > 0).map(k => k.getBoundingClientRect());
       if (!kids.length) return null;
       const t = Math.min(...kids.map(k => k.top)), b = Math.max(...kids.map(k => k.bottom));
       return { name: visibleName(n.querySelector('b')?.textContent || n.textContent), above: Math.round((t - top) * 10) / 10, below: Math.round((bottom - b) * 10) / 10,
@@ -1006,6 +1077,15 @@ export async function openInMySounds(ctx, id) {
   openNext = ok && ctx.store.get().addSound?.selected === id ? { place: 'sound', soundFocus: id } : { place: 'sounds' };
   ctx.showSounds?.('mine');
 }
+/**
+ * The Sounds screen's List what is on my Orba… (feedback 2026-12-08): My sounds on its sound list, where a listing
+ * shows its steps, its result and any problem (and the setup it may need first), then the listing with its confirm.
+ */
+export function listFromSounds(ctx) {
+  openNext = { place: 'sounds' };
+  ctx.showSounds?.('mine');
+  return ctx.actions.run('addsound.listOrba');
+}
 export function unmountMySounds() { return mySounds.unmount(); }
 const mySounds = {
   id: 'mysounds', title: 'My sounds', icon: '+',
@@ -1028,19 +1108,23 @@ const mySounds = {
     const put = (node, t) => { const x = String(t ?? ''); if (node.textContent !== x) node.textContent = x; };
     const attr = (node, k, v) => { if (v == null) { if (node.hasAttribute(k)) node.removeAttribute(k); return; } const s = String(v); if (node.getAttribute(k) !== s) node.setAttribute(k, s); };
     const klass = (node, c) => { if (node.className !== c) node.className = c; };
-    const place = (node, r, dx = 0, dy = 0) => {
-      node.style.left = u(r.x - dx); node.style.top = u(r.y - dy); node.style.width = u(r.w); node.style.height = u(r.h);
+    // Every rectangle comes from frameLayout() (the frame's size, in px): placed by layout(), again on a resize.
+    const place = (node, r) => {
+      const st = node.style, x = `${r.x}px`, y = `${r.y}px`, w = `${r.w}px`, hh = `${r.h}px`;
+      if (st.left !== x) st.left = x;
+      if (st.top !== y) st.top = y;
+      if (st.width !== w) st.width = w;
+      if (st.height !== hh) st.height = hh;
       return node;
     };
 
-    // ---- the frame: one fixed box; every spot and area is placed in it once, here ----
+    // ---- the frame: one box; its spots and areas are placed by layout(), the panel's text flows inside it ----
     const root = h('div', { class: 'as' });
     const frame = h('div', { class: 'wz', tabindex: '-1', role: 'group', 'aria-labelledby': 'as-title', 'aria-describedby': 'as-text' });
     root.append(frame);
     el.append(root);
     const area = (name, tag, attrs = {}, ...kids) => {
       const n = h(tag, { 'data-area': name, ...attrs }, ...kids);
-      place(n, AREAS[name]);
       frame.append(n);
       return n;
     };
@@ -1054,67 +1138,135 @@ const mySounds = {
       return b;
     };
 
-    // Kicker row: where you are, the step boxes, "Simulated Orba".
+    // The header: My sounds (as the grid's Sounds), then where you are, the step boxes, "Simulated Orba".
     const kickText = h('span', { class: 'k' }, '');
     const kickSr = h('span', { class: 'sr-only' }, '');
     const boxes = Array.from({ length: 5 }, () => h('i'));
     const steps = h('span', { class: 'steps', 'aria-hidden': 'true' }, ...boxes);
     const mockTag = h('span', { class: 'mock' }, '');
-    area('kicker', 'div', { class: 'as-kick' }, kickText, kickSr, steps, mockTag);
-    const titleEl = area('title', 'h1', { class: 'as-title', id: 'as-title' });
-    // The stop spot comes early in the Tab order: it is at the top right and only shown while sending.
-    const spot = {};
-    const mkSpot = n => { const b = mkBtn(`as-spot as-${n}`, { 'data-spot': n }); place(b, SPOTS[n]); frame.append(b); spot[n] = b; return b; };
-    mkSpot('stop');
-    const textEl = area('text', 'p', { class: 'as-text', id: 'as-text' });
-    const resultEl = area('result', 'p', { class: 'as-result' });
-    const blockEl = area('block', 'p', { class: 'as-block' });
-    const helpBox = area('helpBox', 'div', { class: 'as-helpbox', tabindex: '0', role: 'region', 'aria-label': 'Help text' });
-    // The file list: the filters (a radio group "Look in"), the count and folder (My sounds), 4 cells, the pager.
+    const headEl = area('head', 'div', { class: 'as-head' }, h('div', { class: 'h1' }, 'My sounds'), h('div', { class: 'as-kick' }, kickText, kickSr, steps, mockTag));
+    // The pager row: Previous page, the page line, Next page (Back is the spot at the row's right end).
+    const pager = {};
+    for (const n of ['prev', 'next']) { const b = mkBtn('as-x'); b.dataset.area = n; frame.append(b); pager[n] = b; }
+    const info1 = h('span', { class: 'l1' }, ''), info2 = h('span', { class: 'l2' }, '');
+    const infoEl = area('info', 'div', { class: 'as-info', 'aria-hidden': 'true' }, info1, info2);
+    // FILES: the six places (a radio group "Look in"), over the tiles.
     const filtersEl = area('filters', 'div', { role: 'radiogroup', 'aria-label': 'Look in' });
-    const filterBtns = [0, 1, 2, 3, 4, 5].map(i => {
+    const filterBtns = [0, 1, 2, 3, 4, 5].map(() => {
       const b = mkBtn('as-filter', { role: 'radio', 'aria-checked': 'false', tabindex: '-1' });
-      place(b, AREAS[`filter${i}`], AREAS.filters.x, AREAS.filters.y);   // inside the radio group's own box
       filtersEl.append(b);
       return b;
     });
-    const countEl = area('count', 'p', { class: 'as-count' });
-    const folderBtn = mkBtn('as-x');
-    place(folderBtn, AREAS.folder); folderBtn.dataset.area = 'folder'; frame.append(folderBtn);
-    // The list's message: over the cells while looking; beside cell0 ("Open the Sounds to add folder") when empty.
+    // The list's message: over the tiles while looking; beside the first tile ("Open the Sounds to add folder") when empty.
     const listMsg = area('listMsg', 'p', { class: 'as-msg' });
     const emptyMsg = area('emptyMsg', 'p', { class: 'as-msg' });
     const msgEls = { listMsg, emptyMsg };
-    const cells = [0, 1, 2, 3].map(i => {
+    // The cover tiles (your sounds, or the files to choose from): up to PAGE_MAX, made once.
+    const cells = Array.from({ length: PAGE_MAX }, (_, i) => {
+      const art = h('span', { class: 'as-art' }, ''), badge = h('span', { class: 'as-badge' }, '');
       const t = h('b', {}, ''), sm = h('small', {}, '');
-      const b = h('button', { class: 'btn as-cell', type: 'button', 'data-area': `cell${i}`, 'data-cell': String(i), tabindex: '-1' }, t, sm);
-      b._b = t; b._s = sm;
-      place(b, AREAS[`cell${i}`]);
+      const b = h('button', { class: 'btn as-cell', type: 'button', 'data-area': `cell${i}`, 'data-cell': String(i), tabindex: '-1' },
+        h('span', { class: 'as-cover', 'aria-hidden': 'true' }, art, badge), h('span', { class: 'as-ctext' }, t, sm));
+      b._b = t; b._s = sm; b._art = art; b._badge = badge;
       frame.append(b);
       b.addEventListener('focus', () => onCellFocus(i));
       return b;
     });
-    const pager = {};
-    for (const n of ['prev', 'next']) { const b = mkBtn('as-x'); place(b, AREAS[n]); b.dataset.area = n; frame.append(b); pager[n] = b; }
-    // The screens' own extras: one element per slot, made once (EDIT's name box is the one input).
-    const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new Bass sound', spellcheck: 'false', autocomplete: 'off' });
-    const edInput = area('edInput', 'div', {}, input);
-    const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'helpPrev', 'helpNext'];
-    const extra = {};
-    for (const n of EXTRA_SLOTS) { const b = mkBtn('as-x'); place(b, AREAS[n]); b.dataset.area = n; frame.append(b); extra[n] = b; }
+    const hintEl = area('hint', 'p', { class: 'as-hint' });
+    const ruleEl = area('rule', 'div', { class: 'as-rule', 'aria-hidden': 'true' });
+    // The details panel: the card's title and state, its text, and its own buttons at its foot.
+    const panel = area('panel', 'div', { class: 'as-panel' });
+    const pbody = h('div', { class: 'as-pbody', role: 'region', 'aria-label': 'Details' });
+    panel.append(pbody);
+    const part = (name, tag, attrs = {}, ...kids) => { const n = h(tag, { 'data-area': name, ...attrs }, ...kids); pbody.append(n); return n; };
+    const pcoverArt = h('span', { class: 'as-art' }, '');
+    const pcover = h('div', { class: 'as-pcover', 'aria-hidden': 'true' }, pcoverArt);
+    const titleEl = h('h1', { class: 'as-title', id: 'as-title' });
+    const tagEl = h('span', { class: 'as-tag' }, '');
+    part('ptop', 'div', { class: 'as-ptop' }, pcover, h('div', { class: 'as-ptitles' }, titleEl, tagEl));
+    const textEl = part('text', 'p', { class: 'as-text', id: 'as-text' });
+    const resultEl = part('result', 'p', { class: 'as-result' });
+    const blockEl = part('block', 'p', { class: 'as-block' });
+    const helpBox = part('helpBox', 'div', { class: 'as-helpbox', tabindex: '0', role: 'region', 'aria-label': 'Help text' });
+    const countEl = part('count', 'p', { class: 'as-count' });
     // RUN: the progress bar and the line under it.
     const barFill = h('i');
-    const barEl = area('bar', 'div', { class: 'as-bar', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, barFill);
-    const barLine = area('barLine', 'p', { class: 'as-barline' });
-    for (const n of ['ans0', 'ans1']) mkSpot(n);
-    const factsEl = area('facts', 'p', { class: 'as-facts' });
-    for (const n of ['alt', 'main', 'back', 'sounds', 'help', 'report', 'where']) mkSpot(n);
+    const barEl = part('bar', 'div', { class: 'as-bar', role: 'progressbar', 'aria-label': 'Progress', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': '0' }, barFill);
+    const barLine = part('barLine', 'p', { class: 'as-barline' });
+    const factsEl = part('facts', 'p', { class: 'as-facts' });
+    // The panel's own buttons, at its foot: Open the folder (My sounds), the screens' extras, one element per slot,
+    // made once (EDIT's name box is the one input).
+    const tools = h('div', { 'data-area': 'tools', class: 'as-tools' });
+    panel.append(tools);
+    const folderBtn = mkBtn('as-x');
+    folderBtn.dataset.area = 'folder'; tools.append(folderBtn);
+    const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new Bass sound', spellcheck: 'false', autocomplete: 'off' });
+    const edInput = h('div', { 'data-area': 'edInput' }, input);
+    tools.append(edInput);
+    const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'helpPrev', 'helpNext'];
+    const extra = {};
+    // Help's Previous topic and Next topic page its topics as the grid's pager pages sounds: they are the pager
+    // row's Previous and Next (the tiles beside Help never page), so Help's text gets the panel's whole height.
+    const IN_PAGER = { helpPrev: 'prev', helpNext: 'next' };
+    let pagerEnd = pager.next;
+    for (const n of EXTRA_SLOTS) {
+      const b = mkBtn('as-x'); b.dataset.area = n; extra[n] = b;
+      if (IN_PAGER[n]) { pagerEnd.after(b); pagerEnd = b; } else tools.append(b);
+    }
+    // The 10 spots, each in its one rectangle: Stop, the answers, Alt and Main under the panel; Back at the
+    // pager row's end; My sounds, the report, Help and Where am I? at the header's right.
+    const spot = {};
+    const mkSpot = n => { const b = mkBtn(`as-spot as-${n}`, { 'data-spot': n }); frame.append(b); spot[n] = b; return b; };
+    for (const n of SPOT_NAMES) mkSpot(n);
+
+    // ---- the layout: frameLayout() of the frame's size (the tiles lower on FILES, under its places) ----
+    let lay = null, layFiles = null, layKey = '', chipRows = 1, onFiles = false;
+    const sizeLayout = () => {
+      const W = frame.clientWidth, H = frame.clientHeight, key = `${W}x${H}x${innerWidth}`;
+      if (key === layKey && lay) return;
+      layKey = key;
+      lay = frameLayout(W, H, innerWidth, 0);
+      chipRows = lay.left >= 6 * 104 + 5 * 8 ? 1 : 2;
+      layFiles = frameLayout(W, H, innerWidth, chipRows);
+      // The tiles that fit are a page: My sounds' (the engine pages it) and the file list's (V.pageSize).
+      V.pageSize = layFiles.pageSize;
+      if (started && eng.pageSize?.() !== lay.pageSize) eng.setPageSize?.(lay.pageSize);
+      // A confirm sits over the left column, its foot at the frame's foot (the CSS's --as-* above).
+      const fr = frame.getBoundingClientRect();
+      const bs = document.body.style;
+      bs.setProperty('--as-mx', `${Math.round(fr.left)}px`);
+      bs.setProperty('--as-mw', `${Math.min(lay.left, 760)}px`);   // the tile column only: never over the panel's spots
+      bs.setProperty('--as-mb', `${Math.max(8, Math.round(innerHeight - fr.bottom))}px`);
+    };
+    offs.push(() => { for (const k of ['--as-mx', '--as-mw', '--as-mb']) document.body.style.removeProperty(k); });
+    const layout = (files, sc) => {
+      const L = files ? layFiles : lay;
+      if (!L) return;
+      onFiles = files;
+      for (const n of SPOT_NAMES) place(spot[n], L.spots[n]);
+      for (const [n, node] of [['head', headEl], ['prev', pager.prev], ['next', pager.next], ['info', infoEl], ['filters', filtersEl], ['listMsg', listMsg], ['emptyMsg', emptyMsg], ['hint', hintEl]]) place(node, L.areas[n]);
+      for (const [n, at] of Object.entries(IN_PAGER)) place(extra[n], L.areas[at]);
+      const pr = panelFor(L, sc);
+      place(panel, pr);
+      place(ruleEl, { x: L.W - L.P - Math.round(LAYOUT.colGap / 2) - 1, y: L.top, w: 1, h: Math.max(0, L.H - L.top) });
+      filtersEl.style.setProperty('--fc', chipRows === 1 ? '6' : '3');
+      cells.forEach((b, i) => place(b, L.cells[i] || NO_RECT));
+      // A short panel (a small window) has no room for the sound's cover: its title starts at the top (fitCover
+      // also drops it on a screen whose text would not fit beside it).
+      panel.classList.toggle('nocover', pr.h < 200);
+      infoEl.classList.toggle('foot', !L.wide);
+    };
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => { if (alive) paint(); }) : null;
+    ro?.observe(frame);
+    offs.push(() => ro?.disconnect());
 
     // ---- view state (spec §3.1): module-level, so a remount keeps the place; this mount's own parts start over ----
     V ||= { place: 'sounds', skipFinish: null, filter: lastFilter, page: 0, focusIdx: 0, tried: lastTried, soundFocus: null, helpTopic: null, helpFrom: 'sounds', mineMainSeen: false };
     Object.assign(V, { filter: lastFilter, tried: lastTried, listing: {}, reading: null, decoding: null, fromList: false, libLoad: null, libError: null });
     if (openNext) { Object.assign(V, openNext); openNext = null; }
     let cur = null, curKey = null, armedAt = mountedAt, lastFocusSeq = A().focusSeq || 0;
+    // The tiles beside the card now (tilesFor): their presses are pressOf's, as the screen's own are.
+    let tiles = null;
     let libraryBusy = false, libPoll = null, repaintAt = null, repaintTimer = null, pendingCell = null;
     // pressing: a holding press's run is going (HOLDS_PRESSES, PRESS_BUSY). readSeq: the newest file read or pick (a row read
     // that is overtaken is dropped). pressable / becameAt: G2's own arm guard per armed node.
@@ -1165,9 +1317,9 @@ const mySounds = {
       }
       // (Not the row Main uses: the line names it already. A row Main moved away from (H2: its problem will not
       // go away) is named: Enter there presses that row.)
-      const cellAt = ae?.dataset?.cell == null ? null : cur?.list?.cells?.[Number(ae.dataset.cell)] || null;
+      const cellAt = ae?.dataset?.cell == null ? null : tiles?.cells?.[Number(ae.dataset.cell)] || null;
       // MINE (SPEC 4.1): the marked cell is the focused one, and Enter presses it: it is named too.
-      const other = !!ae && ae !== spot.main && ae !== spot.where && (ae.dataset?.cell == null || (!!cellAt && (!cellAt.current || cur?.id === 'sounds'))) && frame.contains(ae) && ae.tagName === 'BUTTON' && !isGone(ae);
+      const other = !!ae && ae !== spot.main && ae !== spot.where && (ae.dataset?.cell == null || (!!cellAt && (!cellAt.current || cur?.id !== 'files'))) && frame.contains(ae) && ae.tagName === 'BUTTON' && !isGone(ae);
       return other ? whereForFocus(line, vn(ae._lab?.textContent ?? ae._b?.textContent ?? ae.textContent), enterSentence(sc), '', mainSentence(sc)) : line;
     };
 
@@ -1265,23 +1417,68 @@ const mySounds = {
       return p.id ? prettyKey([].concat(km()[p.id] ?? []).filter(Boolean)) : '';
     };
 
+    // The tiles beside a card: FILES' files, My sounds' own list, else your sounds (mineList) to open one from
+    // here. While a job, a stop or a question holds My sounds (soundsWhy), none is shown: the message says why.
+    function tilesFor(sc) {
+      if (!sc || sc.id === 'nostart') return null;
+      if (sc.list) return sc.list;
+      if (sc.soundsWhy) return { cells: [], msg: sent(sc.soundsWhy), msgSlot: 'listMsg', page: 0, pages: 1, focusIdx: 0, held: true };
+      const l = mineList(store.get(), V, env());
+      // The open sound (one sound's screen, its remove) is the marked tile; beside any other card none is marked
+      // (the keyboard's tile on My sounds' own list means nothing to the card).
+      const open = V.place === 'sound' || V.place === 'remove' ? A().selected ?? null : null;
+      const cellsNow = (l.cells || []).map(c => (c ? { ...c, current: !!open && c.args?.id === open, focused: (!!open && c.args?.id === open) || c.focused } : c));
+      return { ...l, cells: cellsNow, prev: null, next: null, folder: null, held: false };
+    }
+    // The kicker as shown (its first letter in capitals): without "My sounds" (the header says it), the page and FILES' place (the page line and the chips say them);
+    // its title and the where line keep the whole kicker.
+    const kickShown = k => {
+      const x = String(k || '').replace(/^My sounds(?: · |$)/, '').replace(/^page \d+ of \d+(?: · |$)/, '').replace(/, page \d+ of \d+/, '')
+        .replace(/^(New sound 1 of 3) · [^·]+?(?= · |$)/, '$1');
+      return x ? x[0].toUpperCase() + x.slice(1) : '';
+    };
+    // The sound a card is about (its cover and state in the panel): the open sound, else the new sound's name.
+    const FLOW_IDS = new Set(['send', 'edit', 'run', 'decide', 'donekept', 'doneback', 'soundfailed', 'use', 'finish', 'orbawait']);
+    function subjectOf(sc) {
+      if (!sc || sc.id === 'help' || sc.id === 'nostart') return null;
+      if (V.place === 'sound' || V.place === 'remove') {
+        const row = (A().mySounds || []).find(r => r.id === A().selected);
+        if (row) return { title: row.title, row };
+      }
+      if (!FLOW_IDS.has(sc.id)) return null;
+      const t = A().draft?.nameStem || A().lastLoad?.title || '';
+      return t ? { title: t, row: null } : null;
+    }
+
     function paintScreen(sc) {
-      // Kicker, title.
-      put(kickText, sc.kicker);
+      const isFiles = sc.id === 'files' && !!sc.list;
+      layout(isFiles, sc);
+      // Kicker (the header), title (the panel).
+      put(kickText, kickShown(sc.kicker));
+      attr(kickText, 'title', sc.kicker || null);
       const st = sc.steps || [];
       boxes.forEach((x, i) => { const b = st[i]; x.style.display = b ? '' : 'none'; klass(x, b?.cls || ''); });
       put(kickSr, st.length ? ` (${st.map((x, i) => (String(x.sr).includes(':') ? x.sr : `${i + 1}: ${x.sr}`)).join(', ')})` : '');
       put(mockTag, sc.mock ? 'Simulated Orba' : '');
       put(titleEl, sc.title);
       attr(titleEl, 'title', sc.title || null);
-      // The content block: the list, Help's text box, the checklist's four lines, or text + result.
-      const list = sc.list, isHelp = sc.helpText != null, isFiles = sc.id === 'files' && !!list, isSounds = !!list && !isFiles;
-      const plain = !list && !isHelp && !sc.block;
-      put(textEl, plain ? sc.text : '');
-      put(resultEl, plain ? sc.result : '');
-      klass(resultEl, `as-result${plain && sc.resultCls ? ` ${sc.resultCls}` : ''}`);
-      show(textEl, plain && !!sc.text);
-      show(resultEl, plain && !!sc.result);
+      // The panel's top: the sound's cover and its state, when the card is about one sound.
+      const subj = subjectOf(sc), row = subj?.row || null;
+      put(pcoverArt, subj ? initials(subj.title) : '');
+      pcover.classList.toggle('none', !subj);
+      put(tagEl, row?.state || '');
+      klass(tagEl, `as-tag${row?.stateKey === 'bass' ? ' lit' : row && WARN_TAG.has(row.stateKey) ? ' warn' : ''}`);
+      // The panel's text: the card's text and result (Help: its text box; My sounds: the part line; FILES: the
+      // file Main uses, in full, since its tile shows only the start of it).
+      const list = sc.list, isHelp = sc.helpText != null, isSounds = sc.id === 'sounds' && !!list;
+      const useCell = isFiles ? (list.cells || []).find(c => c?.current) || null : null;
+      const text = isFiles ? (useCell ? `${useCell.label}\n${useCell.sub || ''}`.trim() : '') : isHelp || sc.block ? '' : sc.text;
+      put(textEl, text);
+      show(textEl, !!text);
+      const res = isHelp || sc.block ? '' : sc.result;
+      put(resultEl, res);
+      klass(resultEl, `as-result${res && sc.resultCls ? ` ${sc.resultCls}` : ''}`);
+      show(resultEl, !!res);
       put(blockEl, sc.block ? sc.text : '');
       show(blockEl, !!sc.block);
       if (isHelp) {
@@ -1289,31 +1486,35 @@ const mySounds = {
         put(helpBox, sc.helpText);
       }
       show(helpBox, isHelp);
-      // FILES: the six filters ("Look in"), one of them chosen.
+      put(countEl, isSounds ? list.count : '');
+      show(countEl, isSounds && !!list.count);
+      if (isSounds && list.folder) paintPress(folderBtn, list.folder);
+      show(folderBtn, isSounds && live(list.folder, folderBtn));
+      // FILES: the six places ("Look in"), one of them chosen.
       show(filtersEl, isFiles);
       filterBtns.forEach((b, i) => {
         const f = isFiles ? list.filters?.[i] : null;
         if (f) { paintPress(b, f); attr(b, 'aria-checked', !!f.checked); b.tabIndex = f.checked ? 0 : -1; }
         show(b, live(f, b));
       });
-      put(countEl, isSounds ? list.count : '');
-      show(countEl, isSounds);
-      if (isSounds && list.folder) paintPress(folderBtn, list.folder);
-      show(folderBtn, isSounds && live(list.folder, folderBtn));
-      // The message in its own area (a list with no msgSlot has it over the cells).
+      // The tiles, their message and the page line.
+      const tl = tiles;
       for (const [n, m] of Object.entries(msgEls)) {
-        const on = !!list?.msg && (list.msgSlot || 'listMsg') === n;
-        put(m, on ? list.msg : '');
+        const on = !!tl?.msg && (tl.msgSlot || 'listMsg') === n;
+        put(m, on ? tl.msg : '');
         show(m, on);
       }
       cells.forEach((b, i) => {
-        const c = list?.cells?.[i] || null;
+        const c = tl?.cells?.[i] || null;
         if (c) {
           put(b._b, c.label);
-          put(b._s, c.sub || '');
+          put(b._s, c.line ?? c.sub ?? '');
+          put(b._art, c.wz === 'openToAdd' ? '+' : initials(c.label));
+          put(b._badge, c.badge || '');
+          klass(b._badge, `as-badge${c.badge === BADGE.bass ? ' lit' : c.cls === 'warn' ? ' warn' : ''}`);
           klass(b, `btn as-cell${c.cls ? ` ${c.cls}` : ''}`);
           attr(b, 'aria-label', c.aria || null);
-          // The row Main uses (FILES "Use X", My sounds "Open X"): one mark, the same on both lists.
+          // The tile Main uses (FILES "Use X"), the open sound, or the one the keyboard is on (My sounds): one mark.
           attr(b, 'aria-current', c.current ? 'true' : null);
           attr(b, 'data-action', c.id || null);
           attr(b, 'data-wz', c.wz || null);
@@ -1326,6 +1527,14 @@ const mySounds = {
         if (p) paintPress(pager[n], { ...p, icon: n === 'prev' ? 'left' : 'right' });
         show(pager[n], live(p, pager[n]));
       }
+      const pages = tl?.pages || 1, pg = (tl?.page | 0) + 1;
+      const shownTiles = (tl?.cells || []).filter(Boolean).length;
+      const n1 = !tl || tl.held ? '' : isFiles ? FILTERS.find(f => f.key === list.filter)?.label || '' : isSounds ? `Page ${pg} of ${pages}` : 'Your sounds';
+      const n2 = !tl || tl.held ? '' : isFiles ? `Page ${pg} of ${pages}` : isSounds ? `${(A().mySounds || []).length === 1 ? '1 sound' : `${(A().mySounds || []).length} sounds`}` : pages > 1 ? `Page ${pg} of ${pages}` : '';
+      const atFoot = !(isFiles ? layFiles : lay)?.wide;
+      put(info1, atFoot ? [n1, n2].filter(Boolean).join(' · ') : n1);
+      put(info2, atFoot ? '' : n2);
+      put(hintEl, !shownTiles || atFoot ? '' : isFiles ? 'Arrow keys move between files. Enter on a file uses it.' : 'Arrow keys move between your sounds. Enter on one opens it.');
       // The screen's own extras, each in its own slot.
       const ex = Object.fromEntries((sc.extras || []).filter(x => x?.slot).map(x => [x.slot, x]));
       const inp = ex.edInput;
@@ -1351,7 +1560,6 @@ const mySounds = {
       // The line above the big buttons; on Help it says what waits behind it.
       const facts = isHelp ? sc.result : sc.facts;
       put(factsEl, facts || '');
-      attr(factsEl, 'title', facts || null);
       klass(factsEl, `as-facts${(isHelp ? sc.result && sc.resultCls : sc.factsCls) ? ` ${isHelp ? sc.resultCls : sc.factsCls}` : ''}`);
       show(factsEl, !!facts);
       // The 10 spots.
@@ -1361,14 +1569,23 @@ const mySounds = {
         show(spot[n], live(p, spot[n]));
       }
       flushHide();
+      fitCover();
+    }
+    // The sound's cover (as the Sounds page's detail panel has it) when the panel's text fits with it; else the
+    // title starts at the top, so the text never scrolls for the cover's sake.
+    function fitCover() {
+      panel.classList.remove('fitnocover');
+      if (pcover.classList.contains('none') || panel.classList.contains('nocover')) return;
+      if (pbody.scrollHeight > pbody.clientHeight + 1) panel.classList.add('fitnocover');
     }
 
     // ---- presses ----
     // A spot whose meaning changes with the screen (Main, Alt, the answers, extras, list cells): the arm
     // guard covers it, and it waits while the stock Bass loads.
-    const armedNode = b => !!b && (ARMED.has(b.dataset.spot) || b.classList.contains('as-cell') || (EXTRA_SLOTS.includes(b.dataset.area) && !UNARMED.has(b.dataset.area)) || b === input);
+    // Open the folder is one: it shows on My sounds only, where a tile sat a moment before.
+    const armedNode = b => !!b && (ARMED.has(b.dataset.spot) || b.classList.contains('as-cell') || (EXTRA_SLOTS.includes(b.dataset.area) && !UNARMED.has(b.dataset.area)) || b === input || b === folderBtn);
     // The armed buttons whose pressability G2 follows (Help's paging is not one: it is never dropped).
-    const ARMED_NODES = [...ARMED_SPOTS.map(n => spot[n]), ...cells, ...EXTRA_SLOTS.filter(n => !UNARMED.has(n)).map(n => extra[n])];
+    const ARMED_NODES = [...ARMED_SPOTS.map(n => spot[n]), ...cells, ...EXTRA_SLOTS.filter(n => !UNARMED.has(n)).map(n => extra[n]), folderBtn];
     // What waits while the library loads: the screen's own presses. Back changes nothing on the Orba, and
     // a bar spot is never shown dimmed (F2); neither does Help's "Back to X" (it only changes the view).
     const libGuarded = b => armedNode(b) && b.dataset.spot !== 'back' && !(cur?.id === 'help' && b.dataset.spot === 'main');
@@ -1403,7 +1620,7 @@ const mySounds = {
     function pressOf(b) {
       if (!cur || !b) return null;
       if (b.dataset.spot) return cur.spots?.[b.dataset.spot] || null;
-      if (b.dataset.cell) return cur.list?.cells?.[Number(b.dataset.cell)] || null;
+      if (b.dataset.cell) return tiles?.cells?.[Number(b.dataset.cell)] || null;
       if (b === folderBtn) return cur.list?.folder || null;
       if (b === pager.prev) return cur.list?.prev || null;
       if (b === pager.next) return cur.list?.next || null;
@@ -1531,7 +1748,8 @@ const mySounds = {
         case 'relist': if (V.filter !== 'starter') { V.page = 0; V.focusIdx = 0; await showFolder(V.filter); } return;
         case 'openToAdd': await openToAdd(); return;
         case 'filesPage': {
-          V.page = Math.max(0, (V.page | 0) + (a.dir | 0)); V.focusIdx = 0;
+          // From the page shown (V.page can be past the last page after the list got shorter).
+          V.page = Math.max(0, ((cur?.id === 'files' ? cur.list?.page : V.page) | 0) + (a.dir | 0)); V.focusIdx = 0;
           paint();
           // F15: the page is said, so a speech or auto-click user hears that the press did something.
           const l = cur?.list;
@@ -1550,7 +1768,10 @@ const mySounds = {
         case 'skipFinish': V.skipFinish = a.id || null; V.place = 'files'; break;
         case 'editDone': await editDone(); return;
         // One sound opens only when the engine chose that row (a row gone from the list opens nothing).
-        case 'openSound': V.soundFocus = a.id || null; await run('addsound.select', { id: a.id }); if (A().selected === a.id) V.place = 'sound'; break;
+        case 'openSound':
+          // A tile beside the file list opens a sound: the file read ends as on any other way off the list.
+          endReadFor('sound');
+          V.soundFocus = a.id || null; await run('addsound.select', { id: a.id }); if (A().selected === a.id) V.place = 'sound'; break;
         default: return;
       }
       paint();
@@ -1672,20 +1893,24 @@ const mySounds = {
       ui.status(`Opened the Sounds to add folder. Put sound files there, then press ${none ? 'Look again' : 'Sounds to add'}.`);
     }
 
-    // ---- the 2 x 2 grid (FILES, My sounds): arrow keys; never PageUp, PageDown, Home, End or Space ----
+    // ---- the tiles (FILES, My sounds): arrow keys; never PageUp, PageDown, Home, End or Space ----
+    // On My sounds' own list the mark follows the keyboard; beside another card it stays on the open sound.
     function onCellFocus(i) {
-      const c = cur?.list?.cells?.[i];
+      const c = tiles?.cells?.[i];
       if (!c) return;
-      if (cur.id === 'files') { if (V.focusIdx !== i) { V.focusIdx = i; paint(); } }
-      else if (c.args?.id && V.soundFocus !== c.args.id) { V.soundFocus = c.args.id; paint(); }
+      if (cur?.id === 'files') { if (V.focusIdx !== i) { V.focusIdx = i; paint(); } }
+      else if (cur?.id === 'sounds' && c.args?.id && V.soundFocus !== c.args.id) { V.soundFocus = c.args.id; paint(); }
     }
     frame.addEventListener('keydown', e => {
       const b = e.target?.closest?.('[data-cell]');
-      if (!b || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !cur?.list) return;
-      const l = cur.list, idx = Number(b.dataset.cell);
+      if (!b || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || !tiles) return;
+      const l = tiles, idx = Number(b.dataset.cell), L = onFiles ? layFiles : lay;
       const count = (l.cells || []).filter(Boolean).length;
-      const mv = gridMove(idx, e.key, { count, page: l.page | 0, pages: l.pages || 1 });
-      if (!mv) return;
+      const own = cur?.id === 'files' || cur?.id === 'sounds';
+      const mv = gridMove(idx, e.key, { count, page: l.page | 0, pages: own ? l.pages || 1 : 1, cols: L?.cols || 2, size: l.cells?.length || count });
+      // The tiles beside a card (SOUND, REMOVE, Help, the add flow) never turn My sounds' page: that would
+      // change the chosen sound under the card.
+      if (!mv || (!own && mv.page !== (l.page | 0))) return;
       e.preventDefault();
       if (cur.id === 'files') {
         V.page = mv.page; V.focusIdx = mv.idx; pendingCell = mv.idx; paint();
@@ -1709,7 +1934,7 @@ const mySounds = {
     // ---- Enter on the frame: the screen's Enter (Main, or the where line). Never an answer. ----
     // Help's text box is the automatic focus there: Enter in it is the frame's Enter (Main, "Back to X").
     frame.addEventListener('keydown', e => {
-      if (e.key !== 'Enter' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.target !== frame && e.target !== helpBox)) return;
+      if (e.key !== 'Enter' || e.repeat || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.target !== frame && e.target !== helpBox && e.target !== pbody && e.target !== panel)) return;
       if (ui.confirmOpen?.()) return;
       e.preventDefault();
       // A press in Main's middle (not where the last click was), so its confirm puts Yes away from Main.
@@ -1776,6 +2001,8 @@ const mySounds = {
         endReadFor('flow');
         V.place = 'flow';
       }
+      // The tiles that fit set the page sizes, so the size comes first.
+      sizeLayout();
       // A question the engine opened My sounds for (onShowPutBack): it covers every place, so nothing else moves.
       const sc = screenNow();
       // armKey: the key, or (SOUND) the key with its row, so another row under one sound's screen re-arms too.
@@ -1783,9 +2010,12 @@ const mySounds = {
       const changed = ak !== curKey;
       const prev = cur;
       cur = sc;
+      tiles = tilesFor(sc);
       if (changed) {
         curKey = ak;
         armedAt = performance.now();
+        // A new screen's text starts at its top.
+        pbody.scrollTop = 0; panel.scrollTop = 0;
       }
       paintScreen(sc);
       // G2: each armed button that became pressable in this paint without a screen change gets its own guard.
@@ -1819,7 +2049,7 @@ const mySounds = {
       }
       if (pendingCell != null) {
         // The arrow keys' cell, or (a last page with fewer rows) the row the list marks: never Main.
-        const n = [cells[pendingCell], cells[cur.list?.focusIdx | 0], ...[...cells].reverse()].find(x => x && !isGone(x));
+        const n = [cells[pendingCell], cells[tiles?.focusIdx | 0], ...[...cells].reverse()].find(x => x && !isGone(x));
         pendingCell = null;
         if (n) focusNode(n);
       }
@@ -1848,7 +2078,6 @@ const mySounds = {
     // frame (.wz), so nothing here is ever dimmed by it.
     offs.push(store.subscribe(paint, ['addSound', 'device', 'settings', 'library', 'looper', 'scenes', 'capture', 'ui']));
     if (started) {
-      eng.setPageSize?.(4);
       offs.push(eng.setWhere?.(whereLine) || (() => {}));
       offs.push(() => eng.stopPreview?.());   // leaving the screen ends "Hear it on this PC" (a send goes on)
     }

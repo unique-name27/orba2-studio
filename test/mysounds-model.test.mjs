@@ -317,7 +317,7 @@ const CASES = [
       assert.equal(sc.spots.sounds, null, 'K1: the send covers every place, so Help has no My sounds');
       assert.equal(sc.extras.length, 2, 'Previous topic and Next topic only'); } },
   { name: 'help at the engine\'s section', f: () => fx({ addSound: { helpSection: 'restart' }, V: { place: 'help' } }), want: { key: 'help-restart', report: true },
-    more: sc => { assert.equal(sc.title, 'If the Orba keeps restarting'); assert.match(sc.helpText, /Press Save a problem report at the bottom\.$/); } },
+    more: sc => { assert.equal(sc.title, 'If the Orba keeps restarting'); assert.match(sc.helpText, /Press Save a problem report at the top right\.$/); } },
   { name: 'nostart', f: () => fx({ env: { whyNot: undefined } }), want: { key: 'nostart', main: null, alt: null, ans0: null, ans1: null, back: null, report: false },
     more: sc => { assert.equal(sc.title, 'My sounds did not start'); assert.equal(sc.text, 'See Diagnostics.');
       assert.deepEqual(M.SPOT_NAMES.filter(n => sc.spots[n]), ['help', 'where'], 'every spot is gone except Help and Where am I?'); assert.equal(sc.enter, 'where'); } },
@@ -386,7 +386,7 @@ test('invariants 1 to 4: answers only in the answer row, Orba changes only in th
       if (M.OWN_CONFIRM_IDS.includes(b.id)) assert.ok(at === 'main' || at === 'alt' || (b.id === 'addsound.restarted' && at === 'ans0'), `${name}: ${b.id} in ${at}`);
       // 3. Stop only in the stop spot; the tick only as CHECKLIST's Main, behind the view's confirm.
       if (b.id === 'addsound.stop') assert.equal(at, 'stop', name);
-      if (at === 'stop') assert.equal(b.id, 'addsound.stop', name);
+      if (at === 'stop') { assert.equal(b.id, 'addsound.stop', name); assert.equal(sc.alt, null, `${name}: Stop and Alt share one rectangle`); }
       if (b.id === 'addsound.tick') { assert.equal(sc.id, 'checklist', name); assert.equal(at, 'main', name); assert.equal(b.confirm, 'tick', name); }
     }
     if (sc.id === 'decide') assert.equal(sc.main.id, 'addsound.say', name);
@@ -572,30 +572,76 @@ test('screen-6: the focus falls back Main, then Alt, then the frame; the spots a
   assert.equal(focusOf('edit'), 'main', 'a usable name: Done (I, X and Esc work)');
   assert.equal(focusOf('edit, no stem'), 'input', 'a name must be typed');
   assert.equal(focusOf('help'), 'helpbox');
-  // The table (u): the 10 spots, frozen, never overlapping, every target at least 8u (64 px) both ways.
+  // The layout (px): the 10 spots at both target sizes (the frame is #main's content box), never
+  // overlapping, every target at least 64 px both ways, inside the frame; Main at the bottom right.
   assert.deepEqual(M.SPOT_NAMES, ['stop', 'ans0', 'ans1', 'alt', 'main', 'back', 'sounds', 'help', 'report', 'where']);
-  assert.ok(Object.isFrozen(M.SPOTS) && Object.isFrozen(M.AREAS));
-  const want = { stop: [84, 0, 20, 8], ans0: [0, 26, 50, 10], ans1: [54, 26, 50, 10], alt: [0, 40, 50, 12], main: [54, 40, 50, 12], back: [0, 54, 20, 8], sounds: [22, 54, 20, 8], help: [44, 54, 14, 8], report: [60, 54, 22, 8], where: [84, 54, 20, 8] };
-  for (const [n, r] of Object.entries(M.SPOTS)) {
-    assert.ok(Object.isFrozen(r), n);
-    assert.deepEqual([r.x, r.y, r.w, r.h], want[n], n);
-    assert.ok(r.w >= 8 && r.h >= 8, n);
-    assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= M.FRAME.w && r.y + r.h <= M.FRAME.h, n);
-  }
+  assert.ok(Object.isFrozen(M.LAYOUT) && Object.isFrozen(M.SPOT_NAMES));
   const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-  for (const a of M.SPOT_NAMES) for (const b of M.SPOT_NAMES) if (a < b) assert.ok(!hit(M.SPOTS[a], M.SPOTS[b]), `${a} and ${b}`);
-  // The gaps that keep near misses safe: 4u above Main and Alt, 4u between them, 2u above the bar.
-  assert.equal(M.SPOTS.main.y - (M.SPOTS.ans1.y + M.SPOTS.ans1.h), 4);
-  assert.equal(M.SPOTS.main.x - (M.SPOTS.alt.x + M.SPOTS.alt.w), 4);
-  assert.equal(M.SPOTS.back.y - (M.SPOTS.main.y + M.SPOTS.main.h), 2);
+  for (const [W, H, winW] of [[1092, 656, 1360], [820, 484, 1088], [700, 420, 980]]) {
+    const L = M.frameLayout(W, H, winW), at = `${W}x${H}`;
+    for (const n of M.SPOT_NAMES) {
+      const r = L.spots[n];
+      assert.ok(Object.isFrozen(r), `${at} ${n}`);
+      assert.ok(r.w >= 64 && r.h >= 64, `${at} ${n} ${r.w}x${r.h}`);
+      assert.ok(r.x >= 0 && r.y >= 0 && r.x + r.w <= W && r.y + r.h <= H, `${at} ${n}`);
+    }
+    // stop shares Alt's rectangle (they are never shown together); every other pair never touches.
+    assert.deepEqual(L.spots.stop, L.spots.alt, `${at}: Stop in Alt's place`);
+    for (const a of M.SPOT_NAMES) for (const b of M.SPOT_NAMES) {
+      const shared = [a, b].includes('stop') && [a, b].includes('alt');
+      if (a < b && !shared) assert.ok(!hit(L.spots[a], L.spots[b]), `${at}: ${a} and ${b}`);
+    }
+    assert.deepEqual([L.spots.main.x + L.spots.main.w, L.spots.main.y + L.spots.main.h], [W, H], `${at}: Main at the bottom right`);
+    // The gaps that keep near misses safe: 8 px between the answers, Alt and Main; the panel ends 12 px above.
+    assert.equal(L.spots.main.y - (L.spots.alt.y + L.spots.alt.h), 8);
+    assert.equal(L.spots.alt.y - (L.spots.ans0.y + L.spots.ans0.h), 8);
+    assert.equal(L.spots.ans1.x - (L.spots.ans0.x + L.spots.ans0.w), 8);
+    assert.equal(L.spots.ans0.y - (L.areas.panel.y + L.areas.panel.h), 12);
+    // A card with no answers (Help too: its topic buttons are the pager row's): the panel reaches down to 12 px above Alt.
+    assert.equal(L.spots.alt.y - (L.areas.panelTall.y + L.areas.panelTall.h), 12);
+    assert.deepEqual([L.areas.panelTall.x, L.areas.panelTall.y, L.areas.panelTall.w], [L.areas.panel.x, L.areas.panel.y, L.areas.panel.w]);
+    assert.equal(M.panelFor(L, { id: 'edit', ans0: null, ans1: null }), L.areas.panelTall);
+    assert.equal(M.panelFor(L, { id: 'help', ans0: null, ans1: null }), L.areas.panelTall);
+    assert.equal(M.panelFor(L, { id: 'sound', ans0: { id: 'x' }, ans1: null }), L.areas.panel);
+    // The bar is the header row's right end; Back is the pager row's right end, where the grid has My sounds.
+    for (const n of ['sounds', 'help', 'report', 'where']) assert.equal(L.spots[n].y, 0, `${at} ${n}`);
+    assert.equal(L.spots.where.x + L.spots.where.w, W);
+    assert.equal(L.spots.back.x + L.spots.back.w, L.left);
+    // The tiles: inside the left column, under the pager row, over the hint; at most 6 x 2.
+    assert.ok(L.cols >= 1 && L.cols <= 6 && L.rows >= 1 && L.rows <= 2 && L.pageSize === L.cols * L.rows, at);
+    for (const c of L.cells) {
+      assert.ok(c.x >= 0 && c.x + c.w <= L.left && c.y >= L.top + 64 && c.y + c.h <= L.areas.hint.y, `${at}: a tile`);
+      for (const n of M.SPOT_NAMES) assert.ok(!hit(c, L.spots[n]), `${at}: a tile and ${n}`);
+    }
+    // The same rectangles for the same size, whatever the screen (only chips move the tiles).
+    assert.deepEqual(M.frameLayout(W, H, winW, 2).spots, L.spots);
+  }
+  assert.equal(M.frameLayout(1092, 656, 1360).P, 340);
+  // The page line: between the arrows in a wide column; in a narrow one, the column's foot (in the hint's place).
+  let N = M.frameLayout(1092, 656, 1360);
+  assert.ok(N.wide && N.areas.info.y === N.top && N.areas.info.w > 120 && N.areas.hint.w === N.left);
+  N = M.frameLayout(820, 484, 1088);
+  assert.ok(!N.wide);
+  assert.deepEqual({ ...N.areas.info }, { x: 0, y: 484 - 24, w: N.left, h: 24 });
+  assert.equal(N.areas.hint.w, 0);
+  // A window too short for a whole tile: one row, the tile fits the column (its cover shorter).
+  N = M.frameLayout(698, 399, 966, 2);
+  assert.equal(N.rows, 1);
+  assert.ok(N.cells[0].y + N.cells[0].h <= N.areas.hint.y - 12 && N.cells[0].h >= M.LAYOUT.tileText + 8);
+  // Under the smallest frame (a big Screen size) the rectangles stay those of the smallest frame: #main scrolls.
+  assert.deepEqual(M.frameLayout(420, 260, 980), M.frameLayout(M.LAYOUT.minW, M.LAYOUT.minH, 980));
+  assert.ok(M.frameLayout(698, 399, 980).W === 698 && M.LAYOUT.minW <= 698 && M.LAYOUT.minH <= 399, 'the app\'s smallest window never scrolls');
+  assert.equal(M.frameLayout(820, 484, 1088).P, 300);
+  assert.equal(M.frameLayout(1092, 656, 1360).pageSize, 12, '6 x 2 at 1360 x 860, as the Sounds grid');
   assert.equal(M.SCREEN_ARM_MS, 700);
-  // No screen carries a rectangle; every area a press names is in AREAS.
+  // No screen carries a rectangle; every slot a press names is one the view places.
+  const SLOTS = [...M.EXTRA_SLOT_NAMES, 'folder', 'prev', 'next', ...[0, 1, 2, 3, 4, 5].map(i => `filter${i}`)];
   for (const { name, sc } of ALL()) {
     for (const { b } of pressesOf(sc)) {
       for (const k of ['x', 'y', 'w', 'h', 'left', 'top', 'width', 'height']) assert.ok(!(k in b), `${name}: ${b.label} has ${k}`);
-      if (b.slot) assert.ok(M.AREAS[b.slot], `${name}: ${b.slot}`);
+      if (b.slot) assert.ok(SLOTS.includes(b.slot), `${name}: ${b.slot}`);
     }
-    for (const x of sc.extras || []) if (x.slot) assert.ok(M.AREAS[x.slot], `${name}: ${x.slot}`);
+    for (const x of sc.extras || []) if (x.slot) assert.ok(SLOTS.includes(x.slot), `${name}: ${x.slot}`);
     for (const k of ['x', 'y', 'w', 'h', 'rect']) assert.ok(!(k in sc), `${name}: ${k}`);
   }
   // The fallback helper itself, with stand-in nodes.
@@ -800,7 +846,7 @@ test('the model is pure (no DOM, no logging, no native disabled), and the view r
   assert.doesNotMatch(src, /console\.|\.disabled\s*=|window\.|document\.|querySelector|addEventListener|innerHTML|localStorage|setTimeout|setInterval|ipcRenderer/);
   assert.doesNotMatch(src, /new FileSession\(|\.writeFile\s*\(|\.mkdir\s*\(|\.deleteFile\s*\(/);
   assert.match(src, /import \{[^}]*\bundecidedNow\b[^}]*\bdraftRow\b[^}]*\} from '\.\.\/engines\/addsound\.js'/, 'the engine\'s own undecidedNow and draftRow (E4), never a copy');
-  for (const n of ['SPOTS', 'AREAS', 'SCREEN_ARM_MS', 'OWN_ARGS', 'screenFor', 'gated', 'where', 'enterFor', 'escapeFor', 'HELP_TOPICS', 'helpTopicFor',
+  for (const n of ['SPOT_NAMES', 'LAYOUT', 'frameLayout', 'panelFor', 'EXTRA_SLOT_NAMES', 'SCREEN_ARM_MS', 'OWN_ARGS', 'screenFor', 'gated', 'where', 'enterFor', 'escapeFor', 'HELP_TOPICS', 'helpTopicFor',
     'rowAction', 'step4Next', 'step4Side', 'step4NextLabel', 'stockStep5Text', 'visibleName', 'showKeepingFocus',
     'escapeKind', 'outMode', 'CONFIRMED_IDS', 'OWN_CONFIRM_IDS', 'REPORT_SCREENS', 'JOB_WORD', 'kindOf']) {
     assert.ok(n in M, `model exports ${n}`);
@@ -879,25 +925,30 @@ test('shot hook: the file name says the shot; sizes and "focus" are dropped, the
 test('tools/check-spots.mjs: one rectangle per spot per window size; drift and a missing report fail', async () => {
   const { checkSpots, readShotLog, SPOT_NAMES } = await import('../tools/check-spots.mjs');
   assert.deepEqual(SPOT_NAMES, [...M.SPOT_NAMES]);
-  const line = (u, o = {}) => `[renderer] [shot-hook] spots ${M.SPOT_NAMES.map(n => {
-    const r = M.SPOTS[n], v = o[n] || [r.x * u, r.y * u, r.w * u, r.h * u];
+  // The frame at each target size (#main's content box) and its spots in px.
+  const FRAMES = { '1088x688': [820, 484, 1088], '1360x860': [1092, 656, 1360] };
+  const line = (vp, o = {}) => `[renderer] [shot-hook] spots ${M.SPOT_NAMES.map(n => {
+    const r = M.frameLayout(...FRAMES[vp]).spots[n], v = o[n] || [r.x, r.y, r.w, r.h];
     return `${n}=${v.join(',')}|-|${n === 'main' ? 'Put Bass1 on my Orba: ready' : ''}|${n === 'main' ? 'on' : 'gone'}`;
   }).join(' ')}`;
-  const log = (u, vp, o, drift = 'none') => [`[renderer] [shot-hook] screen=send want=send ok`, line(u, o), `[renderer] [shot-hook] spot drift: ${drift}`,
-    `[renderer] [shot-hook] #main scroll: 0 | horizontal: 0 | viewport ${vp} | --u ${u}px | frame at 232,76`].join('\r\n');
-  const r = readShotLog(log(8, '1088x688'));
-  assert.equal(r.size, '1088x688 (--u 8px)');
-  assert.equal(r.spots.main, '432,320,400,96', 'a label with spaces and a colon does not break the line');
+  const log = (vp, o, drift = 'none') => [`[renderer] [shot-hook] screen=send want=send ok`, line(vp, o), `[renderer] [shot-hook] spot drift: ${drift}`,
+    `[renderer] [shot-hook] #main scroll: 0 | horizontal: 0 | viewport ${vp} | frame ${FRAMES[vp][0]}x${FRAMES[vp][1]} | tiles 5 x 2 | frame at 242,86`].join('\r\n');
+  const r = readShotLog(log('1088x688'));
+  assert.equal(r.size, '1088x688');
+  assert.equal(r.spots.main, '520,412,300,72', 'a label with spaces and a colon does not break the line');
   assert.equal(r.drift, 'none');
-  const good = checkSpots([{ name: 'a', text: log(8, '1088x688') }, { name: 'b', text: log(8, '1088x688') }, { name: 'c', text: log(10, '1360x860') }]);
+  assert.equal(r.origin, '242,86');
+  const good = checkSpots([{ name: 'a', text: log('1088x688') }, { name: 'b', text: log('1088x688') }, { name: 'c', text: log('1360x860') }]);
   assert.equal(good.ok, true, good.problems.join('\n'));
   assert.deepEqual(Object.values(good.groups).map(x => x.length), [2, 1]);
-  const moved = checkSpots([{ name: 'a', text: log(8, '1088x688') }, { name: 'b', text: log(8, '1088x688', { alt: [0, 322, 400, 96] }) }]);
+  const moved = checkSpots([{ name: 'a', text: log('1088x688') }, { name: 'b', text: log('1088x688', { alt: [520, 342, 300, 64] }) }]);
   assert.equal(moved.ok, false);
-  assert.deepEqual(moved.problems, ['1088x688 (--u 8px): alt is 0,320,400,96 in a but 0,322,400,96 in b']);
-  assert.match(checkSpots([{ name: 'a', text: log(8, '1088x688', {}, 'main 0,2,0,0') }]).problems.join(), /a: spot drift main 0,2,0,0/);
+  assert.deepEqual(moved.problems, ['1088x688: alt is 520,340,300,64 in a but 520,342,300,64 in b']);
+  assert.match(checkSpots([{ name: 'a', text: log('1088x688', {}, 'main 0,2,0,0') }]).problems.join(), /a: spot drift main 0,2,0,0/);
   assert.match(checkSpots([{ name: 'a', text: '[renderer] [shot-hook] screen=send want=send ok' }]).problems.join(), /a: no spots line/);
   assert.equal(checkSpots([]).ok, false);
+  // An older log's --u still goes into its size.
+  assert.equal(readShotLog('[renderer] [shot-hook] #main scroll: 0 | horizontal: 0 | viewport 1088x688 | --u 8px | frame at 232,76').size, '1088x688 (--u 8px)');
   // It only reads.
   const src = readFileSync(new URL('../tools/check-spots.mjs', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /writeFile|appendFile|mkdir|rmSync|unlink|child_process/);
@@ -905,30 +956,31 @@ test('tools/check-spots.mjs: one rectangle per spot per window size; drift and a
 
 test('P2 tools/check-spots.mjs (SPEC 8.3): one frame origin and one nav Stop all sound per window size', async () => {
   const { checkSpots, readShotLog } = await import('../tools/check-spots.mjs');
-  const spots = u => `[renderer] [shot-hook] spots ${M.SPOT_NAMES.map(n => { const r = M.SPOTS[n]; return `${n}=${[r.x * u, r.y * u, r.w * u, r.h * u].join(',')}|-||gone`; }).join(' ')}`;
-  const log = (u, vp, { at = '232,76', origin = null, nav = '12,606,191,44' } = {}) => [
-    '[renderer] [shot-hook] screen=sounds want=sounds-five ok', spots(u), '[renderer] [shot-hook] spot drift: none',
+  const FRAMES = { '1088x688': [820, 484, 1088], '1360x860': [1092, 656, 1360] };
+  const spots = vp => `[renderer] [shot-hook] spots ${M.SPOT_NAMES.map(n => { const r = M.frameLayout(...FRAMES[vp]).spots[n]; return `${n}=${[r.x, r.y, r.w, r.h].join(',')}|-||gone`; }).join(' ')}`;
+  const log = (vp, { at = '242,86', origin = null, nav = '12,606,191,44' } = {}) => [
+    '[renderer] [shot-hook] screen=sounds want=sounds-five ok', spots(vp), '[renderer] [shot-hook] spot drift: none',
     ...(nav ? [`[renderer] [shot-hook] nav stop: ${nav} Stop all soundX`] : []),
     ...(origin ? [`[renderer] [shot-hook] frame origin: ${origin}`] : []),
-    `[renderer] [shot-hook] #main scroll: 0 | horizontal: 0 | viewport ${vp} | --u ${u}px | frame at ${at}`].join('\r\n');
+    `[renderer] [shot-hook] #main scroll: 0 | horizontal: 0 | viewport ${vp} | frame ${FRAMES[vp][0]}x${FRAMES[vp][1]} | frame at ${at}`].join('\r\n');
   // Read from the lines: the nav's Stop all sound, and the frame's top left ("frame origin:" before "frame at").
-  let r = readShotLog(log(8, '1088x688'));
-  assert.equal(r.origin, '232,76');
+  let r = readShotLog(log('1088x688'));
+  assert.equal(r.origin, '242,86');
   assert.equal(r.navStop, '12,606,191,44');
-  assert.equal(readShotLog(log(8, '1088x688', { origin: '240,80' })).origin, '240,80');
-  r = readShotLog(log(8, '1088x688', { at: null, nav: null }).replace(' | frame at null', ''));
+  assert.equal(readShotLog(log('1088x688', { origin: '240,80' })).origin, '240,80');
+  r = readShotLog(log('1088x688', { at: null, nav: null }).replace(' | frame at null', ''));
   assert.equal(r.origin, null);
   assert.equal(r.navStop, null);
   // The same in every shot of one size: ok; a size of its own may differ.
-  const ok = checkSpots([{ name: 'a', text: log(8, '1088x688') }, { name: 'b', text: log(8, '1088x688') }, { name: 'c', text: log(10, '1360x860', { nav: '12,762,191,44' }) }]);
+  const ok = checkSpots([{ name: 'a', text: log('1088x688') }, { name: 'b', text: log('1088x688') }, { name: 'c', text: log('1360x860', { nav: '12,762,191,44' }) }]);
   assert.equal(ok.ok, true, ok.problems.join('\n'));
   // The frame moved in one shot, or the nav's Stop all sound did: each is named.
-  const moved = checkSpots([{ name: 'a', text: log(8, '1088x688') }, { name: 'b', text: log(8, '1088x688', { at: '232,84' }) }]);
-  assert.deepEqual(moved.problems, ['1088x688 (--u 8px): the frame origin is 232,76 in a but 232,84 in b']);
-  const nav = checkSpots([{ name: 'a', text: log(8, '1088x688') }, { name: 'b', text: log(8, '1088x688', { nav: '12,598,191,44' }) }]);
-  assert.deepEqual(nav.problems, ['1088x688 (--u 8px): the nav stop is 12,606,191,44 in a but 12,598,191,44 in b']);
+  const moved = checkSpots([{ name: 'a', text: log('1088x688') }, { name: 'b', text: log('1088x688', { at: '242,94' }) }]);
+  assert.deepEqual(moved.problems, ['1088x688: the frame origin is 242,86 in a but 242,94 in b']);
+  const nav = checkSpots([{ name: 'a', text: log('1088x688') }, { name: 'b', text: log('1088x688', { nav: '12,598,191,44' }) }]);
+  assert.deepEqual(nav.problems, ['1088x688: the nav stop is 12,606,191,44 in a but 12,598,191,44 in b']);
   // A log without the lines is not compared on them (the older logs).
-  const older = checkSpots([{ name: 'a', text: log(8, '1088x688') }, { name: 'b', text: log(8, '1088x688', { nav: null }) }]);
+  const older = checkSpots([{ name: 'a', text: log('1088x688') }, { name: 'b', text: log('1088x688', { nav: null }) }]);
   assert.equal(older.ok, true, older.problems.join('\n'));
 });
 
@@ -1013,8 +1065,10 @@ test('fix F3: on FILES the cell Main will use is marked (aria-current), and the 
   assert.match(view, /attr\(b, 'aria-current', c\.current \? 'true' : null\);/);
   assert.doesNotMatch(view, /aria-pressed/);
   const rule = view.split('\n').find(l => l.includes('[aria-current="true"]'));
-  assert.match(rule, /\{ border: 4px solid var\(--text\); padding: 0 calc\(\$\{u\(1\.5\)\} - 3px\); \}$/, 'the text does not move when the mark moves');
+  // 2026-12-08: the Sounds grid's mark (a 2 px line border, 4 px in the lit colour on the chosen cover).
+  assert.match(rule, /\{ border: 4px solid var\(--lit\); \}$/);
   assert.doesNotMatch(rule, /radius|shadow|glow|outline/);
+  assert.match(view, /\.wz \.btn\.as-cell \{[^}]*border: 2px solid var\(--line\);/, "as the grid's .snd-card");
 });
 
 test('fix F4: DONEBACK and DONEKEPT name only the Bass the Orba reports', () => {
@@ -1098,6 +1152,9 @@ test('fix F7: Help opens at the card\'s own topic; the engine\'s section only wh
 test('fix F10, F11: Help paging is never dropped by the arm guard, the focus stays on the same screen, and Back is armed', () => {
   assert.deepEqual([...M.ARMED_SPOTS], ['main', 'alt', 'ans0', 'ans1', 'back'], 'Back too: where it goes changes with the screen');
   assert.deepEqual([...M.UNARMED_EXTRAS], ['helpPrev', 'helpNext']);
+  // They are the pager row's Previous and Next on Help (the tiles beside Help never page): placed there by the view.
+  assert.match(VIEW_SRC(), /const IN_PAGER = \{ helpPrev: 'prev', helpNext: 'next' \};/);
+  assert.match(VIEW_SRC(), /for \(const \[n, at\] of Object\.entries\(IN_PAGER\)\) place\(extra\[n\], L\.areas\[at\]\);/);
   const help = screenOf(SENDING({ V: { place: 'help' } }));
   assert.deepEqual(help.extras.filter(x => x.wz === 'helpTopic').map(x => x.slot), ['helpPrev', 'helpNext']);
   const view = VIEW_SRC();
@@ -1277,14 +1334,16 @@ test('step 11: FILES offers all six filters as one radio group; a folder shows i
 
 test('step 11: files-empty never covers "Open the Sounds to add folder"; nothing on a FILES screen overlaps', () => {
   const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
-  const boxesOf = sc => {
-    const out = [['kicker', M.AREAS.kicker], ['title', M.AREAS.title], ['filters', M.AREAS.filters]];
+  // At both target sizes (the frame is #main's content box), with the chip rows the view uses there.
+  const SIZES = [[1092, 656, 1360], [820, 484, 1088]];
+  const layOf = ([W, H, winW]) => { const L0 = M.frameLayout(W, H, winW); return M.frameLayout(W, H, winW, L0.left >= 664 ? 1 : 2); };
+  const boxesOf = (sc, L) => {
+    const out = [['head', L.areas.head], ['filters', L.areas.filters], ['panel', M.panelFor(L, sc)]];
     const l = sc.list;
-    l.cells.forEach((c, i) => { if (c && !c.gone) out.push([`cell${i}`, M.AREAS[`cell${i}`]]); });
-    if (l.msg) out.push([l.msgSlot, M.AREAS[l.msgSlot]]);
-    for (const n of ['prev', 'next']) if (l[n]) out.push([n, M.AREAS[n]]);
-    if (sc.facts) out.push(['facts', M.AREAS.facts]);
-    for (const n of M.SPOT_NAMES) if (sc.spots[n]) out.push([n, M.SPOTS[n]]);
+    l.cells.forEach((c, i) => { if (c && !c.gone && L.cells[i]) out.push([`cell${i}`, L.cells[i]]); });
+    if (l.msg) out.push([l.msgSlot, L.areas[l.msgSlot]]);
+    for (const n of ['prev', 'next']) if (l[n]) out.push([n, L.areas[n]]);
+    for (const n of M.SPOT_NAMES) if (sc.spots[n]) out.push([n, L.spots[n]]);
     return out;
   };
   const empty = screenOf(fx({ V: MOCK_V('desktop') }));
@@ -1292,8 +1351,12 @@ test('step 11: files-empty never covers "Open the Sounds to add folder"; nothing
   assert.equal(empty.list.msgSlot, 'emptyMsg');
   assert.equal(empty.list.cells[0].label, 'Open the Sounds to add folder');
   assert.deepEqual(empty.list.cells.slice(1), [null, null, null]);
-  assert.ok(!hit(M.AREAS.emptyMsg, M.AREAS.cell0), 'the message sits beside the folder cell');
-  assert.deepEqual({ ...M.AREAS.emptyMsg }, { x: 42, y: 18, w: 40, h: 17 });
+  for (const size of SIZES) {
+    const L = layOf(size);
+    assert.ok(!hit(L.areas.emptyMsg, L.cells[0]), 'the message sits beside the folder cell');
+    assert.equal(L.areas.emptyMsg.x, L.cells[0].x + L.cells[0].w + 12);
+    assert.ok(L.areas.emptyMsg.w >= 360 && L.areas.emptyMsg.h >= 132, `${size}: room for 6 lines of about 40 letters`);
+  }
   // Looking: no cell is shown, so the message has the whole cell area.
   const looking = screenOf(fx({ V: { filter: 'music', listing: { music: { looking: true } } } }));
   assert.equal(looking.key, 'files-looking');
@@ -1304,8 +1367,8 @@ test('step 11: files-empty never covers "Open the Sounds to add folder"; nothing
   const all = [...ALL().filter(x => x.sc.id === 'files').map(x => x.sc), empty, looking,
     ...['toadd', 'downloads', 'documents', 'music'].map(k => screenOf(fx({ V: MOCK_V(k) }))),
     ...[0, 1].map(page => screenOf(fx({ V: { filter: 'downloads', page, listing: { downloads: { files: someFiles(6) } } } })))];
-  for (const sc of all) {
-    const b = boxesOf(sc);
+  for (const sc of all) for (const size of SIZES) {
+    const b = boxesOf(sc, layOf(size));
     for (let i = 0; i < b.length; i++) for (let k = i + 1; k < b.length; k++) assert.ok(!hit(b[i][1], b[k][1]), `${sc.key}: ${b[i][0]} and ${b[k][0]}`);
   }
   // The empty message fits its box: 5 lines of about 34 letters (18 px on 24 px lines, 320 px wide).
@@ -1484,9 +1547,9 @@ test('step 11 (view): every filter is shown; a folder is read only on a press; "
   assert.match(view, /if \(cur\?\.id !== 'files' && cur\?\.id !== 'send'\) \{ ui\.status\('Finish this step first\. Then choose a sound\.'\); return; \}/);
   // A row that gave a problem: line 2 in the warning colour (this rule comes after the plain line 2 rule, so it wins).
   const css = view.slice(view.indexOf('const CSS = `'), view.indexOf('`;', view.indexOf('const CSS = `')));
-  assert.ok(css.indexOf('.wz .as-cell.warn small { color: var(--warn); white-space: normal;') > css.indexOf('.wz .as-cell small {'), 'the warn colour wins');
-  // ...in up to two lines, so a long reason (TOO_LONG, the note range) is not cut at one line's end.
-  assert.match(css, /\.wz \.as-cell\.warn small \{[^}]*-webkit-line-clamp: 2;/);
+  assert.ok(css.indexOf('.wz .as-cell.warn small { color: var(--warn); }') > css.indexOf('.wz .as-cell small {'), 'the warn colour wins');
+  // ...on one line, as the grid's covers; the panel says the file's name and its whole reason (the file Main uses).
+  assert.match(view, /const text = isFiles \? \(useCell \? `\$\{useCell\.label\}\\n\$\{useCell\.sub \|\| ''\}`\.trim\(\) : ''\) :/);
   // The message areas: one per slot, each placed once.
   assert.match(view, /const emptyMsg = area\('emptyMsg', 'p', \{ class: 'as-msg' \}\);/);
   // Nothing outside the screenshot hook logs (a file's name, path or token is never logged).
@@ -1509,14 +1572,6 @@ test('step 11 (view): every filter is shown; a folder is read only on a press; "
 // ---- step 12: the places (My sounds, one sound, Help) -----------------------------------------------
 const FIVE = () => [row(), row({ id: ID2, title: 'Deep' }), connectRow(), row({ id: 'Sub_' + 'e'.repeat(32), title: 'Sub', stateKey: 'pc', state: 'On this PC only' }),
   row({ id: 'Low_' + 'f'.repeat(32), title: 'Low', stateKey: 'stopped', state: 'Stopped: 1 of 9 files on the Orba' })];
-const inRect = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0;
-/** Where a shown press of a screen sits (u): a spot's SPOTS rectangle, an extra's or a list part's AREAS slot. */
-const rectsOf = sc => [
-  ...M.SPOT_NAMES.filter(n => sc.spots[n]).map(n => ({ name: vn(sc.spots[n].label), at: n, r: M.SPOTS[n] })),
-  ...(sc.extras || []).filter(x => x && x.kind !== 'input').map(x => ({ name: vn(x.label), at: x.slot, r: M.AREAS[x.slot] })),
-  ...(sc.list ? [...(sc.list.cells || []).map((c, i) => (c ? { name: c.label, at: `cell${i}`, r: M.AREAS[`cell${i}`] } : null)),
-    ...['prev', 'next', 'folder'].map(n => (sc.list[n] ? { name: vn(sc.list[n].label), at: n, r: M.AREAS[n] } : null))] : []),
-].filter(Boolean);
 
 test('step 12: My sounds (MINE, SPEC 4.1) lists 4 rows a page; Main adds a sound; the mark is the cell the keyboard is on', () => {
   const f = fx({ addSound: { mySounds: FIVE() }, V: { place: 'sounds' } });
@@ -1917,8 +1972,10 @@ test('final G2: a button that becomes pressable without a screen change gets its
   assert.match(view, /const at = guardAt\(b\);\n\s+const t = performance\.now\(\);\n\s+if \(t < at \+ SCREEN_ARM_MS\) return true;\n\s+return !!e && e\.type === 'click' && e\.detail > 0 && lastDown\.el === b && lastDown\.t < at;/);
   // C1: a frame button is pressable when it is shown (no frame button has aria-disabled any more).
   assert.match(view, /for \(const n of ARMED_NODES\) \{\n\s+const now = !isGone\(n\);/);
-  // Help's Previous / Next topic are not armed nodes, so paging is never dropped.
-  assert.match(view, /const ARMED_NODES = \[\.\.\.ARMED_SPOTS\.map\(n => spot\[n\]\), \.\.\.cells, \.\.\.EXTRA_SLOTS\.filter\(n => !UNARMED\.has\(n\)\)\.map\(n => extra\[n\]\)\];/);
+  // Help's Previous / Next topic are not armed nodes, so paging is never dropped. Open the folder is one (it
+  // shows on My sounds, where a tile sat a moment before).
+  assert.match(view, /const ARMED_NODES = \[\.\.\.ARMED_SPOTS\.map\(n => spot\[n\]\), \.\.\.cells, \.\.\.EXTRA_SLOTS\.filter\(n => !UNARMED\.has\(n\)\)\.map\(n => extra\[n\]\), folderBtn\];/);
+  assert.match(view, /\|\| b === input \|\| b === folderBtn\);/);
   // The focus moved onto another button when one hid (Note higher after the lowest note): guarded, and said.
   assert.match(view, /if \(had && to !== frame && armedNode\(to\)\) \{\n\s+becameAt\.set\(to, performance\.now\(\)\);/);
   assert.match(view, /'Lowest note reached\. The focus is on Note higher\.'/);
@@ -2080,9 +2137,9 @@ test('final F: SOUND re-arms when its row changes; EDIT opens on Done; Help\'s E
   // The I hint is off the Where spot while the name box has the focus.
   assert.match(view, /if \(n === 'where'\) return document\.activeElement === input \? '' :/);
   // Enter in Help's text box presses Main ("Back to X").
-  assert.match(view, /\(e\.target !== frame && e\.target !== helpBox\)\) return;/);
+  assert.match(view, /\(e\.target !== frame && e\.target !== helpBox && e\.target !== pbody && e\.target !== panel\)\) return;/);
   // The arrow keys onto a last page with fewer rows: a cell, never Main.
-  assert.match(view, /const n = \[cells\[pendingCell\], cells\[cur\.list\?\.focusIdx \| 0\], \.\.\.\[\.\.\.cells\]\.reverse\(\)\]\.find\(x => x && !isGone\(x\)\);/);
+  assert.match(view, /const n = \[cells\[pendingCell\], cells\[tiles\?\.focusIdx \| 0\], \.\.\.\[\.\.\.cells\]\.reverse\(\)\]\.find\(x => x && !isGone\(x\)\);/);
   // The same screen in another state says no new title (a where line asked for during the wait is not cut).
   assert.match(view, /if \(changed && \(!focusStays\(prev, sc\) \|\| sc\.id === 'help'\)\) \{/);
   // Where am I? with the focus on another button names what Enter does there.
@@ -2179,28 +2236,32 @@ test('round 3 H2 (view): a row problem is recorded with its kind (a read error c
   assert.match(view, /setTried\(k, \{ text: e\?\.message \|\| NO_FILE, kind: e\?\.kind \|\| 'read' \}\);/);
   assert.match(view, /setTried\(k, \{ text: d\.error \|\| 'This file could not be read as audio\.', kind: d\.errorKind \|\| 'file' \}\);/);
   // Where am I? with the focus on a row Main moved away from names that row (Enter there tries it).
-  // On My sounds the marked cell is the focused cell (SPEC 4.1), so Where am I? names it there too.
-  assert.match(view, /\(ae\.dataset\?\.cell == null \|\| \(!!cellAt && \(!cellAt\.current \|\| cur\?\.id === 'sounds'\)\)\)/);
+  // Only on the file list is the marked cell Main's own (the line names it already); on My sounds and beside
+  // a card (the open sound) Where am I? names the cell too.
+  assert.match(view, /\(ae\.dataset\?\.cell == null \|\| \(!!cellAt && \(!cellAt\.current \|\| cur\?\.id !== 'files'\)\)\)/);
   const engine = ENGINE_SRC();
   for (const k of ["'empty'", "'tooBig'", "'tooLong'", "'notAudio'"]) assert.ok(engine.includes(`, ${k})`), k);
   assert.match(engine, /errorKind: problems\.length \? 'sound' : null/);
   assert.match(engine, /nameStem: '', error: null, errorKind: null \}\);/);
 });
 
-test('round 3 H1: a two-line row problem fits inside its border with room above and below (CSS), at both sizes', () => {
+test('round 3 H1 (2026-12-08 tiles): a tile\'s name and line fit under its cover with room below, at both sizes', () => {
   const view = VIEW_SRC();
-  assert.match(view, /\.wz \.as-cell\.warn \{ gap: 0; \}/);
-  assert.match(view, /\.wz \.as-cell\.warn b \{ line-height: 1\.1; \}/);
-  assert.match(view, /\.wz \.as-cell\.warn small \{ color: var\(--warn\); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1\.1; \}/);
-  // The name (2.25u) and two lines of problem (1.75u), each at 1.1, in the cell's 8u less its border:
-  // room is left above and below at the 8 and 10 px units (1088x688, 1360x860), also inside the 4 px mark of
-  // the row Main uses (a row with a problem a retry can fix).
-  for (const u of [8, 10]) {
-    const text = 2.25 * u * 1.1 + 2 * 1.75 * u * 1.1;
-    for (const border of [1, 4]) assert.ok((M.AREAS.cell0.h * u - 2 * border - text) / 2 >= 2, `u ${u}, border ${border}`);
+  // The text under the cover: 6 px of padding, the name (20 px line), 1 px, the line (17 px line), each on one line.
+  assert.match(view, /\.wz \.as-ctext \{ flex: none; height: \$\{LAYOUT\.tileText\}px; box-sizing: border-box;[^}]*gap: 1px;[^}]*padding: 6px 8px 0;/);
+  assert.match(view, /\.wz \.as-cell b, \.wz \.as-cell small \{ display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; \}/);
+  assert.match(view, /\.wz \.as-cell b \{ font: 600 15px\/20px var\(--font\);/);
+  assert.match(view, /\.wz \.as-cell small \{ font: 400 13px\/17px var\(--font\);/);
+  // The cover fills the tile above the text (tileText px high): a full tile (tileText px taller than wide) has a
+  // square cover whatever the border (2 px, or the 4 px mark); the text takes 44 px, and 8 px stay below.
+  assert.match(view, /\.wz \.as-cover \{[^}]*flex: 1 1 auto; min-height: 0;/);
+  assert.doesNotMatch(view, /aspect-ratio/);
+  const text = 6 + 20 + 1 + 17;
+  assert.ok(M.LAYOUT.tileText - text >= 5, `${M.LAYOUT.tileText - text} px below`);
+  for (const [W, H, winW] of [[1092, 656, 1360], [820, 484, 1088]]) {
+    for (const c of M.frameLayout(W, H, winW).cells) assert.equal(c.h - c.w, M.LAYOUT.tileText, `${W}x${H}`);
   }
-  assert.deepEqual([M.AREAS.cell0, M.AREAS.cell1, M.AREAS.cell2, M.AREAS.cell3].map(r => [r.x, r.y, r.w, r.h]), [[0, 18, 40, 8], [42, 18, 40, 8], [0, 27, 40, 8], [42, 27, 40, 8]], 'the cell rectangles are as they were');
-  // The shot report measures it: the room above and below every row's text, and fails a row that touches its border.
+  // The shot report measures it: the room above and below every tile's text, and fails a tile that touches its border.
   assert.match(view, /log\('cell text room \(above\/below px\):'/);
   assert.match(view, /tight\.length && `row text touches its border: \$\{tight\.join\(', '\)\}`/);
 });
@@ -2333,7 +2394,7 @@ function viewArmedNode() {
   const body = src.match(/const armedNode = (b => [^\n]+);\n/)?.[1];
   const slots = src.match(/const EXTRA_SLOTS = (\[[^\]\n]*\]);/)?.[1];
   assert.ok(body && slots, 'armedNode and EXTRA_SLOTS are in the view');
-  return new Function('ARMED', 'UNARMED', 'input', `const EXTRA_SLOTS = ${slots}; return ${body};`)(new Set(M.ARMED_SPOTS), new Set(M.UNARMED_EXTRAS), {});
+  return new Function('ARMED', 'UNARMED', 'input', 'folderBtn', `const EXTRA_SLOTS = ${slots}; return ${body};`)(new Set(M.ARMED_SPOTS), new Set(M.UNARMED_EXTRAS), {}, {});
 }
 const spotNode = n => ({ dataset: { spot: n }, classList: { contains: () => false } });
 /** The stylesheets index.html loads, in order (a later rule wins). */
@@ -2386,7 +2447,7 @@ test('round 4 J1: Esc on Help during a job leaves Help; the Stop spot stays on H
   for (const phase of ['loading', 'checking', 'saving']) assert.equal(M.escapeFor({ phase, screen: sc }), 'back', phase);
   // Help says how to stop from Help (never "press Esc"), and the keys topic says what Esc does on Help.
   assert.doesNotMatch(sc.helpText, /Press Esc/);
-  assert.match(sc.helpText, /To stop after this file, press Stop after this file at the top right\./);
+  assert.match(sc.helpText, /To stop after this file, press Stop after this file, above the big button\./);
   assert.equal(M.onHelp('Saving. Then it is sent; Esc stops it after the file it is on.'), 'Saving. Then it is sent; Stop after this file stops it after the file it is on.');
   assert.match(M.helpText('keys'), /On Help, Esc only closes Help\./);
   // The view shows the Esc key on Stop only where Esc stops.
@@ -2487,36 +2548,15 @@ test('round 4 J4, F1, F2: another filter drops a row read; a read the engine dec
   assert.equal((view.match(/followMain\(V\.tried\[k\]\)/g) || []).length, 2, 'after a read error and after the engine refused the bytes');
 });
 
-test('round 4 J6: the marked row with a two-line problem keeps at least 5 px above and below at 1088x688 and 1360x860', () => {
+test('round 4 J6 (2026-12-08 tiles): the marked tile keeps at least 5 px under its text; the shot report fails it otherwise', () => {
   const view = VIEW_SRC();
-  assert.match(view, /\.wz \.as-cell\.warn\[aria-current="true"\] b, \.wz \.as-cell\.warn\[aria-current="true"\] small \{ line-height: 1; overflow: clip; overflow-clip-margin: 3px; \}/);
-  // The real numbers, read from the view's CSS (round 5: none typed here): the cell's height (AREAS), the
-  // mark's border and padding, the gap, the name's and the problem's font sizes, how many lines the problem
-  // may take, the marked row's line height and the clip margin; --u at each size from the view's rules.
-  const get = (re, what) => { const m = view.match(re); assert.ok(m, what); return m[1]; };
-  const nameFont = get(/\.wz \.as-cell b \{ font-size: (\$\{u\([\d.]+\)\});/, 'name font');
-  const lineFont = get(/\.wz \.as-cell small \{ font-size: (\$\{u\([\d.]+\)\});/, 'problem font');
-  const lines = Number(get(/\.wz \.as-cell\.warn small \{[^}]*-webkit-line-clamp: (\d+);/, 'problem lines'));
-  const gap = get(/\.wz \.as-cell\.warn \{ gap: (0|[\d.]+px|\$\{u\([\d.]+\)\});/, 'gap');
-  const marked = get(/\.wz \.btn\.as-cell\[aria-current="true"\], [^{]*\{([^}]*)\}/, 'the marked row');
-  const mark = parseFloat(marked.match(/border: ([\d.]+)px solid/)[1]);
-  const padY = marked.match(/padding: (\S+) /)[1];
-  const j6 = get(/\.wz \.as-cell\.warn\[aria-current="true"\] b, \.wz \.as-cell\.warn\[aria-current="true"\] small \{([^}]*)\}/, 'the J6 rule');
-  const lh = Number(j6.match(/line-height: ([\d.]+);/)[1]);
-  const clip = parseFloat(j6.match(/overflow-clip-margin: ([\d.]+)px;/)[1]);
-  for (const [W, H, want] of [[1088, 688, 5], [1360, 860, 7.25]]) {
-    const u = viewU(W, H);
-    const text = (viewLen(nameFont, u) + lines * viewLen(lineFont, u)) * lh + viewLen(gap, u);
-    const room = (M.AREAS.cell0.h * u - 2 * mark - 2 * viewLen(padY, u) - text) / 2;
-    assert.ok(room >= 5, `${W}x${H}: ${room} px`);
-    assert.ok(room - clip >= 2, 'the clip margin stays inside the room');
-    // The shot logs measured 5/5 (1088x688) and 7.3/7.3 (1360x860) for files-notlisted.
-    assert.ok(Math.abs(room - want) < 0.1, `${W}x${H}: ${room} px, measured about ${want}`);
-  }
-  // The shot report fails a marked row under 5 px.
+  // The mark changes the border only (2 px to 4 px): the square cover shrinks with it, the text keeps its room.
+  assert.match(view, /\.wz \.btn\.as-cell\[aria-current="true"\], [^{]*\{ border: 4px solid var\(--lit\); \}/);
+  assert.ok(M.LAYOUT.tileText - (6 + 20 + 1 + 17) >= 5);
+  // The shot report fails a marked tile under 5 px.
   assert.match(view, /const tightMarked = below \? \[\] : cellRoom\.filter\(c => c\.current && \(c\.above < 5 \|\| c\.below < 5\)\)\.map\(c => c\.name\);/);
   assert.match(view, /tightMarked\.length && `marked row text within 5 px of its border: \$\{tightMarked\.join\(', '\)\}`/);
-  // Its shot: a row the main process no longer lists (the marked row, Main Look again).
+  // Its shot: a row the main process no longer lists (the marked tile, Main Look again).
   assert.deepEqual(VIEW.SHOTS['files-notlisted'], ['files', 'files', false, 'downloads']);
 });
 
@@ -2653,9 +2693,10 @@ test('round 5: Where am I? with the focus off Main (a click on it, a filter, the
   assert.equal((view.match(/enterSentence\(sc\), ('again'|'outside'|''), mainSentence\(sc\)\)/g) || []).length, 3);
 });
 
-test('round 5: the J6 note says 5.75u (2.25u + 2 x 1.75u), the sum the room is worked out from', () => {
-  assert.match(VIEW_SRC(), /name 2\.25u \+ 2 x 1\.75u = 5\.75u of the cell's 8u less 8 px/);
-  assert.doesNotMatch(VIEW_SRC(), /6\.25u/);
+test('round 5 (2026-12-08): the old --u unit is gone from the view; sizes are px from frameLayout()', () => {
+  const view = VIEW_SRC();
+  assert.doesNotMatch(view, /\$\{u\(|--u\b|6\.25u|5\.75u/);
+  assert.match(view, /frameLayout\(/);
 });
 
 // ---- round 6 fixes (the recheck of round 5) -----------------------------------------------------------
@@ -2720,7 +2761,7 @@ test('round 6 K1: while a job, a stop or the Keep question covers every place, H
   assert.match(view, /if \(V\.place !== 'help'\) V\.helpFrom = V\.place;/);
 });
 
-test('round 6 K2: a confirm over Add sound is placed by the frame; its row of buttons never reaches a spot\'s middle, whatever its text', () => {
+test('round 6 K2 (2026-12-08): a confirm over My sounds sits over the tile column, its foot at the frame\'s foot; its row of buttons never reaches a spot\'s middle', () => {
   const view = VIEW_SRC();
   const css = view.match(/const CSS = `([\s\S]*?)`;\n/)[1];
   const esc = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -2733,72 +2774,45 @@ test('round 6 K2: a confirm over Add sound is placed by the frame; its row of bu
   const sheets = SHEETS();
   assert.equal(sheets.length, 2, 'styles.css and look.css');
   assert.equal(cssDecls(sheets, '*')['box-sizing'], 'border-box');
-  // The dialog's own box (styles.css, then look.css): width, padding, border; .modal-back covers the window.
   const back = cssDecls(sheets, '.modal-back');
   assert.deepEqual([back.position, back.inset], ['fixed', '0']);
   const dlg = cssDecls(sheets, '.modal');
-  const [, dlgPx, dlgVw] = dlg.width.match(/^min\(([\d.]+)px, ([\d.]+)vw\)$/).map(Number);
-  const pads = dlg.padding.split(/\s+/).map(parseFloat), padB = pads[2] ?? pads[0];
+  const pads = dlg.padding.split(/\s+/).map(parseFloat), padX = pads[1] ?? pads[0], padB = pads[2] ?? pads[0];
   const border = parseFloat(dlg.border);
   const big = Number(styles.match(/\.btn\.big \{ min-height: (\d+)px;/)[1]);
   const gap = parseFloat(cssDecls(sheets, '.modal .actions').gap);
-  // The frame's top left: the nav column and the header row (#app), plus #main's padding on this screen.
-  const appD = cssDecls(sheets, '#app');
-  const mainPad = view.match(/#main:has\(> \.view > \.as\) \{ padding: ([^;]+); \}/)[1].split(/\s+/).map(parseFloat);
-  const padX = mainPad[3] ?? mainPad[1] ?? mainPad[0], padY = mainPad[0];
-  const mb = rule('body:has(.as) .modal-back');
-  assert.equal(parseFloat(mb['--fx']), parseFloat(appD['grid-template-columns']) + padX);
-  assert.equal(parseFloat(mb['--fy']), parseFloat(appD['grid-template-rows']) + padY);
-  // The narrow layouts of styles.css move the frame: the dialog follows.
-  const media = (q, sel, prop) => Number(styles.match(new RegExp(`@media \\(${esc(q)}\\) \\{[^@]*?${esc(sel)} \\{ ${prop}: (\\d+)px`))[1]);
-  const viewMedia = (q, v) => Number(css.match(new RegExp(`@media \\(${esc(q)}\\) \\{ body:has\\(\\.as\\) \\.modal-back \\{ --${v}: (\\d+)px; \\} \\}`))[1]);
-  assert.equal(viewMedia('max-width: 900px', 'fx'), media('max-width: 900px', '#app', 'grid-template-columns') + padX);
-  assert.equal(viewMedia('max-width: 600px', 'fx'), media('max-width: 600px', '#app', 'grid-template-columns') + padX);
-  assert.equal(viewMedia('max-height: 560px', 'fy'), media('max-height: 560px', '#app', 'grid-template-rows') + padY);
-  // --u is the frame's own at every size (the same breakpoints and values as .as).
-  assert.equal(mb['--u'], view.match(/\.as \{ --u: (\d+px);/)[1]);
-  assert.match(css, /@media \(min-width: 1300px\) and \(min-height: 830px\) \{ \.as \{ --u: 10px; \} \}\n@media \(max-width: 1087px\), \(max-height: 687px\) \{ \.as \{ --u: 7px; \} \}/);
-  assert.match(css, /@media \(min-width: 1300px\) and \(min-height: 830px\) \{ body:has\(\.as\) \.modal-back \{ --u: 10px; \} \}\n@media \(max-width: 1087px\), \(max-height: 687px\) \{ body:has\(\.as\) \.modal-back \{ --u: 7px; \} \}/);
-  // The dialog: centred over the frame's middle, anchored by its bottom (no top), so a longer text makes it
-  // grow upward and never moves the row; past the top of the window its text scrolls.
+  // The dialog: placed by the frame (the view sets --as-mx, --as-mw, --as-mb), anchored by its bottom (no top),
+  // so a longer text makes it grow upward and never moves the row; past the top of the window its text scrolls.
   const d = rule('body:has(.as) .modal');
   assert.equal(d.position, 'absolute');
   assert.ok(!('top' in d) && !('transform' in d), 'the bottom anchors it');
-  const [, cU, halfPx, halfVw] = d.left.match(/^calc\(var\(--fx\) \+ (\d+) \* var\(--u\) - min\((\d+)px, (\d+)vw\)\)$/).map(Number);
-  assert.deepEqual([cU, 2 * halfPx, 2 * halfVw], [M.FRAME.w / 2, dlgPx, dlgVw], 'half the dialog, from the frame\'s middle');
-  const [, bU, under] = d.bottom.match(/^calc\(100% - var\(--fy\) - (\d+) \* var\(--u\) - (\d+)px\)$/).map(Number);
-  assert.equal(bU, M.SPOTS.main.y + M.SPOTS.main.h, 'the row ends level with Main\'s bottom');
-  assert.equal(under, padB + border, 'the padding and border under the row');
-  assert.equal(d['max-height'], `calc(var(--fy) + ${bU} * var(--u) + ${under}px - 8px)`);
+  assert.match(d.left, /^var\(--as-mx, /); assert.match(d.width, /^var\(--as-mw, /); assert.match(d.bottom, /^var\(--as-mb, /);
+  assert.match(d['max-height'], /^calc\(100vh - var\(--as-mb, \d+px\) - 8px\)$/);
   assert.deepEqual([d.display, d['flex-direction']], ['flex', 'column']);
   assert.deepEqual(rule('body:has(.as) .modal > p'), { flex: '0 1 auto', 'min-height': '0', 'overflow-y': 'auto' });
   assert.deepEqual(rule('body:has(.as) .modal > h3, body:has(.as) .modal > .actions'), { flex: 'none' });
   const a = rule('body:has(.as) .modal .actions');
-  const [, rowPx, gapU, keep] = a.width.match(/^min\((\d+)px, calc\((\d+) \* var\(--u\) - (\d+)px\)\)$/).map(Number);
+  const rowPx = Number(a.width.match(/^min\((\d+)px, 100%\)$/)[1]);
   assert.equal(a.margin, '0 auto');
-  assert.equal(gapU, (M.SPOTS.main.x + M.SPOTS.main.w / 2) - (M.SPOTS.alt.x + M.SPOTS.alt.w / 2), 'Alt\'s middle to Main\'s middle');
-  // Every spot's middle at the two target sizes and at maximized windows (the frame stays top left): none is
-  // inside the row of buttons (Yes, the gap, No).
-  const fx0 = parseFloat(mb['--fx']), fy0 = parseFloat(mb['--fy']);
-  const rowAt = (W, H) => {
-    const u = viewU(W, H), rowW = Math.min(rowPx, gapU * u - keep), cx = fx0 + cU * u, bottom = fy0 + bU * u;
-    return { u, left: cx - rowW / 2, right: cx + rowW / 2, top: bottom - big, bottom, rowW, dlgLeft: cx - Math.min(halfPx, (halfVw / 100) * W) };
-  };
-  for (const [W, H] of [[1088, 688], [1360, 860], [1920, 1080], [1536, 800]]) {
-    const r = rowAt(W, H);
-    assert.ok(r.dlgLeft >= 0 && r.dlgLeft + 2 * Math.min(halfPx, (halfVw / 100) * W) <= W, `${W}x${H}: the dialog is in the window`);
-    assert.ok((r.rowW - gap) / 2 >= 64, `${W}x${H}: each button at least 64 px wide`);
+  // The view: the frame's left, the tile column's width (at most 760 px), the frame's foot.
+  assert.match(view, /bs\.setProperty\('--as-mx', `\$\{Math\.round\(fr\.left\)\}px`\);/);
+  assert.match(view, /bs\.setProperty\('--as-mw', `\$\{Math\.min\(lay\.left, 760\)\}px`\);/);
+  assert.match(view, /bs\.setProperty\('--as-mb', `\$\{Math\.max\(8, Math\.round\(innerHeight - fr\.bottom\)\)\}px`\);/);
+  // Every spot's middle at the two target sizes and at maximized windows: none is inside the row of buttons
+  // (Yes, the gap, No), and the row stays over the tile column.
+  for (const [Wwin, Hwin] of [[1088, 688], [1360, 860], [1920, 1080], [1536, 800]]) {
+    const fx0 = 216 + 26, fy0 = 64 + 22, W = Wwin - 216 - 52, H = Hwin - 64 - 96 - 44;
+    const L = M.frameLayout(W, H, Wwin);
+    const mw = Math.min(L.left, 760), inner = mw - 2 * padX - 2 * border;
+    const rowW = Math.min(rowPx, inner), cx = fx0 + mw / 2, bottom = fy0 + H - padB - border;
+    const row = { left: cx - rowW / 2, right: cx + rowW / 2, top: bottom - big, bottom };
+    assert.ok(fx0 + mw <= Wwin, `${Wwin}x${Hwin}: the dialog is in the window`);
+    assert.ok((rowW - gap) / 2 >= 64, `${Wwin}x${Hwin}: each button at least 64 px wide`);
+    assert.ok(row.right <= fx0 + L.left, `${Wwin}x${Hwin}: the row is over the tile column`);
     for (const n of M.SPOT_NAMES) {
-      const s = M.SPOTS[n], x = fx0 + (s.x + s.w / 2) * r.u, y = fy0 + (s.y + s.h / 2) * r.u;
-      assert.ok(!(x >= r.left && x <= r.right && y >= r.top && y <= r.bottom), `${W}x${H}: ${n}'s middle (${x}, ${y}) is in the row ${r.left}-${r.right} x ${r.top}-${r.bottom}`);
+      const s = L.spots[n], x = fx0 + s.x + s.w / 2, y = fy0 + s.y + s.h / 2;
+      assert.ok(!(x >= row.left && x <= row.right && y >= row.top && y <= row.bottom), `${Wwin}x${Hwin}: ${n}'s middle (${x}, ${y}) is in the row`);
     }
-    // 16 px or more from Alt's and Main's middles.
-    assert.ok(r.left - (fx0 + 25 * r.u) >= 16 && (fx0 + 79 * r.u) - r.right >= 16, `${W}x${H}`);
-  }
-  // What the shots measured (the row: Yes, the gap, No): 448-848 x 408-492 at 1088x688, 552-952 x 512-596 at 1360x860.
-  for (const [W, H, want] of [[1088, 688, [448, 848, 408, 492]], [1360, 860, [552, 952, 512, 596]]]) {
-    const r = rowAt(W, H);
-    assert.deepEqual([r.left, r.right, r.top, r.bottom], want, `${W}x${H}`);
   }
   // The shot report: every spot's middle, shown or hidden, and a confirm text that scrolls, fail the audit.
   assert.match(view, /const spotMid = SPOT_NAMES\.map\(n => frame\.querySelector\(`\[data-spot="\$\{n\}"\]`\)\)\.filter\(Boolean\)\n/);

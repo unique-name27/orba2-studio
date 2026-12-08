@@ -115,7 +115,10 @@ async function restoreBaseline(ctx) {
   const snap = {};
   for (const [id, v] of Object.entries(b)) if (v != null && isSnapRestorable(id)) snap[id] = v;
   const todo = Object.keys(snap).filter(id => device.state[id] !== snap[id]);
-  const keyDiff = b.key != null && b.scale != null && (rootOf(device.state.key) !== rootOf(b.key) || device.state.scale !== b.scale);
+  // Lead's 7-note choice (Play) is the app's, not the Orba's: the original Lead pads are the Orba's 5 notes, so a restore
+  // with it on sends the key and scale again with Lead's 5 and turns the choice off (review 2026-12-08).
+  const leadOn = device.leadAllNotes === true;
+  const keyDiff = b.key != null && b.scale != null && (leadOn || rootOf(device.state.key) !== rootOf(b.key) || device.state.scale !== b.scale);
   const n = todo.length + (keyDiff ? 1 : 0);
   if (!n) { ui.status('Nothing to restore: tempo, key, scale, quantize, metronome and part effects already match the original settings.'); return; }
   ui.status(`Restoring ${n} setting${n === 1 ? '' : 's'}…`);
@@ -124,8 +127,11 @@ async function restoreBaseline(ctx) {
     const now = performance.now();
     if (now - last > 500) { last = now; ui.status(`Restoring the original settings: ${i} of ${total}…`); }
   } });
-  if (keyDiff) await device.setKeyScale(rootOf(b.key), b.scale);
-  ui.status(`Restored ${n} setting${n === 1 ? '' : 's'} to the original baseline. Each change can be undone with U. Sounds and the Advanced settings were not touched.`);
+  if (keyDiff) {
+    if (leadOn) { ctx.settings.save({ leadAllNotes: false }); device.leadAllNotes = false; }
+    await device.setKeyScale(rootOf(b.key), b.scale, { leadAll: false });
+  }
+  ui.status(`Restored ${n} setting${n === 1 ? '' : 's'} to the original baseline.${leadOn ? ' Lead plays 5 notes again.' : ''} Each change can be undone with U. Sounds and the Advanced settings were not touched.`);
 }
 
 /** Define every Settings action. Called once at startup (from the earcons engine). */

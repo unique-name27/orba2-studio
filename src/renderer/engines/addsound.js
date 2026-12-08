@@ -180,6 +180,11 @@ export const FOUND_TEXT = title => `Found on your Orba. Press Check ${title} on 
 export const FOUND_LATER_TEXT = title => `Found on your Orba. When your Orba is ready, Check ${title} on my Orba… makes sure all of it is there.`;
 export const NOT_FOUND_TEXT = 'The last list of your Orba did not show it.';
 /** The listing's result lines (SPEC 4.3). */
+/** A complete listing's count of every sound on the Orba ({ all, own }: own = not on the stock list). */
+export const orbaFilesText = ({ all = 0, own = 0 } = {}) =>
+  `Your Orba has ${plural(all, 'sound')}${own ? `, ${own} of them not stock` : ''}. The Sounds screen now loads only these.`;
+/** A listing whose sound list cannot be kept (its content version is not one this app can record). */
+export const ORBA_FILES_NOT_KEPT = 'The Sounds screen still offers the stock list.';
 export const LIST_NEW_TEXT = 'This app now knows your Orba. If it was updated, the first load of each size of sound warns you again.';
 /** MINE's notice until Main was pressed there once (SPEC 4.1, C4: settings.mineMainSeen). */
 export const MINE_NOTICE = 'New: the big button now adds a sound. Press a sound in the list to open it.';
@@ -1436,6 +1441,61 @@ export const cleanOrbaSeen = v => {
   if (!cv) return null;
   return { layout: typeof v.layout === 'string' ? v.layout.slice(0, 20) : null, contentVersion: cv, at: typeof v.at === 'string' ? v.at.slice(0, 40) : null };
 };
+/** The four parts a listing reads (soundtransfer.js listOnOrba's presets). */
+export const ORBA_FILE_PARTS = Object.freeze(['drum', 'bass', 'chord', 'lead']);
+const ORBA_FILE_RE = /^[\w .()'&!,+-]{1,80}_[0-9a-f]{32}\.artipreset$/i;
+/**
+ * settings.orbaFiles = { version, at, parts: { drum, bass, chord, lead } }: the sound files the last complete
+ * listing found in each part folder of the Orba with that content version, or null. The Sounds screen offers
+ * Load only for these once there is a list (feedback 2026-12-08: a stock sound no longer on the Orba loaded
+ * silence, and the user's own sounds were never offered).
+ */
+export const cleanOrbaFiles = v => {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const version = typeof v.version === 'string' && /^[0-9a-f]{40}$/i.test(v.version.trim()) ? v.version.trim().toLowerCase() : null;
+  if (!version || !v.parts || typeof v.parts !== 'object') return null;
+  const parts = {};
+  for (const k of ORBA_FILE_PARTS) {
+    const list = Array.isArray(v.parts[k]) ? v.parts[k] : [];
+    parts[k] = [...new Set(list.filter(x => typeof x === 'string' && ORBA_FILE_RE.test(x) && !/^(tmp_|\._)/i.test(x)))].sort().slice(0, 1000);
+  }
+  return { version, at: typeof v.at === 'string' ? v.at.slice(0, 40) : null, parts };
+};
+/**
+ * The listed sounds the Sounds screen may load: file -> part. Each name takes the stock or library spelling when it
+ * differs only in case. A sound of My sounds (rows: this app's sound by its name, a Connect sound by its file; never a
+ * stock file) is left out: it loads only from My sounds, whose load has the checks and warnings a new sound needs.
+ */
+export function listedSounds(orbaFiles, { stock = new Set(), library = [], rows = [] } = {}) {
+  const out = new Map();
+  if (!orbaFiles?.parts) return out;
+  const known = new Map();
+  for (const f of stock || []) known.set(String(f).toLowerCase(), f);
+  for (const p of library || []) if (typeof p?.fileName === 'string' && !known.has(p.fileName.toLowerCase())) known.set(p.fileName.toLowerCase(), p.fileName);
+  const list = Array.isArray(rows) ? rows : [];
+  const mineFiles = new Set(list.filter(r => r?.source === 'connect' && r.fileName).map(r => String(r.fileName).toLowerCase()));
+  const mineStems = new Set(list.filter(r => r && r.source !== 'connect' && r.stem).map(r => String(r.stem).toLowerCase()));
+  const stemOfFile = f => f.replace(/_[0-9a-f]{32}\.artipreset$/i, '').toLowerCase();
+  for (const part of ORBA_FILE_PARTS) {
+    for (const name of orbaFiles.parts[part] || []) {
+      if (typeof name !== 'string') continue;
+      const f = known.get(name.toLowerCase()) || name;
+      if (!stock.has(f) && (mineFiles.has(f.toLowerCase()) || mineStems.has(stemOfFile(f)))) continue;
+      if (!out.has(f)) out.set(f, part);
+    }
+  }
+  return out;
+}
+/** What listedSounds depends on in My sounds' rows, as one string (a change key). */
+export const mineKeyOf = rows => (Array.isArray(rows) ? rows : [])
+  .map(r => (r?.source === 'connect' ? `c:${String(r.fileName || '').toLowerCase()}` : `a:${String(r?.stem || '').toLowerCase()}`)).join('|');
+/** How many sounds a list holds, and how many of them are not on the stock list (stock: a Set of file names). */
+export const orbaFilesCount = (f, stock = new Set()) => {
+  const low = new Set([...(stock || [])].map(x => String(x).toLowerCase()));
+  let all = 0, own = 0;
+  for (const k of ORBA_FILE_PARTS) for (const x of f?.parts?.[k] || []) { all++; if (!low.has(x.toLowerCase())) own++; }
+  return { all, own };
+};
 // P4b2a (plan 2.2): lastResult (only the remove forms, REMOVE_RESULT_RE) and removeStartedAt (the restart rule's time).
 const CONNECT_KEYS = Object.freeze(['checkedAt', 'loadedAt', 'lastBassAt', 'failedAt', 'failedWhy', 'unclearAt', 'awayCheckedAt', 'removedAt', 'lastResult', 'removeStartedAt']);
 /** settings.connectSounds = { [Connect preset file]: { checkedAt, loadedAt, lastBassAt, failedAt, failedWhy, unclearAt, awayCheckedAt, removedAt, lastResult, removeStartedAt } } (D6). */
@@ -1564,10 +1624,44 @@ export default {
     /** The version every held session must read (B1): null until a listing saw this Orba. */
     const expectedVersion = () => readOrbaSeen()?.contentVersion ?? null;
     const orbaItem = () => orbaItemOf(readOrbaSeen(), { layout: currentLayout(), changed: orbaChanged });
+    // settings.orbaFiles (cleanOrbaFiles): written by a complete listing. A simulated run keeps it in memory and
+    // starts without one, so the Sounds screen shows the stock list until the simulated Orba is listed.
+    let orbaFilesMem = null;
+    const readOrbaFiles = () => (persist ? cleanOrbaFiles(settingsNow().orbaFiles) : orbaFilesMem);
+    /** The list the Sounds screen may use: only for the content version this app knows, and not after a change. */
+    const validOrbaFiles = () => {
+      const f = readOrbaFiles(), seen = readOrbaSeen();
+      return f && seen?.contentVersion === f.version && !orbaChanged ? f : null;
+    };
+    let orbaFilesKey = null;
+    /** addSound.orbaFiles: the valid list (or null), set again only when it changed. */
+    const publishOrbaFiles = () => {
+      const f = validOrbaFiles();
+      const key = f ? JSON.stringify(f) : null;
+      if (key === orbaFilesKey) return;
+      orbaFilesKey = key;
+      if (store.get().addSound) setA({ orbaFiles: f });
+    };
+    const writeOrbaFiles = v => {
+      const c = cleanOrbaFiles(v);
+      if (persist) saveSetting('orbaFiles', c); else orbaFilesMem = c;
+      publishOrbaFiles();
+    };
+    /** After this app sent (add) or removed (drop) a sound: its settings file in the Bass list, so the Sounds screen
+     * never offers a removed sound. Nothing changes without a list. */
+    const editOrbaFiles = (op, name) => {
+      const f = readOrbaFiles();
+      if (!f || typeof name !== 'string' || !name) return;
+      const low = name.toLowerCase();
+      const bass = f.parts.bass.filter(x => x.toLowerCase() !== low);
+      if (op === 'add') bass.push(name);
+      writeOrbaFiles({ ...f, parts: { ...f.parts, bass } });
+    };
     /** A session read another content version (or none): the `orba` item fails until the next listing. */
     const noteOrbaChanged = () => {
       if (!orbaChanged) log('the Orba content version is not the one this app knows: List what is on my Orba first');
       orbaChanged = true;
+      publishOrbaFiles();
       bump();
     };
     // B1, Q8: settings.loadedCountsBy { [contentVersion]: { [sound file count]: ISO } }: the first load of
@@ -1724,6 +1818,8 @@ export default {
       checklist: null, latch: null, stoppedRun: null, lastCheck: null, recovery: null, backWay: null,
       // lastList: the last listing of this session ({ at, version, complete, rows, unnamedFolders }).
       lastList: null,
+      // The sound files on the Orba per part (validOrbaFiles), for the Sounds screen; null until a listing.
+      orbaFiles: null,
       // P4b2a (plan 4.2): the last remove's result (lastRemove) and the last List what is left of {t}… (lastListSound).
       lastRemove: null, lastListSound: null,
       // P4b2a (N5): true while a remove writes its start records (before its run holds the port): every press is busy.
@@ -1741,6 +1837,7 @@ export default {
     } });
     const A = () => store.get().addSound;
     const setA = p => store.set({ addSound: { ...A(), ...p } });
+    publishOrbaFiles();
     const setDraft = p => setA({ draft: { ...A().draft, ...p } });
     const setJob = p => setA({ job: { ...A().job, ...p } });
     let analysis = null;      // the full analyzeSource result of the draft (holds the samples)
@@ -1793,7 +1890,7 @@ export default {
     // ---- names already in use (the Orba's Bass, My sounds, stock and library Bass sounds) ----
     let libCache = { key: null, names: [], loadable: [], files: new Map() };
     const libraryBass = () => {
-      const key = [store.get().library, ctx.allowedFiles?.size];
+      const key = [store.get().library, ctx.allowVersion ?? ctx.allowedFiles?.size];
       if (libCache.key && libCache.key[0] === key[0] && libCache.key[1] === key[1]) return libCache;
       const names = [], loadable = [];
       // files: each library Bass file once, with every name it goes by (J: a name must name one file).
@@ -2349,6 +2446,7 @@ export default {
         ledgerSet(id, plan.totalBytes);
         if (source === 'app') await update(id, { installedAt: iso(), lastResult: 'on the Orba' });
         else if (fileName) { connectOnOrba.add(fileName); writeConnectRecord(fileName, { checkedAt: iso(), awayCheckedAt: null }); }
+        editOrbaFiles('add', plan.preset.name);
         noteRate(res, resume);
         if (!controlBack(res)) noteNoControl();
         const text = `${title} is on your Orba. Every file was checked. Nothing is loaded yet.`;
@@ -2387,6 +2485,7 @@ export default {
           const stored = lr === 'not sent' && resultBefore ? resultBefore : lr;
           if (source === 'app') await update(id, lr === 'on the Orba' ? { installedAt: iso(), lastResult: lr } : { lastResult: stored });
           else if (lr === 'on the Orba' && fileName) { connectOnOrba.add(fileName); writeConnectRecord(fileName, { checkedAt: iso(), awayCheckedAt: null }); }
+          if (lr === 'on the Orba') editOrbaFiles('add', plan.preset.name);
           const cancel = e?.kind === 'cancel';
           if (lr === 'on the Orba' && cancel && !transfer.stopped) {
             const text = `${title} is on your Orba. Every file was checked. Nothing is loaded yet.`;
@@ -3292,6 +3391,8 @@ export default {
             orbaChanged = false;
             // P4b2a (plan 2.7): a complete listing of this app run is the version a remove runs against.
             if (res.complete) listedVersion = res.version;
+            if (res.complete && res.presets) writeOrbaFiles({ version: res.version, at: iso(), parts: res.presets });
+            else publishOrbaFiles();
           }
           setA({ lastList: { at: iso(), version: res.version, complete: !!res.complete, unnamedFolders: Number(res.unnamedFolders) || 0,
             rows: (res.rows || []).map(x => ({ id: x.id, result: x.result ?? null, found: x.found ?? null, of: x.of ?? null })) } });
@@ -3318,6 +3419,7 @@ export default {
       const listed = `Listed just now: ${plural(k, 'of your sounds', 'of your sounds')} ${k === 1 ? 'is' : 'are'} on your Orba.`;
       const text = [news ? LIST_NEW_TEXT : '', listed, gone,
         n ? `${plural(n, 'sound folder')} on your Orba ${n === 1 ? 'is' : 'are'} not in My sounds.` : '',
+        res.complete && res.presets ? (validOrbaFiles() ? orbaFilesText(orbaFilesCount({ parts: res.presets }, ctx.stockFiles)) : ORBA_FILES_NOT_KEPT) : '',
       ].filter(Boolean).join(' ');
       // MINE's result line shows one sentence (SPEC 4.1): a changed record first, then a new Orba, then the count.
       setA({ lastList: { ...(A().lastList || {}), text, line: gone || (news ? LIST_NEW_TEXT : listed) } });
@@ -3616,6 +3718,11 @@ export default {
     /** Plan 2.10: apply removeRecordOf's decision, in this order. */
     async function recordRemove(row, prep, res, err, { mode = 'remove', before, beforeStart, startedAt = null, rs0 = null } = {}) {
       const cur = rowById(row.id) || row;
+      // The Sounds screen stops offering this sound until the next listing finds it: after a pre-check that found its
+      // settings file gone, and after any remove run that may have deleted something (not one that sent nothing).
+      if (mode === 'check' ? res?.presetThere === false : !(err && err.sentNothing === true)) {
+        editOrbaFiles('drop', String(prep?.plan?.preset?.name || removePlans.get(row.id)?.presetName || (cur.source === 'connect' ? cur.fileName : '') || ''));
+      }
       const d = removeRecordOf({ row: cur, mode, res, err, before, beforeStart, startedAt, rs0: rs0 || readRemove(), now: iso() });
       if (d.row) {
         if (cur.source === 'connect') writeConnectRecord(cur.fileName, d.row);
@@ -3943,7 +4050,7 @@ export default {
       const state = {
         at: iso(), simulated: !!flags.mock, mockGates: !!flags.mockGates, realOrba, layout: currentLayout(),
         // B1, B3, D6: what this app knows of the Orba and of each sound on it.
-        orbaSeen: readOrbaSeen(), orbaChanged, connectSounds: readConnectSounds(), loadedCountsBy: loadedCountsBy(),
+        orbaSeen: readOrbaSeen(), orbaChanged, orbaFiles: readOrbaFiles(), connectSounds: readConnectSounds(), loadedCountsBy: loadedCountsBy(),
         checklist: a.checklist, latch: a.latch, stoppedRun: a.stoppedRun, lastList: a.lastList,
         lastCheck: a.lastCheck, recovery: a.recovery, lastLoad: a.lastLoad, transferRate: savedRate(),
         job: { phase: a.job.phase, kind: a.job.kind, error: a.job.error }, transferStopped: transfer.stopped || null,
@@ -4282,9 +4389,9 @@ export default {
       /** The note the draft claims now, with its sample count. */
       claimed: () => { const d = A().draft; if (d.phase !== 'ready' || !d.analysis?.f0) return null; const f = claimedF0(d.analysis.f0, d.shift); return { f0: f, count: countForF0(f), text: noteText(d.analysis, d.shift) }; },
       refreshList,
-      /** My sounds rows per page (the view sets it: 2 in the compact layout, 3 otherwise). */
+      /** My sounds rows per page (the view sets it: the cover tiles that fit, up to 12). */
       setPageSize(n) {
-        const k = Math.max(1, Math.min(6, Math.floor(Number(n)) || PAGE));
+        const k = Math.max(1, Math.min(12, Math.floor(Number(n)) || PAGE));
         if (k === pageSize) return;
         pageSize = k;
         const rows = A().mySounds;

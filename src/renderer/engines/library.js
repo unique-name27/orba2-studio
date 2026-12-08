@@ -7,7 +7,7 @@
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
 import { padTable, rootOf } from '../../core/scales.js';
-import { NOT_ON_ORBA, deviceReason } from '../soundsgrid.js';
+import { NOT_ON_ORBA, NOT_LISTED, LIST_TO_CHECK, deviceReason, mineRowFor } from '../soundsgrid.js';
 
 export const PAGE_SIZE = 12;
 export const TAB_PARTS = ['drum', 'bass', 'chord', 'lead'];          // Orba pad order ([A] + pad 1-4)
@@ -22,6 +22,24 @@ export { NOT_ON_ORBA };
 export const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '');
 const words = s => String(s || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
 const stemOf = f => String(f || '').replace(/_[0-9a-f]{32}\.\w+$/i, '').replace(/\.\w+$/, '');
+/**
+ * What a load says, from the name the Orba reported before (nameBefore) and after it (got): { ok, text }.
+ * The name read back is the only sign the Orba loaded it (feedback 2026-12-08: a sound that was not on the
+ * Orba loaded silence). A name that did not change, or that went blank, is not a load. A sound known only
+ * from a listing (source 'orba') may be named otherwise in its file: any new name counts for it.
+ * again: this app loaded this same file into this part last, so an unchanged name is that sound still. A sound only
+ * on the Orba whose name did not change is not known to be another sound (it may be the one playing already).
+ */
+export function loadWords(e, part, nameBefore, got, { again = false } = {}) {
+  const P = PART_NAMES[part] || 'the part';
+  const g = norm(got), b = norm(nameBefore);
+  const named = !!g && ((e?._keys || []).includes(g) || g === norm(e?.stem));
+  if (named || (!g && !b) || (e?.source === 'orba' && g && g !== b) || (again && g && g === b)) return { ok: true, text: `Loaded ${e.name} into ${P}.` };
+  if (!g) return { ok: false, text: `${e.name} may not have loaded: your Orba now reports no ${P} sound. ${LIST_TO_CHECK}` };
+  if (g === b && e?.source === 'orba') return { ok: false, text: `${P} still reports “${got}”. If that is not ${e.name}, it did not load. ${LIST_TO_CHECK}` };
+  if (g === b) return { ok: false, text: `${e.name} did not load: ${P} still reports “${got}”. ${LIST_TO_CHECK}` };
+  return { ok: false, text: `Asked the Orba to load ${e.name} into ${P}; it now reports “${got}”.` };
+}
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 
 // ---- gesture cheat sheet (the .artipreset format is only partly known) ----------------------
@@ -143,6 +161,9 @@ export default {
     let byPart = { drum: [], bass: [], chord: [], lead: [] };
     let topTagsByPart = { drum: [], bass: [], chord: [], lead: [] };
     let libSeen = null;
+    // The name the Orba reported after loading a sound that is only on the Orba (its settings file may name it
+    // otherwise than its file does): file -> name, so its Loaded badge shows. Kept until the app closes.
+    const orbaNames = new Map();
 
     const rebuild = lib => {
       const out = new Map();
@@ -162,6 +183,15 @@ export default {
         out.set(fileName, {
           fileName, part: s.part, name: s.name || stemOf(fileName), stockName: '', description: '', tags: [], artist: '',
           cover: null, usesSamples: false, isKit: s.part === 'drum', tuning: null, source: 'stock', inLibrary: false, stock: true,
+        });
+      }
+      // The sounds a listing found on the Orba that neither this PC's library nor the stock list has (the user's own,
+      // made elsewhere): by the name in their file name, loadable like any other sound on the Orba.
+      for (const [fileName, part] of ctx.orbaListed || []) {
+        if (out.has(fileName) || !TAB_PARTS.includes(part)) continue;
+        out.set(fileName, {
+          fileName, part, name: orbaNames.get(fileName) || stemOf(fileName), stockName: '', description: '', tags: [], artist: '',
+          cover: null, usesSamples: false, isKit: part === 'drum', tuning: null, source: 'orba', inLibrary: false, stock: false,
         });
       }
       entries = [...out.values()];
@@ -199,9 +229,11 @@ export default {
       return (hits.find(e => e.fileName === told) || hits.find(e => isOnOrba(e.fileName)) || hits[0]).fileName;
     };
 
+    // Why a sound cannot load: before a listing, a library sound off the stock list is only not checked yet.
+    const whyNotOf = e => (isOnOrba(e.fileName) ? '' : !ctx.orbaListed && !e.stock ? NOT_LISTED : NOT_ON_ORBA);
     const decorate = e => e && ({
       ...e, onOrba: isOnOrba(e.fileName), favorite: isFavorite(e.fileName), loaded: loadedFile(e.part) === e.fileName,
-      canLoad: isOnOrba(e.fileName), whyNot: isOnOrba(e.fileName) ? '' : NOT_ON_ORBA,
+      canLoad: isOnOrba(e.fileName), whyNot: whyNotOf(e),
     });
 
     /** list({part, query, tag, onlyOnOrba, onlyFavorites}) -> decorated presets, best first. */
@@ -218,7 +250,7 @@ export default {
       return src.map(e => {
         if (!(e.part in loaded)) loaded[e.part] = loadedFile(e.part);
         const on = isOnOrba(e.fileName);
-        return { ...e, onOrba: on, favorite: favs.has(e.fileName), loaded: loaded[e.part] === e.fileName, canLoad: on, whyNot: on ? '' : NOT_ON_ORBA };
+        return { ...e, onOrba: on, favorite: favs.has(e.fileName), loaded: loaded[e.part] === e.fileName, canLoad: on, whyNot: whyNotOf(e) };
       });
     }
     const get = fileName => decorate(byFile.get(fileName));
@@ -255,21 +287,25 @@ export default {
       if (!TAB_PARTS.includes(part)) return Promise.reject(new Error(`Unknown part "${part}".`));
       if (!e) return Promise.reject(new Error('That sound is not in the list.'));
       if (e.part !== part) return Promise.reject(new Error(`${e.name} is a ${PART_NAMES[e.part]} sound. It can only go into ${PART_NAMES[e.part]}.`));
-      if (!isOnOrba(fileName)) return Promise.reject(new Error(`${e.name}: ${NOT_ON_ORBA}`));
+      if (!isOnOrba(fileName)) return Promise.reject(new Error(`${e.name}: ${whyNotOf(e)}`));
       const my = (ticket[part] = (ticket[part] || 0) + 1);
       queued[part] = fileName;
       const run = chain.then(async () => {
         if (my !== ticket[part]) return { skipped: true };
         try {
           // before: the sound the Orba reports now, so U can undo even the first load of a session.
+          // The device's own copy (the store's may be up to 30 ms behind a load just before this one).
+          const nameBefore = device.state?.[`${part}Name`] ?? st()[`${part}Name`] ?? '';
+          const again = device.loadedFiles?.[part] === fileName;
           const got = await device.selectPreset(part, fileName, { before: loadedFile(part) });
           lastDone[part] = fileName;
           lastLoadedPart = part;
           markRecent(fileName);
-          const ok = !got || e._keys.includes(norm(got)) || norm(got) === norm(e.stem);
-          const said = ok ? `Loaded ${e.name} into ${PART_NAMES[part]}.` : `Asked the Orba to load ${e.name} into ${PART_NAMES[part]}; it now reports “${got}”.`;
-          ui.status(said, ok ? 'info' : 'warn');
-          setResult(said, ok ? 'info' : 'warn', e, part);
+          const said = loadWords(e, part, nameBefore, got, { again });
+          const ok = said.ok;
+          if (ok && got && e.source === 'orba' && !e._keys.includes(norm(got))) { orbaNames.set(fileName, got); e._keys.push(norm(got)); }
+          ui.status(said.text, ok ? 'info' : 'warn');
+          setResult(said.text, ok ? 'info' : 'warn', e, part);
           if (S().audition) auditionSoon(part);
           return { fileName, name: got };
         } finally {
@@ -317,7 +353,7 @@ export default {
       const tables = ctx.engines.notes?.tables?.() || device.padTables || {};
       let t = tables[part];
       if (!Array.isArray(t) || t.length !== 8) {
-        try { t = padTable(part, rootOf(st().key ?? 24), st().scale ?? 0); } catch { t = [60, 62, 64, 65, 67, 69, 71, 72]; }
+        try { t = padTable(part, rootOf(st().key ?? 24), st().scale ?? 0, { leadAll: device.leadAllNotes === true }); } catch { t = [60, 62, 64, 65, 67, 69, 71, 72]; }
       }
       return [0, 2, 4, 7].map((idx, i) => ({ n: t[idx], at: i * 450, len: i === 3 ? AUDITION_MS - 1350 - 60 : 400, v: 96 }));
     };
@@ -486,6 +522,12 @@ export default {
         emit();
       }
     }, ['device']);
+    let lastListed = ctx.orbaListed;
+    store.subscribe(() => {
+      if (ctx.orbaListed === lastListed) return;
+      lastListed = ctx.orbaListed;
+      rebuild(libSeen); recompute(); ensureSelection(); emit();
+    }, ['addSound']);
     let lastConfirmed = S().confirmedFiles;
     let lastFavs = S().favorites;
     store.subscribe(s => {
@@ -562,6 +604,8 @@ export default {
       list, get, load, toggleFavorite, setFavorite, gestures, isOnOrba, isFavorite, loadedFile,
       topTags: part => [...(topTagsByPart[part] || [])],
       counts: part => ({ all: (byPart[part] || []).length, onOrba: (byPart[part] || []).filter(e => isOnOrba(e.fileName)).length }),
+      /** The sounds of this part not checked yet (NOT_LISTED; 0 once a listing is kept), My sounds' Connect rows left out (rows). */
+      notChecked: (part, rows = []) => (byPart[part] || []).filter(e => whyNotOf(e) === NOT_LISTED && !mineRowFor(e, rows)).length,
       audition, stopAudition, auditioning: () => !!aud,
       /** Browser view state (read-only copy) and its controls. */
       browse: () => ({ ...browse, selected: selectedFile(), pages: pageCount(), total: browse.items.length,

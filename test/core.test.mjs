@@ -55,6 +55,29 @@ test('pad tables match the captured C-major maps', () => {
   assert.equal(keyRegisterValue(0, 7), 7);
 });
 
+test('feedback 2026-12-08, round 2: Lead may play all 7 notes of a 7-note scale; 5-note scales are the same either way', async () => {
+  assert.equal(hex(padTable('lead', 0, 0, { leadAll: true })), '3c 3e 40 41 43 45 47 48', 'C major, every note, then the octave');
+  assert.notEqual(hex(padTable('lead', 2, 6, { leadAll: true })), hex(padTable('lead', 2, 6)), 'D Dorian on Lead is no longer minor pentatonic');
+  for (const s of [4, 5]) assert.equal(hex(padTable('lead', 0, s, { leadAll: true })), hex(padTable('lead', 0, s)), 'a pentatonic scale is unchanged');
+  for (const p of ['chord', 'bass']) assert.equal(hex(padTable(p, 3, 7, { leadAll: true })), hex(padTable(p, 3, 7)), 'Chord and Bass are unchanged');
+  for (let s = 0; s < 11; s++) for (let k = 0; k < 12; k++) assert.ok(isValidPadTable(padTable('lead', k, s, { leadAll: true })));
+  const { isSevenNote } = await import('../src/core/scales.js');
+  assert.deepEqual([...Array(11).keys()].filter(isSevenNote), [0, 1, 2, 3, 6, 7, 8, 9, 10]);
+  // The device writes Lead's pads with its leadAllNotes (the app's setting), or with the call's own leadAll.
+  const r = await readyDevice();
+  r.dev.leadAllNotes = true;
+  await r.dev.setKeyScale(2, 6);
+  assert.equal(hex(r.t.padTables[0x0008]), hex(padTable('lead', 2, 6, { leadAll: true })));
+  assert.equal(hex(r.dev.padTables.lead), hex(padTable('lead', 2, 6, { leadAll: true })));
+  await r.dev.setKeyScale(2, 6, { journal: false, leadAll: false });
+  assert.equal(hex(r.t.padTables[0x0008]), hex(padTable('lead', 2, 6)));
+  assert.equal(r.dev.journal.at(-1).id, 'keyscale');
+  await r.dev.undo();   // the first change; undo writes Lead's pads with the device's choice (all 7)
+  assert.equal(r.dev.state.scale, 0);
+  assert.equal(hex(r.t.padTables[0x0008]), hex(padTable('lead', 0, 0, { leadAll: true })));
+  r.dev._stopPolling();
+});
+
 async function readyDevice() {
   const t = new MockTransport();
   const dev = new OrbaDevice(t);

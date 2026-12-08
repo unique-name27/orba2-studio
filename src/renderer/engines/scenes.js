@@ -155,7 +155,7 @@ export default {
     function lib() {
       const l = store.get().library || {};
       const songs = l.songs || [], presets = l.presets || [];
-      if (cache.songs === songs && cache.presets === presets && cache.allowedSize === ctx.allowedFiles.size) return cache;
+      if (cache.songs === songs && cache.presets === presets && cache.allowedSize === (ctx.allowVersion ?? ctx.allowedFiles.size)) return cache;
       const byFile = new Map();
       for (const p of presets) if (!byFile.has(p.fileName)) byFile.set(p.fileName, p);
       const byId = new Map();
@@ -164,7 +164,7 @@ export default {
       const counts = new Map();
       for (const s of list) for (const t of s.tags) counts.set(t, (counts.get(t) || 0) + 1);
       const tags = [...counts].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([tag, n]) => ({ tag, n }));
-      cache = { songs, presets, allowedSize: ctx.allowedFiles.size, list, byId, byFile, tags };
+      cache = { songs, presets, allowedSize: ctx.allowVersion ?? ctx.allowedFiles.size, list, byId, byFile, tags };
       return cache;
     }
 

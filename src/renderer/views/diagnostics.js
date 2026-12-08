@@ -86,6 +86,13 @@ export async function buildReport(ctx) {
   const L = [];
   L.push('Orba 2 Studio diagnostics', `Made: ${new Date().toISOString()}`);
   L.push(`App ${version} · Electron ${electron} · Chrome ${chrome} · ${navigator.platform}${ctx.flags?.mock ? ' · SIMULATED ORBA (--mock)' : ''}`);
+  // Which Windows (feedback 2026-12-08: an older tablet did not find the Orba). Windows 11 reports platform 13 or more.
+  let os = /\(([^)]*)\)/.exec(ua)?.[1] || '?';
+  try {
+    const hi = await navigator.userAgentData?.getHighEntropyValues?.(['platformVersion', 'architecture', 'bitness']);
+    if (hi) os += ` · platform ${hi.platformVersion || '?'} · ${hi.architecture || '?'} ${hi.bitness || '?'}-bit`;
+  } catch { /* not told */ }
+  L.push(`System: ${os}`);
   L.push('', '[Connection]');
   L.push(`Status: ${device.status}${device.lastError ? ` (last error: ${device.lastError})` : ''}`);
   L.push(`Mode: ${device.mode}${device.modeReason ? ` (${device.modeReason})` : ''}`);
@@ -93,6 +100,12 @@ export async function buildReport(ctx) {
   L.push(`Port layout: ${ports?.layout === 'single' ? 'one shared output (parts by channel)' : ports ? 'one output per part' : '—'}`);
   L.push(`Part outputs: ${PART_KEYS.map(k => `${PART_NAMES[k]} = ${ports?.parts?.[k]?.name || (ports?.parts?.[k] ? 'simulated' : 'missing')}${ports?.layout === 'single' ? ` ch${PART_CHANNELS[k]}` : ''}`).join(', ')}`);
   if (ports?.outputs) L.push(`All Orba outputs in order: ${ports.outputs.map(o => o.name).join(' | ')}`);
+  // Every port Windows shows, the Orba's or not (only names with "orba" in them are used).
+  const all = typeof t.allPorts === 'function' ? t.allPorts() : null;
+  if (all) {
+    const show = l => (l.length ? l.map(p => `${p.name} (${p.state}${p.connection === 'open' ? ', open' : ''})`).join(' | ') : 'none');
+    L.push(`Every MIDI input Windows shows: ${show(all.inputs)}`, `Every MIDI output Windows shows: ${show(all.outputs)}`);
+  }
   L.push(`Current part order: ${currentOrder(device).map(k => k || '—').join(', ')}`);
   L.push(`Counters: sent ${stats.sent ?? 0}, replies ${stats.replies ?? 0}, timeouts ${stats.timeouts ?? 0}, CRC errors ${stats.crcErrors ?? 0}`);
   L.push('', '[Orba settings now] (sound and song names left out)');

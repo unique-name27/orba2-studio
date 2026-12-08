@@ -47,6 +47,8 @@ export class OrbaDevice extends Emitter {
     this.baselineRetryMs = baselineRetryMs;
     this.baselineTries = Math.max(1, baselineTries | 0);
     this.holdDrainMs = holdDrainMs;
+    // Lead plays all 7 notes of a 7-note scale (the Play screen's choice, kept in the app's settings).
+    this.leadAllNotes = false;
     // A file transfer holds the port: { reason, draining, releasing, anomaly, ... } (holdForFiles).
     this._hold = null;
     this._ops = 0;                // public calls running now (a hold waits for them to finish)
@@ -492,13 +494,13 @@ export class OrbaDevice extends Emitter {
    * is journaled (before -> attempted) and control is paused.
    */
   setKeyScale(root, scale, opts) { return this._op(() => this._setKeyScale(root, scale, opts)); }
-  async _setKeyScale(root, scale, { journal = true } = {}) {
+  async _setKeyScale(root, scale, { journal = true, leadAll = this.leadAllNotes === true } = {}) {
     this._assertControl('key/scale');
     if (!Number.isInteger(root) || root < 0 || root > 11) throw new Error(`The key must be 0-11 (got ${root}).`);
     if (!Number.isInteger(scale) || scale < 0 || scale > 10) throw new Error(`The scale must be 0-10 (got ${scale}).`);
     const tables = {};
     for (const part of ['lead', 'chord', 'bass']) {
-      tables[part] = padTable(part, root, scale);
+      tables[part] = padTable(part, root, scale, { leadAll });
       if (!isValidPadTable(tables[part])) throw new Error('internal: bad pad table');
     }
     const keyVal = keyRegisterValue(this.state.key, root);

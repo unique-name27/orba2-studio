@@ -4,13 +4,22 @@
 import { PART_NAMES } from '../core/registers.js';
 import { TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER } from '../core/device.js';
 import { HOLD_REASONS, VERIFY_HOLD_REASON } from './soundtransfer.js';
-import { isBassRow } from './engines/addsound.js';
-import { SPOTS, SPOT_NAMES } from './views/mysounds-model.js';
+import { isBassRow, LIST_ORBA_LABEL } from './engines/addsound.js';
+import { SPOT_NAMES, frameLayout } from './views/mysounds-model.js';
 
 // ---- the reasons Load is hidden (SPEC 3.4), in the order they are tested ---------------------------------
 export const PICK_FIRST = 'Pick a sound first.';
 export const PLUG_IN = 'Plug in your Orba to load sounds.';
 export const NOT_ON_ORBA = 'This sound is not on your Orba, so it cannot be loaded here.';
+/** The sentence that points to the press that lists the Orba's sounds (addsound.listOrba). */
+export const LIST_TO_CHECK = `To see what is on it, press ${LIST_ORBA_LABEL}`;
+/**
+ * Before a listing: a library sound that is not on the stock list (the user's own from Documents\Artiphon\Common\Presets,
+ * or a sound pack Connect added). It may well be on the Orba (feedback 2026-12-08, round 2: custom presets showed as
+ * "not on your Orba"; the stock list is a 1.1.17 Orba's, and later firmware may have more).
+ */
+export const NOT_LISTED = `This sound may be on your Orba, but the app has not checked yet. ${LIST_TO_CHECK}`;
+export const NOT_LISTED_SHORT = 'Not checked on your Orba yet.';
 /** The library's busy reason: a My sounds job (a send, a load, a check or a listing) is using the Orba. */
 export const LIB_BUSY = 'Wait until the current job on the Orba finishes.';
 const sentenceOf = s => { const t = String(s ?? '').trim().replace(/[.\s]+$/, ''); return t ? `${t}.` : ''; };
@@ -41,7 +50,7 @@ export function loadReason({ entry = null, dev = {}, held = null, busy = false }
   if (!entry) return PICK_FIRST;
   if (dev.status !== 'ready') return PLUG_IN;
   if (dev.mode !== 'control') return controlWhy(modeWhyOf(dev, held));
-  if (!entry.canLoad) return NOT_ON_ORBA;
+  if (!entry.canLoad) return entry.whyNot === NOT_LISTED ? NOT_LISTED : NOT_ON_ORBA;
   if (entry.loaded) return playsNow(entry.part);
   if (busy) return LIB_BUSY;
   return null;
@@ -62,9 +71,9 @@ export function loadSpotFor(entry, rows = [], part = null) {
   return { kind: 'load', label: `Load into ${PART_NAMES[entry?.part || part] || 'the part'}` };
 }
 export const OPEN_MINE = 'Open in My sounds';
-/** A cover's badge [text, class]: Loaded, On your Orba, In My sounds (a Connect sound), else Library only. */
+/** A cover's badge [text, class]: Loaded, On your Orba, In My sounds (a Connect sound), Not checked (NOT_LISTED), else Library only. */
 export const badgeFor = (e, inMine = false) => (e?.loaded ? ['Loaded', 'loaded'] : e?.onOrba ? ['On your Orba', 'onorba']
-  : inMine ? ['In My sounds', 'mine'] : ['Library only', 'libonly']);
+  : inMine ? ['In My sounds', 'mine'] : e?.whyNot === NOT_LISTED ? ['Not checked', 'libonly'] : ['Library only', 'libonly']);
 
 // ---- the header line, the detail panel's words, the page info ------------------------------------------
 /**
@@ -77,24 +86,32 @@ export const matchLine = ({ n = 0, of = 0, onOrba = false, favorites = false } =
   `${n} of ${of} ${favorites ? 'favorite' : 'sound'}${of === 1 ? '' : 's'}${onOrba ? ' on your Orba' : ''} match${n === 1 ? 'es' : ''}.`;
 /** The longest match sentence (the grid hook's head fit measures it, and the shortest, at each size). */
 export const MATCH_LONGEST = Object.freeze({ n: 1188, of: 1188, onOrba: true, favorites: true });
+/** The longest counts sentence before a listing (the head fit measures it too). */
+export const COUNTS_LONGEST = Object.freeze({ all: 1188, onOrba: 1188, checked: false, hidden: 1188 });
 /**
  * The header line (libLine): "Bass now: {name}, one of your sounds. {n} sounds, {m} on your Orba." when the
  * Orba's Bass is a My sounds row, else "{n} sounds, {m} on your Orba." (the tab's counts). Never "presets".
+ * Before a listing (checked false) "{m} on a stock Orba.": the count is the stock list's. hidden: how many sounds the On my
+ * Orba filter hides only because no listing checked them yet (NOT_LISTED): "{n} sounds, {m} on a stock Orba, {k} not checked."
+ * (kept short: the header is one line beside List what is on my Orba…; the head fit measures it).
  * match ({ n, of }, while a search or a tag is set, L3): the match count instead of the tab's counts, and first,
  * so the one line (it ends in "…" when too long) always shows it in full: "13 of 51 sounds match. Bass now: …".
  */
-export function bassNowLine({ bassName = '', rows = [], all = 0, onOrba = 0, match = null } = {}) {
+export function bassNowLine({ bassName = '', rows = [], all = 0, onOrba = 0, match = null, checked = true, hidden = 0 } = {}) {
   const mine = bassName ? (rows || []).find(r => isBassRow(r, bassName)) : null;
   const now = mine ? `Bass now: ${mine.title}, one of your sounds.` : '';
   if (match) return [matchLine(match), now].filter(Boolean).join(' ');
-  const counts = `${all} sound${all === 1 ? '' : 's'}, ${onOrba} on your Orba.`;
+  // checked: a listing read this Orba's sounds. Until then the count is the stock list's (feedback 2026-12-08).
+  const waiting = !checked && hidden > 0 ? `, ${hidden} not checked` : '';
+  const counts = `${all} sound${all === 1 ? '' : 's'}, ${onOrba} on ${checked ? 'your' : 'a stock'} Orba${waiting}.`;
   return now ? `${now} ${counts}` : counts;
 }
 export const LIBRARY_READING = 'Reading the sound library on this PC…';
 export const NO_LIBRARY = 'No Artiphon sound library was found on this PC, so the stock Orba 2 sounds show by name only.';
-/** The detail panel's meta line: part, artist, "uses its own sound files", "your library". */
+/** The detail panel's meta line: part, artist, "uses its own sound files", "your library", "only on your Orba" (a sound a
+ * listing found that is not on this PC). */
 export const metaLine = e => [PART_NAMES[e?.part] || '', e?.artist ? `by ${e.artist}` : '', e?.usesSamples ? 'uses its own sound files' : '',
-  e?.source === 'user' ? 'your library' : ''].filter(Boolean).join(' · ');
+  e?.source === 'user' ? 'your library' : e?.source === 'orba' ? 'only on your Orba' : ''].filter(Boolean).join(' · ');
 /** The gesture notes under "How to play it". */
 export const GESTURE_WORDS = Object.freeze({
   reading: 'Reading the sound file…',
@@ -220,6 +237,7 @@ export function pageReason(reason) {
   const r = String(reason ?? '');
   if (r.startsWith(CONTROL_ON)) return controlLine(r.slice(CONTROL_ON.length));
   if (r === NOT_ON_ORBA) return NOT_ON_ORBA_SHORT;
+  if (r === NOT_LISTED) return NOT_LISTED_SHORT;
   return r;
 }
 /**
@@ -232,7 +250,13 @@ export function lastLine(last) {
   if (!last) return '';
   const part = PART_NAMES[last.part] || 'its part';
   if (last.level === 'info') return last.name ? fitName(last.name, n => `Loaded ${n} into ${part}.`) : String(last.text || '');
-  if (last.level === 'warn') return `The Orba reports another sound in ${part}.`;
+  if (last.level === 'warn') {
+    // library.js loadWords: a name that did not change, or went blank, is a load that did not happen.
+    const t = String(last.text || '');
+    if (last.name && / did not load: /.test(t)) return fitName(last.name, n => `${n} did not load.`);
+    if (last.name && (/ may not have loaded: /.test(t) || /\. If that is not /.test(t))) return fitName(last.name, n => `${n} may not have loaded.`);
+    return `The Orba reports another sound in ${part}.`;
+  }
   return last.name ? fitName(last.name, n => `${n} was not loaded.`) : 'The last sound was not loaded.';
 }
 const pressLine = spot => `Press ${spot?.label || 'Load'}, or Enter on its cover.`;
@@ -257,14 +281,17 @@ export function pageTexts({ names = [] } = {}) {
   const parts = Object.keys(PART_NAMES);
   const line1 = [pageLine({ page: 98, pages: 99, total: 1188 }), pageLine({ total: 0 })];
   const line2 = new Set([PICK_FIRST, PLUG_IN, controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.'),
-    controlWhy(''), NOT_ON_ORBA, LIB_BUSY, ...CONTROL_OFF_WORDS.map(([start]) => controlWhy(start))].map(pageReason));
+    controlWhy(''), NOT_ON_ORBA, NOT_LISTED, LIB_BUSY, ...CONTROL_OFF_WORDS.map(([start]) => controlWhy(start))].map(pageReason));
   line2.add(OPEN_LINE);
   for (const p of parts) {
     line2.add(pageReason(playsNow(p)));
     line2.add(pageWhy({ spot: loadSpotFor(null, [], p) }));
     line2.add(lastLine({ level: 'warn', part: p }));
     line2.add(lastLine({ level: 'error', part: p }));
-    for (const name of [...names, ...FIT_NAMES]) for (const level of ['info', 'error']) line2.add(lastLine({ level, name, part: p }));
+    for (const name of [...names, ...FIT_NAMES]) {
+      for (const level of ['info', 'error']) line2.add(lastLine({ level, name, part: p }));
+      for (const text of [' did not load: ', ' may not have loaded: ']) line2.add(lastLine({ level: 'warn', name, part: p, text }));
+    }
   }
   return { line1, line2: [...line2].filter(Boolean) };
 }
@@ -346,26 +373,29 @@ export function gridWhere({ part, page = 0, pages = 1, entry = null, badge = nul
 }
 
 // ---- Load against the frame's spots (SPEC 3.4, 8.4) -----------------------------------------------------
-/** The frame's origin in the window (#main's left + 16, top + 12; SPEC 3.2). */
-export const FRAME_ORIGIN = Object.freeze({ x: 232, y: 76 });
-/** The frame's --u for a window size, by its own media queries (views/mysounds.js). */
-export const gridUnit = (w, h) => (w >= 1300 && h >= 830 ? 10 : w < 1088 || h < 688 ? 7 : 8);
-/** A spot's rectangle in window pixels. */
-export const spotRect = (n, u, o = FRAME_ORIGIN) => { const s = SPOTS[n]; return { x: o.x + s.x * u, y: o.y + s.y * u, w: s.w * u, h: s.h * u }; };
-const overlaps = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0;
-const distToRect = (px, py, r) => Math.hypot(Math.max(r.x - px, 0, px - (r.x + r.w)), Math.max(r.y - py, 0, py - (r.y + r.h)));
 /**
- * The spots Load comes too near (names; none = []). At --u 8 and 10: Load's rectangle grown by `margin` on every
- * side overlaps no spot rectangle. At --u 7 (the narrow unit, where they may touch): no spot centre lies within
- * `margin` of Load's rectangle.
+ * My sounds' frame in the window: #main's content box (views/mysounds.js fills it). main: #main's
+ * rectangle { x, y, w, h }; pad: its padding { l, t, r, b } (22 / 26 px at the target sizes).
  */
-export function loadVsSpots(load, u, o = FRAME_ORIGIN, margin = 8) {
+export function frameBox(main, pad = { l: 26, t: 22, r: 26, b: 22 }) {
+  if (!main) return null;
+  return { x: main.x + pad.l, y: main.y + pad.t, w: Math.max(0, main.w - pad.l - pad.r), h: Math.max(0, main.h - pad.t - pad.b) };
+}
+/** A spot's rectangle in window pixels, for a frame at { x, y, w, h } in a window winW px wide. */
+export const spotRect = (n, frame, winW) => {
+  const s = frameLayout(frame.w, frame.h, winW).spots[n];
+  return { x: frame.x + s.x, y: frame.y + s.y, w: s.w, h: s.h };
+};
+const overlaps = (a, b) => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) > 0 && Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y) > 0;
+/**
+ * The spots Load comes too near (names; none = []): Load's rectangle grown by `margin` on every side
+ * overlaps that spot's rectangle in My sounds' frame (the same box on the same window).
+ */
+export function loadVsSpots(load, frame, winW, margin = 8) {
   if (!load || !(load.w > 0) || !(load.h > 0)) return ['no Load'];
+  if (!frame || !(frame.w > 0) || !(frame.h > 0)) return ['no frame'];
   const grown = { x: load.x - margin, y: load.y - margin, w: load.w + 2 * margin, h: load.h + 2 * margin };
-  return SPOT_NAMES.filter(n => {
-    const r = spotRect(n, u, o);
-    return u >= 8 ? overlaps(grown, r) : distToRect(r.x + r.w / 2, r.y + r.h / 2, load) <= margin;
-  });
+  return SPOT_NAMES.filter(n => overlaps(grown, spotRect(n, frame, winW)));
 }
 
 // ---- plain words (8.6) ----------------------------------------------------------------------------------

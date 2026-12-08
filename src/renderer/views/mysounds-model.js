@@ -5,7 +5,7 @@
 // { label, id?, args?, wz?, why?, gone?, aria? }: id is an engine action, wz a view-only action, why
 // a refusal (null: allowed), gone (C1, SPEC 3.3) a press that cannot run now: the view hides it (space kept)
 // and the screen says why; it is never shown dimmed.
-// Rectangles live in SPOTS and AREAS only; a screen names an area (slot), never a rectangle.
+// Rectangles come from frameLayout() only; a screen names a slot, never a rectangle.
 import {
   RESUME_LABEL, connectResumeName, verifyLabel, TICK_STATEMENTS, SAFETY_LINE, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
   LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
@@ -124,26 +124,101 @@ export function rowAction(row) {
 }
 
 // =====================================================================================================
-// The fixed grid (§2): rectangles in --u units, frame-relative. The source of truth for the CSS.
+// The page's layout (§2): rectangles in CSS px, frame-relative. The source of truth for the view's placing.
 // =====================================================================================================
 
 const rect = (x, y, w, h) => Object.freeze({ x, y, w, h });
-/** The frame: 104u x 62u (832 x 496 px at the compact 8 px unit). */
-export const FRAME = rect(0, 0, 104, 62);
-/** The 10 persistent spot buttons, made once in mount() and never moved or resized. */
-export const SPOTS = Object.freeze({
-  stop: rect(84, 0, 20, 8),
-  ans0: rect(0, 26, 50, 10),
-  ans1: rect(54, 26, 50, 10),
-  alt: rect(0, 40, 50, 12),
-  main: rect(54, 40, 50, 12),
-  back: rect(0, 54, 20, 8),
-  sounds: rect(22, 54, 20, 8),
-  help: rect(44, 54, 14, 8),
-  report: rect(60, 54, 22, 8),
-  where: rect(84, 54, 20, 8),
+/**
+ * The page (2026-12-08: My sounds in the Sounds page's look). Sizes in CSS px. A header row (My sounds,
+ * the kicker, then the bar spots on the right); under it a left column (the pager row, the cover tiles,
+ * the hint) and the details panel on the right (title, text, extras; the answers, Alt and Main at its
+ * bottom, so Main is always at the bottom right). frameLayout() turns a frame size into rectangles.
+ */
+export const LAYOUT = Object.freeze({
+  headH: 64, gap: 12, colGap: 18, rowH: 64, mainH: 72, actGap: 8, barGap: 8,
+  panelW: 340, panelWNarrow: 300, wideAt: 1300,
+  // The bar spots' widths, by frame width: wide (1000 px and up), narrow (under it: the header keeps room for
+  // My sounds and the kicker; Save a problem report… takes two lines).
+  bar: Object.freeze({
+    wide: Object.freeze({ sounds: 150, report: 232, help: 104, where: 168 }),
+    narrow: Object.freeze({ sounds: 120, report: 150, help: 90, where: 140 }),
+  }),
+  prevW: 176, nextW: 150, backW: 176,
+  tileGap: 12, tileText: 52, tileMin: 88, maxCols: 6, maxRows: 2, hintH: 24,
+  // The smallest frame (the app's smallest window at 100 % gives about 698 x 399): below it (a bigger Screen
+  // size) #main scrolls, so the bottom rows never climb into the header row.
+  minW: 680, minH: 390,
 });
-export const SPOT_NAMES = Object.freeze(Object.keys(SPOTS));
+/** The 10 persistent spot buttons, made once in mount(); frameLayout() gives each its one rectangle. */
+export const SPOT_NAMES = Object.freeze(['stop', 'ans0', 'ans1', 'alt', 'main', 'back', 'sounds', 'help', 'report', 'where']);
+/** At most this many cover tiles a page (6 x 2, as the Sounds grid). */
+export const PAGE_MAX = 12;
+/**
+ * The rectangles of a frame of W x H px (the frame fills #main's content box; winW: the window's width,
+ * for the panel's width). chips: the FILES places' rows over the tiles (0, 1 or 2), so the tiles start lower.
+ * -> { W, H, P, left, top, spots: { name: rect }, areas: { name: rect }, cells: [rect], cols, rows, pageSize }.
+ * Every spot is the same rectangle on every screen of one frame size (only the tiles move, with chips).
+ */
+export function frameLayout(W, H, winW = 1360, chips = 0) {
+  const L = LAYOUT;
+  const w = Math.max(L.minW, Math.floor(W) || 0), hgt = Math.max(L.minH, Math.floor(H) || 0);
+  const P = winW >= L.wideAt ? L.panelW : L.panelWNarrow;
+  const left = Math.max(0, w - P - L.colGap), px = w - P, top = L.headH + L.gap;
+  const bar = w >= 1000 ? L.bar.wide : L.bar.narrow;
+  const spots = {};
+  let x = w;
+  for (const n of ['where', 'help', 'report', 'sounds']) { x -= bar[n]; spots[n] = rect(x, 0, bar[n], L.headH); x -= L.barGap; }
+  const headW = Math.max(0, x + L.barGap - L.gap);
+  // The pager row: Previous page, the page line, Next page, Back (where the grid has My sounds).
+  const wide = left >= L.prevW + L.nextW + L.backW + 3 * L.gap + 120;
+  const third = Math.max(0, Math.floor((left - 2 * L.gap) / 3));
+  const prevW = wide ? L.prevW : third, nextW = wide ? L.nextW : third, backW = wide ? L.backW : third;
+  spots.back = rect(left - backW, top, backW, L.rowH);
+  const mainY = hgt - L.mainH, altY = mainY - L.actGap - L.rowH, ansY = altY - L.actGap - L.rowH;
+  const half = Math.floor((P - L.actGap) / 2);
+  spots.main = rect(px, mainY, P, L.mainH);
+  spots.alt = rect(px, altY, P, L.rowH);
+  spots.ans0 = rect(px, ansY, half, L.rowH);
+  spots.ans1 = rect(px + P - half, ansY, half, L.rowH);
+  // Stop after this file: Alt's rectangle (no screen shows both), never where an answer goes.
+  spots.stop = rect(px, altY, P, L.rowH);
+  const infoX = prevW + nextW + 2 * L.gap;
+  // The page line: between the arrows; in a narrow column (no room there) it is the column's foot, in the hint's place.
+  const foot = rect(0, Math.max(0, hgt - L.hintH), left, L.hintH);
+  const areas = {
+    head: rect(0, 0, headW, L.headH),
+    prev: rect(0, top, prevW, L.rowH),
+    next: rect(prevW + L.gap, top, nextW, L.rowH),
+    info: wide ? rect(infoX, top, Math.max(0, left - backW - L.gap - infoX), L.rowH) : foot,
+    panel: rect(px, top, P, Math.max(0, ansY - L.gap - top)),
+    // A card with no answers: the panel reaches down to Alt's row (panelFor()).
+    panelTall: rect(px, top, P, Math.max(0, altY - L.gap - top)),
+    hint: wide ? foot : rect(0, foot.y, 0, L.hintH),
+  };
+  const chipRows = Math.max(0, Math.min(2, chips | 0));
+  const chipsH = chipRows ? chipRows * L.rowH + (chipRows - 1) * L.actGap : 0;
+  areas.filters = rect(0, top + L.rowH + L.gap, left, chipsH);
+  const gy = top + L.rowH + L.gap + (chipsH ? chipsH + L.gap : 0);
+  const gh = Math.max(0, hgt - L.hintH - L.gap - gy);
+  areas.tiles = rect(0, gy, left, gh);
+  const cols = clamp(Math.floor((left + L.tileGap) / (L.tileMin + L.tileGap)), 1, L.maxCols);
+  const tw = Math.floor((left - (cols - 1) * L.tileGap) / cols), full = tw + L.tileText;
+  const rows = clamp(Math.floor((gh + L.tileGap) / (full + L.tileGap)), 1, L.maxRows);
+  // A window too short for one whole tile: the tiles keep their width and their name, the cover gets shorter.
+  const th = rows === 1 ? Math.min(full, Math.max(L.tileText + 8, gh)) : full;
+  const cells = [];
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) cells.push(rect(c * (tw + L.tileGap), gy + r * (th + L.tileGap), tw, th));
+  // The list's message: over the tiles while looking; beside the first tile when the folder is empty.
+  areas.listMsg = rect(0, gy, left, Math.min(gh, th));
+  areas.emptyMsg = rect(Math.min(left, tw + L.tileGap), gy, Math.max(0, left - tw - L.tileGap), Math.min(gh, th));
+  return { W: w, H: hgt, P, left, top, spots, areas, cells, cols, rows, wide, pageSize: Math.min(PAGE_MAX, cols * rows) };
+}
+/**
+ * The panel's rectangle for a screen: down to Alt's row when the card has no answers (the answer row would
+ * be an empty gap), else ending above the answers. On Help that is only its text: its topic buttons are the
+ * pager row's, so nothing to press sits where DECIDE's answer goes (the shot hook checks it).
+ */
+export const panelFor = (L, sc) => (sc && !sc.ans0 && !sc.ans1 ? L.areas.panelTall : L.areas.panel);
 /** The two answer spots: never the automatic focus, never what Enter on the frame presses. */
 export const ANSWER_SPOTS = Object.freeze(['ans0', 'ans1']);
 /**
@@ -155,33 +230,11 @@ export const ARMED_SPOTS = Object.freeze(['main', 'alt', 'ans0', 'ans1', 'back']
 export const UNARMED_EXTRAS = Object.freeze(['helpPrev', 'helpNext']);
 /** The bar spots: a refused one is hidden, never dimmed (as every press is since C1, SPEC 3.3). */
 export const BAR_SPOTS = Object.freeze(['back', 'sounds', 'help', 'report', 'where']);
-/** The areas (not persistent buttons). A screen names one in `slot`; the rectangle is only here. */
-export const AREAS = Object.freeze({
-  kicker: rect(0, 0, 82, 3),
-  title: rect(0, 3, 82, 5),
-  text: rect(0, 9, 104, 10),
-  result: rect(0, 19.5, 104, 5.5),
-  extras: rect(0, 26, 104, 10),
-  facts: rect(0, 36, 104, 3.5),
-  block: rect(0, 9, 104, 16),            // CHECKLIST: text and result as one block
-  filters: rect(0, 9, 104, 8),
-  ...Object.fromEntries([0, 1, 2, 3, 4, 5].map(i => [`filter${i}`, rect(Math.round(i * 17.6 * 10) / 10, 9, 16, 8)])),
-  cell0: rect(0, 18, 40, 8), cell1: rect(42, 18, 40, 8), cell2: rect(0, 27, 40, 8), cell3: rect(42, 27, 40, 8),
-  // The list's message: over the whole cell area while no cell is shown (looking); beside cell0 when the
-  // folder has no files, because cell0 then holds "Open the Sounds to add folder" (never covered).
-  listMsg: rect(0, 18, 82, 17),
-  emptyMsg: rect(42, 18, 40, 17),
-  prev: rect(84, 18, 20, 8), next: rect(84, 27, 20, 8),
-  count: rect(0, 9, 62, 8), folder: rect(64, 9, 18, 8),
-  helpBox: rect(0, 9, 104, 16.5),
-  bar: rect(0, 27, 104, 3), barLine: rect(0, 31, 104, 3),
-  // the screens' own extras (8u tall, at y 26u)
-  edInput: rect(0, 26, 40, 8), edLower: rect(42, 26, 19, 8), edHigher: rect(63, 26, 19, 8), edDetected: rect(84, 26, 20, 8),
-  sendEdit: rect(0, 26, 50, 8),
-  // Help's topic paging sits in the Alt rectangle (HELP has no Alt): never under an answer spot, so a click
-  // remembered from Help never answers DECIDE.
-  helpPrev: rect(0, 40, 24, 12), helpNext: rect(26, 40, 24, 12),
-});
+/**
+ * The slots a screen names for its extras (never a rectangle): the view puts them in the panel, at its bottom,
+ * above the answers. The tiles, the pager and the messages get their rectangles from frameLayout().
+ */
+export const EXTRA_SLOT_NAMES = Object.freeze(['edInput', 'edLower', 'edHigher', 'edDetected', 'sendEdit', 'helpPrev', 'helpNext']);
 /** Presses on the screen's own spots are dropped this long after the screen changed (§2.6). */
 export const SCREEN_ARM_MS = 700;
 /** Actions whose refusal depends on the button's own row (eng.whyNot(id, args)). */
@@ -225,10 +278,10 @@ const topic = (key, title, text) => Object.freeze({ key, title, text });
 /**
  * A where line said on Help: its "Press Enter for X." / "Press Enter to Y." become "Press Enter to go back, then
  * press Enter again for X.". Esc on Help only closes Help (J1), so a job's "Press Esc to stop after this file."
- * names the Stop spot instead, which Help keeps at the top right while a sound is sent.
+ * names the Stop spot instead, which Help keeps above the big button while a sound is sent.
  */
 export const onHelp = line => String(line || '').replace(/\bPress Enter (for|to) /g, 'Press Enter to go back, then press Enter again $1 ')
-  .replace(/\bPress Esc to stop after this file\./g, 'To stop after this file, press Stop after this file at the top right.')
+  .replace(/\bPress Esc to stop after this file\./g, 'To stop after this file, press Stop after this file, above the big button.')
   .replace(/\bEsc stops it after the file it is on\./g, 'Stop after this file stops it after the file it is on.');
 /** P5 (SPEC 4.7): Help topic 11, "Removing a sound". */
 export const REMOVE_HELP_TEXT = 'Open one of your sounds in My sounds and press Remove from my Orba…, then Remove. The app checks first that no song, saved slot or other sound uses it, and removes nothing if one does. Your Bass sound cannot be removed: pick another Bass first. The copy on this PC stays in My sounds, so you can send it again later.';
@@ -251,7 +304,7 @@ export const HELP_TOPICS = Object.freeze([
   }),
   // P5 (SPEC 4.7, 6.7 C5): "or remove".
   topic('stop', 'If a send, load or remove stops early', () => 'Keep the Orba plugged in and wait 10 seconds. Then press Check the Orba. Unplug the USB cable only when the app asks you to. When the check has passed, press Finish sending: files already on the Orba are checked, not sent again. After a remove, press List what is left: it only reads.'),
-  topic('restart', 'If the Orba keeps restarting', () => 'This can happen after a new sound is loaded. Let each restart finish, and do not load that sound again. To switch the Orba off, hold Volume down and Power together for 15 seconds. No fix is known for an Orba that keeps restarting. The copies on this PC (the Orba backup, the Artiphon folder and My sounds) cannot repair it. Press Save a problem report at the bottom.'),
+  topic('restart', 'If the Orba keeps restarting', () => 'This can happen after a new sound is loaded. Let each restart finish, and do not load that sound again. To switch the Orba off, hold Volume down and Power together for 15 seconds. No fix is known for an Orba that keeps restarting. The copies on this PC (the Orba backup, the Artiphon folder and My sounds) cannot repair it. Press Save a problem report at the top right.'),
   topic('update', 'After an Orba update', () => UPDATE_HELP_TEXT),
   topic('space', 'Space on your Orba', () => 'Your sounds may use at most 200 MB on your Orba. This counts every sound of yours that is on it: the ones this app sent, a send that stopped part way, and sounds made in Artiphon Connect that were checked there. Only a sound with no files on your Orba can go to the Recycle Bin. Removing a sound from your Orba frees its space.'),
   // P5 (SPEC 4.7): the 11th topic, next to the space it frees. The order, what is checked, the restart rule, and
@@ -269,7 +322,7 @@ export const HELP_TOPICS = Object.freeze([
     return [bkText, connText, 'Every sound made here is kept in My sounds (Open the folder shows it). None of these can repair an Orba that keeps restarting.'].filter(Boolean).join(' ');
   }),
   topic('report', 'Problem report', () => 'Save a problem report puts the app’s recent log, the Orba’s mode changes, the state of the last transfer, the details of your sounds (not the names of your audio files), what this app knows of your Orba and the checks before a change into a new folder on this PC. The app adds its newest 3 transfer records, which hold parts of the sound data and the names of files on the Orba. Nothing is uploaded.'),
-  topic('keys', 'Keys and buttons', () => 'Key A opens My sounds. Enter presses the big button at the bottom right. Esc goes back, or stops a send. On Help, Esc only closes Help. I, or Where am I?, says where you are and what comes next. Stop after this file is at the top right while a sound is sent, also on Help. Space is the looper key.'),
+  topic('keys', 'Keys and buttons', () => 'Key A opens My sounds. Enter presses the big button at the bottom right. Esc goes back, or stops a send. On Help, Esc only closes Help. I, or Where am I?, says where you are and what comes next. Stop after this file is above the big button while a sound is sent, also on Help. Space is the looper key.'),
 ]);
 const TOPIC_KEYS = new Set(HELP_TOPICS.map(t => t.key));
 const validTopic = k => (TOPIC_KEYS.has(k) ? k : null);
@@ -316,6 +369,8 @@ export const FILTERS = Object.freeze([
 ]);
 const FILTER_LABEL = Object.freeze(Object.fromEntries(FILTERS.map(f => [f.key, f.label])));
 export const FILES_PAGE = 4;
+/** The files a page shows: the tiles that fit (V.pageSize, set by the view), else FILES_PAGE. */
+export const filesPageSize = V => clamp(Math.floor(Number(V?.pageSize)) || FILES_PAGE, 1, PAGE_MAX);
 const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 const noteOf = m => `${NOTES[((m % 12) + 12) % 12]}${Math.floor(m / 12) - 1}`;
 const dayOf = ms => { const t = new Date(Number(ms)); return Number.isFinite(Number(ms)) && !Number.isNaN(t.getTime()) ? t.toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) : ''; };
@@ -391,21 +446,23 @@ export function fileRows(V = {}, key = V.filter || 'starter') {
 }
 
 /**
- * Arrow keys in a 2 x 2 grid of cells (FILES and SOUNDS): -> { idx, page } or null (nothing to do).
- * Down on the bottom row goes to the next page, Up on the top row to the previous one. Never PageUp,
+ * Arrow keys in the grid of cover tiles (FILES and SOUNDS), cols wide and size tiles a page (2 x 2 by
+ * default): -> { idx, page } or null (nothing to do). Down on the bottom row goes to the next page (same
+ * column, top row), Up on the top row to the previous one (same column, bottom row). Never PageUp,
  * PageDown, Home, End (reserved for the user's tools) or Space (the looper key).
  */
-export function gridMove(idx, key, { count = 4, page = 0, pages = 1 } = {}) {
-  const i = idx | 0;
-  if (key === 'ArrowRight') return i % 2 === 0 && i + 1 < count ? { idx: i + 1, page } : null;
-  if (key === 'ArrowLeft') return i % 2 === 1 ? { idx: i - 1, page } : null;
+export function gridMove(idx, key, { count = 4, page = 0, pages = 1, cols = 2, size = 4 } = {}) {
+  const i = idx | 0, c = Math.max(1, cols | 0), col = i % c;
+  const full = Math.max(c, Math.ceil(Math.max(size | 0, count | 0) / c) * c);
+  if (key === 'ArrowRight') return col < c - 1 && i + 1 < count ? { idx: i + 1, page } : null;
+  if (key === 'ArrowLeft') return col > 0 ? { idx: i - 1, page } : null;
   if (key === 'ArrowDown') {
-    if (i < 2 && i + 2 < count) return { idx: i + 2, page };
-    return i >= 2 && page < pages - 1 ? { idx: i - 2, page: page + 1 } : null;
+    if (i + c < count) return { idx: i + c, page };
+    return i + c >= full && page < pages - 1 ? { idx: col, page: page + 1 } : null;
   }
   if (key === 'ArrowUp') {
-    if (i >= 2) return { idx: i - 2, page };
-    return page > 0 ? { idx: i + 2, page: page - 1 } : null;
+    if (i >= c) return { idx: i - c, page };
+    return page > 0 && pages > 1 ? { idx: full - c + col, page: page - 1 } : null;
   }
   return null;
 }
@@ -469,9 +526,10 @@ function FILES(c) {
   const key = FILTER_LABEL[V.filter] ? V.filter : 'starter';
   const label = FILTER_LABEL[key];
   const { rows, looking, skippedBig, error } = fileRows(V, key);
-  const pages = Math.max(1, Math.ceil(rows.length / FILES_PAGE));
+  const size = filesPageSize(V);
+  const pages = Math.max(1, Math.ceil(rows.length / size));
   const page = clamp(V.page | 0, 0, pages - 1);
-  const on = rows.slice(page * FILES_PAGE, page * FILES_PAGE + FILES_PAGE);
+  const on = rows.slice(page * size, page * size + size);
   const fi = clamp(V.focusIdx | 0, 0, Math.max(0, on.length - 1));
   const focused = on[fi] || null;
   const reading = d.phase === 'reading' || !!V.reading;
@@ -494,7 +552,7 @@ function FILES(c) {
   const retry = !!useRow && canRetry(triedOf(useRow));
   // J2: the row is no longer in the main process's list (or not there at all): Main lists the folder again.
   const relist = !!useRow && needsRelist(triedOf(useRow)) && key !== 'starter';
-  const cells = [0, 1, 2, 3].map(i => {
+  const cells = Array.from({ length: size }, (_, i) => {
     const f = on[i];
     if (!f) return null;
     const tried = problemOf(f);
@@ -941,9 +999,17 @@ const soundSub = r => {
   return [st, r.noteName, size].filter(Boolean).join(' · ');
 };
 const WARN_KEYS = new Set(['stopped', 'partial', 'failed', 'failedbass']);
+/** A cover tile's badge: the sound's state in a few words (its full state is the tile's line 2 and name). */
+export const BADGE = Object.freeze({
+  pc: 'On this PC', onorba: 'On your Orba', bass: 'Bass now', stopped: 'Not finished', partial: 'Not finished', failed: 'Did not work',
+  failedbass: 'Did not work', connect: 'From Connect', notfound: 'Not found', removing: 'Partly removed', partlyremoved: 'Partly removed', sending: 'Sending',
+});
+const badgeOf = r => (r.stateKey === 'pc' && r.found ? 'On your Orba' : BADGE[r.stateKey] || '');
+/** A cover tile's line under its name: note and size (the state is its badge). */
+const tileLine = r => [r.noteName, r.totalBytes ? mbText(r.totalBytes) : ''].filter(Boolean).join(' · ');
 function SOUNDS(c) {
   const rows = c.A.mySounds || [];
-  const size = clamp(Number(c.A.pageSize) || 4, 1, 4);
+  const size = clamp(Number(c.A.pageSize) || 4, 1, PAGE_MAX);
   const pages = Math.max(1, Math.ceil(rows.length / size));
   const page = clamp(c.A.page | 0, 0, pages - 1);
   const on = rows.slice(page * size, page * size + size);
@@ -952,10 +1018,10 @@ function SOUNDS(c) {
   // P2 check B: Tab always reaches exactly one cell of the page (focused: its tabindex is 0): the row the
   // keyboard is on, else the page's first. Only the keyboard's own row is marked (current).
   const tabRow = focusRow || on[0] || null;
-  const cells = [0, 1, 2, 3].map(i => {
+  const cells = Array.from({ length: size }, (_, i) => {
     const r = on[i];
     if (!r) return null;
-    return { label: r.title, sub: soundSub(r), cls: WARN_KEYS.has(r.stateKey) ? 'warn' : '',
+    return { label: r.title, sub: soundSub(r), cls: WARN_KEYS.has(r.stateKey) ? 'warn' : '', badge: badgeOf(r), line: tileLine(r),
       aria: `${r.title}. ${sentence(r.state)}${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
       focused: r === tabRow, current: r === focusRow };
   });
@@ -1402,6 +1468,8 @@ function finish(X, c) {
     editOk: X.editOk, behind: X.behind || null, guards: X.guards || null, repaintAt: X.repaintAt ?? null,
     // SOUND (4.2): the place of the sound shown (the record's for "Not found"); the shot hook checks it.
     place: X.place || null,
+    // Why My sounds' list cannot be opened now (a job, a stop, a question): the view's cover tiles say it too.
+    soundsWhy: X.soundsWhy || null,
     spots, ...Object.fromEntries(['stop', 'ans0', 'ans1', 'alt', 'main', 'back', 'sounds', 'report'].map(n => [n, spots[n]])),
     help: topic, escSay: X.escSay || '', sayLine: X.sayLine || '', enterSay: X.enterSay || '', mainSay: X.mainSay || '',
   };
@@ -1480,6 +1548,14 @@ function finish(X, c) {
 export function screenFor(s = {}, V = {}, env = {}) {
   const c = ctxOf(s, V, env);
   return finish(pick(c), c);
+}
+/**
+ * The list My sounds shows (SOUNDS' list: count, cells, pager), whatever card is up: the view shows your
+ * sounds as cover tiles beside every card but the file list. Its presses are view presses (openSound) and
+ * the engine's paging; the view adds the reason they cannot run now (screen.soundsWhy).
+ */
+export function mineList(s = {}, V = {}, env = {}) {
+  return SOUNDS(ctxOf(s, V, env)).list;
 }
 
 // =====================================================================================================

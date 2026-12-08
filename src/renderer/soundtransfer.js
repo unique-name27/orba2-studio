@@ -36,7 +36,7 @@
 //    Connect check (A9). After the run nothing more is sent: no recovery deletes, no last look. The result
 //    is removeOutcomeOf's, with the files named only by removeFileWords. listSoundOnOrba lists one sound.
 import { FileSession, joinPath, crc16arc, GET, SET } from '../core/files.js';
-import { USER_POOLS, BASS_PRESETS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState, planUserPresetRemove, removeUserPreset, removeStepGuard, REMOVE_REFUSALS, unXml, SONGS_DIR, STATE_FILE } from '../core/install.js';
+import { USER_POOLS, BASS_PRESETS, PRESETS_DIR, PRESET_DIRS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState, planUserPresetRemove, removeUserPreset, removeStepGuard, REMOVE_REFUSALS, unXml, SONGS_DIR, STATE_FILE } from '../core/install.js';
 import { checkPresetAgainstTemplate } from '../core/soundbuild.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../core/device.js';
 
@@ -243,7 +243,17 @@ const NO_ANSWER_AFTER = 'the Orba did not answer after it';
 export const LIST_STEP_TEXT = label => (label === VERSION_STEP ? 'Reading your Orba’s version'
   : String(label) === `list ${BASS_PRESETS}` ? 'Listing the Bass sounds'
     : String(label).startsWith(`list ${USER_POOLS}/`) ? 'Listing the files of your sounds'
-      : String(label).startsWith(`list ${POOLS_ROOT}`) ? 'Listing the sound folders' : 'Listing what is on your Orba');
+      : String(label).startsWith(`list ${POOLS_ROOT}`) ? 'Listing the sound folders'
+        : String(label) === `list ${PRESETS_DIR}` ? 'Listing the parts'
+          : PRESET_DIRS.includes(String(label).slice(5)) ? `Listing the ${String(label).slice(PRESETS_DIR.length + 6)} sounds`
+          : 'Listing what is on your Orba');
+/** A sound's settings file as the Orba lists it (device.js FILE_RE: stock names may hold - or spaces), never a
+ * leftover of a transfer ('tmp_', macOS '._'). */
+const LISTED_PRESET_RE = /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artipreset$/i;
+/** The sound files in one part folder's listing, each name once, sorted. */
+export const presetNamesOf = entries => [...new Set((Array.isArray(entries) ? entries : [])
+  .filter(e => e && !e.dir && typeof e.name === 'string' && LISTED_PRESET_RE.test(e.name) && !/^(tmp_|\._)/i.test(e.name))
+  .map(e => e.name))].sort();
 /** The folder that holds /SamplePools/User (the listing reads it first: an Orba may have no User folder yet). */
 const POOLS_ROOT = USER_POOLS.slice(0, USER_POOLS.lastIndexOf('/'));
 
@@ -1049,6 +1059,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
      * the pool folder of each row that is there. Names and the listing's CRCs only, never file bytes.
      * rows: [{ id, presetName, presetBytes }] (the PC copies). Resolves { ok, version, rows: [{ id,
      * result: 'all'|'some'|'none'|'odd'|null, found, of, ... }], unnamedFolders, complete, mode,
+     * presets: { drum, bass, chord, lead } (the sound files in each part folder, complete runs only),
      * transcript }; a listing that stopped latches like a stopped check.
      */
     async listOnOrba(rows = [], { consent, onStep = () => {} } = {}) {
@@ -1078,6 +1089,18 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
             r.rows = targets.map(t => listResultOf(t, bass, pools, t.poolFolder ? folders.get(t.poolFolder.toLowerCase()) : null));
             const named = new Set(targets.filter(t => t.poolFolder).map(t => t.poolFolder.toLowerCase()));
             r.unnamedFolders = pools.filter(x => x.dir && !named.has(String(x.name).toLowerCase())).length;
+            // The sounds on the Orba, per part, so Load offers what is really there (stock sounds can be removed,
+            // and the user's own sounds are not on the stock list). /Presets first: a part folder that is not
+            // there is not listed. Bass is the listing above. Names only, never file bytes.
+            const partDirs = await step(`list ${PRESETS_DIR}`, () => s.listDirectory(PRESETS_DIR));
+            const presets = {};
+            for (const dir of PRESET_DIRS) {
+              const part = dir.slice(PRESETS_DIR.length + 1);
+              const entries = dir === BASS_PRESETS ? bass
+                : partDirs.some(x => x.dir && same(x.name, part)) ? await step(`list ${dir}`, () => s.listDirectory(dir)) : [];
+              presets[part.toLowerCase()] = presetNamesOf(entries);
+            }
+            r.presets = presets;
             r.complete = true;
             r.pass = true;
           } catch (e) {
@@ -1093,6 +1116,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         const r = await saveRun('app-list', out.session, res, out.error);
         const mode = modeOf(out.released);
         const facts = { version: res.contentVersion ?? null, rows: res.rows, unnamedFolders: res.unnamedFolders, complete: !!res.complete && !out.why, mode };
+        if (facts.complete && res.presets) facts.presets = res.presets;
         if (out.error || out.why) {
           throw failWith(out.error || 'the Orba did not answer after the listing', out.errorKind || (out.error ? null : 'timeout'), { ...facts, complete: false, stopped: out.why, transcript: r.transcript });
         }

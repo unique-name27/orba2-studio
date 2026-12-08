@@ -10,7 +10,7 @@ An unofficial Windows app for the **Artiphon Orba 2**. Plug the Orba into your P
 
 Artiphon closed in 2025, so there is no official app support any more. An Orba owner made this app. Artiphon did not make it and does not support it.
 
-**This is a test version.** It has been tested on one Orba 2, on firmware 1.1.17. Please read [Before you use My sounds](#before-you-use-my-sounds).
+**This is a test version.** It has been tested on one Orba 2, on firmware 1.1.17. Please read [Before you use My sounds](#before-you-use-my-sounds) and [Firmware](#firmware).
 
 ## Get it
 
@@ -20,7 +20,17 @@ Artiphon closed in 2025, so there is no official app support any more. An Orba o
 
 Windows may say "Windows protected your PC", because the app is not signed. Press **More info**, then **Run anyway**. Windows may show the same warning for **Back up my Orba**.
 
-You need Windows 10 or 11 (64-bit), an Orba 2 and a USB cable. Do not use it with the first Orba.
+You need Windows 10 (version 1809 or newer) or Windows 11, 64-bit, an Orba 2 and a USB cable that carries data. It does not run on Windows 8.1, on 32-bit Windows or on Windows RT. Do not use it with the first Orba.
+
+### If the app does not find your Orba
+
+The app looks for a MIDI device with "Orba" in its name. If it says it is still looking:
+
+- Turn the Orba on, and plug its cable straight into the PC, not into a hub or a dock.
+- Try another cable. Some USB cables only charge and carry no data.
+- Close other music apps, Artiphon Connect too. Only one app at a time can use the Orba.
+- Unplug the Orba, wait 10 seconds and plug it in again.
+- Open **Diagnostics** (**Alt+9**) and press **Copy diagnostics**. It lists every MIDI device Windows shows and which Windows this is. Send that text with your question.
 
 ### Try it without an Orba
 
@@ -38,8 +48,8 @@ There are nine screens. Each one's key is shown next to its name: **F1** to **F5
 
 | Screen | What it does |
 | --- | --- |
-| Play | The four parts, the key and all 11 scales, tempo, quantize, metronome and the looper |
-| Sounds | All the factory sounds (with their covers if Artiphon Connect's sound library is on this PC). Pick one and press Load. **My sounds** is here too. |
+| Play | The four parts, the key and all 11 scales, tempo, quantize, metronome and the looper. Lead plays 5 notes of a scale, like the Orba's own Lead; choose **Lead: all 7 notes** to hear modes such as Dorian on Lead too |
+| Sounds | All the factory sounds (with their covers if Artiphon Connect's sound library is on this PC). Pick one and press Load. **My sounds** is here too. Press **List what is on my Orba…** once: the app then offers exactly the sounds on your Orba, your own ones too. Your own sounds' names and covers come from `Documents\Artiphon\Common\Presets`, where Artiphon Connect keeps them. Until the listing, they and any sound pack sounds show as "Not checked". |
 | Mix | Volume, reverb and delay for each part |
 | Looper | Play, pause, record and erase loops (erasing always asks first) |
 | Note history | Keeps the notes you played in the last 15 minutes, so you can save a take after you play it |
@@ -78,6 +88,17 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 - It never removes the Bass sound you are using now.
 - It never removes a sound that one of your songs uses.
 - My sounds never sends, loads or removes a sound until you press a button and say yes.
+
+## Firmware
+
+The app was made and tested on Orba 2 firmware 1.1.17. The last Orba 2 firmware is 1.3.1, from July 2024. A tester on newer firmware reports that the app finds the Orba, changes its settings and loads sounds that are on it.
+
+Not tried yet on firmware newer than 1.1.17:
+
+- Sending and removing sounds in My sounds. If the Orba answers in a way the app does not expect, the transfer stops and the app goes read-only.
+- Key and scale. Firmware 1.3 added its own scale setting for each part (Chromatic, Diatonic or Pentatonic), so the pads may not follow the key and scale the app sets. The app sets scales the way the open [orba-protocol](https://github.com/holofermes/orba-protocol) notes describe: it writes the key and scale and the notes of each part's pads. No one has published how firmware 1.3's own scale setting is changed, so the app does not change it.
+
+The app does not read the Orba's firmware version, and it never changes the firmware.
 
 ## Your data
 

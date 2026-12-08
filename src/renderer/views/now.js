@@ -1,6 +1,7 @@
 // Play screen: the four parts, key + all 11 scales, tempo, quantize, metronome and the looper.
 import { PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
+import { LEAD_NOTE, LEAD_CHOICES } from '../leadwords.js';
 import { PARTS_UI, setActionDisabled } from '../ui.js';
 
 const CH_TO_PART = { 0: 'lead', 15: 'chord', 8: 'bass', 9: 'drum' };   // per-part MIDI mode channels
@@ -37,9 +38,14 @@ export default {
       onChange: v => actions.run('key.set', { root: v }, { source: 'click' }) });
     const scaleChips = ui.chips({ label: 'Scale', options: SCALES.map((n, i) => ({ label: n, value: i })), value: st().scale,
       onChange: v => actions.run('key.set', { scale: v }, { source: 'click' }) });
+    // The Lead choice (key.leadAll, leadwords.js): saved at once; with a 7-note scale and Control on, also sent now.
+    const leadAllNow = () => ctx.settings.get().leadAllNotes === true;
+    const leadChips = ui.chips({ label: 'Lead pads', options: LEAD_CHOICES, value: leadAllNow(),
+      onChange: all => actions.run('key.leadAll', { all }, { source: 'click' }) });
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Key and scale'),
-      h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el,
-        h('p', { class: 'sub', style: { margin: '12px 0 0' } }, 'Keys: K / Shift+K change the key, L / Shift+L change the scale. Dorian, Phrygian, Lydian, Mixolydian and Locrian were hidden in the old app.'))));
+      h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '12px' } }), leadChips.el,
+        h('p', { class: 'sub', style: { margin: '12px 0 0' } }, LEAD_NOTE),
+        h('p', { class: 'sub', style: { margin: '8px 0 0' } }, 'Keys: K / Shift+K change the key, L / Shift+L change the scale.'))));
 
     // ---- tempo + timing ----
     const tempo = ui.stepper({ label: 'Tempo', value: Math.round((st().tempo ?? 12000) / 100), min: 50, max: 200,
@@ -86,11 +92,12 @@ export default {
       }
       keyChips.set(rootOf(ds.key));
       scaleChips.set(ds.scale);
+      leadChips.set(leadAllNow());
       metro.set(ds.metronome);
       if (ds.tempo) tempo.set(Math.round(ds.tempo / 100));
       for (const b of el.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
     };
-    offs.push(store.subscribe(paint, ['device']));
+    offs.push(store.subscribe(paint, ['device', 'settings']));
     paint(store.get());
 
     // activity lights from the performance stream

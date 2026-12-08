@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const G = await import('../src/renderer/soundsgrid.js');
-const { SPOTS, SPOT_NAMES } = await import('../src/renderer/views/mysounds-model.js');
+const M = await import('../src/renderer/views/mysounds-model.js');
+const { SPOT_NAMES } = M;
 const { GRID_SHOTS, GRID_SHOT_RE, parseGridShot, GRID_RECT_NAMES } = await import('../src/renderer/views/sounds.js');
 const { parseGridLog, auditProblems, compareGrid } = await import('../tools/check-grid.mjs');
 const { createActions } = await import('../src/renderer/actions.js');
@@ -251,39 +252,29 @@ test('P3 fix W: every text the page info can show is read in full in the narrowe
   assert.match(s, /pageInfo\.title = `\$\{pageLineEl\.textContent\}\\n\$\{pageWhyFull\(\{ spot, reason, last: shown \}\)\}`;/);
 });
 
-test('Load against the frame\'s spots (SPEC 3.4, 8.4): grown by 8 px it overlaps no spot at --u 8 and 10; at --u 7 no spot centre is within 8 px', () => {
-  // The frame's unit by window size (its own media queries) and a spot in window pixels.
-  assert.equal(G.gridUnit(1360, 860), 10);
-  assert.equal(G.gridUnit(1300, 830), 10);
-  assert.equal(G.gridUnit(1299, 860), 8);
-  assert.equal(G.gridUnit(1360, 829), 8);
-  assert.equal(G.gridUnit(1088, 688), 8);
-  assert.equal(G.gridUnit(1087, 688), 7);
-  assert.equal(G.gridUnit(1088, 687), 7);
-  assert.equal(G.gridUnit(1000, 660), 7);
-  assert.deepEqual(G.FRAME_ORIGIN, { x: 232, y: 76 });
-  assert.deepEqual(G.spotRect('stop', 10), { x: 232 + 840, y: 76, w: 200, h: 80 });
-  assert.deepEqual(G.spotRect('main', 8, { x: 0, y: 0 }), { x: SPOTS.main.x * 8, y: SPOTS.main.y * 8, w: SPOTS.main.w * 8, h: SPOTS.main.h * 8 });
-  // Load where the grid fixes put it (measured by the grid hook): clear at every size.
-  assert.deepEqual(G.loadVsSpots({ x: 1119, y: 207, w: 200, h: 64 }, 10), []);
-  assert.deepEqual(G.loadVsSpots({ x: 847, y: 207, w: 200, h: 64 }, 8), []);
-  assert.deepEqual(G.loadVsSpots({ x: 759, y: 207, w: 200, h: 64 }, 7), []);
-  // Load as it was before (the detail panel's button at 1360 x 860): under two of the frame's spots.
-  assert.deepEqual(G.loadVsSpots({ x: 997, y: 427, w: 321, h: 84 }, 10), ['ans1', 'main']);
-  // 8 px of margin at --u 8: a gap of 7 is too near, 8 is clear (the stop spot ends at y 76 + 64 = 140).
-  assert.deepEqual(G.loadVsSpots({ x: 232 + 84 * 8, y: 147, w: 100, h: 20 }, 8), ['stop']);
-  assert.deepEqual(G.loadVsSpots({ x: 232 + 84 * 8, y: 148, w: 100, h: 20 }, 8), []);
-  assert.deepEqual(G.loadVsSpots({ x: 232 + 84 * 8, y: 147, w: 100, h: 20 }, 8, G.FRAME_ORIGIN, 6), [], 'the margin is a parameter');
-  // --u 7: touching an edge is allowed; covering a spot's centre (or coming within 8 px of it) is not.
-  const ans0 = G.spotRect('ans0', 7);
-  const cx = ans0.x + ans0.w / 2, cy = ans0.y + ans0.h / 2;
-  assert.deepEqual(G.loadVsSpots({ x: ans0.x, y: ans0.y - 60, w: 100, h: 62 }, 7), [], 'its top edge only');
-  assert.deepEqual(G.loadVsSpots({ x: cx - 50, y: cy - 20, w: 100, h: 40 }, 7), ['ans0']);
-  assert.deepEqual(G.loadVsSpots({ x: cx + 8, y: cy - 20, w: 100, h: 40 }, 7), ['ans0'], '8 px from the centre');
-  assert.deepEqual(G.loadVsSpots({ x: cx + 9, y: cy - 20, w: 100, h: 40 }, 7), []);
-  // No Load at all (hidden by display, or not there) is a failure of its own.
-  assert.deepEqual(G.loadVsSpots(null, 8), ['no Load']);
-  assert.deepEqual(G.loadVsSpots({ x: 0, y: 0, w: 0, h: 64 }, 8), ['no Load']);
+test('Load against My sounds\' spots (SPEC 3.4, 8.4): grown by 8 px it overlaps no spot of the frame on the same window', () => {
+  // The frame is #main's content box: #main at 216,64 (nav 216, header 64), padding 26 / 22.
+  const mainAt = (w, h, nav = 216) => ({ x: nav, y: 64, w: w - nav, h: h - 64 - 96 });
+  assert.deepEqual(G.frameBox({ x: 216, y: 64, w: 1144, h: 700 }), { x: 242, y: 86, w: 1092, h: 656 });
+  assert.deepEqual(G.frameBox({ x: 0, y: 0, w: 100, h: 50 }, { l: 10, t: 5, r: 10, b: 5 }), { x: 10, y: 5, w: 80, h: 40 });
+  assert.equal(G.frameBox(null), null);
+  const f1360 = G.frameBox(mainAt(1360, 860)), f1088 = G.frameBox(mainAt(1088, 688));
+  const L = M.frameLayout(f1360.w, f1360.h, 1360);
+  assert.deepEqual(G.spotRect('main', f1360, 1360), { x: f1360.x + L.spots.main.x, y: f1360.y + L.spots.main.y, w: L.spots.main.w, h: L.spots.main.h });
+  // Load where the grid puts it (measured by the grid hook): clear at both target sizes.
+  assert.deepEqual(G.loadVsSpots({ x: 1119, y: 207, w: 200, h: 64 }, f1360, 1360), []);
+  assert.deepEqual(G.loadVsSpots({ x: 847, y: 207, w: 200, h: 64 }, f1088, 1088), []);
+  // Load as it was before (the detail panel's button at the panel's foot): over Main.
+  assert.ok(G.loadVsSpots({ x: 997, y: 600, w: 321, h: 84 }, f1360, 1360).includes('main'));
+  // 8 px of margin: a gap of 7 under a bar spot is too near, 8 is clear (the bar ends at the frame's y + 64).
+  const where = G.spotRect('where', f1360, 1360), y0 = where.y + where.h;
+  assert.deepEqual(G.loadVsSpots({ x: where.x, y: y0 + 7, w: 100, h: 20 }, f1360, 1360), ['where']);
+  assert.deepEqual(G.loadVsSpots({ x: where.x, y: y0 + 8, w: 100, h: 20 }, f1360, 1360), []);
+  assert.deepEqual(G.loadVsSpots({ x: where.x, y: y0 + 7, w: 100, h: 20 }, f1360, 1360, 6), [], 'the margin is a parameter');
+  // No Load at all (hidden by display, or not there) and no frame are failures of their own.
+  assert.deepEqual(G.loadVsSpots(null, f1360, 1360), ['no Load']);
+  assert.deepEqual(G.loadVsSpots({ x: 0, y: 0, w: 0, h: 64 }, f1360, 1360), ['no Load']);
+  assert.deepEqual(G.loadVsSpots({ x: 0, y: 0, w: 10, h: 64 }, null, 1360), ['no frame']);
   assert.equal(SPOT_NAMES.length, 10);
 });
 
@@ -434,6 +425,156 @@ test('library: , . and Load say why they are refused (the device and the job), a
   // The library still names its "not on your Orba" line (the grid's reason, one text).
   const { NOT_ON_ORBA } = await import('../src/renderer/engines/library.js');
   assert.equal(NOT_ON_ORBA, G.NOT_ON_ORBA);
+});
+
+test('feedback 2026-12-08: before a listing the count is a stock Orba\'s; a sound only on the Orba is named so; a load the Orba does not confirm says so', async () => {
+  // The header: "on your Orba" only once a listing read this Orba's sounds.
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, checked: false }), '72 sounds, 51 on a stock Orba.');
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, checked: true }), '72 sounds, 51 on your Orba.');
+  assert.equal(G.metaLine({ part: 'bass', source: 'orba' }), 'Bass · only on your Orba');
+  assert.equal(G.metaLine({ part: 'bass', source: 'user' }), 'Bass · your library');
+  assert.match(G.LIST_TO_CHECK, /^To see what is on it, press List what is on my Orba…$/);
+  // loadWords: the name read back decides.
+  const { loadWords } = await import('../src/renderer/engines/library.js');
+  const e = { name: 'Orba 2 Bass', stem: 'Orba2Bass', _keys: ['orba2bass'], source: 'stock' };
+  assert.deepEqual(loadWords(e, 'bass', 'Other', 'Orba 2 Bass'), { ok: true, text: 'Loaded Orba 2 Bass into Bass.' });
+  assert.deepEqual(loadWords(e, 'bass', '', ''), { ok: true, text: 'Loaded Orba 2 Bass into Bass.' }, 'an Orba that names no sound at all: as before');
+  assert.deepEqual(loadWords(e, 'bass', 'Other', 'Other'), { ok: false, text: `Orba 2 Bass did not load: Bass still reports “Other”. ${G.LIST_TO_CHECK}` });
+  assert.deepEqual(loadWords(e, 'bass', 'Other', ''), { ok: false, text: `Orba 2 Bass may not have loaded: your Orba now reports no Bass sound. ${G.LIST_TO_CHECK}` });
+  assert.deepEqual(loadWords(e, 'bass', 'Other', 'Third'), { ok: false, text: 'Asked the Orba to load Orba 2 Bass into Bass; it now reports “Third”.' });
+  const own = { name: 'MyWob', stem: 'MyWob', _keys: ['mywob'], source: 'orba' };
+  assert.equal(loadWords(own, 'bass', 'Other', 'My Wobble Bass').ok, true, 'a sound only on the Orba may be named otherwise in its file');
+  assert.equal(loadWords(own, 'bass', 'Other', 'Other').ok, false);
+  assert.deepEqual(loadWords(own, 'bass', 'Other', 'Other'), { ok: false, text: `Bass still reports “Other”. If that is not MyWob, it did not load. ${G.LIST_TO_CHECK}` },
+    'a sound only on the Orba may be the one playing already: the words say both');
+  // again: this app loaded the same file into this part last, so an unchanged name is that sound still.
+  assert.equal(loadWords(e, 'bass', 'Other', 'Other', { again: true }).ok, true);
+  assert.equal(loadWords(own, 'bass', 'My Wob', 'My Wob', { again: true }).ok, true);
+  assert.equal(loadWords(e, 'bass', 'Other', '', { again: true }).ok, false, 'a blank name is never a load');
+  assert.equal(G.lastLine({ level: 'warn', name: 'MyWob', part: 'bass', text: loadWords(own, 'bass', 'Other', 'Other').text }), 'MyWob may not have loaded.');
+  // The page info's short words for them, at most two lines.
+  assert.equal(G.lastLine({ level: 'warn', name: 'Orba 2 Bass', part: 'bass', text: loadWords(e, 'bass', 'Other', 'Other').text }), 'Orba 2 Bass did not load.');
+  assert.equal(G.lastLine({ level: 'warn', name: 'Orba 2 Bass', part: 'bass', text: loadWords(e, 'bass', 'Other', '').text }), 'Orba 2 Bass may not have loaded.');
+  const texts = G.pageTexts({ names: ['Orba 2 Bass'] }).line2;
+  assert.ok(texts.includes('Orba 2 Bass did not load.') && texts.includes('Orba 2 Bass may not have loaded.'), 'the fit checks measure them');
+  // The library: the listed sounds the PC does not have show as "only on your Orba" and load; the stock sounds the
+  // listing did not find are not offered (app.js leaves them out of allowedFiles).
+  const library = (await import('../src/renderer/engines/library.js')).default;
+  const { STOCK_BASS_FILE } = await import('../src/renderer/engines/addsound.js');
+  const OWN = `MyWob_${'d'.repeat(32)}.artipreset`;
+  let st = { device: { status: 'ready', mode: 'control', state: { bassName: 'Old' } }, settings: {}, library: { presets: [], songs: [], loaded: true } };
+  let answer = 'My Wobble Bass';
+  const said = [];
+  const ctx = {
+    device: { state: {}, held: null, on: () => () => {}, selectPreset: async () => answer }, store: { get: () => st, set: p => { st = { ...st, ...p }; }, subscribe: () => () => {} },
+    actions: { define: () => {} }, ui: { status: (t, l) => said.push([t, l]), pushEscape: () => () => {} },
+    settings: { get: () => ({}), save() {} }, engines: {}, stockFiles: new Set([STOCK_BASS_FILE]), allowedFiles: new Set([OWN]),
+    orbaListed: new Map([[OWN, 'bass']]),
+  };
+  const lib = await library.install(ctx);
+  const mine = lib.get(OWN);
+  assert.equal(mine.name, 'MyWob');
+  assert.equal(mine.source, 'orba');
+  assert.equal(mine.onOrba, true);
+  assert.equal(mine.canLoad, true);
+  assert.equal(G.metaLine(mine), 'Bass · only on your Orba');
+  assert.equal(lib.get(STOCK_BASS_FILE).onOrba, false, 'a stock sound the listing did not find');
+  assert.deepEqual(lib.list({ part: 'bass', onlyOnOrba: true }).map(x => x.fileName), [OWN]);
+  await lib.load('bass', OWN);
+  assert.deepEqual(said.at(-1), ['Loaded MyWob into Bass.', 'info']);
+  st = { ...st, device: { ...st.device, state: { bassName: 'My Wobble Bass' } } };
+  assert.equal(lib.get(OWN).loaded, true, 'the name the Orba reported is kept, so its Loaded badge shows');
+  // The Orba keeps its old name: the load did not happen, and the status says how to check.
+  st = { ...st, device: { ...st.device, state: { bassName: 'Other' } } };
+  answer = 'Other';
+  await lib.load('bass', OWN);
+  assert.equal(said.at(-1)[1], 'warn');
+  assert.match(said.at(-1)[0], /^Bass still reports “Other”\. If that is not MyWob, it did not load\. To see what is on it, press List what is on my Orba…$/);
+});
+
+test('feedback 2026-12-08, round 2: before a listing, library sounds off the stock list are "not checked yet", never "not on your Orba"; the header counts them', async () => {
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, checked: false, hidden: 11 }), '72 sounds, 51 on a stock Orba, 11 not checked.');
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, checked: false, hidden: 0 }), '72 sounds, 51 on a stock Orba.');
+  assert.equal(G.bassNowLine(G.COUNTS_LONGEST), '1188 sounds, 1188 on a stock Orba, 1188 not checked.', 'the head fit measures the longest');
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, checked: true, hidden: 11 }), '72 sounds, 51 on your Orba.', 'after a listing nothing is waiting');
+  assert.equal(G.bassNowLine({ all: 72, onOrba: 51, checked: false, hidden: 11, match: { n: 2, of: 51, onOrba: true } }), '2 of 51 sounds on your Orba match.');
+  assert.equal(G.loadReason({ entry: { canLoad: false, whyNot: G.NOT_LISTED }, dev: { status: 'ready', mode: 'control' } }), G.NOT_LISTED);
+  assert.equal(G.loadReason({ entry: { canLoad: false, whyNot: G.NOT_ON_ORBA }, dev: { status: 'ready', mode: 'control' } }), G.NOT_ON_ORBA);
+  assert.equal(G.loadReason({ entry: { canLoad: false }, dev: { status: 'ready', mode: 'control' } }), G.NOT_ON_ORBA);
+  assert.equal(G.pageReason(G.NOT_LISTED), G.NOT_LISTED_SHORT);
+  assert.ok(G.pageTexts().line2.includes(G.NOT_LISTED_SHORT), 'the fit checks measure it');
+  assert.match(G.NOT_LISTED, /^This sound may be on your Orba, but the app has not checked yet\. To see what is on it, press List what is on my Orba…$/);
+  assert.deepEqual(G.badgeFor({ whyNot: G.NOT_LISTED }), ['Not checked', 'libonly']);
+  assert.deepEqual(G.badgeFor({ whyNot: G.NOT_LISTED }, true), ['In My sounds', 'mine'], 'a Connect sound keeps its own badge');
+  assert.deepEqual(G.badgeFor({ whyNot: G.NOT_ON_ORBA }), ['Library only', 'libonly']);
+  // The library: a custom preset in Documents\Artiphon\Common\Presets before and after a listing.
+  const library = (await import('../src/renderer/engines/library.js')).default;
+  const { STOCK_BASS_FILE } = await import('../src/renderer/engines/addsound.js');
+  const OWN = `MyLead_${'e'.repeat(32)}.artipreset`, CONNECT = `MyBass_${'f'.repeat(32)}.artipreset`, GONE = `OldLead_${'a'.repeat(32)}.artipreset`;
+  const presets = [{ fileName: OWN, part: 'lead', name: 'My Lead', source: 'user' }, { fileName: GONE, part: 'lead', name: 'Old Lead', source: 'user' },
+    { fileName: CONNECT, part: 'bass', name: 'My Bass', source: 'user', usesSamples: true }, { fileName: `Fac_${'b'.repeat(32)}.artipreset`, part: 'lead', name: 'Fac', source: 'factory' }];
+  let st = { device: { status: 'ready', mode: 'control', state: {} }, settings: {}, library: { presets, songs: [], loaded: true } };
+  const allowed = new Set([STOCK_BASS_FILE]);
+  const ctx = {
+    device: { state: {}, held: null, on: () => () => {}, selectPreset: async () => '' }, store: { get: () => st, set: p => { st = { ...st, ...p }; }, subscribe: () => () => {} },
+    actions: { define: () => {} }, ui: { status: () => {}, pushEscape: () => () => {} },
+    settings: { get: () => ({}), save() {} }, engines: {}, stockFiles: new Set([STOCK_BASS_FILE]), allowedFiles: allowed, orbaListed: null,
+  };
+  const lib = await library.install(ctx);
+  assert.equal(lib.get(OWN).whyNot, G.NOT_LISTED);
+  assert.equal(lib.get(`Fac_${'b'.repeat(32)}.artipreset`).whyNot, G.NOT_LISTED, 'a sound pack off the stock list is not checked either');
+  assert.equal(lib.get(STOCK_BASS_FILE).whyNot, '', 'a stock sound counts as on the Orba until a listing');
+  assert.equal(lib.notChecked('lead'), 3);
+  const rows = [{ source: 'connect', fileName: CONNECT, id: 'c1' }];
+  assert.equal(lib.notChecked('bass', rows), 0, 'a Connect sound loads from My sounds, so it is not counted');
+  assert.equal(lib.notChecked('bass'), 1);
+  await assert.rejects(lib.load('lead', OWN), /has not checked yet/);
+  // After a listing that found one of them: it loads; the other is not on the Orba (the listing said so).
+  allowed.clear(); allowed.add(OWN);
+  ctx.orbaListed = new Map([[OWN, 'lead']]);
+  assert.equal(lib.get(OWN).canLoad, true);
+  assert.equal(lib.get(OWN).whyNot, '');
+  assert.equal(lib.get(GONE).whyNot, G.NOT_ON_ORBA);
+  assert.equal(lib.get(STOCK_BASS_FILE).whyNot, G.NOT_ON_ORBA, 'a stock sound the listing did not find');
+  assert.equal(lib.notChecked('lead'), 0);
+});
+
+test('feedback 2026-12-08, round 2: the Lead choice is saved at once and sent only with Control on and a 7-note scale, from the key and scale the device holds then', async () => {
+  const { applyLeadAll, leadWords, LEAD_NOTE, LEAD_CHOICES } = await import('../src/renderer/leadwords.js');
+  const { padTable } = await import('../src/core/scales.js');
+  const sent = [], saved = [], said = [];
+  const device = { state: { key: 26, scale: 6 }, leadAllNotes: false, setKeyScale: async (root, scale, opts) => { sent.push([root, scale, opts]); } };
+  const io = { device, save: p => saved.push(p), status: t => said.push(t) };
+  assert.equal(await applyLeadAll({ all: true, control: true, ...io }), true);
+  assert.deepEqual(sent.at(-1), [2, 6, { journal: false, leadAll: true }], 'D Dorian again, not journaled');
+  assert.deepEqual(saved.at(-1), { leadAllNotes: true });
+  assert.equal(device.leadAllNotes, true);
+  assert.equal(said.at(-1), 'Lead plays all 7 notes of Dorian now.');
+  device.state = { key: 24, scale: 4 };
+  assert.equal(await applyLeadAll({ all: false, control: true, ...io }), false, 'a 5-note scale: nothing to send');
+  assert.equal(said.at(-1), 'Saved. Major Pentatonic has 5 notes, so Lead sounds the same either way.');
+  device.state = { key: 24, scale: 0 };
+  assert.equal(await applyLeadAll({ all: true, control: false, ...io }), false, 'Control off: saved only');
+  assert.equal(said.at(-1), 'Saved. Lead plays all 7 notes from the next key or scale change.');
+  assert.equal(sent.length, 1);
+  assert.equal(device.leadAllNotes, true);
+  device.setKeyScale = async () => { throw new Error('The Orba did not answer.'); };
+  await assert.rejects(applyLeadAll({ all: false, control: true, ...io }), /did not answer/, 'a failed send reaches the action, which says it');
+  assert.equal(leadWords({ all: false, scale: 6, sent: true }), 'Lead plays 5 notes of Dorian now.');
+  assert.match(LEAD_NOTE, /have not been checked by ear yet/);
+  assert.doesNotMatch(LEAD_NOTE, /tried on firmware/, 'no hint that older firmware was checked');
+  assert.deepEqual(LEAD_CHOICES.map(c => c.value), [false, true]);
+  assert.notEqual(padTable('lead', 2, 6, { leadAll: true }).join(), padTable('lead', 2, 6).join());
+  // The wiring: Play runs the action; app.js keeps key changes and the Lead choice in one order and hands the device the setting.
+  const now = readFileSync(new URL('../src/renderer/views/now.js', import.meta.url), 'utf8');
+  assert.match(now, /actions\.run\('key\.leadAll', \{ all \}, \{ source: 'click' \}\)/);
+  assert.doesNotMatch(now, /device\.setKeyScale/, 'Play never writes the key itself');
+  const app = readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
+  assert.match(app, /const keyScale = \(root, scale\) => inKeyOrder\(/);
+  assert.match(app, /run: \(\{ all \} = \{\}\) => inKeyOrder\(\(\) => applyLeadAll\(/);
+  assert.match(app, /store\.subscribe\(s => \{ device\.leadAllNotes = s\.settings\.leadAllNotes === true; \}, \['settings'\]\)/);
+  const set = readFileSync(new URL('../src/renderer/views/settings.js', import.meta.url), 'utf8');
+  assert.match(set, /await device\.setKeyScale\(rootOf\(b\.key\), b\.scale, \{ leadAll: false \}\)/, 'a restore puts back the Orba\'s own 5 Lead notes');
 });
 
 test('views/sounds.js (3.3, 3.4): hidden, never greyed; the grid\'s buttons never take aria-disabled; flat and square; one Load', () => {
@@ -1165,12 +1306,12 @@ test('P3 fixes 2 L3: while a search or a tag is set, the header and I say how ma
   // views/sounds.js: the header and I get the match count while a search or a tag is set.
   const s = stripComments(src('renderer/views/sounds.js'));
   assert.match(s, /const matchOf = b => \(b\.query \|\| b\.tag \? \{ n: b\.total, of: b\.unfiltered \?\? b\.total, onOrba: !!b\.onlyOnOrba, favorites: !!b\.onlyFavorites \} : null\);/);
-  assert.match(s, /bassNowLine\(\{ [^\n]*match: matchOf\(b\) \}\)/);
+  assert.match(s, /bassNowLine\(\{ [^\n]*match: matchOf\(b\)(, checked: !!store\.get\(\)\.addSound\?\.orbaFiles,\s+hidden: b\.onlyOnOrba \? lib\.notChecked\(b\.part, mineRows\(\)\) : 0)? \}\)/);
   assert.match(s, /gridWhere\(\{ [^\n]*match: matchOf\(b\) \}\)/);
   // It fits at every size: the grid hook measures the longest match sentence in the header (head fit), and
   // tools/check-grid.mjs requires "head fit: none" (above).
   assert.match(s, /log\(`head fit: \$\{bad\.length \? bad\.join\(' \| '\) : 'none'\}/);
-  assert.match(s, /for \(const t of \[matchLine\(MATCH_LONGEST\), matchLine\(\{ n: 1, of: 1 \}\)\]\) \{/);
+  assert.match(s, /for \(const t of \[matchLine\(MATCH_LONGEST\), matchLine\(\{ n: 1, of: 1 \}\), bassNowLine\(COUNTS_LONGEST\)\]\) \{/);
 });
 
 test('P3 fixes 2 L4: the grid hint names the keys in words (round 3, N-d: the keys the user set for the previous and the next sound)', async () => {

@@ -8,10 +8,11 @@
 import { PART_NAMES } from '../../core/registers.js';
 import { soundsModeOf, soundsSwitch } from '../soundsmode.js';
 import { mountMySounds, unmountMySounds, openInMySounds } from './mysounds.js';
+import { LIST_ORBA_LABEL } from '../engines/addsound.js';
 import {
-  FRAME_ORIGIN, gridUnit, loadVsSpots, artColor, badgeFor, mineRowFor, loadSpotFor, loadReason, previewReason, hiddenControls,
+  frameBox, loadVsSpots, artColor, badgeFor, mineRowFor, loadSpotFor, loadReason, previewReason, hiddenControls,
   bassNowLine, metaLine, pageLine, pageWhy, pageWhyFull, pageTexts, LOADWHY_LINES, focusAfterHide, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY,
-  loadTargetChanged, coverChanged, matchLine, MATCH_LONGEST, FIT_NAMES, gridHint,
+  loadTargetChanged, coverChanged, matchLine, MATCH_LONGEST, COUNTS_LONGEST, FIT_NAMES, gridHint,
 } from '../soundsgrid.js';
 
 /**
@@ -144,6 +145,7 @@ const CSS = `
 .snd-head { display: flex; align-items: baseline; gap: 16px; margin: 0 0 10px; min-width: 0; }
 .snd-head .h1 { margin: 0; flex: none; }
 .snd-libline { margin: 0; color: var(--text-2); min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.snd-head .snd-list { margin-left: auto; flex: none; align-self: center; }
 /* Rows 1 and 2 never wrap (Load's place then depends on the window size only); the search box shrinks to 160 px. */
 .snd-bar { display: flex; flex-wrap: nowrap; gap: 12px; align-items: center; margin: 0 0 12px; min-width: 0; }
 .snd-tabs { flex: none; flex-wrap: nowrap; }
@@ -192,6 +194,8 @@ const CSS = `
 .snd-art { position: absolute; inset: 0; display: grid; place-items: center; font: 700 34px var(--font-display); color: #151618; letter-spacing: 1px; }
 .snd-cover img, .snd-dcover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .snd-badge { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); padding: 2px 8px; border-radius: 0; font-size: 11.5px; font-weight: 700; background: rgba(12, 10, 16, .85); color: var(--text-2); border: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The chosen cover's thicker border leaves its badge 4 px less: "On your Orba" still fits at 1360 px. */
+#main .snd-card.sel .snd-badge { padding: 2px 6px; }
 .snd-badge.loaded, .snd-dbadge.loaded { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 .snd-badge.onorba, .snd-dbadge.onorba { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, transparent); }
 .snd-badge.libonly, .snd-dbadge.libonly { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
@@ -265,6 +269,8 @@ export const parseGridShot = file => {
   const segs = m[1].toLowerCase().split('-').filter(x => !GRID_SIZE_SEGMENT.test(x));
   return segs.length ? { name: segs.join('-') } : null;
 };
+/** The details text of a sound a listing found on the Orba that this PC does not have (feedback 2026-12-08). */
+export const ORBA_ONLY_DESC = 'This sound is on your Orba, but not in the sound library on this PC, so its details and cover are not known.';
 /**
  * shot -> its recipe: part (the tab), query (a search), page (0-based), connect (--mock-connect=pc: the "On my
  * Orba" filter off and MockConn1 chosen), mineBass (--mock-sounds=1: the simulated Orba reports My sounds' first
@@ -276,6 +282,9 @@ export const GRID_SHOTS = Object.freeze({
   connect: { part: 'bass', connect: true }, 'mine-bass': { part: 'bass', mineBass: true },
   // Not in the compared set: Open in My sounds pressed (the frame opens on MockConn1's own screen).
   'connect-open': { part: 'bass', connect: true, press: true },
+  // Not in the compared set (feedback 2026-12-08): the simulated Orba listed (no confirm in a shot), then its own Bass
+  // sound that this PC does not have (MockUsed1) chosen.
+  listed: { part: 'bass', list: true },
 });
 /** The rectangles the hook logs, by name (data-g on the grid's own elements; nav = the nav's Stop all sound). */
 export const GRID_RECT_NAMES = Object.freeze(['head', 'row1', 'row2', 'tabs', 'search', 'clear', 'filters', 'tags', 'load', 'pager', 'prev',
@@ -298,7 +307,17 @@ async function runGridHook(el, ctx, want) {
   log(`shot ${want.name}${GRID_SHOTS[want.name] ? '' : ' (no recipe)'}`);
   if (lib && (await until(() => lib.libraryLoaded(), Math.max(500, reportAt - performance.now() - 600)))) {
     try {
+      if (recipe.list) {
+        await ctx.actions.run('addsound.listOrba', { auto: true }, { source: 'click' });
+        await until(() => A().job?.phase === 'idle' && !!A().orbaFiles, 20000);
+        log(`listed: ${A().lastList?.text || A().job?.error?.text || '-'}`);
+      }
       if (recipe.part) lib.showPart(recipe.part);
+      if (recipe.list) {
+        const own = lib.list({ part: recipe.part }).find(e => e.source === 'orba');
+        log(`only on the Orba: ${own ? own.name : 'none'}`);
+        if (own) lib.select(own.fileName);
+      }
       if (recipe.query) lib.setQuery(recipe.query);
       for (let i = 0; recipe.page != null && lib.browse().page !== recipe.page && i < 40; i++) lib.turnPage(+1);
       if (recipe.connect) {
@@ -346,13 +365,12 @@ async function runGridHook(el, ctx, want) {
   log(`nav stop: ${fmt(box(stop))}`);
   log('rects', GRID_RECT_NAMES.map(n => `${n}=${fmt(box(nodeOf(n)))}`).join(' '));
   const hidden = n => !n || !n.isConnected || !n.getClientRects().length || getComputedStyle(n).visibility === 'hidden';
-  // Load against the frame's spots: --u by the window size, the origin as the frame's (#main + 16, + 12).
-  const mr = main?.getBoundingClientRect();
-  const origin = mr ? { x: Math.round(mr.left) + 16, y: Math.round(mr.top) + 12 } : FRAME_ORIGIN;
-  const u = gridUnit(innerWidth, innerHeight);
+  // Load against My sounds' spots: its frame is #main's content box on this window.
+  const ms = main ? getComputedStyle(main) : null;
+  const frame = main ? frameBox(box(main), { l: parseFloat(ms.paddingLeft), t: parseFloat(ms.paddingTop), r: parseFloat(ms.paddingRight), b: parseFloat(ms.paddingBottom) }) : null;
   const loadEl = nodeOf('load');
-  const hits = loadVsSpots(box(loadEl), u, origin);
-  log(`load-vs-spots: ${hits.length ? hits.join(', ') : 'none'} | --u ${u}px | origin ${origin.x},${origin.y} | load ${hidden(loadEl) ? 'hidden' : 'shown'}: ${loadEl?.textContent?.trim() || '-'}`);
+  const hits = loadVsSpots(box(loadEl), frame, innerWidth);
+  log(`load-vs-spots: ${hits.length ? hits.join(', ') : 'none'} | frame ${fmt(frame)} | load ${hidden(loadEl) ? 'hidden' : 'shown'}: ${loadEl?.textContent?.trim() || '-'}`);
   const root = el.querySelector('.snd');
   const nameOf = b => (b.getAttribute('aria-label') || b.textContent || b.tagName).trim().replace(/\s+/g, ' ').slice(0, 40);
   const greyed = root ? [...root.querySelectorAll('[aria-disabled="true"]')].map(nameOf) : [];
@@ -396,7 +414,7 @@ async function runGridHook(el, ctx, want) {
   if (head && !hidden(head)) {
     const keepHead = head.textContent;
     const bad = [];
-    for (const t of [matchLine(MATCH_LONGEST), matchLine({ n: 1, of: 1 })]) {
+    for (const t of [matchLine(MATCH_LONGEST), matchLine({ n: 1, of: 1 }), bassNowLine(COUNTS_LONGEST)]) {
       head.textContent = `${t} …`;
       if (head.scrollWidth > head.clientWidth + 0.5) bad.push(`"${t}" ${head.scrollWidth}>${head.clientWidth}`);
     }
@@ -435,7 +453,11 @@ function mountGrid(el, ctx) {
 
     // ---- header ----
     const libLine = h('p', { class: 'snd-libline' }, '');
-    root.append(h('div', { class: 'snd-head', 'data-g': 'head' }, h('h1', { class: 'h1' }, 'Sounds'), libLine));
+    // Feedback 2026-12-08: the listing tells the app which sounds are on this Orba (Load offers only those, the user's
+    // own too). It opens My sounds, where the listing runs.
+    const listBtn = button('sounds.listOrba', { label: LIST_ORBA_LABEL, cls: 'snd-list' });
+    listBtn.dataset.g = 'list';
+    root.append(h('div', { class: 'snd-head', 'data-g': 'head' }, h('h1', { class: 'h1' }, 'Sounds'), libLine, listBtn));
 
     // ---- row 1: part tabs + search ----
     const tabs = ui.chips({ label: 'Part', value: lib.browse().part, options: lib.TAB_PARTS.map(p => ({ label: PART_NAMES[p], value: p })),
@@ -723,7 +745,7 @@ function mountGrid(el, ctx) {
       previewBtn.title = `Play a 2-second preview of the sound loaded in ${part}`;
       why.textContent = pWhy || '';
       why.hidden = !pWhy;
-      dDesc.textContent = e.description || (e.inLibrary ? '' : 'This sound is on a stock Orba 2, but its details and cover are not in the sound library on this PC.');
+      dDesc.textContent = e.description || (e.inLibrary ? '' : e.source === 'orba' ? ORBA_ONLY_DESC : 'This sound is on a stock Orba 2, but its details and cover are not in the sound library on this PC.');
       dDesc.hidden = !dDesc.textContent;
       auditionChips.set(!!ctx.settings.get().audition);
       paintGestures(e);
@@ -797,7 +819,8 @@ function mountGrid(el, ctx) {
       const c = lib.counts(b.part);
       // L3: while a search or a tag is set, the header says how many match (the tab's counts are not that number).
       libLine.textContent = !lib.libraryLoaded() ? LIBRARY_READING : !lib.libraryCount() ? NO_LIBRARY
-        : bassNowLine({ bassName: store.get().device?.state?.bassName || '', rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b) });
+        : bassNowLine({ bassName: store.get().device?.state?.bassName || '', rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b), checked: !!store.get().addSound?.orbaFiles,
+          hidden: b.onlyOnOrba ? lib.notChecked(b.part, mineRows()) : 0 });
       libLine.title = libLine.textContent;
       const km = ctx.keymap?.() || {};
       hintEl.textContent = gridHint({ prev: km['sound.prev'], next: km['sound.next'] });

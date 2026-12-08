@@ -2932,7 +2932,15 @@ test('P1 listing (4.3): List what is on my Orba… asks first, only reads, recor
     assert.deepEqual(h.store.get().settings.orbaSeen, seen, 'kept in settings');
     assert.equal(h.api.orba().changed, false);
     assert.equal(orbaOk(h), true);
-    assert.ok(h.statuses.includes('This app now knows your Orba. If it was updated, the first load of each size of sound warns you again. Listed just now: 1 of your sounds is on your Orba.'), h.statuses.slice(-3).join(' | '));
+    const said = h.statuses.find(x => x.startsWith('This app now knows your Orba. If it was updated, the first load of each size of sound warns you again. Listed just now: 1 of your sounds is on your Orba.'));
+    assert.ok(said, h.statuses.slice(-3).join(' | '));
+    // Feedback 2026-12-08: the sound files of every part folder, for the Sounds screen, and how many there are.
+    assert.match(said, / Your Orba has \d+ sounds(, \d+ of them not stock)?\. The Sounds screen now loads only these\.$/);
+    const of = h.A().orbaFiles;
+    assert.equal(of.version, MOCK_CONTENT_VERSION);
+    assert.deepEqual(Object.keys(of.parts), ['drum', 'bass', 'chord', 'lead']);
+    assert.ok(of.parts.bass.length > 0 && of.parts.drum.length > 0, JSON.stringify(of.parts));
+    assert.deepEqual(h.store.get().settings.orbaFiles, of, 'kept in settings');
     assert.equal(h.A().lastList.version, MOCK_CONTENT_VERSION);
     assert.deepEqual(h.A().lastList.rows.find(r => r.id === MS.id)?.result, 'all');
     assert.ok(h.busy.includes(E.LISTING_TITLE));
@@ -2943,8 +2951,127 @@ test('P1 listing (4.3): List what is on my Orba… asks first, only reads, recor
     // Again: nothing new to know.
     const k = h.statuses.length;
     assert.equal(await h.run('addsound.listOrba'), true);
-    assert.ok(h.statuses.slice(k).includes('Listed just now: 1 of your sounds is on your Orba.'));
+    assert.ok(h.statuses.slice(k).some(x => x.startsWith('Listed just now: 1 of your sounds is on your Orba. Your Orba has ')));
     assert.ok(!h.statuses.slice(k).some(x => /now knows your Orba/.test(x)));
+  } finally { h.done(); }
+});
+
+// ==== feedback 2026-12-08: what is on the Orba, per part, for the Sounds screen (settings.orbaFiles) ====
+const HEX = n => String(n).repeat(32).slice(0, 32);
+const ORBA_FILES = (o = {}) => ({ version: SEEN_VERSION, at: '2026-12-08T10:00:00.000Z',
+  parts: { drum: [`Kit_${HEX(1)}.artipreset`], bass: [`Low_${HEX(2)}.artipreset`], chord: [], lead: [`Electro-Acoustic_${HEX(3)}.artipreset`] }, ...o });
+
+test('orbaFiles (feedback 2026-12-08): cleanOrbaFiles keeps only sound file names of the four parts, for a 40-digit version; the count and its words', () => {
+  assert.equal(E.cleanOrbaFiles(null), null);
+  assert.equal(E.cleanOrbaFiles([]), null);
+  assert.equal(E.cleanOrbaFiles({ version: 'short', parts: {} }), null, 'no version, no list');
+  assert.equal(E.cleanOrbaFiles({ version: SEEN_VERSION }), null, 'no parts, no list');
+  const c = E.cleanOrbaFiles({ version: SEEN_VERSION.toUpperCase(), at: 7, parts: {
+    bass: [`B_${HEX(2)}.artipreset`, `B_${HEX(2)}.artipreset`, `tmp_B_${HEX(2)}.artipreset`, `._B_${HEX(2)}.artipreset`, 'a.wav', 5, `../x_${HEX(2)}.artipreset`],
+    lead: 'nope', other: [`O_${HEX(4)}.artipreset`] } });
+  assert.deepEqual(c, { version: SEEN_VERSION, at: null, parts: { drum: [], bass: [`B_${HEX(2)}.artipreset`], chord: [], lead: [] } });
+  assert.deepEqual(E.orbaFilesCount(ORBA_FILES(), new Set([`Kit_${HEX(1)}.artipreset`])), { all: 3, own: 2 });
+  assert.deepEqual(E.orbaFilesCount(ORBA_FILES(), new Set([`kit_${HEX(1)}.ARTIPRESET`])), { all: 3, own: 2 }, 'stock names match in any case');
+  assert.equal(E.orbaFilesText({ all: 180, own: 3 }), 'Your Orba has 180 sounds, 3 of them not stock. The Sounds screen now loads only these.');
+  assert.equal(E.orbaFilesText({ all: 1, own: 0 }), 'Your Orba has 1 sound. The Sounds screen now loads only these.');
+});
+
+test('listedSounds (the review of 2026-12-08): the listed sounds in the stock or library spelling; My sounds\' own sounds are left out (they load only from My sounds)', () => {
+  const STOCK = `Orba2Bass_${HEX(9)}.artipreset`, LIB = `Pad_${HEX(8)}.artipreset`, OWN = `Theirs_${HEX(7)}.artipreset`;
+  const APP = `Wob_${HEX(6)}.artipreset`, CONN = `Conn_${HEX(5)}.artipreset`;
+  const files = { version: SEEN_VERSION, parts: { drum: [], bass: [STOCK.toLowerCase(), OWN, APP, CONN.toUpperCase().replace('.ARTIPRESET', '.artipreset')], chord: [LIB.toLowerCase()], lead: [] } };
+  const rows = [{ id: 'a', source: 'app', stem: 'Wob' }, { id: 'c', source: 'connect', fileName: CONN }];
+  const got = E.listedSounds(files, { stock: new Set([STOCK]), library: [{ fileName: LIB, part: 'chord' }], rows });
+  assert.deepEqual([...got], [[STOCK, 'bass'], [OWN, 'bass'], [LIB, 'chord']], 'stock and library spelling; this app\'s Wob and the Connect sound are left out');
+  // A stock file is never left out, even when a sound of this app has its stem.
+  assert.deepEqual([...E.listedSounds(files, { stock: new Set([STOCK]), rows: [{ source: 'app', stem: 'Orba2Bass' }] })].map(([f]) => f).includes(STOCK), true);
+  assert.equal(E.listedSounds(null).size, 0);
+  assert.equal(E.mineKeyOf(rows), 'a:wob|c:' + CONN.toLowerCase());
+  assert.equal(E.mineKeyOf(null), '');
+});
+
+test('orbaFiles (the review of 2026-12-08): Remove then Keep it leaves the list as it was; a remove drops the sound', async () => {
+  const LOW = `Low_${HEX(2)}.artipreset`;
+  const files = ORBA_FILES({ parts: { drum: [], bass: [LOW, PRESET], chord: [], lead: [] } });
+  const box = { confirm: () => false };
+  const h = await rmReal(box, { settings: { orbaFiles: files } });
+  try {
+    assert.deepEqual(h.A().orbaFiles?.parts.bass, [PRESET, LOW], 'sorted');
+    await h.run('addsound.remove');
+    await settle();
+    assert.ok(box.calls.some(c => c[0] === 'check'), 'the pre-check ran');
+    assert.ok(!box.calls.some(c => c[0] === 'remove'), 'Keep it: nothing was removed');
+    assert.deepEqual(h.A().orbaFiles?.parts.bass, [PRESET, LOW], 'the sound is still on the Orba, so it stays in the list');
+    box.confirm = () => true;
+    assert.equal(await h.run('addsound.remove'), true);
+    await settle();
+    assert.ok(box.calls.some(c => c[0] === 'remove'));
+    assert.deepEqual(h.A().orbaFiles?.parts.bass, [LOW], 'removed: the Sounds screen no longer offers it');
+  } finally { h.done(); }
+});
+
+test('orbaFiles (the review of 2026-12-08): a listing whose version this app cannot keep says the Sounds screen still offers the stock list', async () => {
+  const box = { calls: [] };
+  const parts = { drum: [], bass: [`New_${HEX(5)}.artipreset`], chord: [], lead: [] };
+  const h = await harnessFor(box, { settings: {}, sounds: [savedSound(ON)], transfer: ladderTransfer(box, {
+    listOnOrba: async (t, rows) => ({ version: 'v1.3.1 factory content', complete: true, rows: rows.map(r => ({ id: r.id, result: 'none' })), unnamedFolders: 0, presets: parts, mode: 'control' }),
+  }) });
+  try {
+    await h.run('addsound.listOrba');
+    assert.equal(h.A().orbaFiles, null);
+    assert.ok(!h.statuses.some(x => /now loads only these/.test(x)), h.statuses.slice(-2).join(' | '));
+    assert.ok(h.statuses.some(x => x.endsWith(E.ORBA_FILES_NOT_KEPT)), h.statuses.slice(-2).join(' | '));
+  } finally { h.done(); }
+});
+
+test('orbaFiles (feedback 2026-12-08): published for the content version this app knows; another version, or a changed Orba, publishes none', async () => {
+  const box = { calls: [] };
+  const h = await harnessFor(box, { settings: { orbaSeen: ORBA_SEEN(), orbaFiles: ORBA_FILES() }, sounds: [savedSound(ON)], transfer: ladderTransfer(box) });
+  try {
+    assert.deepEqual(h.A().orbaFiles, ORBA_FILES(), 'the saved list, for the Orba this app knows');
+  } finally { h.done(); }
+  const box2 = { calls: [] };
+  const h2 = await harnessFor(box2, { settings: { orbaSeen: ORBA_SEEN(), orbaFiles: ORBA_FILES({ version: 'b'.repeat(40) }) }, sounds: [savedSound(ON)], transfer: ladderTransfer(box2) });
+  try {
+    assert.equal(h2.A().orbaFiles, null, 'a list of another content version is not used');
+  } finally { h2.done(); }
+  // A listing that finds another version and no part folders (an older listing result) keeps no list.
+  const box3 = { calls: [] };
+  const h3 = await harnessFor(box3, { settings: { orbaSeen: ORBA_SEEN(), orbaFiles: ORBA_FILES() }, sounds: [savedSound(ON)], transfer: ladderTransfer(box3, {
+    listOnOrba: async (t, rows) => ({ version: 'c'.repeat(40), complete: true, rows: rows.map(r => ({ id: r.id, result: 'none' })), unnamedFolders: 0 }),
+  }) });
+  try {
+    assert.deepEqual(h3.A().orbaFiles, ORBA_FILES());
+    assert.equal(await h3.run('addsound.listOrba'), true);
+    assert.equal(h3.A().orbaFiles, null, 'the Orba has another version now: the old list is not used');
+    assert.ok(!h3.statuses.some(x => /The Sounds screen now loads only these/.test(x)), 'no count without part folders');
+  } finally { h3.done(); }
+  // A complete listing with part folders replaces the list.
+  const box4 = { calls: [] };
+  const parts = { drum: [], bass: [`New_${HEX(5)}.artipreset`], chord: [`Pad_${HEX(6)}.artipreset`], lead: [] };
+  const h4 = await harnessFor(box4, { settings: { orbaSeen: ORBA_SEEN() }, sounds: [savedSound(ON)], transfer: ladderTransfer(box4, {
+    listOnOrba: async (t, rows) => ({ version: SEEN_VERSION, complete: true, rows: rows.map(r => ({ id: r.id, result: 'none' })), unnamedFolders: 0, presets: parts, mode: 'control' }),
+  }) });
+  try {
+    assert.equal(h4.A().orbaFiles, null, 'not listed yet');
+    assert.equal(await h4.run('addsound.listOrba'), true);
+    assert.deepEqual(h4.A().orbaFiles?.parts, parts);
+    assert.ok(h4.statuses.some(x => x.endsWith('Your Orba has 2 sounds, 2 of them not stock. The Sounds screen now loads only these.')), h4.statuses.slice(-2).join(' | '));
+  } finally { h4.done(); }
+});
+
+test('orbaFiles (feedback 2026-12-08): a sound this app sends joins the Bass list (the Sounds screen offers it at once)', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { settings: { orbaFiles: ORBA_FILES() }, actionsExtra: soundLoadFake(loads) });
+  try {
+    assert.deepEqual(h.A().orbaFiles?.parts.bass, [`Low_${HEX(2)}.artipreset`]);
+    const wav = sawWav(55, 0.5);
+    await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
+    assert.equal(await h.run('addsound.send'), true);
+    await settle();
+    const bass = h.A().orbaFiles?.parts.bass || [];
+    assert.equal(bass.length, 2, JSON.stringify(bass));
+    assert.ok(bass.some(x => /^Wob_[0-9a-f]{32}\.artipreset$/.test(x)), JSON.stringify(bass));
   } finally { h.done(); }
 });
 
