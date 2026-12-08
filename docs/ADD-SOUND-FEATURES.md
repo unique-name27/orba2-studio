@@ -63,7 +63,9 @@ before the Orba is written to; only the screens around it are fewer.
 - **One press for a new sound.** "Put {t} on my Orba…" asks once ("Put {t} on your Orba and use it as your Bass?"),
   with the load's warning in the same question. After the send, the load starts by itself: Sending, then Loading,
   then Keep or Put back. If the load cannot start (for example the battery is low), the sound stays on the Orba and
-  the line says why; "Use {t} as my Bass…" is still on its screen.
+  the line says why; "Use {t} as my Bass…" is still on its screen. "Send {t} to my Orba…" on a sound that is on
+  this PC only (never sent, or removed) works the same way: one question, then sent, loaded, Keep or Put back.
+  "Finish sending" (after a Stop) and sounds made in Artiphon Connect still only send.
 - **The four things are one line, not a screen.** The "Check four things" screen is gone. The first send, load or
   remove of each app run (and the first after an unplug) adds one line to its question: no phone on Bluetooth, the
   cable straight into this PC (no hub), no restart, hands off the cable. Its Yes counts as the four.

@@ -427,6 +427,8 @@ test('a Connect sound\'s check is worded as what it does: it writes what is miss
     mySounds: [{ id: 'connect:x', source: 'connect', title: 'INCEPTION', stateKey: 'connect' }] } }, 0);
   assert.equal(rec.steps[2].text, 'Then press Send INCEPTION to my Orba.');
   assert.equal(E.resumeWording({ source: 'app', title: 'Bass1', stateKey: 'stopped' }, plan).title, 'Finish sending Bass1?');
+  assert.equal(E.resumeWording({ source: 'app', title: 'Bass1', stateKey: 'stopped' }, plan).confirmLabel, 'Finish sending');
+  // Simple screens (2026-12-07): only a sound on this PC only that did not work as the Bass is asked this (sendUsesIt).
   assert.equal(E.resumeWording({ source: 'app', title: 'Bass1', stateKey: 'pc' }, plan).confirmLabel, 'Put it on the Orba');
   const view = readFileSync(new URL('../src/renderer/views/mysounds.js', import.meta.url), 'utf8');
   assert.doesNotMatch(view, /Check it on the Orba/, 'the view uses the engine\'s labels');
@@ -2644,6 +2646,102 @@ test('simple screens: a new sound whose load cannot start after its send stays o
     assert.equal(h.A().loadNext, null);
     assert.match(h.statusLog.at(-1).t, /^Wob is on your Orba, but it was not loaded: /);
     assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'orbawait-battery', 'USE, under its battery card');
+  } finally { h.done(); }
+});
+
+test('simple screens: Send {t} to my Orba… on a sound on this PC only puts it on and uses it as the Bass after one question; Finish sending loads nothing', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { actionsExtra: soundLoadFake(loads), sounds: [savedSound()] });
+  try {
+    await h.run('addsound.select', { id: ID });
+    assert.equal(h.row(ID).stateKey, 'pc');
+    const n = h.confirms.length;
+    assert.equal(await h.run('addsound.resume', { id: ID }), true);
+    await settle();
+    assert.equal(h.confirms.length, n + 1, 'one question for both');
+    assert.equal(h.confirms.at(-1).title, 'Put Bass1 on your Orba and use it as your Bass?');
+    assert.equal(h.confirms.at(-1).confirmLabel, 'Put it on and use it');
+    assert.match(bodyText(h.confirms.at(-1)), /^This sends 9 sound files and its settings file \(.*\) to the Orba and reads every file back to check it \(about 1 minute\)\. Then it loads Bass1 as your Bass sound\. This cannot be made fully safe\./);
+    assert.deepEqual(box.calls.map(c => c[0]), ['install', 'load']);
+    assert.ok(h.statusLog.some(x => x.t === 'Bass1 is on your Orba. Every file was checked. Now it loads as your Bass sound.'));
+    assert.equal(h.A().loadNext, null);
+    assert.equal(h.A().lastLoad?.title, 'Bass1');
+    assert.equal(h.A().lastLoad?.decision, null, 'the Keep question is next');
+    assert.equal(h.store.get().device.state.bassName, 'Bass1');
+  } finally { h.done(); }
+  // Finish sending (a send that stopped part way) asks its own question and loads nothing.
+  const box2 = { calls: [] };
+  const h2 = await unlocked(box2, { sounds: [savedSound({ lastResult: 'stopped 3 of 10' })] });
+  try {
+    await h2.run('addsound.select', { id: ID });
+    assert.equal(await h2.run('addsound.resume', { id: ID }), true);
+    await settle();
+    assert.equal(h2.confirms.at(-1).title, 'Finish sending Bass1?');
+    assert.deepEqual(box2.calls.map(c => c[0]), ['install']);
+    assert.equal(h2.A().lastLoad, null);
+  } finally { h2.done(); }
+});
+
+test('simple screens review 2: which sends go on to load (sendUsesIt); a Stop, a late Stop or a part-way send loads nothing on both paths; a sound that did not work is only sent', async () => {
+  // The rule, for every kind of row.
+  const app = (o = {}) => ({ source: 'app', title: 'Bass1', stateKey: 'pc', ...o });
+  assert.equal(E.sendUsesIt(app()), true);
+  assert.equal(E.sendUsesIt(app({ stateKey: 'stopped' })), false, 'Finish sending');
+  assert.equal(E.sendUsesIt(app({ stateKey: 'onorba' })), false);
+  assert.equal(E.sendUsesIt(app({ failedAt: '2026-12-01T10:00:00.000Z' })), false, 'did not work as the Bass');
+  assert.equal(E.sendUsesIt(app({ lastResult: 'load failed 2026-12-01' })), false, 'the old did-not-work mark');
+  assert.equal(E.sendUsesIt({ source: 'connect', title: 'INCEPTION', stateKey: 'connect' }), false, 'a Connect sound');
+  assert.equal(E.sendUsesIt(null), false);
+  const ok = { status: 'written', readBackEqual: true, listed: true };
+  const all = { wavs: Array.from({ length: 9 }, () => ok), preset: ok, presetAlreadyThere: false };
+  // how: stop (Stop inside the send, after the last file), late (Stop after the send returned, while the row is
+  // written: the job still says sending), part (a Stop after 4 files). path: a new sound (send) or Send again (resume).
+  for (const path of ['send', 'resume']) for (const how of ['stop', 'late', 'part']) {
+    const what = `${path} ${how}`;
+    const box = { calls: [] }, loads = [];
+    const h = await unlocked(box, { actionsExtra: soundLoadFake(loads), sounds: path === 'resume' ? [savedSound()] : [], transfer: ladderTransfer(box, { installAndVerify: async () => {
+      box.calls.push(['install']);
+      if (how === 'late') return { ok: true, mode: 'control', rate: { bytes: 2000, ms: 1000 } };
+      await box.h.run('addsound.stop');
+      throw Object.assign(new Error('Stopped: you asked to stop.'), { kind: 'cancel', details: how === 'part' ? { wavs: Array.from({ length: 4 }, () => ok), preset: null } : all });
+    } }) });
+    try {
+      if (how === 'late') {
+        const orig = h.ctx.host.sounds.update;
+        h.ctx.host.sounds.update = async (id, patch) => { if (patch?.lastResult === 'on the Orba') await h.run('addsound.stop'); return orig(id, patch); };
+      }
+      if (path === 'send') {
+        const wav = sawWav(55, 0.5);
+        await withDecoder(() => h.run('addsound.drop', { name: 'Bass1.wav', size: wav.length, bytes: wav }));
+        assert.equal(await h.run('addsound.send'), true, what);
+      } else {
+        await h.run('addsound.select', { id: ID });
+        assert.equal(await h.run('addsound.resume', { id: ID }), true, what);
+      }
+      await settle();
+      assert.deepEqual(box.calls.map(c => c[0]), ['install'], `${what}: no load`);
+      assert.equal(h.A().lastLoad, null, what);
+      assert.equal(h.A().loadNext, null, what);
+      const row = h.A().mySounds.find(r => r.title === 'Bass1');
+      assert.equal(row?.stateKey, how === 'part' ? 'stopped' : 'onorba', what);
+      if (how !== 'part') {
+        assert.ok(h.statusLog.some(x => x.t === 'Bass1 is on your Orba. Every file was checked. Nothing is loaded yet. Next: use it as your Bass sound.'), what);
+        assert.equal(V.screenFor(h.store.get(), { place: path === 'send' ? 'flow' : 'sound' }, liveEnvOf(h)).key, path === 'send' ? 'use' : 'sound', what);
+      }
+    } finally { h.done(); }
+  }
+  // A sound that did not work as the Bass and was removed: Send again asks the send-only question and loads nothing.
+  const box = { calls: [] };
+  const h = await unlocked(box, { sounds: [savedSound({ failedAt: '2026-12-01T10:00:00.000Z', removedAt: '2026-12-02T10:00:00.000Z', lastResult: 'removed', installedAt: null })] });
+  try {
+    await h.run('addsound.select', { id: ID });
+    assert.equal(h.row(ID).stateKey, 'pc', JSON.stringify(h.row(ID)));
+    assert.equal(await h.run('addsound.resume', { id: ID }), true);
+    await settle();
+    assert.equal(h.confirms.at(-1).title, 'Put Bass1 on your Orba?');
+    assert.equal(h.confirms.at(-1).confirmLabel, 'Put it on the Orba');
+    assert.deepEqual(box.calls.map(c => c[0]), ['install']);
+    assert.equal(h.A().lastLoad, null);
   } finally { h.done(); }
 });
 

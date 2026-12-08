@@ -54,6 +54,12 @@ export const connectResumeName = title => `Send ${title} to my Orba`;
 export const verifyLabel = title => `Check ${title} on my Orba…`;
 /** SOUND's Send for a sound on this PC only (addsound.resume, SPEC 4.2). */
 export const sendLabel = title => `Send ${title} to my Orba…`;
+/**
+ * Simple screens (2026-12-07): Send {t} to my Orba… on a sound of this app that is on this PC only (never sent, or
+ * removed) puts it on and uses it as the Bass, like a new sound. Not for a sound that did not work as the Bass (the
+ * load would be refused: "Do not load it again"), a send that stopped part way (Finish sending) or a Connect sound.
+ */
+export const sendUsesIt = row => !!row && row.source === 'app' && row.stateKey === 'pc' && !row.failedAt && !/^load failed/.test(String(row.lastResult || ''));
 /** Try {t} again… (addsound.tryAgain, SPEC 4.2): the load of a sound that did not work. */
 export const tryAgainLabel = title => `Try ${title} again…`;
 /** Its confirm's extra line (SPEC 4.2). */
@@ -1363,6 +1369,8 @@ export function resumeWording(row, plan, bytesPerMs = null) {
       confirmLabel: buttonName('connect'),
     };
   }
+  // A sound on this PC only that sendUsesIt takes asks the send-and-use question instead (the engine's putAndUseWording);
+  // this one is for one that did not work as the Bass: it is only sent.
   const pc = row.stateKey === 'pc';
   return {
     title: pc ? `Put ${row.title} on your Orba?` : `Finish sending ${row.title}?`,
@@ -2411,6 +2419,12 @@ export default {
         // go first, while the job still shows sending: the first screen after the job is then the next one
         // (USE), never SEND again for a moment.
         await refreshList({ done: id }).catch(() => {});
+        // A Stop pressed after the last file was checked, while the rows were still being written (the job still
+        // says sending): the sound is on, and nothing goes on after it (no load).
+        if (out.ok && !out.stopped && A().job.stopRequested) {
+          out.stopped = true;
+          ui.status(`${title} is on your Orba. Every file was checked. Nothing is loaded yet. Next: use it as your Bass sound.`);
+        }
         if (onDone) { try { onDone(out); } catch (e) { log(`onDone: ${e?.message || e}`); } }
         setJob({ phase: 'idle', stopRequested: false });
         syncLatch();
@@ -2444,17 +2458,7 @@ export default {
         }
       }
       // Simple screens (2026-12-07): one press puts a new sound on the Orba and uses it as the Bass; one confirm asks both.
-      const bn = s0.device?.state?.bassName || '';
-      const n = plan.wavs.length;
-      const lw = loadWording({ title: built.title }, { backText: goBackFor(bn).text, count: n, countLoaded: countLoaded(expectedVersion(), n) });
-      const ok = await confirmHere({
-        title: `Put ${built.title} on your Orba and use it as your Bass?`,
-        lines: [
-          `This sends ${filesText(plan)} to the Orba and reads every file back to check it (about ${plural(minutesFor(plan.totalBytes, savedRate()), 'minute')}). Then it loads ${built.title} as your Bass sound.`,
-          ...lw.lines.slice(1),
-        ],
-        confirmLabel: 'Put it on and use it', cancelLabel: 'Not now', safety: true,
-      });
+      const ok = await confirmHere({ ...putAndUseWording(built.title, plan, s0), cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was sent to the Orba.'); return false; }
       const s1 = store.get();
       const why2 = sendBlocker(s1, env(s1));
@@ -2463,12 +2467,34 @@ export default {
       const id = `${built.stem}_${presetUuid}`;
       if (!SOUND_ID_RE.test(id)) throw own('The new sound got a name this app cannot store.');
       const src = s1.addSound.draft.source || {};
-      // loadNext is set before the send's job goes idle, so the screen goes from sending to loading with nothing between.
-      const out = await runInstall({ id, title: built.title, sound: soundOf(built), plan, save: saveBuilt(built, id, { name: src.name || '', seconds: Number(src.seconds) || 0 }),
-        doneStatus: `${built.title} is on your Orba. Every file was checked. Now it loads as your Bass sound.`,
-        onDone: o => { if (o?.ok && !o.stopped) setA({ loadNext: id }); } });
-      if (out?.ok && !out.stopped) { try { await useAfterSend(id); } finally { setA({ loadNext: null }); } }
+      await installThenUse({ id, title: built.title, sound: soundOf(built), plan, save: saveBuilt(built, id, { name: src.name || '', seconds: Number(src.seconds) || 0 }) });
       return true;
+    }
+    /**
+     * The one question of a send that goes on to load the sound as the Bass: a new sound, or a sound of this app that
+     * is on this PC only (Send {t} to my Orba…). The load's own warning lines follow the send's line.
+     */
+    function putAndUseWording(title, plan, s) {
+      const n = plan.wavs.length;
+      const lw = loadWording({ title }, { backText: goBackFor(s.device?.state?.bassName || '').text, count: n, countLoaded: countLoaded(expectedVersion(), n) });
+      return {
+        title: `Put ${title} on your Orba and use it as your Bass?`,
+        lines: [
+          `This sends ${filesText(plan)} to the Orba and reads every file back to check it (about ${plural(minutesFor(plan.totalBytes, savedRate()), 'minute')}). Then it loads ${title} as your Bass sound.`,
+          ...lw.lines.slice(1),
+        ],
+        confirmLabel: 'Put it on and use it',
+      };
+    }
+    /**
+     * runInstall, then the load as the Bass (useAfterSend) when every file is on the Orba and no Stop was pressed.
+     * loadNext is set before the send's job goes idle, so the screen goes from sending to loading with nothing between.
+     */
+    async function installThenUse(o) {
+      const out = await runInstall({ ...o, doneStatus: `${o.title} is on your Orba. Every file was checked. Now it loads as your Bass sound.`,
+        onDone: r => { if (r?.ok && !r.stopped) setA({ loadNext: o.id }); } });
+      if (out?.ok && !out.stopped) { try { await useAfterSend(o.id); } finally { setA({ loadNext: null }); } }
+      return out;
     }
     /**
      * The send's confirm asked both: the new sound goes on to load as the Bass, with no second question. loadNext
@@ -2532,14 +2558,19 @@ export default {
       };
       const tooBig = over();
       if (tooBig) { showErrorFor('install', row, tooBig); return false; }
+      // A sound of this app on this PC only (never sent, or removed): Send {t} to my Orba… puts it on and uses it as the
+      // Bass, like a new sound (one question). Finish sending and a Connect sound's send load nothing (sendUsesIt).
+      const useAfter = sendUsesIt(row);
       // A Connect sound's check writes any file that is missing: the confirm says so.
-      const w = resumeWording(row, plan, savedRate());
+      const w = useAfter ? putAndUseWording(row.title, plan, s0) : resumeWording(row, plan, savedRate());
       const ok = await confirmHere({ title: w.title, lines: w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was sent to the Orba.'); return false; }
       const s1 = store.get();
       const why2 = resumeBlocker(s1, env(s1), rowById(row.id)) || over()?.text || null;
       if (why2) { ui.status(why2, 'warn'); return false; }
-      await runInstall({ id: row.id, title: row.title, sound, plan, resume: true, source: row.source, fileName: row.fileName });
+      const job = { id: row.id, title: row.title, sound, plan, resume: true, source: row.source, fileName: row.fileName };
+      if (useAfter) await installThenUse(job);
+      else await runInstall(job);
       return true;
     }
 

@@ -10,7 +10,7 @@ import {
   RESUME_LABEL, connectResumeName, verifyLabel, TICK_STATEMENTS, SAFETY_LINE, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
   LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
-  sendLabel, tryAgainLabel, FOUND_TEXT, FOUND_LATER_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
+  sendLabel, sendUsesIt, tryAgainLabel, FOUND_TEXT, FOUND_LATER_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
   RESTARTED_LABEL, RESTART_DUE_TEXT, RESTART_STATE_TEXT, removeKeyText, timeUnreadText,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
@@ -617,7 +617,9 @@ function SEND(c) {
   const title = v === 'send' ? `Put ${stem} on your Orba` : v === 'send-stopped' ? `Finish sending ${t}` : `Put ${t} on your Orba`;
   const text = v === 'send' ? `Note ${note}${secs ? `, ${secs} of sound` : ''}. The app saves it on this PC, sends every file to the Orba, reads each one back, then uses it as your Bass so you can try it.`
     : v === 'send-stopped' ? 'Part of it is on your Orba. Finish sending checks the files that are there and sends the rest. Nothing is loaded.'
-      : `${t} is saved on this PC but not on your Orba yet. The app sends every file and reads each one back. Nothing is loaded.`;
+      // The engine's rule (sendUsesIt): only a sound on this PC only that worked goes on to load as the Bass.
+      : sendUsesIt(row) ? `${t} is saved on this PC but not on your Orba yet. The app sends every file to the Orba, reads each one back, then uses it as your Bass so you can try it.`
+        : `${t} is saved on this PC but not on your Orba yet. The app sends every file and reads each one back. Nothing is loaded.`;
   const main = v === 'send' ? act(`Put ${stem} on my Orba…`, 'addsound.send')
     : v === 'send-stopped' ? act(`Finish sending ${t}…`, 'addsound.resume', { id: row.id }) : act(sendLabel(t), 'addsound.resume', { id: row.id });
   const line = [`Name ${stem}`, `note ${String(note).replace(/\s*\(.*\)\s*$/, '')}`, secs].filter(Boolean).join(' · ') + (d.analysis?.cappedFrom ? ' · only the first 20 s is used' : '');

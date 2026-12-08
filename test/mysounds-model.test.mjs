@@ -178,6 +178,9 @@ const CASES = [
   { name: 'send-stopped', f: () => fx({ addSound: { draft: READY(), mySounds: [STOPPED_ROW()] } }), want: { key: 'send-stopped', main: 'addsound.resume|Finish sending Bass1…', back: 'wz:place|Back', report: false },
     more: sc => { assert.deepEqual(sc.main.args, { id: ID }); assert.equal(sc.title, 'Finish sending Bass1'); } },
   { name: 'send-pc', f: () => fx({ addSound: { draft: READY(), mySounds: [row({ stateKey: 'pc', state: 'On this PC only' })] } }), want: { key: 'send-pc', main: 'addsound.resume|Send Bass1 to my Orba…', report: false },
+    more: sc => assert.equal(sc.text, 'Bass1 is saved on this PC but not on your Orba yet. The app sends every file to the Orba, reads each one back, then uses it as your Bass so you can try it.') },
+  // Simple screens review 2: a sound that did not work as the Bass is only sent (sendUsesIt), and the text says so.
+  { name: 'send-pc, a sound that did not work', f: () => fx({ addSound: { draft: READY(), mySounds: [row({ stateKey: 'pc', state: 'On this PC only', failedAt: '2026-12-01T10:00:00.000Z' })] } }), want: { key: 'send-pc', main: 'addsound.resume|Send Bass1 to my Orba…', report: false },
     more: sc => assert.equal(sc.text, 'Bass1 is saved on this PC but not on your Orba yet. The app sends every file and reads each one back. Nothing is loaded.') },
   { name: 'send, refused for a reason of its own', f: () => fx({ addSound: { draft: READY() }, why: { 'addsound.send': 'This note is outside the range this app can make Bass sounds for (F#0 to F#3).' } }),
     want: { key: 'send', main: 'addsound.send|Put Bass1 on my Orba…', report: false },
