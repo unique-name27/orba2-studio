@@ -261,7 +261,7 @@ export const HELP_TOPICS = Object.freeze([
     const a = s?.addSound || {};
     const bk = a.checklist?.backup;
     const when = bk?.completedAt ? new Date(bk.completedAt) : null;
-    const bkText = !bk ? 'No complete backup of your Orba was found on this PC.' : bk.simulated ? 'The simulated Orba needs no backup.'
+    const bkText = !bk ? 'No complete backup of your Orba was found on this PC. To make one, close this app, then open Back up my Orba in the app folder, next to Orba 2 Studio.exe (it only reads the Orba).' : bk.simulated ? 'The simulated Orba needs no backup.'
       : `The Orba backup on this PC is from ${when && !Number.isNaN(when.getTime()) ? when.toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : 'an earlier day'}.`;
     // INCEPTION was only the test (P1 check): the Artiphon folder is named for every sound made in Artiphon Connect.
     const conn = (a.mySounds || []).filter(x => x.source === 'connect').length;
@@ -766,7 +766,7 @@ const ORBAWAIT_CARD = Object.freeze({
   connect: why => (connectUnchecked(why) ? { title: CONNECT_UNCHECKED_TITLE, text: CONNECT_UNCHECKED_CARD, usesWhy: true, main: wz('Check again', 'recheck') }
     : { title: 'Close Artiphon Connect', text: 'Artiphon Connect is open. Close it. This screen checks again every 10 seconds, or press Check again.', usesWhy: false, main: wz('Check again', 'recheck') }),
   busy: why => ({ title: 'Something else is using the Orba', text: why, usesWhy: true }),
-  backup: () => ({ title: 'No Orba backup on this PC', text: 'There is no complete backup of your Orba on this PC, so nothing is sent. This screen cannot make one yet. Help, What is on this PC, says more.', usesWhy: false }),
+  backup: () => ({ title: 'No Orba backup on this PC', text: 'There is no complete backup of your Orba on this PC, so nothing is sent. To make one, close this app, then open Back up my Orba in the app folder, next to Orba 2 Studio.exe. It only reads the Orba and takes about a minute.', usesWhy: false }),
   space: why => ({ title: 'No room for new sounds', text: `${why} Help, Space on your Orba, says more.`, usesWhy: true }),
   // B1: this Orba was not listed yet, or it changed (an update, another Orba): the read-only listing first.
   orba: why => ({ title: 'List what is on your Orba first', text: why, usesWhy: true, main: act(LIST_ORBA_LABEL, 'addsound.listOrba') }),

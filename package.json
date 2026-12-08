@@ -1,6 +1,6 @@
 {
   "name": "orba2-studio",
-  "version": "1.0.0",
+  "version": "0.9.0",
   "description": "Desktop companion app for the Artiphon Orba 2",
   "main": "src/main/main.js",
   "directories": {
@@ -10,7 +10,9 @@
     "start": "electron .",
     "mock": "electron . --mock",
     "selftest": "electron . --selftest=read",
-    "test": "node --test \"test/**/*.test.mjs\""
+    "test": "node --test \"test/**/*.test.mjs\"",
+    "backup": "electron . --selftest=files-backup",
+    "build:win": "node tools/build-win.mjs"
   },
   "keywords": [],
   "author": "",
