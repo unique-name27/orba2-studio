@@ -55,6 +55,39 @@ use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with 
   still there. The copy on this PC always stays (On this PC only, removed on that date), so the sound can be sent
   again. Help has an 11th topic, "Removing a sound". A problem report says how many sounds were removed.
 
+## Simpler My sounds screens: built 2026-12-07, simulator only
+
+The user found My sounds hard to find, with too many steps and unclear words. Nothing here changes what is checked
+before the Orba is written to; only the screens around it are fewer.
+
+- **One press for a new sound.** "Put {t} on my Orba…" asks once ("Put {t} on your Orba and use it as your Bass?"),
+  with the load's warning in the same question. After the send, the load starts by itself: Sending, then Loading,
+  then Keep or Put back. If the load cannot start (for example the battery is low), the sound stays on the Orba and
+  the line says why; "Use {t} as my Bass…" is still on its screen.
+- **The four things are one line, not a screen.** The "Check four things" screen is gone. The first send, load or
+  remove of each app run (and the first after an unplug) adds one line to its question: no phone on Bluetooth, the
+  cable straight into this PC (no hub), no restart, hands off the cable. Its Yes counts as the four.
+- **After a swap, remove the old one.** When a new Bass is kept and the old Bass was one of your own sounds still on
+  the Orba, the Done screen and the new Bass's own screen offer "Remove {old} from my Orba…".
+- **Hear it on this PC** is on every sound made in this app, beside Use. "Check {t} on my Orba…" stays for sounds
+  made in Artiphon Connect, sounds that did not work, and sounds the last listing did not show.
+- **Fewer words.** The "Ready: USB connected · …" line is gone. "List what is on my Orba…" is no longer on the My
+  sounds list: a remove lists the Orba by itself, and a send or a load that needs a listing first shows its own
+  List button.
+- **My sounds is easier to see.** Its button on the Sounds page has the main-button look and a second line, "Add or
+  remove".
+
+One review of this change found 4 real problems; all are fixed, each with a test:
+- A Stop pressed while the last file of a new sound was sent still went on to the load. Now a Stop ends it there:
+  the sound is on the Orba, nothing is loaded, and "Use {t} as my Bass…" is the next press.
+- An unplug while a send, load or remove question was open did not ask the four things again. Now the same question
+  comes again with the four things before anything runs.
+- The load after a send checked its gates only before reading the sound on this PC. Now it checks them again after
+  the read, and the time between the send and the load counts as busy for every other press (the sound library and
+  Undo too).
+- A remove that did not end could point to "List what is on my Orba…" after the Orba changed, with no such button on
+  the screen. Now that button takes the place of "List what is left of {t}…" until the Orba is listed again.
+
 ## v1 (before the first real use): built 2026-11-30, simulator only
 
 Status: all eight are built. A review found 22 real problems; all are fixed and rechecked. Before the first real run

@@ -129,7 +129,8 @@ export default {
     // No preset select while an Add sound job runs (send, load or check), not even between its steps
     // when the Orba is in control for a moment. The Add sound screen's own stock-Bass and put-back
     // presses wait for its job to be idle first.
-    const addSoundIdle = s => { const p = s.addSound?.job?.phase; return !p || p === 'idle'; };
+    // loadNext: a new sound's load is next after its send (the send's job is idle for a moment meanwhile).
+    const addSoundIdle = s => { const p = s.addSound?.job?.phase; return (!p || p === 'idle') && !s.addSound?.loadNext; };
     const canSelect = s => control(s) && addSoundIdle(s);
     const activeKey = () => PART_KEYS[st().activePart ?? 0] || 'lead';
 

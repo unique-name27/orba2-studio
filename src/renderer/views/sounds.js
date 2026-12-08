@@ -175,6 +175,12 @@ const CSS = `
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 #main .snd-loadwhy.warn { color: var(--warn); }
 .snd-mine { width: 176px; min-width: 0; padding: 0 12px; }
+/* Simple screens (2026-12-07): My sounds has the lit look of a main button (the user did not see it before). */
+#main .btn.primary.snd-mine { background: var(--lit); color: var(--lit-ink); border: 2px solid var(--lit); }
+#main .btn.primary.snd-mine:hover:not(:disabled):not([aria-disabled="true"]) { background: #ffffff; border-color: #ffffff; }
+#main .btn.primary.snd-mine .kb { color: var(--lit-ink); }
+.snd-mine > span { display: flex; flex-direction: column; align-items: center; line-height: 22px; }
+.snd-mine small { font-size: 14px; line-height: 18px; font-weight: 400; }
 .snd-gridwrap { position: relative; }
 .snd-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
 @media (max-width: 1000px) { .snd-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -416,7 +422,7 @@ function mountGrid(el, ctx) {
     const run = (id, args = {}) => actions.run(id, args, { source: 'click' });
     const A = () => store.get().addSound || {};
     const mineRows = () => A().mySounds || [];
-    const jobBusy = () => { const p = A().job?.phase; return !!p && p !== 'idle'; };
+    const jobBusy = () => { const p = A().job?.phase; return (!!p && p !== 'idle') || !!A().loadNext; };
     // C1 (SPEC 3.3, 3.4): a press that cannot run is hidden in its place (visibility: hidden, the space kept); the
     // line beside it says why. Nothing on the grid is ever greyed (aria-disabled), and app.js's syncs skip .snd.
     const gone = (b, on) => b.classList.toggle('snd-gone', !!on);
@@ -539,7 +545,9 @@ function mountGrid(el, ctx) {
     prevBtn.dataset.g = 'prev';
     nextBtn.dataset.g = 'next';
     // C2: My sounds (key A), the same on every tab: the Sounds page in mode 'mine' (app.js sounds.mine).
-    const mineBtn = button('sounds.mine', { label: 'My sounds', cls: 'snd-mine' });
+    // Simple screens (2026-12-07): the main-button look and a second line, so the way to your own sounds is easy to see.
+    const mineBtn = button('sounds.mine', { label: 'My sounds', cls: 'primary snd-mine' });
+    mineBtn.firstChild.append(h('small', {}, 'Add or remove'));
     mineBtn.dataset.g = 'mysounds';
     const pager = h('div', { class: 'snd-pager', 'data-g': 'pager' }, prevBtn, pageInfo, nextBtn, mineBtn);
     const grid = h('div', { class: 'snd-grid', role: 'list', 'aria-label': 'Sounds' });

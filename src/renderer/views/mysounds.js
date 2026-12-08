@@ -13,10 +13,10 @@
 // runs the screen's Enter (Main, or the where line); Esc is escapeFor(); the focus moves only when the
 // screen changes and the focus was in the frame (never out of the nav); the question screen keeps
 // its answers out of every automatic focus; the view repaints after app.js's aria-disabled sync.
-// One press has a confirm of the view's own: "All four are true".
+// The view has no confirm of its own: every question is the engine's (the four things are a line in its first one).
 // Space is the looper key; Home, End, PageUp, PageDown and F6-F12 belong to the user's tools.
 import { prettyKey } from '../input.js';
-import { MAX_FILE_BYTES, TOO_BIG, TICK_STATEMENTS, KEEP_WAIT_MS, busyEscText, focusTargetFor } from '../engines/addsound.js';
+import { MAX_FILE_BYTES, TOO_BIG, KEEP_WAIT_MS, busyEscText, focusTargetFor } from '../engines/addsound.js';
 import { sawWav, starterWav, MOCK_LISTING, mockBytes, STARTERS } from '../../core/starters.js';
 import {
   SPOTS, SPOT_NAMES, AREAS, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
@@ -311,7 +311,7 @@ export const SHOT_RE = /(?:mysounds|addsound)-([a-z0-9]+(?:-[a-z0-9]+)*)\.png$/i
 const SIZE_SEGMENT = /^\d{3,4}(x\d{3,4})?$/;
 /** The shot names from before the one-step screen -> the new ones. */
 export const SHOT_ALIASES = Object.freeze({
-  ready: 'send', confirm: 'send-confirm', progress: 'run-send', sent: 'use', loaded: 'decide', keep: 'donekept', checklist: 'checklist',
+  ready: 'send', confirm: 'send-confirm', progress: 'run-send', loaded: 'decide', keep: 'donekept',
   help: 'help', recovery: 'stop-wait', 'recovery-checked': 'finish', mine: 'sounds',
 });
 /** A --screenshot path -> { name, raw, focus }, or null when it is not a My sounds shot. */
@@ -329,8 +329,8 @@ export function parseShot(file) {
 }
 /**
  * shot -> [walk, the screen key the capture must show, a confirm left open over it, the file filter it
- * must show]. Walks: 'gates' (--mock-gates: the checks before a send, CHECKLIST and ORBAWAIT), 'add'
- * (Pick, Send, Use), 'files' (the file list's filters and rows on the simulated list), 'help' (Help on
+ * must show]. Walks: 'gates' (--mock-gates: the checks before a send, ORBAWAIT), 'add'
+ * (Pick, Send and use, Keep), 'files' (the file list's filters and rows on the simulated list), 'help' (Help on
  * SEND), 'stop' (a send that stops early).
  */
 export const SHOTS = Object.freeze({
@@ -341,7 +341,7 @@ export const SHOTS = Object.freeze({
   'files-notlisted': ['files', 'files', false, 'downloads'],
   // --mock-gates: SEND is covered by the checks. orbawait-orba and list-confirm need --mock-orba=new too
   // (this Orba not listed yet); orbawait-connect needs --mock-connect-open.
-  checklist: ['gates', 'checklist'], 'checklist-confirm': ['gates', 'checklist', true], 'orbawait-usb': ['gates', 'orbawait-usb'],
+  'orbawait-usb': ['gates', 'orbawait-usb'],
   'orbawait-connect': ['gates', 'orbawait-connect'], 'orbawait-orba': ['gates', 'orbawait-orba'], 'list-confirm': ['gates', 'orbawait-orba', true],
   'run-list': ['gates', 'run-list'],
   // P2 (SPEC 8.2): MINE and SOUND. The fifth value is the place SOUND must show. A sound's record is set by
@@ -355,17 +355,15 @@ export const SHOTS = Object.freeze({
   'try-confirm': ['mine', 'sound', true, null, 'failed'],
   // FILES with no row that can be used (both Documents rows gave a lasting problem): Main is Use a starter sound.
   'files-nouse': ['files', 'files', false, 'documents'],
-  // The load confirm with its first-load line (no sound of that size loaded on this Orba yet).
-  'use-confirm-first': ['add', 'use', true],
   // A load that did not work (--mock-fault=load-noanswer): Keep is hidden, and the line says why.
   'decide-failed': ['add', 'decide'],
   'help-space': ['help', 'help-space'], 'help-keys': ['help', 'help-keys'],
   files: ['add', 'files'], send: ['add', 'send'], edit: ['add', 'edit'], 'send-confirm': ['add', 'send', true], 'run-send': ['add', 'run-send'],
   'run-stopping': ['add', 'run-stopping'],
-  use: ['add', 'use'], 'use-confirm': ['add', 'use', true], 'run-load': ['add', 'run-load'],
+  'run-load': ['add', 'run-load'],
   // K2: the load confirm of a sound made of 10 sound files (Deep sub E1: its extra line), and the longest
   // confirm this screen can open: the same one for the widest name the Orba takes (9 letters).
-  'deep-confirm': ['add', 'use', true], 'longest-confirm': ['add', 'use', true],
+  'deep-confirm': ['add', 'send', true], 'longest-confirm': ['add', 'send', true],
   'decide-wait': ['add', 'decide-wait'], decide: ['add', 'decide'], donekept: ['add', 'donekept'], doneback: ['add', 'doneback'],
   sounds: ['add', 'sounds'], sound: ['add', 'sound'],
   // Help on SEND opens at "What sound to pick" (6.1), so its screen is help-pick.
@@ -530,12 +528,7 @@ async function runShotHook(el, ctx, want, view) {
       await screenIs('run-list', 8000);
       return;
     }
-    if (!(await screenIs('checklist', 30000))) return;
-    if (to === 'checklist') return;
-    await pressSpot('main');
-    if (to === 'checklist-confirm') { await leaveOpen('the four things'); return; }
-    await confirmYes('the four things');
-    if (!(await screenIs('send', 5000))) return;
+    if (!(await screenIs('send', 30000))) return;
     // The Orba is unplugged on SEND: the USB check fails, so the screen says to plug it in.
     if (to === 'orbawait-usb') {
       const t = ctx.device?.t;
@@ -564,7 +557,8 @@ async function runShotHook(el, ctx, want, view) {
       if (!(await screenIs('send', 3000))) return;
     }
     await pressSpot('main');
-    if (to === 'send-confirm') { await leaveOpen('send'); return; }
+    // One press puts it on and uses it: the send's confirm has the load's lines (the first-load line too).
+    if (to === 'send-confirm' || tenFiles) { await leaveOpen('send'); return; }
     if (to === 'run-send' || to === 'run-stopping' || to === 'help-send') slow(4);
     await confirmYes('send');
     if (to === 'run-send') { await until(() => A().job?.phase === 'sending', 8000); return; }
@@ -583,21 +577,9 @@ async function runShotHook(el, ctx, want, view) {
       await screenIs('run-stopping', 3000);
       return;
     }
-    if (!(await screenIs('use', 120000))) { log('send error:', jobErr()); return; }
-    if (to === 'use') return;
-    // My sounds (the bar spot), then the first row: the one sound's own screen.
-    if (to === 'sounds' || to === 'sound') {
-      await pressSpot('sounds');
-      if (!(await screenIs('sounds', 5000))) return;
-      if (to === 'sounds') return;
-      if (await pressCell(0)) await screenIs('sound', 5000);
-      return;
-    }
-    await pressSpot('main');
-    if (to === 'use-confirm' || to === 'use-confirm-first' || tenFiles) { await leaveOpen('load'); return; }
-    if (to === 'run-load') slow(40);
-    await confirmYes('load');
-    if (to === 'run-load') { await until(() => A().job?.phase === 'loading', 8000); return; }
+    // The send goes on to the load by itself (no second confirm).
+    if (!(await until(() => A().job?.phase === 'loading' || A().job?.kind === 'load', 120000))) { log('send error:', jobErr()); return; }
+    if (to === 'run-load') { slow(40); await until(() => A().job?.phase === 'loading', 8000); return; }
     // decide-failed (--mock-fault=load-noanswer): the load's answer is lost, so the run stops early. After its
     // 10 s the recipe presses Check the Orba, as a user does; then DECIDE shows the load that did not work.
     if (to === 'decide-failed') {
@@ -614,7 +596,11 @@ async function runShotHook(el, ctx, want, view) {
     if (to === 'decide' || to === 'decide-failed') return;
     const back = to === 'doneback';
     await pressSpot(back ? 'ans0' : 'ans1'); await confirmYes(back ? 'put back' : 'keep');
-    await screenIs(to, 60000);
+    if (!(await screenIs(back ? 'doneback' : 'donekept', 60000)) || to === 'donekept' || to === 'doneback') return;
+    // My sounds (Back to my sounds), then the first row: the one sound's own screen.
+    await pressSpot('main');
+    if (!(await screenIs('sounds', 5000)) || to === 'sounds') return;
+    if (await pressCell(0)) await screenIs('sound', 5000);
   }
   async function stopWalk(to) {
     if (!(await toFiles())) return;
@@ -753,8 +739,13 @@ async function runShotHook(el, ctx, want, view) {
     if (!(await useStarter())) return;
     if (!(await screenIs('send', 10000))) return;
     await pressSpot('main'); await confirmYes('send');
-    if (!(await screenIs('use', 120000))) { log('send error:', jobErr()); return; }
-    await pressSpot('sounds');
+    // Simple screens (2026-12-07): the send goes on to the load, and a Bass cannot be removed, so the old Bass is
+    // put back first (as a user who did not like the new sound would), then the new sound is removed.
+    if (!(await screenIs(k => k === 'decide-wait' || k === 'decide', 120000))) { log('send or load error:', jobErr()); return; }
+    if (!(await screenIs('decide', KEEP_WAIT_MS + 2000))) return;
+    await pressSpot('ans0'); await confirmYes('put back');
+    if (!(await screenIs('doneback', 60000))) { log('put back error:', jobErr()); return; }
+    await pressSpot('main');
     if (!(await screenIs('sounds', 5000))) return;
     const rows = A().mySounds || [], cells = view.screen()?.list?.cells || [];
     const i = cells.findIndex(c => c && rows.some(r => r.id === c.args?.id && r.source === 'app'));
@@ -1432,7 +1423,6 @@ const mySounds = {
       // the screen's own spots would open a second confirm of the same step, so it waits.
       if (pressWaits({ pressing, armed: armedNode(b), id: p.id })) { ui.status(PRESS_BUSY, 'warn'); return; }
       if (p.wz) { await doWz(p); return; }
-      if (p.confirm === 'tick') { await tick(); return; }
       await runPress(p);
     }
     async function runPress(p) {
@@ -1518,6 +1508,11 @@ const mySounds = {
         case 'helpTopic': V.helpTopic = a.key || null; break;
         // P5 (SPEC 6.7): Remove {t}… opens the REMOVE screen of the chosen sound; a run's result from here on shows.
         case 'removeOpen': if (a.id && A().selected !== a.id) return; V.place = 'remove'; V.removeAfter = Date.now(); break;
+        // Simple screens: Remove {old} from my Orba… after a swap opens the old sound's REMOVE screen (its row chosen first).
+        case 'removeOld':
+          await clearDraft(); V.soundFocus = a.id || null; await run('addsound.select', { id: a.id });
+          if (A().selected === a.id) { V.place = 'remove'; V.removeAfter = Date.now(); }
+          break;
         case 'say': ui.status(a.text || '', 'info', { speak: 'now' }); return;
         case 'where': sayWhere(); return;
         case 'recheck': await checkAgain(); return;
@@ -1576,20 +1571,6 @@ const mySounds = {
       // engine says only an item that turns not-ok.
       // Still open, or the check itself still did not work (its own words, never "still open").
       if (alive && cur?.key === 'orbawait-connect') ui.status(cur.title === CONNECT_UNCHECKED_TITLE ? STILL_UNCHECKED : STILL_CONNECT, 'warn');
-    }
-
-    // ---- the confirm of the view's own ----
-    async function tick() {
-      const st = A().checklist?.tick?.statements;
-      const lines = st?.length === TICK_STATEMENTS.length ? st : TICK_STATEMENTS;
-      const ok = await ui.confirm({
-        title: 'Are all four true?',
-        body: lines.map((t, i) => `${i + 1}. ${t}`).join(' '),
-        confirmLabel: 'All four are true', cancelLabel: 'Not yet', returnFocus: () => (isGone(spot.main) ? null : spot.main),
-      });
-      if (!ok) { ui.status('Cancelled. Nothing was changed.'); return; }
-      await run('addsound.tick', { ticked: true });
-      paint();
     }
 
     // ---- EDIT: the name box ----

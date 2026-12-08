@@ -505,8 +505,8 @@ const stripComments = src => src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^
 
 test('app.js: Undo is off unless the Add sound job is idle; closing or reloading asks during a check too', () => {
   const app = stripComments(readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8'));
-  const idle = app.match(/const addSoundIdle = s => \{ const p = s\.addSound\?\.job\?\.phase; return !p \|\| p === 'idle'; \};/);
-  assert.ok(idle, 'addSoundIdle: no job state or phase idle');
+  const idle = app.match(/const addSoundIdle = s => \{ const p = s\.addSound\?\.job\?\.phase; return \(!p \|\| p === 'idle'\) && !s\.addSound\?\.loadNext; \};/);
+  assert.ok(idle, 'addSoundIdle: no job state or phase idle, and no new sound\'s load next');
   const start = app.indexOf("def({ id: 'undo'");
   assert.ok(start > app.indexOf('const addSoundIdle'), 'defined before Undo');
   const undo = app.slice(start, app.indexOf('run:', start));
@@ -749,7 +749,7 @@ test('P2 (P1 check watch item): a confirm whose Yes changes nothing (danger: fal
   assert.equal(removes.length, 2, 'Remove and Finish removing');
   for (const l of removes) assert.doesNotMatch(l, /danger/, 'a remove keeps the red Yes');
   assert.match(engine, /confirmHere\(\{ title: LIST_CONFIRM\.title, lines: \[\.\.\.LIST_CONFIRM\.lines\], confirmLabel: LIST_CONFIRM\.confirmLabel, cancelLabel: LIST_CONFIRM\.cancelLabel, danger: false \}\);/);
-  assert.match(engine, /async function confirmHere\(\{ title, lines: ls = null, body = null, confirmLabel, cancelLabel = 'Not now', danger = true \}\)/);
+  assert.match(engine, /async function confirmHere\(\{ title, lines: ls = null, body = null, confirmLabel, cancelLabel = 'Not now', danger = true, safety = false \}\)/);
   assert.match(engine, /\.\.\.\(danger \? \{\} : \{ danger: false \}\)/);
   // P3 (P2 check M): the focused answer shows its ring also after a click (focus starts on Not now), so the plain
   // Yes's white edge is never taken for the focus.

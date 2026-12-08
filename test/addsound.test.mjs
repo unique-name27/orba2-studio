@@ -931,10 +931,10 @@ test('v1 checklist: nine auto items, one tick, and which press needs which item 
   assert.equal(pf.auto.find(i => i.id === 'space').label, 'Your sounds use 0 MB of 200 MB on your Orba');
   assert.equal(pf.auto.find(i => i.id === 'orba').label, 'Your Orba is the one this app knows');
   assert.equal(pf.auto.find(i => i.id === 'orba').detail, 'Listed 1 December 2026.');
-  // The tick: every send, finish and load; never a check, a listing or the way back.
+  // Simple screens (2026-12-07): the tick stops no press (the first send, load or remove asks it in its confirm).
   const unticked = E.preflightItems(base, { ...good, ticked: false });
-  for (const k of ['send', 'resume', 'load']) assert.equal(unticked.whyNot(k), E.TICK_TEXT, k);
-  for (const k of ['verify', 'list', 'putBack']) assert.equal(unticked.allOk(k), true, `${k} never needs the tick`);
+  for (const k of E.GATE_KINDS) assert.equal(unticked.whyNot(k), null, k);
+  assert.equal(unticked.tick.ticked, false, 'the engine still knows it was not asked yet');
   // The `orba` item (B1): sends, finishes, loads and checks; never the listing that fixes it, never Put back (B2).
   for (const orba of [undefined, { ok: false, detail: 'Not listed yet.' }]) {
     const nob = E.preflightItems(base, { ...good, orba });
@@ -981,7 +981,7 @@ test('v1 checklist: nine auto items, one tick, and which press needs which item 
     battery: row('send', 'resume', 'load', 'remove'), backup: row('send', 'resume', 'load', 'remove'), space: row('send', 'resume'),
     orba: row('send', 'resume', 'load', 'verify', 'remove'),
   });
-  assert.deepEqual(E.TICK_NEEDS, row('send', 'resume', 'load', 'remove'));
+  assert.deepEqual(E.TICK_NEEDS, row());
   for (const i of pf.auto) assert.doesNotMatch(`${i.label} ${i.detail}`, TECH);
 });
 
@@ -1012,9 +1012,10 @@ test('v1 gates: user sounds wait for the checklist where it is enforced (send, l
   const pfTick = E.preflightItems(state(), { backup: { id: 'b' }, ticked: false, orba: ORBA_OK });
   const pfOrba = E.preflightItems(state(), { backup: { id: 'b' }, ticked: true, orba: { ok: false, detail: 'Not listed yet.' } });
   assert.equal(E.LOCKED_TEXT, undefined, 'the setup lock is gone (P1)');
-  assert.equal(E.sendBlocker(state(), env({ preflight: pfTick })), 'First check the four things the app cannot see.');
-  assert.equal(E.loadBlocker(state(), env({ preflight: pfTick }), on), E.TICK_TEXT);
-  assert.equal(E.resumeBlocker(state(), env({ preflight: pfTick }), stopped), E.TICK_TEXT);
+  // Simple screens (2026-12-07): not ticked yet stops nothing (the confirm asks the four things).
+  assert.equal(E.sendBlocker(state(), env({ preflight: pfTick })), null);
+  assert.equal(E.loadBlocker(state(), env({ preflight: pfTick }), on), null);
+  assert.equal(E.resumeBlocker(state(), env({ preflight: pfTick }), stopped), null);
   assert.equal(E.verifyBlocker(state(), env({ preflight: pfTick }), on), null, 'a check never needs the tick');
   assert.equal(E.loadBlocker(state(), env({ preflight: pfOk }), on), null);
   // The `orba` item: send, finish, load and check wait; the listing itself does not.
@@ -1119,19 +1120,19 @@ test('v1 where am I: the screen, the step, the sound, the next action; "you can 
   assert.equal(here({ addSound: { draft: { phase: 'empty' } } }), 'My sounds. New sound 1 of 3, Choose a sound. No file is chosen. Next: Choose a sound.');
   const ready = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Wob' } } });
   assert.match(ready, /New sound 2 of 3, Put Wob on your Orba\. Sound Wob, note A1, 9 sound files\. Next: press Put Wob on my Orba\./);
-  // Where the checklist is enforced, the tick comes first; never a setup step (P1).
-  const locked = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55 }, nameStem: 'Wob' }, checklist: { gated: true, tick: { ticked: false } } } });
-  assert.match(locked, /Next: Check the four things, then press All four are true for this session\.$/);
-  assert.doesNotMatch(locked, /Setup|INCEPTION/);
-  assert.match(here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55 }, nameStem: 'Wob' }, checklist: { gated: false, tick: { ticked: false } } } }), /Next: press Put Wob on my Orba\.$/, 'no tick asked where it is not enforced');
+  // Simple screens (2026-12-07): the four things are asked in the confirm, never a step of their own; never a setup step (P1).
+  for (const gated of [true, false]) {
+    const t = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55 }, nameStem: 'Wob' }, checklist: { gated, tick: { ticked: false } } } });
+    assert.match(t, /Next: press Put Wob on my Orba\.$/, String(gated)); assert.doesNotMatch(t, /Setup|INCEPTION|four things/);
+  }
   assert.match(here({ addSound: { job: { phase: 'listing', kind: 'list' } } }), /^My sounds\. Listing what is on your Orba\. It only reads\. Nothing is written\.$/);
   // A stop: the recovery step that is now.
   assert.match(here({ addSound: { draft: { phase: 'empty' }, recovery: { steps: [{ text: E.RECOVERY_TEXT.wait, state: 'done' }, { text: E.RECOVERY_TEXT.check, state: 'now' }] } } }), /Next: Press Check the Orba\.$/);
   // An undecided load: keep it or put the old one back.
   assert.match(here({ device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', decision: null } } }), /Next: press Keep Wob, or pick another Bass sound on the Sounds screen\.$/, 'no known way back (backKind)');
   assert.match(here({ device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', backKind: 'library', decision: null } } }), /^My sounds\. Wob is your Bass now\. Next: press Keep Wob, or Put Epic back\.$/);
-  for (const t of [ready, locked, loading]) assert.doesNotMatch(t, TECH);
-  for (const t of [ready, locked]) assert.doesNotMatch(t, /sample/i, 'sound files, never samples');
+  for (const t of [ready, loading]) assert.doesNotMatch(t, TECH);
+  for (const t of [ready]) assert.doesNotMatch(t, /sample/i, 'sound files, never samples');
 });
 
 test('v1 wording: the load confirm warns plainly (no "rarely"), and every sound file count gets a line until one is loaded on this Orba (B1, Q8)', () => {
@@ -1595,27 +1596,32 @@ test('engine v1 E1-B, G: a user sound whose load the app was closed in is an unc
   } finally { h2.done(); }
 });
 
-test('engine v1 E1-D: an unplug clears the tick, said once; the listing of the Orba is kept (same layout)', async () => {
+test('engine v1 E1-D, simple screens: the four things are one line in the first confirm; its Yes ticks; an unplug asks them again (no status, no screen); the listing is kept', async () => {
   const box = { calls: [] };
-  const h = await unlocked(box, { sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' })] });
+  const answers = [];
+  const h = await unlocked(box, { sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' })], confirm: () => answers.shift() ?? false });
   try {
     await h.run('addsound.select', { id: ID });
-    assert.equal(h.api.whyNot('addsound.load'), null);
+    assert.equal(E.UNPLUG_TICK_TEXT, undefined, 'never said: the next confirm asks');
+    // Ticked already (unlocked): the load confirm has no safety line.
+    await h.run('addsound.load');
+    assert.ok(!bodyText(h.confirms.at(-1)).includes(E.SAFETY_LINE), bodyText(h.confirms.at(-1)));
     h.dev.emit('status', 'searching');
+    h.dev.emit('status', 'ready');
     await settle();
     assert.equal(h.A().checklist.tick.ticked, false);
-    assert.equal(E.UNPLUG_TICK_TEXT, 'The Orba was unplugged. You are asked about the four things again before the next send or load.');
-    assert.deepEqual(h.statusLog.filter(x => x.t === E.UNPLUG_TICK_TEXT).map(x => x.level), ['warn']);
-    h.dev.emit('status', 'ready');
-    h.dev.emit('status', 'searching');
-    h.dev.emit('status', 'ready');
-    await settle();
-    assert.equal(h.statusLog.filter(x => x.t === E.UNPLUG_TICK_TEXT).length, 1, 'said once');
-    assert.equal(h.api.whyNot('addsound.load'), E.TICK_TEXT);
+    assert.equal(h.api.whyNot('addsound.load'), null, 'no press waits for the tick');
     assert.equal(h.A().checklist.auto.find(i => i.id === 'orba').ok, true, 'the listing stays');
-    await tick(820);   // the tick's own burst guard
-    await h.run('addsound.tick');
-    assert.equal(h.api.whyNot('addsound.load'), null);
+    // Not now: asked, still not ticked. Yes: the tick.
+    await h.run('addsound.load');
+    assert.ok(bodyText(h.confirms.at(-1)).endsWith(E.SAFETY_LINE), bodyText(h.confirms.at(-1)));
+    assert.equal(h.A().checklist.tick.ticked, false);
+    answers.push(true);
+    await h.run('addsound.load');
+    await settle();
+    assert.ok(bodyText(h.confirms.at(-1)).endsWith(E.SAFETY_LINE));
+    assert.equal(h.A().checklist.tick.ticked, true, 'the Yes was the tick');
+    assert.deepEqual(h.statusLog.filter(x => /four things/.test(x.t)), []);
   } finally { h.done(); }
 });
 
@@ -2598,12 +2604,128 @@ test('round 7 L2: the first screen after a send is already the next step (never 
     const wav = sawWav(55, 0.5);
     await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
     assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'send');
+    const n = h.confirms.length;
     assert.equal(await h.run('addsound.send'), true);
     await settle();
-    // The send: USE at once, never SEND ("Send Wob to my Orba…") again.
-    assert.deepEqual(seen.keys, ['use']);
-    assert.equal(h.A().mySounds.find(r => r.title === 'Wob')?.stateKey, 'onorba');
+    // Simple screens (2026-12-07): one press, one confirm. The send goes on to the load with RUN still up (never USE
+    // or SEND for a moment), then the Keep question.
+    assert.equal(h.confirms.length, n + 1, 'one confirm for both');
+    assert.equal(h.confirms.at(-1).title, 'Put Wob on your Orba and use it as your Bass?');
+    assert.equal(h.confirms.at(-1).confirmLabel, 'Put it on and use it');
+    assert.match(bodyText(h.confirms.at(-1)), /^This sends 9 sound files and its settings file \(.*\) to the Orba and reads every file back to check it \(about 1 minute\)\. Then it loads Wob as your Bass sound\. This cannot be made fully safe\./);
+    assert.deepEqual(seen.keys, ['run-load', 'decide-wait']);
+    assert.ok(h.statusLog.some(x => x.t === 'Wob is on your Orba. Every file was checked. Now it loads as your Bass sound.'));
+    assert.ok(!h.statusLog.some(x => /Nothing is loaded yet|Next: use it as your Bass/.test(x.t)), 'never says the load is still to do');
+    assert.equal(h.A().loadNext, null);
+    assert.equal(h.A().lastLoad?.title, 'Wob');
+    assert.equal(h.A().lastLoad?.decision, null, 'the Keep question is next');
+    assert.equal(h.store.get().device.state.bassName, 'Wob');
   } finally { seen.off(); h.done(); }
+});
+
+test('simple screens: a new sound whose load cannot start after its send stays on the Orba and says why (no second question)', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { actionsExtra: soundLoadFake(loads) });
+  try {
+    const wav = sawWav(55, 0.5);
+    await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
+    // The battery drops under the load's limit while the sound is sent.
+    const orig = h.ctx.host.sounds.update;
+    h.ctx.host.sounds.update = async (id, patch) => {
+      if (patch?.lastResult === 'on the Orba' || patch?.installedAt) h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 20 } } });
+      return orig(id, patch);
+    };
+    const n = h.confirms.length;
+    assert.equal(await h.run('addsound.send'), true);
+    await settle();
+    assert.equal(h.confirms.length, n + 1, 'never a second question');
+    assert.equal(h.A().mySounds.find(r => r.title === 'Wob')?.stateKey, 'onorba');
+    assert.equal(h.A().lastLoad, null, 'nothing was loaded');
+    assert.equal(h.A().loadNext, null);
+    assert.match(h.statusLog.at(-1).t, /^Wob is on your Orba, but it was not loaded: /);
+    assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'orbawait-battery', 'USE, under its battery card');
+  } finally { h.done(); }
+});
+
+test('simple screens review: a Stop pressed while a new sound is sent leaves it on the Orba and loads nothing; Use is the next press', async () => {
+  const ok = { status: 'written', readBackEqual: true, listed: true };
+  // cancel: the stop came after the last file; done: Stop was pressed while the last step ran and the send ended well.
+  for (const how of ['cancel', 'done']) {
+    const box = { calls: [] }, loads = [];
+    const h = await unlocked(box, { actionsExtra: soundLoadFake(loads), transfer: ladderTransfer(box, { installAndVerify: async (t, sound, o) => {
+      box.calls.push(['install', sound.presetName]);
+      await box.h.run('addsound.stop');
+      assert.equal(o.isCancelled(), true, how);
+      if (how === 'cancel') throw Object.assign(new Error('Stopped: you asked to stop.'), { kind: 'cancel', details: { wavs: Array.from({ length: 9 }, () => ok), preset: ok, presetAlreadyThere: false } });
+      return { ok: true, mode: 'control', rate: { bytes: 2000, ms: 1000 } };
+    } }) });
+    try {
+      const wav = sawWav(55, 0.5);
+      await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
+      assert.equal(await h.run('addsound.send'), true, how);
+      await settle();
+      assert.deepEqual(box.calls.filter(c => c[0] === 'load'), [], `${how}: no load`);
+      assert.equal(h.A().lastLoad, null, how);
+      assert.equal(h.A().loadNext, null, how);
+      assert.equal(h.A().mySounds.find(r => r.title === 'Wob')?.stateKey, 'onorba', how);
+      assert.ok(h.statusLog.some(x => x.t === 'Wob is on your Orba. Every file was checked. Nothing is loaded yet. Next: use it as your Bass sound.'), how);
+      assert.ok(!h.statusLog.some(x => /Now it loads/.test(x.t)), `${how}: never says it loads`);
+      assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'use', how);
+    } finally { h.done(); }
+  }
+});
+
+test('simple screens review: the load after a send asks its gates again once the PC copy is read, and is busy for every other press meanwhile', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { actionsExtra: soundLoadFake(loads) });
+  try {
+    const wav = sawWav(55, 0.5);
+    await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
+    // The battery drops while the load reads the PC copy (after its first check of the gates).
+    const read = h.ctx.host.sounds.read, seen = {};
+    h.ctx.host.sounds.read = async id => {
+      if (h.A().loadNext) {
+        seen.busy = h.api.whyNot('addsound.load', { id: h.A().loadNext });
+        h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 20 } } });
+      }
+      return read(id);
+    };
+    const n = h.confirms.length;
+    assert.equal(await h.run('addsound.send'), true);
+    await settle();
+    assert.match(seen.busy || '', /^Wait until the current job on the Orba finishes\./, 'loadNext is busy for the other presses');
+    assert.equal(h.confirms.length, n + 1, 'never a second question');
+    assert.deepEqual(box.calls.filter(c => c[0] === 'load'), [], 'nothing was loaded');
+    assert.equal(h.A().lastLoad, null);
+    assert.equal(h.A().loadNext, null);
+    assert.match(h.statusLog.at(-1).t, /^Wob is on your Orba, but it was not loaded: /);
+  } finally { h.done(); }
+});
+
+test('simple screens review: an unplug while a send, load or remove question is open asks the four things again before anything runs', async () => {
+  // Ticked (unlocked): the first question has no safety line; the cable is moved while it is open, then Yes. The same
+  // question comes again with the four things: Not now loads nothing; Yes loads, and that Yes is the tick.
+  for (const second of [false, true]) {
+    const box = { calls: [] };
+    const answers = [true, second];
+    let h = null, unplug = true;
+    h = box.h = await unlocked(box, { sounds: [savedSound({ installedAt: 'x', lastResult: 'on the Orba' })], confirm: async () => {
+      if (unplug) { unplug = false; h.dev.emit('status', 'searching'); h.dev.emit('status', 'ready'); await settle(); }
+      return answers.shift() ?? false;
+    } });
+    try {
+      await h.run('addsound.select', { id: ID });
+      const n = h.confirms.length;
+      await h.run('addsound.load');
+      await settle();
+      assert.equal(h.confirms.length, n + 2, 'asked again');
+      assert.ok(!bodyText(h.confirms.at(-2)).includes(E.SAFETY_LINE));
+      assert.ok(bodyText(h.confirms.at(-1)).endsWith(E.SAFETY_LINE), bodyText(h.confirms.at(-1)));
+      assert.equal(h.confirms.at(-1).title, h.confirms.at(-2).title, 'the same question');
+      assert.equal(box.calls.filter(c => c[0] === 'load').length, second ? 1 : 0, String(second));
+      assert.equal(h.A().checklist.tick.ticked, second);
+    } finally { h.done(); }
+  }
 });
 
 // ==== P1: the new safety (SPEC 4.3, 4.5, 5.1, 5.4-5.6) ===================================================
@@ -3021,9 +3143,9 @@ test('P1 --mock-gates and --mock-orba (5.1): the checklist on the simulated Orba
     assert.equal(gates.A().checklist.gated, true);
     assert.equal(orbaOk(gates), true);
     await gates.run('addsound.select', { id: ID });
-    assert.equal(gates.api.whyNot('addsound.load'), E.TICK_TEXT, 'the tick is asked on the simulated Orba too');
-    await gates.run('addsound.tick');
+    // Simple screens (2026-12-07): the four things are asked in the load's confirm, on the simulated Orba too.
     assert.equal(gates.api.whyNot('addsound.load'), null);
+    assert.equal(gates.A().checklist.tick.ticked, false);
   } finally { gates.done(); }
   for (const [mockOrba, version, ok] of [['new', null, false], ['changed', '0123456789abcdef0123456789abcdef01234567', true]]) {
     const h = await engineHarness({ flags: { mock: true, mockGates: true, mockOrba }, sounds: [savedSound(ON)], device: { t: { ports: { layout: 'single' } } }, hostExtra: BACKUP });
@@ -3996,7 +4118,8 @@ test('P4b2a A16 the remove and finish confirms: first mode, the full remove, no 
 test('P4b2a A1 gates (A8): each checklist item alone stops Remove with its own why and nothing runs; the space never does', async () => {
   // NEEDS_FOR and TICK_NEEDS: SPEC 4.5's remove column (every send item but the space).
   assert.deepEqual(Object.entries(E.NEEDS_FOR).filter(([, v]) => v.remove).map(([k]) => k), ['usb', 'control', 'connect', 'latch', 'busy', 'battery', 'backup', 'orba']);
-  assert.deepEqual(Object.entries(E.TICK_NEEDS).filter(([, v]) => v).map(([k]) => k), ['send', 'resume', 'load', 'remove']);
+  // Simple screens (2026-12-07): no press waits for the tick (the confirm, or the Remove screen, asks the four things).
+  assert.deepEqual(Object.entries(E.TICK_NEEDS).filter(([, v]) => v).map(([k]) => k), []);
   assert.throws(() => E.preflightItems(state(), env()).whyNot('nope'), /no kind "nope"/);
   const why = (h, id) => h.api.preflight().auto.find(i => i.id === id).why;
   const cases = [
@@ -4006,7 +4129,6 @@ test('P4b2a A1 gates (A8): each checklist item alone stops Remove with its own w
     ['connect', async (h, box) => { box.connectOpen = 'Artiphon Connect is open'; await h.api.recheckConnect(); }],
     ['latch', h => h.store.set({ addSound: { ...h.A(), latchStopped: 'Removing Bass1 stopped early: the Orba stopped answering.' } })],
     ['busy', h => h.store.set({ looper: { phase: 'recording' } })],
-    ['tick', async h => { await h.actions.get('addsound.tick').run({ ticked: false }); }],
   ];
   for (const [id, breakIt] of cases) {
     const box = {};
@@ -4015,7 +4137,7 @@ test('P4b2a A1 gates (A8): each checklist item alone stops Remove with its own w
       assert.equal(h.api.whyNot('addsound.remove'), null, `${id}: open before`);
       await breakIt(h, box);
       await settle(3);
-      const want = id === 'tick' ? E.TICK_TEXT : why(h, id);
+      const want = why(h, id);
       assert.ok(want, `${id}: the item fails`);
       assert.equal(h.api.whyNot('addsound.remove'), want, id);
       assert.equal(await h.run('addsound.remove'), false, `${id}: the press is refused`);
@@ -5732,5 +5854,36 @@ test('P4b2b A10 e2e (c): a remove that ends, one whose start records fail, and K
       assert.deepEqual(mn.calls.sent, [], `${how}: no stop was sent`);
       assert.equal(rmRuns(box).length, how === 'startFails' ? 0 : 1, how);
     } finally { h.done(); mn.done(); }
+  }
+});
+
+test('simple screens: Remove asks the four things in its question until they were asked; the Remove screen\'s press (sure) is the tick', async () => {
+  {
+    const box = {};
+    const h = await rmMock(box);
+    try {
+      await h.actions.get('addsound.tick').run({ ticked: false }); await settle(3);
+      assert.equal(h.api.whyNot('addsound.remove'), null, 'no press waits for the tick');
+      const n0 = h.confirms.length;
+      assert.equal(await h.run('addsound.remove'), true);
+      await settle(3);
+      assert.deepEqual(h.confirms.slice(n0).map(c => c.title), ['Remove Bass1 from your Orba?']);
+      assert.ok(bodyText(h.confirms.at(-1)).endsWith(E.SAFETY_LINE), bodyText(h.confirms.at(-1)));
+      assert.equal(h.A().checklist.tick.ticked, true);
+      assert.equal(rmRuns(box).length, 1);
+    } finally { h.done(); }
+  }
+  {
+    const box = {};
+    const h = await rmMock(box);
+    try {
+      await h.actions.get('addsound.tick').run({ ticked: false }); await settle(3);
+      const n0 = h.confirms.length;
+      assert.equal(await h.run('addsound.remove', { id: ID, sure: true }), true);
+      await settle(3);
+      assert.equal(h.confirms.length, n0, 'the Remove screen was the question');
+      assert.equal(h.A().checklist.tick.ticked, true);
+      assert.equal(rmRuns(box).length, 1);
+    } finally { h.done(); }
   }
 });

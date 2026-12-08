@@ -1,6 +1,6 @@
 // Add sound engine: turn an audio file into a Bass user-sample sound the way Artiphon Connect makes
 // them (core/soundbuild.js), keep it on this PC (host.sounds), put it on the Orba with the proven
-// install code and, on a second separate confirm, load it as the Bass sound (soundtransfer.js, the
+// install code and load it as the Bass sound; for a new sound one confirm asks both (soundtransfer.js, the
 // only app module that talks files to the Orba).
 //
 // Safety:
@@ -84,7 +84,6 @@ export const KEEP_WAIT_MS = 3000;                          // Keep is refused th
 export const REMIND_MS = 45 * 60 * 1000;                   // one spoken reminder while undecided and idle
 export const TICK_TEXT = 'First check the four things the app cannot see.';
 export const KEEP_WAIT_TEXT = 'Try the sound first. Keep is ready in a moment.';
-export const UNPLUG_TICK_TEXT = 'The Orba was unplugged. You are asked about the four things again before the next send or load.';
 /**
  * A transfer that ended without control back and with nothing latched: the hold saw an unexpected
  * reply, and neither a replug nor Check the Orba brings control back. A restart of the app does (E, O).
@@ -124,6 +123,11 @@ export const TICK_STATEMENTS = Object.freeze([
   // Before a send or a load alike (the same four come before both): never a screen only one of them has.
   'I will keep my hands off the cable while the app sends, loads or removes a sound.',
 ]);
+/**
+ * Simple screens (2026-12-07): the four things are never a screen of their own. The first send, load or remove
+ * of an app run (and the first after an unplug) says them as one line in its confirm, and its Yes is the tick.
+ */
+export const SAFETY_LINE = 'First: no phone on Bluetooth, the cable straight into this PC (no hub), no restart of this PC, and hands off the cable until done.';
 export const PANELS = Object.freeze(['sounds', 'checklist', 'help']);
 const PANEL_NAMES = Object.freeze({ sounds: 'My sounds', checklist: 'Before you send', help: 'Help' });
 /** A check that read everything but left the Orba read-only: a replug does not bring control back, a restart does (O). */
@@ -528,7 +532,8 @@ export const NEEDS_FOR = Object.freeze({
   space: needs('send', 'resume'),
   orba: needs('send', 'resume', 'load', 'verify', 'remove'),
 });
-export const TICK_NEEDS = needs('send', 'resume', 'load', 'remove');
+// Simple screens (2026-12-07): no press waits for the tick; the first confirm asks it (SAFETY_LINE).
+export const TICK_NEEDS = needs();
 /** P4b2a (plan 2.3): the `listed` item: the Orba was listed in this app run, with the version the app knows (removeVersion). */
 export const LISTED_LABEL = 'Your Orba was listed since the app started';
 export const LISTED_WHY = 'Press List what is on my Orba… first. Before it removes a sound, the app lists your Orba once each time it starts.';
@@ -759,7 +764,6 @@ function nextAction(s) {
   const row = draftRow(a, d.nameStem);
   if (row?.source === 'connect' || row?.stateKey === 'partial') return 'Type another name.';
   if (['bass', 'failed', 'failedbass'].includes(row?.stateKey)) return 'press Add another sound.';
-  if (a.checklist?.gated && a.checklist?.tick && !a.checklist.tick.ticked) return `Check the four things, then press ${TICK_LABEL}.`;
   // The one-step screens name the draft's own sound on their big button (it chooses that row itself).
   if (row?.stateKey === 'onorba') return `press Use ${row.title} as my Bass.`;
   if (row?.stateKey === 'stopped') return `press Finish sending ${row.title}.`;
@@ -780,9 +784,10 @@ const jobRuns = s => { const p = s?.addSound?.job?.phase; return !!p && p !== 'i
  * P4b2a: the checkers' note N5; the window between the remove's start and its run is busy for every press), or Remove
  * or Finish removing is reading the PC copy before its pre-check or confirm (addSound.removePreparing, the checkers'
  * DOUBLE-PRESS-PREP-WINDOW), or the statement "I switched my Orba off and on…" is being saved (addSound.removeStating, the
- * final review's STATEMENT-SAVE-WINDOW-NOT-BUSY / RESTARTED-ROLLBACK-RACE).
+ * final review's STATEMENT-SAVE-WINDOW-NOT-BUSY / RESTARTED-ROLLBACK-RACE), or a new sound's load is next after
+ * its send (addSound.loadNext: the send's job is idle while the PC copy is read for the load).
  */
-const jobBusy = s => jobRuns(s) || s?.addSound?.removeStarting === true || s?.addSound?.removePreparing === true || s?.addSound?.removeStating === true;
+const jobBusy = s => jobRuns(s) || s?.addSound?.removeStarting === true || s?.addSound?.removePreparing === true || s?.addSound?.removeStating === true || !!s?.addSound?.loadNext;
 const BUSY_TEXT = 'Wait until the current job on the Orba finishes.';
 const readOnlyWhy = (dv, env = {}) => `Read-only right now: ${dropDot(dv.modeReason) || 'control is paused'}.${env.restartForControl ? ` ${RESTART_TEXT}` : ''}`;
 
@@ -1715,6 +1720,8 @@ export default {
       lastRemove: null, lastListSound: null,
       // P4b2a (N5): true while a remove writes its start records (before its run holds the port): every press is busy.
       removeStarting: false,
+      // Simple screens (2026-12-07): the id of a new sound that loads as the Bass right after its send (RUN stays up between).
+      loadNext: null,
       // P4b2a (the checkers' DOUBLE-PRESS-PREP-WINDOW): true while Remove or Finish removing reads the PC copy, before
       // the pre-check's job or the confirm: every press is busy, so a second press starts no second flow.
       removePreparing: false,
@@ -2234,14 +2241,21 @@ export default {
      * ui.confirm with plain text lines, then the focus goes back to the button that asked. While it
      * is open, "Where am I" says the dialog again.
      */
-    async function confirmHere({ title, lines: ls = null, body = null, confirmLabel, cancelLabel = 'Not now', danger = true }) {
-      const texts = ls ? ls.filter(Boolean) : [String(body ?? '')];
-      const back = typeof document !== 'undefined' ? document.activeElement : null;
-      openConfirm = { title, text: `${title}${/[.?!]$/.test(title) ? '' : '.'} ${texts.join(' ')}` };
-      let ok = false;
-      try { ok = await ui.confirm({ title, body: ls ? lines(texts) : body, confirmLabel, cancelLabel, ...(danger ? {} : { danger: false }) }); } finally { openConfirm = null; }
-      try { if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true }); } catch { /* gone */ }
-      return ok;
+    async function confirmHere({ title, lines: ls = null, body = null, confirmLabel, cancelLabel = 'Not now', danger = true, safety = false }) {
+      for (;;) {
+        // safety: a send, load or remove. Not asked yet in this app run (or since an unplug): the four things as one line.
+        const ask = safety && !ticked;
+        const texts = [...(ls ? ls.filter(Boolean) : [String(body ?? '')]), ...(ask ? [SAFETY_LINE] : [])];
+        const back = typeof document !== 'undefined' ? document.activeElement : null;
+        openConfirm = { title, text: `${title}${/[.?!]$/.test(title) ? '' : '.'} ${texts.join(' ')}` };
+        let ok = false;
+        try { ok = await ui.confirm({ title, body: ls || ask ? lines(texts) : body, confirmLabel, cancelLabel, ...(danger ? {} : { danger: false }) }); } finally { openConfirm = null; }
+        try { if (back && back.isConnected && back !== document.body) back.focus({ preventScroll: true }); } catch { /* gone */ }
+        if (!ok) return false;
+        if (ask) { ticked = true; bump(); return true; }
+        // An unplug while it was open asks the four things again: the same question, now with them.
+        if (!safety || ticked) return true;
+      }
     }
     const soundOf = b => ({ part: 'bass', presetName: b.presetName, presetBytes: b.presetBytes, samples: b.samples, title: b.title });
     const setBusy = text => { try { host.setBusy?.(text)?.catch?.(() => {}); } catch { /* best effort */ } };
@@ -2321,7 +2335,8 @@ export default {
         const consent = { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: Date.now() };
         const res = await transfer.installAndVerify(sound, { consent, resume, expectedVersion: expectedVersion(), isCancelled: () => !!A().job.stopRequested, onStep: stepper() });
         stage = 'done';
-        out = { ok: true, res, err: null };
+        // stopped: Stop was pressed while the last step ran: the sound is on, and nothing goes on after it (no load).
+        out = { ok: true, res, err: null, stopped: !!A().job.stopRequested };
         // F: the sound is on the Orba: its bytes count toward the 200 MB from now on, Recycle Bin or not.
         ledgerSet(id, plan.totalBytes);
         if (source === 'app') await update(id, { installedAt: iso(), lastResult: 'on the Orba' });
@@ -2330,7 +2345,7 @@ export default {
         if (!controlBack(res)) noteNoControl();
         const text = `${title} is on your Orba. Every file was checked. Nothing is loaded yet.`;
         setJob({ progress: doneProgress(text) });
-        ui.status(doneStatus || `${text} Next: use it as your Bass sound.`);
+        ui.status(doneStatus && !out.stopped ? doneStatus : `${text} Next: use it as your Bass sound.`);
         ctx.engines.earcons?.play?.('ok');
       } catch (e) {
         log(`install ${title}: ${e?.message || e}`);
@@ -2367,10 +2382,11 @@ export default {
           const cancel = e?.kind === 'cancel';
           if (lr === 'on the Orba' && cancel && !transfer.stopped) {
             const text = `${title} is on your Orba. Every file was checked. Nothing is loaded yet.`;
-            out = { ok: true, res: null, err: null };
+            // A Stop the user asked for: the sound is on, and nothing goes on after it (no load).
+            out = { ok: true, res: null, err: null, stopped: true };
             if (!controlBack(null)) noteNoControl();
             setJob({ progress: doneProgress(text) });
-            ui.status(doneStatus || `${text} Next: use it as your Bass sound.`);
+            ui.status(`${text} Next: use it as your Bass sound.`);
             return out;
           }
           const err = lr !== 'on the Orba' ? failText(pe, extra) : {
@@ -2427,16 +2443,17 @@ export default {
           return false;
         }
       }
-      const bn = s0.device?.state?.bassName;
+      // Simple screens (2026-12-07): one press puts a new sound on the Orba and uses it as the Bass; one confirm asks both.
+      const bn = s0.device?.state?.bassName || '';
+      const n = plan.wavs.length;
+      const lw = loadWording({ title: built.title }, { backText: goBackFor(bn).text, count: n, countLoaded: countLoaded(expectedVersion(), n) });
       const ok = await confirmHere({
-        title: `Put ${built.title} on your Orba?`,
+        title: `Put ${built.title} on your Orba and use it as your Bass?`,
         lines: [
-          `This sends ${filesText(plan)} to the Orba, then reads every file back to check it.`,
-          `It takes about ${plural(minutesFor(plan.totalBytes, savedRate()), 'minute')}.`,
-          bn ? `Nothing is loaded yet. Your Bass sound stays ${bn}.` : 'Nothing is loaded yet. Your Bass sound does not change.',
-          'Keep the Orba plugged in and the app open until it finishes.',
+          `This sends ${filesText(plan)} to the Orba and reads every file back to check it (about ${plural(minutesFor(plan.totalBytes, savedRate()), 'minute')}). Then it loads ${built.title} as your Bass sound.`,
+          ...lw.lines.slice(1),
         ],
-        confirmLabel: 'Put it on the Orba', cancelLabel: 'Not now',
+        confirmLabel: 'Put it on and use it', cancelLabel: 'Not now', safety: true,
       });
       if (!ok) { ui.status('Cancelled. Nothing was sent to the Orba.'); return false; }
       const s1 = store.get();
@@ -2446,7 +2463,34 @@ export default {
       const id = `${built.stem}_${presetUuid}`;
       if (!SOUND_ID_RE.test(id)) throw own('The new sound got a name this app cannot store.');
       const src = s1.addSound.draft.source || {};
-      await runInstall({ id, title: built.title, sound: soundOf(built), plan, save: saveBuilt(built, id, { name: src.name || '', seconds: Number(src.seconds) || 0 }) });
+      // loadNext is set before the send's job goes idle, so the screen goes from sending to loading with nothing between.
+      const out = await runInstall({ id, title: built.title, sound: soundOf(built), plan, save: saveBuilt(built, id, { name: src.name || '', seconds: Number(src.seconds) || 0 }),
+        doneStatus: `${built.title} is on your Orba. Every file was checked. Now it loads as your Bass sound.`,
+        onDone: o => { if (o?.ok && !o.stopped) setA({ loadNext: id }); } });
+      if (out?.ok && !out.stopped) { try { await useAfterSend(id); } finally { setA({ loadNext: null }); } }
+      return true;
+    }
+    /**
+     * The send's confirm asked both: the new sound goes on to load as the Bass, with no second question. loadNext
+     * is busy for every other press meanwhile (jobBusy, and the library's and Undo's idle test), so this load's own
+     * gates are asked without it. They are asked again after the PC copy is read, with the state as it is then, like
+     * load() asks them again after its confirm.
+     */
+    async function useAfterSend(id) {
+      const gate = (st, row) => (row ? loadBlocker({ ...st, addSound: { ...st.addSound, loadNext: null } }, env(st), row) : 'It is not in My sounds.');
+      const notLoaded = why => { ui.status(`${rowById(id)?.title || 'The sound'} is on your Orba, but it was not loaded: ${why}`, 'warn'); return false; };
+      const row0 = rowById(id), why0 = gate(store.get(), row0);
+      if (why0) return notLoaded(why0);
+      let sound, plan;
+      try { sound = await readRowSound(row0); plan = transfer.planSound(sound); } catch (e) {
+        log(`load read ${row0.id}: ${logSafe(e)}`);
+        showErrorFor('load', row0, { text: 'The copy of this sound on this PC could not be read. Nothing was loaded.', next: 'Make the sound again from its sound file.' });
+        return false;
+      }
+      const s = store.get(), row = rowById(id), why = gate(s, row);
+      if (why) return notLoaded(why);
+      const before = s.device?.state?.bassName || '';
+      await runLoad({ row, sound, plan, mode: 'user', before, back: goBackFor(before) });
       return true;
     }
     /** C5, 5.6: the two over-limit texts (send and finish): the count holds every sound of the user's on the Orba. */
@@ -2490,7 +2534,7 @@ export default {
       if (tooBig) { showErrorFor('install', row, tooBig); return false; }
       // A Connect sound's check writes any file that is missing: the confirm says so.
       const w = resumeWording(row, plan, savedRate());
-      const ok = await confirmHere({ title: w.title, lines: w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now' });
+      const ok = await confirmHere({ title: w.title, lines: w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was sent to the Orba.'); return false; }
       const s1 = store.get();
       const why2 = resumeBlocker(s1, env(s1), rowById(row.id)) || over()?.text || null;
@@ -2661,7 +2705,7 @@ export default {
       const back = goBackFor(before);
       const n = plan.wavs.length;
       const w = loadWording(row, { backText: back.text, count: n, countLoaded: countLoaded(expectedVersion(), n) });
-      const ok = await confirmHere({ title: w.title, lines: again ? [tryAgainLine(row.title), ...w.lines] : w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now' });
+      const ok = await confirmHere({ title: w.title, lines: again ? [tryAgainLine(row.title), ...w.lines] : w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
       const s1 = store.get();
       const why2 = blocker(s1, env(s1), rowById(row.id));
@@ -3643,8 +3687,10 @@ export default {
       }
       const t = prep.title;
       // Pressed on the Remove screen (sure), that screen was the question: it is not asked twice.
-      const ok = args?.sure === true || await confirmHere({ title: `Remove ${t} from your Orba?`, lines: removeConfirmLines(pre, t, { firstMode }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it' });
+      const ok = args?.sure === true || await confirmHere({ title: `Remove ${t} from your Orba?`, lines: removeConfirmLines(pre, t, { firstMode }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it', safety: true });
       if (!ok) { ui.status('Nothing was removed.'); return false; }
+      // The Remove screen was the question, and it said the four things (SAFETY_LINE) when they were not asked yet.
+      if (args?.sure === true && !ticked) { ticked = true; bump(); }
       const s1 = store.get(), row1 = rowById(row.id);
       const b2 = removeWhy(s1, row1, { finish: false });
       const rs1 = removeState(), first1 = !rs1.removeProven, finishing1 = first1 && rs1.firstRemove?.id === row.id && rs1.firstRemove.presetGoneAt != null;
@@ -3666,7 +3712,7 @@ export default {
       if (!prep) return false;
       const rs = removeState(), firstMode = !rs.removeProven, firstFinish = rs.firstRemove?.id === row.id;
       const t = prep.title;
-      const ok = await confirmHere({ title: `Finish removing ${t}?`, lines: finishConfirmLines(rowById(row.id) || row, t, { firstFinish, bass: bassNow() }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it' });
+      const ok = await confirmHere({ title: `Finish removing ${t}?`, lines: finishConfirmLines(rowById(row.id) || row, t, { firstFinish, bass: bassNow() }), confirmLabel: `Remove ${t}`, cancelLabel: 'Keep it', safety: true });
       if (!ok) { ui.status('Nothing was removed.'); return false; }
       const s1 = store.get(), row1 = rowById(row.id);
       const b2 = removeWhy(s1, row1, { finish: true });
@@ -3958,9 +4004,8 @@ export default {
         gone = true;
         goneSeq += 1;   // B3: a load compares it across its run: an unplug in between makes it unclear, never failed
         // D: the tick says the cable stays put; an unplug ends it.
-        const wasTicked = ticked;
-        if (wasTicked) { ticked = false; bump(); }
-        if (wasTicked && realOrba) ui.status(UNPLUG_TICK_TEXT, 'warn');
+        // Unplugged: the next send, load or remove asks the four things again, in its confirm (SAFETY_LINE).
+        if (ticked) { ticked = false; bump(); }
       } else if (st === 'ready') {
         seenReady = true;
         if (!gone) return;

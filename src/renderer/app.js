@@ -204,7 +204,8 @@ def({ id: 'metronome.cycle', label: 'Metronome', group: 'Timing', enabled: contr
 // It is also off while a My sounds job runs (send, load, check or listing), even between its steps when
 // the Orba is in control for a moment: an undo could select a sound in the middle of the job.
 const ADVANCED_IDS = new Set(['midiMode', 'pitchBendRange', 'haptics', 'usbPortLayout', 'speaker']);
-const addSoundIdle = s => { const p = s.addSound?.job?.phase; return !p || p === 'idle'; };
+// loadNext: a new sound's load is next after its send (the send's job is idle for a moment meanwhile).
+const addSoundIdle = s => { const p = s.addSound?.job?.phase; return (!p || p === 'idle') && !s.addSound?.loadNext; };
 def({ id: 'undo', label: 'Undo last change', group: 'General', enabled: s => control(s) && s.device.journal > 0 && addSoundIdle(s), run: async () => {
   const top = device.journal.at(-1);
   if (top && ADVANCED_IDS.has(top.id)) {

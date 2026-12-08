@@ -2,13 +2,13 @@
 // DOM, no logging, no `.disabled`, no clock of its own (env.now), so every screen is tested in node.
 // The view (views/mysounds.js) creates the 10 fixed spot buttons once and paints whatever screenFor()
 // returns: which screen is up, every text on it and every press it offers are decided here. A press is
-// { label, id?, args?, wz?, why?, gone?, confirm?, aria? }: id is an engine action, wz a view-only action, why
+// { label, id?, args?, wz?, why?, gone?, aria? }: id is an engine action, wz a view-only action, why
 // a refusal (null: allowed), gone (C1, SPEC 3.3) a press that cannot run now: the view hides it (space kept)
-// and the screen says why; it is never shown dimmed. confirm: the view's own "are you sure" window (tick).
+// and the screen says why; it is never shown dimmed.
 // Rectangles live in SPOTS and AREAS only; a screen names an area (slot), never a rectangle.
 import {
-  RESUME_LABEL, connectResumeName, verifyLabel, TICK_TEXT, TICK_LABEL, TICK_STATEMENTS, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
-  LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, SPACE_LIMIT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
+  RESUME_LABEL, connectResumeName, verifyLabel, TICK_STATEMENTS, SAFETY_LINE, RESTART_TEXT, KEEP_WAIT_TEXT, KEEP_WAIT_MS,
+  LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
   sendLabel, tryAgainLabel, FOUND_TEXT, FOUND_LATER_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
   RESTARTED_LABEL, RESTART_DUE_TEXT, RESTART_STATE_TEXT, removeKeyText, timeUnreadText,
@@ -194,7 +194,7 @@ export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 
  */
 export const OWN_CONFIRM_IDS = Object.freeze(['addsound.listOrba', 'addsound.listSound']);
 /** The screens with the fixed "Save a problem report…" spot (the R cards of §4). */
-export const REPORT_SCREENS = Object.freeze(['decide', 'soundfailed', 'finish', 'checklist', 'orbawait', 'stop', 'help']);
+export const REPORT_SCREENS = Object.freeze(['decide', 'soundfailed', 'finish', 'orbawait', 'stop', 'help']);
 const REPORT_ON = new Set(REPORT_SCREENS);
 const BAR = Object.freeze({ back: 'Back', sounds: 'My sounds', help: 'Help', report: 'Save a problem report…', where: 'Where am I?' });
 
@@ -213,40 +213,6 @@ const KIND_OF = Object.freeze({
   'addsound.remove': 'remove', 'addsound.finishRemove': 'remove', 'addsound.listSound': 'list',
 });
 export const kindOf = id => KIND_OF[id] || null;
-// The words the line shows. "No stop to check" and "Nothing else busy" are left out: a stop or a busy
-// part of the app has its own screen, so on the line they would only push the useful words out.
-// 'orba' (P1 check item 5): the line says the Orba was listed, as the `orba` item blocks send, load and check.
-const FACT_ORDER = Object.freeze(['usb', 'control', 'orba', 'battery', 'connect', 'backup', 'space']);
-const SHORT = {
-  usb: () => 'USB connected',
-  control: () => 'Control on',
-  battery: (it, s) => { const b = s?.device?.state?.battery; return b == null ? 'Battery not read' : `Battery ${b} %`; },
-  orba: () => 'Orba listed',
-  connect: () => 'Connect closed',
-  // Short on purpose: the whole line must fit on one line at every target size (step 9 shots). With
-  // "Orba listed" (P1 check item 5) the year is left out when the backup is from this year (now's year;
-  // no clock given: the year is always said).
-  backup: (it, s, now) => {
-    const b = s?.addSound?.checklist?.backup;
-    if (b?.simulated) return 'Backup not needed';
-    const d = b?.completedAt ? new Date(b.completedAt) : null;
-    if (!d || Number.isNaN(d.getTime())) return 'Backup on this PC';
-    const thisYear = Number.isFinite(now) && new Date(now).getFullYear() === d.getFullYear();
-    return `Backup ${d.toLocaleDateString(undefined, thisYear ? { day: 'numeric', month: 'short' } : { day: 'numeric', month: 'short', year: 'numeric' })}`;
-  },
-  space: (it, s) => { const used = Number(s?.addSound?.checklist?.spaceUsed) || 0; return `${Math.max(0, Math.floor((SPACE_LIMIT - used) / 1e6))} MB free`; },
-};
-/** The short words of the automatic checks that passed and that a press of this kind needs ('' if none). now: the clock (ms) or null. */
-export function factWords(kind, s = {}, now = null) {
-  const auto = s?.addSound?.checklist?.auto || [];
-  if (!kind) return '';
-  return FACT_ORDER.map(id => auto.find(x => x.id === id)).filter(it => it && it.ok && it.needsFor?.[kind]).map(it => SHORT[it.id](it, s, now)).join(' · ');
-}
-/** The line above the big buttons: "Ready: USB connected · Control on · …" for a press of this kind. */
-export function facts(kind, s = {}, prefix = 'Ready: ', now = null) {
-  const w = factWords(kind, s, now);
-  return w ? `${prefix}${w}` : '';
-}
 
 // =====================================================================================================
 // Help topics (§6.1)
@@ -281,7 +247,7 @@ export const HELP_TOPICS = Object.freeze([
     const cl = s?.addSound?.checklist || {};
     const lines = (cl.auto || []).map(it => `${it.label}: ${it.ok ? 'yes' : 'no'}. ${it.detail || ''}`.trim());
     const st = cl.tick?.statements?.length === TICK_STATEMENTS.length ? cl.tick.statements : TICK_STATEMENTS;
-    return [...lines, `You check these four: ${st.map((t, i) => `${i + 1}. ${t}`).join(' ')}`].join('\n');
+    return [...lines, `The first send, load or remove each time asks you about these four: ${st.map((t, i) => `${i + 1}. ${t}`).join(' ')}`].join('\n');
   }),
   // P5 (SPEC 4.7, 6.7 C5): "or remove".
   topic('stop', 'If a send, load or remove stops early', () => 'Keep the Orba plugged in and wait 10 seconds. Then press Check the Orba. Unplug the USB cable only when the app asks you to. When the check has passed, press Finish sending: files already on the Orba are checked, not sent again. After a remove, press List what is left: it only reads.'),
@@ -319,7 +285,7 @@ export function helpTopicFor(screen = {}, s = {}) {
   if (k === 'orbawait-orba') return 'update';
   // P5: the remove screens, and the `listed` item (a listing in this app run, which only a remove needs).
   if (k === 'orbawait-listed' || REMOVE_IDS.has(id)) return 'remove';
-  if (id === 'checklist' || id === 'orbawait') return 'checks';
+  if (id === 'orbawait') return 'checks';
   return 'now';
 }
 /** A topic's text for the state now (the 'now' topic describes the screen behind Help). */
@@ -649,7 +615,7 @@ function SEND(c) {
   const busy = !!j.phase && j.phase !== 'idle';
   const jobErr = !busy && j.error && j.current?.title && (j.current.title === stem || j.current.title === t) ? `${j.error.text} ${j.error.next}` : null;
   const title = v === 'send' ? `Put ${stem} on your Orba` : v === 'send-stopped' ? `Finish sending ${t}` : `Put ${t} on your Orba`;
-  const text = v === 'send' ? `Note ${note}${secs ? `, ${secs} of sound` : ''}. The app saves it on this PC, sends every file to the Orba and reads each one back. Nothing is loaded yet.`
+  const text = v === 'send' ? `Note ${note}${secs ? `, ${secs} of sound` : ''}. The app saves it on this PC, sends every file to the Orba, reads each one back, then uses it as your Bass so you can try it.`
     : v === 'send-stopped' ? 'Part of it is on your Orba. Finish sending checks the files that are there and sends the rest. Nothing is loaded.'
       : `${t} is saved on this PC but not on your Orba yet. The app sends every file and reads each one back. Nothing is loaded.`;
   const main = v === 'send' ? act(`Put ${stem} on my Orba…`, 'addsound.send')
@@ -659,7 +625,7 @@ function SEND(c) {
     id: 'send', key: v, ...newKicker(2), title, text,
     result: jobErr || line, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
     extras: [wz('Change name or note', 'place', { place: 'edit' }, { slot: 'sendEdit' })],
-    alt: hearBtn(c), main, facts: facts(v === 'send' ? 'send' : 'resume', c.s, undefined, c.now),
+    alt: hearBtn(c), main,
     back: backTo('files'), help: 'pick',
   };
 }
@@ -672,7 +638,6 @@ function USE(c) {
     text: `${t} is on your Orba. Every file was checked. Next, load it as your Bass sound to try it. You are asked first, with a warning.`,
     result: jobErr || `Your Bass sound now: ${c.bass}.`, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
     main: act(`Use ${t} as my Bass…`, 'addsound.load', { id: row.id }), alt: wz('Do it later', 'later', { title: t }),
-    facts: facts('load', c.s, undefined, c.now),
   };
 }
 // DECIDE: keep the new Bass, or put the old one back. Both answers sit in the answer row, the same size
@@ -740,8 +705,11 @@ function DECIDE(c) {
 }
 function DONEKEPT(c) {
   const t = c.row.title;
-  return { id: 'donekept', key: 'donekept', ...newKicker(3, 'done'), title: `${t} is your Bass sound`, text: 'Your Orba starts with it next time too.',
-    main: wz('Back to my sounds', 'mine'), alt: wz('Add another sound', 'another') };
+  // Simple screens: the old Bass of My sounds can be removed from here (the swap's second half).
+  const old = oldBassOffer(c, c.row);
+  return { id: 'donekept', key: 'donekept', ...newKicker(3, 'done'), title: `${t} is your Bass sound`,
+    text: old ? `Your Orba starts with it next time too. ${old.title} is still on your Orba.` : 'Your Orba starts with it next time too.',
+    main: wz('Back to my sounds', 'mine'), alt: wz('Add another sound', 'another'), ans0: old ? old.press : null };
 }
 // The Bass the Orba reports now ('' when it named none): DONEKEPT and DONEBACK name only that one (F4).
 const reportedBass = c => String(c.dev.state?.bassName || '').trim();
@@ -778,7 +746,7 @@ function FINISH(c, fin) {
     alt: wz('Add a different sound', 'skipFinish', { id: fin.args.id }),
     // Finish sending of this sound that failed: its job error (F6).
     ...jobErrOf(c, fin.args.id),
-    facts: facts('resume', c.s, undefined, c.now), R: true, help: 'stop',
+    R: true, help: 'stop',
   };
 }
 
@@ -808,20 +776,10 @@ export const CONNECT_UNCHECKED_TITLE = 'Artiphon Connect was not checked';
 export const CONNECT_UNCHECKED_CARD = 'This app could not check whether Artiphon Connect is open. Close Connect if it is open, then press Check again. This screen also checks every 10 seconds.';
 /** A text that ends with RESTART_TEXT, under a title that says it: the sentence is left out (said once). */
 const withoutRestart = t => String(t ?? '').replace(RESTART_TEXT, '').replace(/\s+/g, ' ').trim() || String(t ?? '');
-function CHECKLIST(X, s, env = {}) {
-  const cl = s?.addSound?.checklist || {};
-  const st = cl.tick?.statements?.length === TICK_STATEMENTS.length ? cl.tick.statements : TICK_STATEMENTS;
-  const w = factWords(kindOf(X.main?.id), s, nowOf(env));
-  return {
-    id: 'checklist', key: 'checklist', kicker: X.kicker, steps: X.steps || null, title: 'Check four things',
-    text: st.map((t, i) => `${i + 1}. ${t}`).join('\n'), block: true, result: '',
-    facts: w ? `Checked: ${w}` : '',
-    main: act(`${TICK_LABEL}…`, 'addsound.tick', { ticked: true }, { confirm: 'tick' }),
-    back: X.back || null, R: true, help: 'checks', guards: X.key,
-  };
-}
 function ORBAWAIT(X, item, why, s, env, base = why) {
-  const alt = X.alt && (X.alt.wz || !env.whyNot(X.alt.id, X.alt.args)) ? X.alt : null;
+  // An Alt that is the card's own Main (the orba card's List what is on my Orba…) is shown once, as the Main.
+  const cardMain = ORBAWAIT_CARD[item](why).main?.id || null;
+  const alt = X.alt && (X.alt.wz || !env.whyNot(X.alt.id, X.alt.args)) && !(cardMain && X.alt.id === cardMain) ? X.alt : null;
   // The battery card says "Or use the stock Bass now." (loadBatteryWhy) only where that button is (an Alt).
   const card = ORBAWAIT_CARD[item](item === 'battery' && alt?.id !== 'addsound.stockNow' ? base : why);
   // The text says the check's own reason (base) in its words already: the result line adds only what the
@@ -838,14 +796,13 @@ function ORBAWAIT(X, item, why, s, env, base = why) {
 }
 /**
  * A screen whose Main is one forward step (SEND, USE, FINISH, SOUND), when that step is
- * refused: the tick -> CHECKLIST; a failed automatic check -> ORBAWAIT-<item> ("Plug in your Orba"…);
+ * refused: a failed automatic check -> ORBAWAIT-<item> ("Plug in your Orba"…);
  * any other reason -> the same screen with Main refused and the reason as its result line.
  */
 export function gated(X, s = {}, env = {}) {
   if (!X?.main?.id || typeof env.whyNot !== 'function') return X;
   const why = env.whyNot(X.main.id, X.main.args);
   if (!why) return X;
-  if (why === TICK_TEXT) return CHECKLIST(X, s, env);
   // The engine's exact texts; startsWith catches loadBatteryWhy ("Charge the Orba … Or use the stock Bass now.").
   const item = (s?.addSound?.checklist?.auto || []).find(x => !x.ok && x.id !== 'latch' && x.why && ORBAWAIT_CARD[x.id]
     && (why === x.why || why.startsWith(`${x.why} `)));
@@ -863,7 +820,8 @@ const READ_TEXT = 'It only reads. Nothing is written.';
 /** P5: RUN "Removing {t}" (no Stop: a remove cannot be stopped part way, D11). */
 export const REMOVE_RUN_TEXT = 'Keep the Orba plugged in and this app open until it finishes. A remove cannot be stopped part way.';
 function RUN(c) {
-  const { j } = c, X = j.current?.title || 'the sound', pr = j.progress || null;
+  // A new sound's load is next (loadNext, the send's job already idle): its bar starts, never the send's Done.
+  const { j } = c, X = j.current?.title || 'the sound', pr = c.A.loadNext && (!j.phase || j.phase === 'idle') ? null : j.progress || null;
   let k;
   // This draft's job: its row's, or (while it is saved, before the row is listed) its name's.
   const draftJob = (!!j.current?.id && !!c.row && j.current.id === c.row.id)
@@ -873,7 +831,7 @@ function RUN(c) {
   const backJob = j.phase === 'loading' && !!j.current?.putBack;
   const mineLl = !!c.ll?.id && !!c.row && c.ll.id === c.row.id;
   if (backJob) k = mineLl ? newKicker(3) : plainKicker('Try your new Bass');
-  else if (draftJob && j.phase !== 'checking') k = newKicker(j.phase === 'loading' ? 3 : 2);
+  else if (draftJob && j.phase !== 'checking') k = newKicker(j.phase === 'loading' || c.A.loadNext ? 3 : 2);
   else if (j.kind === 'check') k = plainKicker('Stopped early');
   else k = plainKicker('My sounds');
   let key, title, text;
@@ -883,7 +841,7 @@ function RUN(c) {
     title = `Sending ${X} to your Orba`;
     // The line under the bar says "Keep it plugged in" while the Orba rests after the stop: said once.
     text = j.stopRequested ? (pr?.phase === 'recover' ? 'Stopping after this file.' : 'Stopping after this file. Keep the Orba plugged in.') : SEND_TEXT;
-  } else if (j.phase === 'loading') {
+  } else if (j.phase === 'loading' || c.A.loadNext) {
     key = 'run-load';
     title = backJob ? `Putting ${X} back` : `Loading ${X} on your Orba`;
     text = LOAD_TEXT;
@@ -1002,14 +960,11 @@ function SOUNDS(c) {
   const empty = !rows.length;
   const used = Number.isFinite(c.A.checklist?.spaceUsed) ? c.A.checklist.spaceUsed : spaceUsed(rows, { bassName: c.dev.state?.bassName });
   const emptyMsg = empty && !c.A.listError ? 'Sounds you make here are listed here, and sounds made in Artiphon Connect.' : '';
-  const alt = act(LIST_ORBA_LABEL, 'addsound.listOrba');
-  const altWhy = typeof c.env.whyNot === 'function' ? c.env.whyNot(alt.id) || null : null;
-  // The result line (SPEC 4.1): one sentence, the first that applies: why a press is hidden, this session's
-  // listing, the C4 notice (until Main was pressed here once), else nothing.
-  const listLine = c.A.lastList?.line || '';
+  // Simple screens (2026-12-07): no List what is on my Orba… here (a remove lists by itself; a send or load that needs it has its gate
+  // screen with its own List button). The result line: a list error, else the C4 notice (until Main was pressed here once), else nothing.
   // With no sound to open, the notice ("Press a sound in the list to open it") has nothing to point at.
   const notice = rows.length && !c.env.mineMainSeen && !c.V.mineMainSeen ? MINE_NOTICE : '';
-  const result = c.A.listError || (altWhy ? sentence(altWhy) : '') || listLine || notice;
+  const result = c.A.listError || notice;
   const k = rows.length;
   return {
     id: 'sounds', key: empty ? 'sounds-empty' : 'sounds', ...plainKicker(`My sounds · page ${page + 1} of ${pages} · ${used > 0 ? mbText(used) : '0 MB'} of 200 MB used on your Orba`),
@@ -1022,8 +977,8 @@ function SOUNDS(c) {
       next: page < pages - 1 ? act('Next page', 'addsound.pageNext', null, { slot: 'next' }) : null,
       page, pages, focusIdx: Math.max(0, on.indexOf(focusRow)),
     },
-    facts: result, factsCls: c.A.listError || altWhy ? 'warn' : '',
-    alt: altWhy ? { ...alt, why: altWhy } : alt,
+    facts: result, factsCls: c.A.listError ? 'warn' : '',
+    alt: null,
     main: wz('Add a sound', 'addSound'), mineMain: true,
     back: act('All sounds', 'sounds.all'), soundsSelf: true,
     sayLine: `My sounds, page ${page + 1} of ${pages}, ${plural(k, 'sound')}. ${partLine(c.s)} ${emptyMsg ? `${emptyMsg} ` : ''}${result ? `${sentence(result)} ` : ''}Press Enter to add a sound.${k && !(notice && result === notice) ? ' Press a sound to open it.' : ''}`,
@@ -1063,8 +1018,16 @@ export function soundPlan(sel, c) {
     case 'stopped': text = 'Part of it is on your Orba.'; main = act(`Finish sending ${t}…`, 'addsound.resume', id); break;
     // P2 check D: PARTIAL_TEXT says "Make it again under a new name" already, so the result line does not repeat it.
     case 'partial': text = PARTIAL_TEXT; break;
-    case 'onorba': text = checkedOn ? `Every file was checked ${checkedOn}.` : 'Every file was checked.'; main = act(`Use ${t} as my Bass…`, 'addsound.load', id); alt = check; break;
-    case 'bass': text = `${t} is your Bass.`; main = check; alt = hear; break;
+    // Simple screens (2026-12-07): a sound of this app has Hear it on this PC beside Use; a Connect sound keeps Check.
+    case 'onorba': text = checkedOn ? `Every file was checked ${checkedOn}.` : 'Every file was checked.'; main = act(`Use ${t} as my Bass…`, 'addsound.load', id); alt = hear || check; break;
+    case 'bass': {
+      // After a swap (this sound kept as the Bass), the old Bass of My sounds can be removed from right here.
+      const old = oldBassOffer(c, sel);
+      text = old ? `${t} is your Bass. ${old.title} is still on your Orba.` : `${t} is your Bass.`;
+      main = hear || check; alt = null;
+      if (old) return { place, text, main, alt, ans0: old.press, result };
+      break;
+    }
     case 'failed': {
       const on = isoDay(sel.failedAt);
       text = `It did not work as your Bass${on ? ` on ${on}` : ''}: ${failedWords(sel)}. Do not load it again unless you are at your Orba.`;
@@ -1082,7 +1045,13 @@ export function soundPlan(sel, c) {
     }
     case 'connect': text = 'Made in Artiphon Connect. Not checked on your Orba.'; main = act(`${connectResumeName(t)}…`, 'addsound.resume', id); alt = check; break;
     // P5 (plan 4.1): a remove that did not end (the marker at start): only a listing tells what is left.
-    case 'removing': text = oddLeft(c, sel.id) ? removingOddText(t) : removingText(t); main = listLeft(t, id); break;
+    // Simple screens (2026-12-07): My sounds has no listing press, so the odd case has it here, beside List what is left.
+    case 'removing': {
+      const odd = oddLeft(c, sel.id);
+      text = odd ? removingOddText(t) : removingText(t); main = listLeft(t, id);
+      if (odd) alt = act(LIST_ORBA_LABEL, 'addsound.listOrba');
+      break;
+    }
     case 'partlyremoved': {
       const first = firstRemoveOf(sel, c);
       text = first ? firstRemoveText(t, c) : partlyText(sel);
@@ -1107,12 +1076,35 @@ export function soundPlan(sel, c) {
     if (place === 'stopped' || place === 'partial') alt = listLeft(t, id);
     ans0 = soundAns0(sel, place, c) ?? (REMOVE_FROM.has(place) || REMOVE_FORMS.has(place) ? null : ans0);
   }
+  // Simple screens (2026-12-07): My sounds has no listing press. While the Orba is not listed (or changed since), a
+  // List what is left press would only say "Press List what is on my Orba… first", so that press takes its spot.
+  if (orbaStale(c) && (main?.id === 'addsound.listSound' || alt?.id === 'addsound.listSound')) {
+    const lo = act(LIST_ORBA_LABEL, 'addsound.listOrba');
+    if (main?.id === 'addsound.listSound') { main = lo; if (alt?.id === 'addsound.listOrba') alt = null; }
+    if (alt?.id === 'addsound.listSound') alt = main?.id === 'addsound.listOrba' ? null : lo;
+  }
   return { place, text, main, alt, ans0, result };
 }
+/** The `orba` item fails: the Orba was not listed, or changed since (a list of one sound refuses then). */
+const orbaStale = c => (c.A?.checklist?.auto || []).some(x => x.id === 'orba' && !x.ok);
 
 // ---- P5: the remove place (SPEC 6.7; plan 4.1-4.4) --------------------------------------------------
 /** P5 runs only with the engine's remove keys (env.whyNotKey); without them SOUND is part 1's, as before. */
 const removeOn = env => typeof env?.whyNotKey === 'function';
+/**
+ * Simple screens (2026-12-07): after a swap (a load of this sound that was kept), the Bass before it, when it is one
+ * of My sounds that can be removed now (its remove key is one of OPEN_KEYS), as { title, press }: Remove {old} from my
+ * Orba… opens that sound's REMOVE screen (removeOld). null otherwise.
+ */
+export function oldBassOffer(c, sel) {
+  const ll = c.ll;
+  if (!ll || !sel || ll.id !== sel.id || ll.decision !== 'kept' || ll.backKind !== 'mine' || !ll.backRef || ll.backRef === sel.id) return null;
+  const old = (c.A.mySounds || []).find(r => r.id === ll.backRef);
+  if (!old || !REMOVE_FROM.has(old.stateKey) || old.stateKey === 'bass' || old.stateKey === 'failedbass' || !removeOn(c.env)) return null;
+  const k = keyNow(c.env, 'addsound.remove', { id: old.id });
+  if (!OPEN_KEYS.has(k?.key ?? null)) return null;
+  return { title: old.title, press: wz(`Remove ${old.title} from my Orba…`, 'removeOld', { id: old.id }, { cls: 'danger' }) };
+}
 /** The places a Remove {t}… is offered from (bass and failedbass hide it: "pick another Bass first"). */
 const REMOVE_FROM = new Set(['onorba', 'stopped', 'partial', 'failed', 'bass', 'failedbass']);
 /** The remove forms of a row: only the statement may be in ans0 there. */
@@ -1141,7 +1133,7 @@ const removingText = t => `Removing ${t} did not end. Some of its files may stil
 // 6.9 item 36 (ODD-AND-REMOVED-LISTING): List what is left found files that are not the ones this app has: only a whole
 // listing can tell what is left, so the text names it.
 const oddLeft = (c, id) => { const l = c.A?.lastListSound; return !!l && l.id === id && l.result === 'odd'; };
-const removingOddText = t => `The files of ${t} on your Orba are not the ones this app has, so the app cannot tell what is left of it. In My sounds, press ${LIST_ORBA_LABEL}.`;
+const removingOddText = t => `The files of ${t} on your Orba are not the ones this app has, so the app cannot tell what is left of it. Press ${LIST_ORBA_LABEL}`;
 const partlyOf = sel => { const m = /^partly removed (\d+) of (\d+)$/.exec(String(sel?.lastResult ?? '')); return m ? { left: +m[1], of: +m[2] } : null; };
 const partlyText = sel => { const p = partlyOf(sel); return p ? `${plural(p.left, 'file')} of ${sel.title} ${p.left === 1 ? 'is' : 'are'} still on your Orba.` : `Part of ${sel.title} is still on your Orba.`; };
 /** First-remove mode on this row: its settings file went, and Finish removing has not run yet (plan 2.6). */
@@ -1196,13 +1188,12 @@ function REMOVE(c, sel, lr) {
   const frees = bytes > 0 ? `This frees ${exact ? '' : 'up to '}${mbText(bytes)} on your Orba. ` : '';
   const X = {
     id: 'remove', key: 'remove', armKey: `remove:${sel.id}`, ...plainKicker('Remove 1 of 2'), title: `Remove ${t} from your Orba?`,
-    text: `${frees}${t} stays on this PC, so you can send it again later.`,
+    text: `${frees}${t} stays on this PC, so you can send it again later.${c.A.checklist?.tick?.ticked === false ? ` ${SAFETY_LINE}` : ''}`,
     // After a Keep it in a confirm (the pre-check passed): nothing was removed.
     result: lr?.outcome === 'checked' ? 'Nothing was removed.' : '', resultCls: 'info',
     // This screen is the question: the press does not ask again (sure).
     main: act('Remove', 'addsound.remove', { id: sel.id, sure: true }, { cls: 'danger' }),
-    alt: wz('Keep it', 'place', { place: 'sound' }), back: backTo('sound'),
-    facts: facts('remove', c.s, undefined, c.now), help: 'remove',
+    alt: wz('Keep it', 'place', { place: 'sound' }), back: backTo('sound'), help: 'remove',
   };
   const g = gated(X, c.s, c.env);
   // A listing in this app run is missing (orbaNotListed): the same card as the `listed` item.
@@ -1279,11 +1270,10 @@ function SOUND(c) {
     text: [info ? sentence(info) : '', sel.noteName && !REMOVE_FORMS.has(p.place) ? `Note ${sel.noteName}.` : '', p.text].filter(Boolean).join(' '),
     result: p.result, resultCls: p.result ? 'warn' : 'info', ...jobErrOf(c, sel.id), main: p.main, alt: p.alt, ans0: p.ans0, place: p.place,
     ...(REMOVE_FORMS.has(p.place) ? { help: 'remove' } : {}),
-    // The checks the big press needs: Main's, or Alt's when there is no Main.
-    facts: facts(kindOf((p.main || p.alt)?.id), c.s, undefined, c.now), back: backTo('sounds'),
+    back: backTo('sounds'),
   };
 }
-const WAITING_IDS = new Set(['run', 'stop', 'decide', 'checklist', 'orbawait']);
+const WAITING_IDS = new Set(['run', 'stop', 'decide', 'orbawait']);
 // K1: what covers every place until it ends (pick: a job, a stop, the Keep question).
 // My sounds pressed on Help would only change the place under it, so the user would land on My sounds, not on
 // what comes after it (USE after a send). While one of these is behind Help, Help has no My sounds, and its
@@ -1342,6 +1332,7 @@ function pick(c) {
   if (j.phase && j.phase !== 'idle') return RUN(c);
   if (A.latch || A.latchStopped) return STOP(c);
   if (undecidedNow(s)) return DECIDE(c);
+  if (A.loadNext) return RUN(c);                                           // a new sound's load starts after its send
   if (V.place === 'sounds') return SOUNDS(c);
   if (V.place === 'sound') return gated(SOUND(c), s, env);
   if (V.place === 'remove') return REMOVE_PLACE(c);                       // P5 (SPEC 6.7)
