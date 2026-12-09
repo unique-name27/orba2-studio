@@ -14,7 +14,7 @@ Date: 2026-11-29. This is the judge and synthesis pass over four inputs: Protoco
 
 **Evidence shorthand**:
 - `14xxxxxxx`: a VA in `D:\Artiphon Connect\Artiphon Connect.exe`, read from `scratchpad\dis\full_text.asm`.
-- `DBG Lnnn [t=…]`: a line in `C:\Users\dogtr\OneDrive\Documents\Artiphon\Orba\OrbaDebugLog.txt`, with its debug-ms stamp.
+- `DBG Lnnn [t=…]`: a line in `%USERPROFILE%\OneDrive\Documents\Artiphon\Orba\OrbaDebugLog.txt`, with its debug-ms stamp.
 - `EVT Lnnn`: a line in `...\Artiphon\Orba\EventLog.txt`.
 - `PROPS Lnnn`: a line in `...\Artiphon\Orba\app.properties`.
 - `J1` / `J2`: judge outputs `xfer\judge\j1.txt` and `xfer\judge\j2.txt`.
@@ -634,7 +634,7 @@ The Songs screen's **Save my Orba's song** keeps a copy of `/Songs/DefaultSavedS
 
 ## 7. Judge evidence files
 
-All under `C:\Users\dogtr\AppData\Local\Temp\claude\590096c8ae9efdea\3d6f6568-8de7-4841-978a-9b3ba05c9633\scratchpad\xfer\judge\`:
+All under `%USERPROFILE%\AppData\Local\Temp\claude\<id>\<session>\scratchpad\xfer\judge\`:
 
 | File | Contents |
 |---|---|
@@ -651,4 +651,4 @@ All under `C:\Users\dogtr\AppData\Local\Temp\claude\590096c8ae9efdea\3d6f6568-8d
 | `j1.py` → `j1.txt` | CRC check value, CRC(0xFF) = 0x4040, path-length maxima, 0x4040 list, local CRCs of the INCEPTION and 1981 files |
 | `j2.py` → `j2.txt` | PC vs April-device CRCs for the stock defaults; smallest CRC-matched stock presets per part: Bass AllOut_04f5… 6,869 B, Drum Orba_9c91… 6,662 B, Chord PassageChords_3f74… 7,545 B, Lead AllOut_5b49… 6,825 B |
 
-**Inputs** (read-only): `dis\full_text.asm`, `D:\Artiphon Connect\Artiphon Connect.exe` (via `xfer\x.py`), `OrbaDebugLog.txt`, `EventLog.txt`, `app.properties`, `C:\Users\Public\Documents\Artiphon\Common\Presets\**`, `C:\Users\dogtr\OneDrive\Documents\Artiphon\Common\{Presets,SamplePools}\**`, `E:\desktop\Documents\codingprojects\orba2-studio\docs\RESEARCH.md`, `docs\device-baseline-2026-11-28.txt`, `src\core\vendor\orba-protocol.js`, `out\param_names.txt`, `xfer\lib_analysis.txt`, `xfer\template_melodic_bass.xml`.
+**Inputs** (read-only): `dis\full_text.asm`, `D:\Artiphon Connect\Artiphon Connect.exe` (via `xfer\x.py`), `OrbaDebugLog.txt`, `EventLog.txt`, `app.properties`, `C:\Users\Public\Documents\Artiphon\Common\Presets\**`, `%USERPROFILE%\OneDrive\Documents\Artiphon\Common\{Presets,SamplePools}\**`, `<repo>\docs\RESEARCH.md`, `docs\device-baseline-2026-11-28.txt`, `src\core\vendor\orba-protocol.js`, `out\param_names.txt`, `xfer\lib_analysis.txt`, `xfer\template_melodic_bass.xml`.
