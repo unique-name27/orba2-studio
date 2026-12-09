@@ -441,3 +441,74 @@ test('the engine (review fix): Keep only after Play pad; Load my kit needs D2; a
   await fresh.get('drumkit.loadKit').run();
   assert.match(said.at(-1)?.[0] || '', /must play on your Orba/);
 });
+
+test('the engine: each kit run tells My sounds its kind and kit, and syncs the stop at its end; a second kit skips a name already sent', async () => {
+  const { createStore } = await import('../src/renderer/store.js');
+  const { default: engine } = await import('../src/renderer/engines/drumkit.js');
+  const defs = new Map(), said = [], told = [], installs = [], asked = [];
+  let stop = null, failNext = false;
+  const transfer = {
+    get stopped() { return stop; }, get busy() { return false; },
+    checkKitFactory: async () => { stop = 'Checking SUBS13 stopped early: the Orba stopped answering.'; throw new Error(stop); },
+    planKit: k => ({ preset: { name: k.presetName }, wavs: [...k.samples.keys()], totalBytes: 1000 }),
+    installKit: async (kit, o) => { installs.push([kit.title, o.resume]); if (failNext) { failNext = false; throw new Error('Sending stopped early: the Orba stopped answering.'); } return { ok: true }; },
+  };
+  const addsound = { transfer, sideBusy: () => null, kitRunStarted: r => told.push(['start', r]), kitRunEnded: () => told.push(['end', stop]) };
+  const store = createStore({ ui: { view: 'drumkit' }, device: { status: 'ready', mode: 'control', state: { drumName: 'Orba 2 Drum' } } });
+  const ctx = {
+    store, flags: { mock: true }, host: {}, engines: { addsound },
+    device: { sendToPart: () => true },
+    actions: { define: d => defs.set(d.id, d), run: () => {} },
+    ui: { status: (t, k) => said.push([t, k]), confirm: async o => { asked.push(o.body); return true; } },
+  };
+  const api = await engine.install(ctx);
+  await defs.get('drumkit.check').run();
+  assert.deepEqual(told, [['start', { kind: 'verify', title: 'SUBS13' }], ['end', stop]], 'a stopped check is synced to My sounds at once');
+  stop = null; told.length = 0;
+  // D2 passed (Play pad, then Keep), then a 1-pad kit is made and sent.
+  store.set({ drumKit: { ...store.get().drumKit, last: { kind: 'connect', title: 'SUBS13', presetName: 'x', before: 'Orba 2 Drum', beforeFile: null, pad: 2, decision: null, played: false } } });
+  defs.get('drumkit.playPad').run({ pad: 2 });
+  defs.get('drumkit.keep').run();
+  api.stopNotes();
+  const mono = new Float32Array(48000);
+  for (let i = 100; i < mono.length; i++) mono[i] = 0.25 * Math.sin(i / 7);
+  const wav = padWavFromMono(mono);
+  const pads = { 3: { name: 'Clap', file: 'Clap.wav', seconds: 1, wav } };
+  store.set({ drumKit: { ...store.get().drumKit, pads } });
+  await defs.get('drumkit.make').run();
+  assert.equal(store.get().drumKit.kit.title, 'MyKit1');
+  await defs.get('drumkit.sendKit').run();
+  assert.deepEqual(told, [['start', { kind: 'install', title: 'MyKit1' }], ['end', null]]);
+  assert.deepEqual(store.get().drumKit.marks.kitNames, ['MyKit1']);
+  // The Orba was not listed again: the next kit is still MyKit2.
+  defs.get('drumkit.newKit').run();
+  store.set({ drumKit: { ...store.get().drumKit, pads } });
+  await defs.get('drumkit.make').run();
+  assert.equal(store.get().drumKit.kit.title, 'MyKit2');
+  // A send that stops part way: Send again finishes the same kit (resume), and its question says so.
+  failNext = true;
+  await defs.get('drumkit.sendKit').run();
+  assert.equal(store.get().drumKit.kit.sentAt, null, 'not sent');
+  await defs.get('drumkit.sendKit').run();
+  assert.deepEqual(installs, [['MyKit1', false], ['MyKit2', false], ['MyKit2', true]]);
+  assert.match(asked.at(-1), /^Part of MyKit2 may be on your Orba from the send that stopped\. The app checks those files and writes the rest/);
+  assert.match(asked.at(-2), /^The app writes 2 new files/);
+  assert.ok(store.get().drumKit.kit.sentAt, 'sent');
+});
+
+test('the engine: Start a new kit forgets the kit saved on this PC (drumkits/current.json), as Keep does', async () => {
+  const { createStore } = await import('../src/renderer/store.js');
+  const { default: engine } = await import('../src/renderer/engines/drumkit.js');
+  const defs = new Map(), writes = [];
+  const store = createStore({ ui: { view: 'drumkit' }, device: { status: 'ready', mode: 'control', state: {} } });
+  const ctx = {
+    store, flags: {}, engines: {},
+    host: { data: { read: async () => null, write: async (...a) => { writes.push(a); return true; } } },
+    device: { on: () => {}, sendToPart: () => true },
+    actions: { define: d => defs.set(d.id, d), run: () => {} },
+    ui: { status: () => {}, confirm: async () => false },
+  };
+  await engine.install(ctx);
+  defs.get('drumkit.newKit').run();
+  assert.deepEqual(writes, [['drumkits', 'current.json', '']]);
+});

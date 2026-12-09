@@ -26,7 +26,7 @@ export const AREA = 'pads';
 export const SETS_FILE = 'sets.json';
 export const copyFile = id => `copy-${id}.txt`;
 const COPY_RE = /^copy-([a-z0-9]{6,32})\.txt$/;
-export const DAW_AUTO_OFF_MS = 1000;      // a pad note the Orba never ends (drum hits are one-shots) ends here
+export const DAW_AUTO_OFF_MS = 1000;      // a drum note the Orba never ends (drum hits are one-shots) ends here; other parts' notes do not
 export const WAV_SECONDS = 120;
 export const WAV_SUBDIR = 'Pad recordings';
 export const DEFAULT_VOLUME = 80;
@@ -271,18 +271,27 @@ export function createPads({
     if (daw.out) { dawOffHeld(); for (const b of M.dawAllOff()) dawSend(b); }
     daw.out = null;
   }
-  function dawNoteOn(key, m) {
+  // autoOff: drum hits are one-shots the Orba may never end, so they end after DAW_AUTO_OFF_MS. A Lead, Bass or
+  // Chord note is held as long as the Orba holds it, and ends with the Orba's own note off.
+  function dawNoteOn(key, m, autoOff = true) {
     const old = daw.held.get(key);
     if (old) { clearTimeout(old.timer); dawSend([0x80 | old.ch, old.note, 0]); }   // a hit again: the old one ends first
     const h = { ch: m[0] & 0x0f, note: m[1], timer: null };
-    h.timer = later(() => { if (daw.held.get(key) === h) { daw.held.delete(key); dawSend([0x80 | h.ch, h.note, 0]); } }, DAW_AUTO_OFF_MS);
+    if (autoOff) h.timer = later(() => { if (daw.held.get(key) === h) { daw.held.delete(key); dawSend([0x80 | h.ch, h.note, 0]); } }, DAW_AUTO_OFF_MS);
     daw.held.set(key, h);
     dawSend(m);
   }
+  // In the single-channel MIDI modes a note is a drum hit only while the Drum part is active. Right after a part
+  // change (the Orba's Program Change, before the app has read the new part) and during a transfer hold (no part is
+  // read then) the part is not known, so such a note keeps the drum hits' auto note-off; the Orba's own note-off
+  // still ends it sooner.
+  const PART_UNSURE_MS = 1000;
+  let partChangedAt = -Infinity;
+  const partUnsure = () => modeNow().midiMode !== 0 && (now() - partChangedAt < PART_UNSURE_MS || !!device?.held);
   function forward(d, pad) {
     if (!daw.out) return;
     const hi = d[0] & 0xf0, key = `${d[0] & 0x0f}:${d[1]}`;
-    if (hi === 0x90 && d[2] > 0) { const m = M.dawMessage(d, pad); if (m) dawNoteOn(key, m); return; }
+    if (hi === 0x90 && d[2] > 0) { const m = M.dawMessage(d, pad); if (m) dawNoteOn(key, m, pad >= 0 || M.tapIsDrum(d[0] & 0x0f, modeNow()) || partUnsure()); return; }
     if (hi === 0x80 || hi === 0x90) {
       const h = daw.held.get(key);
       if (h) { clearTimeout(h.timer); daw.held.delete(key); dawSend([0x80 | h.ch, h.note, d[2] & 0x7f]); return; }
@@ -311,6 +320,7 @@ export function createPads({
       return;
     }
     if (hi === 0x80 || hi === 0x90) { forward(d, noteToPad(d[1], ch)); return; }
+    if (hi === 0xc0) partChangedAt = now();
     forward(d, -1);
     if (!M.tapIsDrum(ch, modeNow())) return;
     if (hi === 0xd0) { press = d[1]; applyGestures(); }
@@ -318,6 +328,9 @@ export function createPads({
     else if (hi === 0xe0 && d.length >= 3) bend = ((d[2] << 7) | d[1]) - 8192;
   }
   const offMidi = device?.on?.('midi', d => { try { onMidi(d); } catch (e) { console.error('pads midi', e); } });
+  // The Orba went away or its port is changing (any status but ready): its note-offs will not come, so the notes
+  // held in the music program end now and the port stays open (as notes.js clears its own held notes).
+  const offStatus = device?.on?.('status', st => { try { if (st !== 'ready' && daw.out && daw.held.size) dawOffHeld(); } catch (e) { console.error('pads status', e); } });
 
   // ---- learning ----------------------------------------------------------------------------------
   function learnInto(pad, note, ch) {
@@ -559,7 +572,7 @@ export function createPads({
     gestureState: () => ({ bend, press, radiate }),
     voices: () => voices.length,
     flush: writeNow,
-    dispose() { offMidi?.(); stopSound(); closeDaw(); clearTimeout(saveTimer); listeners.clear(); },
+    dispose() { offMidi?.(); offStatus?.(); stopSound(); closeDaw(); clearTimeout(saveTimer); listeners.clear(); },
     _onMidi: onMidi,
   };
 }

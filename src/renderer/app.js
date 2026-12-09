@@ -164,7 +164,7 @@ ctx.refreshActionKeys = () => refreshActionKeys();
 const pushDevice = () => store.set({ device: { status: device.status, mode: device.mode, modeReason: device.modeReason, state: { ...device.state }, journal: device.journal.length, error: device.lastError } });
 // Feedback 2026-12-08: an older Windows tablet never found the Orba. After a while of looking, the status says what
 // to try; Diagnostics lists every MIDI port Windows shows.
-const NOT_FOUND_HINT = 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this PC (no hub) with a cable that carries data. Close other music apps. Diagnostics (the last screen in the list) lists every MIDI port Windows sees.';
+const NOT_FOUND_HINT = 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this PC (no hub) with a cable that carries data. Close other music apps. Diagnostics (Alt+9) lists every MIDI port Windows sees.';
 const NOT_FOUND_MS = 8000;
 let notFoundTimer = null;
 device.on('status', (s, err) => {

@@ -4377,6 +4377,11 @@ export default {
         try { return await transfer.readSavedSong({ consent: { kind: 'song', at: Date.now() }, onStep }); }
         finally { setBusy(null); keepAwake(false); syncLatch(); }
       },
+      // --- drum kits --- A Drum kit step (engines/drumkit.js) runs through this transfer too: it names itself at
+      // the start (so a stop is not put on an earlier Bass run's row), and the latch is synced at its end, so a kit
+      // step that stopped early shows on My sounds at once (Stopped early, Check the Orba), as every stop does.
+      kitRunStarted(run) { lastRun = { rowId: null, kind: ['verify', 'install', 'load'].includes(run?.kind) ? run.kind : null, title: strOrNull(run?.title, 64) }; },
+      kitRunEnded() { syncLatch(); },
       // --- songs ---
       rowById, selectedRow: () => selOf(store.get()), pages,
       /** Read the Connect-made sounds (the first time the screen opens; again when the library changes). */

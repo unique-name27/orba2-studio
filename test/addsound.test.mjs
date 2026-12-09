@@ -756,6 +756,24 @@ test('engine: a sound that was saved but could not be marked as being sent says 
   } finally { h.done(); }
 });
 
+test('engine: a Drum kit step that stopped early shows on My sounds at once (kitRunStarted, kitRunEnded): Stopped early, Check the Orba', async () => {
+  const h = await engineHarness({ transfer: scripted() });
+  try {
+    assert.equal(h.A().latchStopped, null);
+    h.api.kitRunStarted({ kind: 'install', title: 'SUBS13' });
+    const t = h.api.transfer;
+    t.latch = 'Sending SUBS13 stopped early: the Orba stopped answering.';
+    t.info = { endedAt: Date.now(), fileMayBeOpen: true, reconnected: false };
+    h.api.kitRunEnded();
+    assert.equal(h.A().latchStopped, t.latch, 'latched without a replug');
+    assert.equal(h.A().latch.kind, 'install');
+    assert.equal(h.A().latch.title, 'SUBS13');
+    assert.equal(h.A().latch.rowId, null, 'not put on a My sounds row');
+    assert.equal(h.dev.stops, 1, 'the device was told');
+    assert.equal(E.recoverySteps(h.store.get())?.next?.id, E.NEXT_ID.check);
+  } finally { h.done(); }
+});
+
 test('engine: a Check the Orba that gets no answer says to unplug and plug in, not to wait and check again (device-safety-1)', async () => {
   const latch = 'Loading Bass1 stopped early: the Orba did not answer after it.';
   const h = await engineHarness({ transfer: scripted({ healthCheck: async () => { throw Object.assign(new Error('Battery: no reply (timeout)'), { kind: 'timeout' }); } }, { latch }) });

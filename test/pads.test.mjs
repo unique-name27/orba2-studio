@@ -377,6 +377,65 @@ test('engine: with a music program port on, Orba notes go out mapped (pad notes 
   assert.equal(api.daw.log().length, n, 'nothing goes out when it is off');
 });
 
+test('engine: music program: a drum note ends after a second, a held Lead note does not (it ends with the Orba’s note off)', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { api, device } = await make({ mock: true, settingsInit: { padsDaw: { on: true, port: SIM_PORT } }, extra: { timers: true } });
+  on(device, 49, 80);                                    // pad 4 on the Drum channel
+  on(device, 64, 90, 0);                                 // a Lead note, held
+  t.mock.timers.tick(5000);
+  const offs = api.daw.log().filter(b => (b[0] & 0xf0) === 0x80).map(b => [b[0], b[1]]);
+  assert.deepEqual(offs, [[0x89, 39]], 'only the drum note was ended');
+  assert.equal(api.daw.held(), 1);
+  off(device, 64, 0);
+  assert.deepEqual(api.daw.log().at(-1), [0x80, 64, 0]);
+  assert.equal(api.daw.held(), 0);
+  api.stopAll();
+});
+
+test('engine: music program: the Orba going away ends held notes (the port stays open); the bump auto-ends; single-channel modes follow the active part, and a part change just now counts as unsure', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { api, device } = await make({ mock: true, settingsInit: { padsDaw: { on: true, port: SIM_PORT } }, extra: { timers: true } });
+  const since = n => api.daw.log().slice(n);
+  const offsSince = n => since(n).filter(b => (b[0] & 0xf0) === 0x80).map(b => [b[0], b[1]]);
+  // A held Lead note, then an unplug (searching) or a port change (connecting): its note-off is sent now.
+  on(device, 64, 90, 0);
+  device.emit('status', 'searching');
+  assert.deepEqual(api.daw.log().at(-1), [0x80, 64, 0]);
+  assert.equal(api.daw.held(), 0);
+  assert.equal(api.daw.isOpen(), true, 'the music program port stays open');
+  on(device, 65, 90, 0);
+  device.emit('status', 'connecting');
+  assert.deepEqual(api.daw.log().at(-1), [0x80, 65, 0]);
+  let n = api.daw.log().length;
+  device.emit('status', 'ready');
+  assert.equal(api.daw.log().length, n, 'ready with nothing held sends nothing');
+  // The bump (39 on channel 10) goes out as 44 and ends after a second, as a drum hit.
+  on(device, 39, 50);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(since(n), [[0x99, 44, 50], [0x89, 44, 0]]);
+  // Single-channel mode, Drum active: a note on channel 1 is a drum hit and ends by itself.
+  device.state.midiMode = 2; device.state.activePart = 3;
+  n = api.daw.log().length;
+  on(device, 64, 90, 0);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(offsSince(n), [[0x80, 64]]);
+  // Lead active: the note is held until the Orba ends it.
+  device.state.activePart = 0;
+  n = api.daw.log().length;
+  on(device, 66, 90, 0);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(offsSince(n), [], 'held');
+  off(device, 66, 0);
+  assert.deepEqual(api.daw.log().at(-1), [0x80, 66, 0]);
+  // Right after a part change the part is not known yet: the drum auto-off is kept.
+  device.emit('midi', new Uint8Array([0xc0, 3]), 0);
+  n = api.daw.log().length;
+  on(device, 67, 90, 0);
+  t.mock.timers.tick(5000);
+  assert.deepEqual(offsSince(n), [[0x80, 67]]);
+  api.stopAll();
+});
+
 test('engine: the music program list never shows an Orba port (by name or by id); none at all gives an empty list', async () => {
   const outputs = new Map([['orba-out', { id: 'orba-out', name: 'Some name' }], ['a', { id: 'a', name: 'Orba 2 MIDI' }], ['b', { id: 'b', name: 'X', manufacturer: 'Artiphon' }],
     ['c', { id: 'c', name: 'loopMIDI Port' }], ['d', { id: 'd', name: 'Microsoft GS Wavetable Synth' }]]);

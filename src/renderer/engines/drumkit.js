@@ -132,6 +132,7 @@ export default {
       const json = { presetName: kit.presetName, title: kit.title, presetBytes: b64(kit.presetBytes), samples: Object.fromEntries([...kit.samples].map(([n, b]) => [n, b64(b)])), pads: kit.pads.map(p => ({ index: p.index, name: p.name })), sentAt: kit.sentAt ?? null };
       try { await host.data.write('drumkits', KIT_FILE, JSON.stringify(json)); } catch (e) { log(`kit not saved: ${e.message}`); }
     };
+    const clearSavedKit = () => { if (!mock && host.data?.write) host.data.write('drumkits', KIT_FILE, '').catch(e => log(`kit not cleared: ${e.message}`)); };
     let kitMem = null;   // the full kit (bytes); the store holds only its summary
     const summary = k => (k ? { title: k.title, presetName: k.presetName, pads: k.pads.map(p => ({ index: p.index, pad: p.index + 1, name: p.name })), totalBytes: k.totalBytes, sentAt: k.sentAt ?? null } : null);
     if (!mock && host.data?.read) {
@@ -152,14 +153,19 @@ export default {
     // As every Add sound run: main knows a transfer runs (the close question names it, reload keys wait) and the PC stays awake.
     const setBusy = text => { try { host.setBusy?.(text)?.catch?.(() => {}); } catch { /* best effort */ } };
     const keepAwake = on => { try { host.keepAwake?.(on)?.catch?.(() => {}); } catch { /* best effort */ } };
-    async function run(phase, words, busyText, fn) {
+    // My sounds is told each kit run (its kind and kit), and syncs the stop latch when it ends: a kit step that
+    // stopped early shows there at once, with Check the Orba, as a Bass run's stop does (not only after a replug).
+    const KIND_OF = { checking: 'verify', sending: 'install', loading: 'load' };
+    const tellMySounds = (fnName, arg) => { try { ae()?.[fnName]?.(arg); } catch (e) { log(`${fnName}: ${e?.message || e}`); } };
+    async function run(phase, words, busyText, fn, title = null) {
       stopNotes();   // a Play pad note ends before the hold (nothing is sent during it)
       setD({ phase, note: words, missing: [] });
       ui.status(words);
       setBusy(busyText);
       keepAwake(true);
+      tellMySounds('kitRunStarted', { kind: KIND_OF[phase] ?? null, title });
       try { return await fn(info => setD({ note: stepText(info) || words })); }
-      finally { setBusy(null); keepAwake(false); setD({ phase: 'idle' }); }
+      finally { setBusy(null); keepAwake(false); setD({ phase: 'idle' }); tellMySounds('kitRunEnded'); }
     }
     const said = (e, fallback) => String(e?.message || fallback).replace(/^refused: /, '').replace(/^./, c => c.toUpperCase());
 
@@ -178,7 +184,7 @@ export default {
           setD({ missing: missing.map(p => p.slice(p.lastIndexOf('/') + 1)) });
           throw new Error(missing.length ? `${missing.length} factory drum sound${missing.length === 1 ? ' is' : 's are'} not on your Orba, so no kit is sent: ${missing.map(p => p.slice(p.lastIndexOf('/') + 1)).join(', ')}.` : said(e, 'The check did not work.'));
         }
-      });
+      }, kit.title);
     }
 
     async function sendConnect() {
@@ -198,7 +204,7 @@ export default {
           mark({ d2SentAt: new Date().toISOString() });
           ui.status(`${kit.title} is on your Orba. It is not loaded yet.`);
         } catch (e) { throw new Error(said(e, 'The send did not work.')); }
-      });
+      }, kit.title);
     }
 
     const drumNow = () => store.get().device?.state?.drumName || '';
@@ -244,7 +250,7 @@ export default {
           if (e?.details?.assignSent) note();
           throw new Error(said(e, 'The load did not work.'));
         }
-      });
+      }, kit.title);
     }
 
     function keep() {
@@ -255,7 +261,7 @@ export default {
       if (l.kind === 'connect') { mark({ d2PassedAt: new Date().toISOString() }); ui.status(`${l.title} played on your Orba. Now you can make your own kit.`); }
       else {
         setD({ kit: null, pads: {} }); kitMem = null;
-        if (!mock && host.data?.write) host.data.write('drumkits', KIT_FILE, '').catch(e => log(`kit not cleared: ${e.message}`));   // the next kit starts empty
+        clearSavedKit();   // the next kit starts empty
         ui.status(`${l.title} stays your Drum sound.`);
       }
     }
@@ -325,7 +331,9 @@ export default {
     async function makeKit() {
       const pads = Object.entries(D().pads).map(([k, v]) => ({ index: Number(k), name: v.name, wav: v.wav }));
       if (!pads.length) throw new Error('Give at least one pad a sound of yours first.');
-      const taken = [CONNECT_KIT.title, ...(store.get().addSound?.orbaFiles?.parts?.drum || []).map(f => String(f).replace(/_[0-9a-f]{32}\.artipreset$/i, ''))];
+      // Taken: SUBS13, the Drum kits the last List what is on my Orba saw, and every kit name this app started to
+      // send (marks.kitNames), so a second kit gets MyKit2 even when the Orba was not listed again in between.
+      const taken = [CONNECT_KIT.title, ...(store.get().addSound?.orbaFiles?.parts?.drum || []).map(f => String(f).replace(/_[0-9a-f]{32}\.artipreset$/i, '')), ...(marks().kitNames || [])];
       const kit = buildDrumKit({ name: nextKitName(taken), pads });
       kitMem = kit;
       setD({ kit: summary(kit), pads: {}, picking: null });
@@ -339,21 +347,32 @@ export default {
       const why = blocker('send');
       if (why) throw new Error(why);
       const plan = transfer().planKit(kitMem);
+      // A send of this kit began before and did not finish (its name is in kitNames, which no new kit ever reuses):
+      // Send again finishes it. A resume never overwrites: files already there are read back and compared.
+      const names = marks().kitNames || [];
+      const started = !kitMem.sentAt && names.some(n => norm(n) === norm(kitMem.title));
+      const kb = Math.round(plan.totalBytes / 1024);
+      const what = started
+        ? `Part of ${kitMem.title} may be on your Orba from the send that stopped. The app checks those files and writes the rest (${kb} KB at most).`
+        : `The app writes ${plan.wavs.length + 1} new files to your Orba (${kb} KB): your kit and its ${plan.wavs.length} sound${plan.wavs.length === 1 ? '' : 's'}.`;
       const yes = await ui.confirm({ title: `Send ${kitMem.title} to your Orba?`,
-        body: `The app writes ${plan.wavs.length + 1} new files to your Orba (${Math.round(plan.totalBytes / 1024)} KB): your kit and its ${plan.wavs.length} sound${plan.wavs.length === 1 ? '' : 's'}. Nothing on your Orba is changed or removed. It is not loaded yet. ${KIT_NOT_TRIED_SHORT}`,
+        body: `${what} Nothing on your Orba is changed or removed. It is not loaded yet. ${KIT_NOT_TRIED_SHORT}`,
         confirmLabel: `Send ${kitMem.title}` });
       if (!yes) { ui.status('Nothing was sent.'); return; }
+      // From here the name may be on the Orba (a send that stops part way leaves files): the next kit skips it.
+      if (!names.some(n => norm(n) === norm(kitMem.title))) mark({ kitNames: [...names, kitMem.title].slice(-200) });
       await run('sending', `Sending ${kitMem.title}. Do not unplug the Orba.`, `Sending ${kitMem.title} to the Orba`, async onStep => {
         try {
-          await transfer().installKit(kitMem, { consent: { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: Date.now() }, resume: !!kitMem.sentAt, expectedVersion: expectedVersion(), onStep });
+          await transfer().installKit(kitMem, { consent: { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: Date.now() }, resume: !!kitMem.sentAt || started, expectedVersion: expectedVersion(), onStep });
           kitMem.sentAt = new Date().toISOString();
           setD({ kit: summary(kitMem) });
           await saveKit(kitMem);
           ui.status(`${kitMem.title} is on your Orba. It is not loaded yet.`);
         } catch (e) { throw new Error(said(e, 'The send did not work.')); }
-      });
+      }, kitMem.title);
     }
-    function newKit() { kitMem = null; setD({ kit: null, pads: {}, picking: null }); ui.status('A new kit: tap a pad.'); }
+    // Start a new kit forgets the old one on this PC too, so it does not come back after a restart of the app.
+    function newKit() { kitMem = null; clearSavedKit(); setD({ kit: null, pads: {}, picking: null }); ui.status('A new kit: tap a pad.'); }
 
     // ---- actions ----------------------------------------------------------------------------------------
     const def = d => actions.define({ group: 'Drum kit', ...d });
