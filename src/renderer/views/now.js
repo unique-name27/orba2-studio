@@ -3,6 +3,9 @@ import { PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.
 import { rootOf } from '../../core/scales.js';
 import { LEAD_NOTE, LEAD_CHOICES } from '../leadwords.js';
 import { PARTS_UI, setActionDisabled } from '../ui.js';
+// --- practice ---
+import { padNamesBlock } from '../padnames.js';
+// --- end practice ---
 
 const CH_TO_PART = { 0: 'lead', 15: 'chord', 8: 'bass', 9: 'drum' };   // per-part MIDI mode channels
 const QNAMES = ['As played', 'Grid', 'Swing'];
@@ -42,8 +45,12 @@ export default {
     const leadAllNow = () => ctx.settings.get().leadAllNotes === true;
     const leadChips = ui.chips({ label: 'Lead pads', options: LEAD_CHOICES, value: leadAllNow(),
       onChange: all => actions.run('key.leadAll', { all }, { source: 'click' }) });
+    // --- practice --- : what each pad plays (chord names on Chord, note names on Lead and Bass), under the choices.
+    const padNamesUi = padNamesBlock(ctx);
+    offs.push(padNamesUi.off);
+    // --- end practice ---
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Key and scale'),
-      h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '12px' } }), leadChips.el,
+      h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '12px' } }), leadChips.el, padNamesUi.el,
         h('p', { class: 'sub', style: { margin: '12px 0 0' } }, LEAD_NOTE),
         h('p', { class: 'sub', style: { margin: '8px 0 0' } }, 'Keys: K / Shift+K change the key, L / Shift+L change the scale.'))));
 

@@ -216,11 +216,13 @@ test('encoder: the load commands are gated, Bass only, and take exactly [name:12
   assert.throws(() => encodeCommand(SET, 0x03, 0x0027, spill, ctx), /bytes after its NUL/);
   assert.throws(() => encodeCommand(SET, 0x03, 0x0022, [1], ctx), /takes exactly \[00\]/);
   assert.throws(() => encodeCommand(SET, 0x03, 0x0022, [0, 0], ctx), /takes exactly \[00\]/);
-  for (const param of [0x0021, 0x0023, 0x0024, 0x0025, 0x0026, 0x0028, 0x0029, 0x002a, 0x0001, 0x001b]) {
+  for (const param of [0x0021, 0x0023, 0x0024, 0x0025, 0x0028, 0x0029, 0x002a, 0x0001, 0x001b]) {
     assert.throws(() => encodeCommand(SET, 0x03, param, [0], ctx), /not on the file-transfer whitelist/, `SET 03@${param.toString(16)}`);
   }
   assert.deepEqual(encodeCommand(GET, 0x03, 0x001b, []), [GET, 0x03, 0x00, 0x1b]);
-  assert.equal(WHITELIST.filter(e => e.gate === 'loadSound').length, 2);
+  // drumkit: 03@0026 (the Drum assign) is on the list now, gated the same way, in the assign form only.
+  assert.throws(() => encodeCommand(SET, 0x03, 0x0026, [0], ctx), /AssignDrumPreset needs exactly \[name:128\]\[slot\]/);
+  assert.equal(WHITELIST.filter(e => e.gate === 'loadSound').length, 3);
 });
 
 test('loadBassPreset: refuses without both switches, a bad name or no expected bytes; nothing is sent', async () => {

@@ -58,6 +58,16 @@ contextBridge.exposeInMainWorld('host', {
     trash: (id) => ipcRenderer.invoke('sounds:trash', id),
     openFolder: () => ipcRenderer.invoke('sounds:openFolder'),
   },
+  // --- songs --- The Songs screen (src/main/songlib.js): the songs on this PC as { songs: [{ kind, label, file, text,
+  // size, mtimeMs, backupId }], truncated } (read-only, never a path); a NEW dated copy of the Orba's song (base64 bytes)
+  // in userData/songs; the MIDI files of one folder (music, documents, downloads, desktop) as tokens, and one by token.
+  songs: {
+    scan: () => ipcRenderer.invoke('songs:scan'),
+    saveOrbaCopy: (data) => ipcRenderer.invoke('songs:saveOrbaCopy', { data }),
+    listMidi: (key) => ipcRenderer.invoke('songs:listMidi', key),
+    openMidi: (token) => ipcRenderer.invoke('songs:openMidi', token),
+  },
+  // --- songs ---
   // null, or a plain reason not to talk to the Orba (Artiphon Connect is open, or the check failed).
   connectCheck: () => ipcRenderer.invoke('orba:connectCheck'),
   // The unfinished-transfer marker (userData/transfer-state.json).
@@ -80,6 +90,13 @@ contextBridge.exposeInMainWorld('host', {
   onShowPutBack: (cb) => { const fn = () => cb(); ipcRenderer.on('app:showPutBack', fn); return () => ipcRenderer.removeListener('app:showPutBack', fn); },
   // "Save a problem report": { files: [{ name, text, about? }] } -> { dir, written, skipped }; opens the folder.
   saveReport: (opts) => ipcRenderer.invoke('report:save', opts),
+  // --- pads ---
+  // The Pads screen: the factory drum samples on this PC (read-only; names only, never a path).
+  pads: {
+    listFactory: () => ipcRenderer.invoke('pads:listFactory'),
+    readFactory: (pool, sub, file) => ipcRenderer.invoke('pads:readFactory', pool, sub, file),
+  },
+  // --- end pads ---
 
   // ---- automation bridge (src/main/automation.js <-> src/renderer/engines/bridge.js) ----
   // Commands from the Looper Remote, the CLI (--do), the named pipe and global hotkeys arrive as

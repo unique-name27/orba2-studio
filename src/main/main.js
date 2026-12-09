@@ -1,8 +1,9 @@
 // Orba 2 Studio — Electron main process.
-// Owns: window, Web MIDI permissions (MIDI + SysEx for the app's own pages only; serial, HID and USB
-// device access are always refused), read-only access to the local Artiphon library, settings
-// persistence, file export, the My sounds PC store, transfer guards, close question and
-// problem reports, and test hooks (--selftest, --screenshot, --mock and its --mock-* flags).
+// Owns: window, permissions (Web MIDI + SysEx, and audio capture only for the Note history sound recorder,
+// for the app's own pages only, src/main/permissions.js; video, serial, HID and USB device access are always
+// refused), read-only access to the local Artiphon library, settings persistence, file export, the My sounds
+// PC store, transfer guards, close question and problem reports, and test hooks (--selftest, --screenshot,
+// --mock and its --mock-* flags).
 const { app, BrowserWindow, ipcMain, protocol, net, session, dialog, shell, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
@@ -16,6 +17,9 @@ const vault = require('./vault');             // Library Vault (verified copy of
 const soundstore = require('./soundstore');   // Add sound: the PC copy of made sounds, the transfer marker
 const reports = require('./reports');         // Add sound: "Save a problem report" (a folder in userData/reports)
 const audiofind = require('./audiofind');     // Add sound: the file list (sound files in a folder the user pressed)
+// --- history ---
+const permissions = require('./permissions'); // which permissions the app's pages get (safety rule 1): MIDI, audio capture
+// --- end history ---
 
 const argv = process.argv.slice(1);
 const flag = (name) => {
@@ -59,6 +63,9 @@ const FLAGS = {
   mockReadonly: false,                 // the simulated Orba stays out of control after it connects
   mockSounds: 0,                       // n generated sounds in the in-memory store
   mockConnectOpen: false,              // set below, simulated runs only (the ORBAWAIT-connect screenshot)
+  // --- history ---
+  historyShot: null,                   // --history-shot=roll|cut|record|recording: a Note history picture (simulated runs only)
+  // --- end history ---
 };
 // A screenshot run must never sit next to the user's open app on the real Orba (shared control port,
 // interleaved requests, start-up writes). It is simulated unless --real is given on purpose.
@@ -82,6 +89,20 @@ if (FLAGS.mock && /^\d{1,3}$/.test(String(flag('mock-sounds') ?? ''))) FLAGS.moc
 // --mock-connect-open (simulated runs only, literal): the Artiphon Connect check answers that Connect is
 // open, so the screen that asks to close it can be seen. Never on a real Orba (the real check runs there).
 if (FLAGS.mock && argv.includes('--mock-connect-open')) FLAGS.mockConnectOpen = true;
+// --- practice --- --practice=<step>[-run] (simulated runs only): the Practice screen opens on that step (and starts it) for
+// screenshots; --practice=padnames scrolls the Play screen to its "What the pads play" table.
+FLAGS.practice = null;
+if (FLAGS.mock && /^(menu|speed|ear|pads|arp|beats|padnames)(-run)?$/.test(String(flag('practice') ?? ''))) FLAGS.practice = flag('practice');
+// --- end practice ---
+// --- history ---
+// --history-shot=roll|cut|record|recording (simulated runs only): the Note history screen opens a take's piano roll
+// (uncut or cut) or the sound recorder (waiting, or recording the simulated input), for screenshots.
+if (FLAGS.mock && /^(roll|cut|record|recording)$/.test(String(flag('history-shot') ?? ''))) FLAGS.historyShot = flag('history-shot');
+// --- end history ---
+// --- songs --- --mock-songs=list|song|midi|routes[-zoom] (simulated runs only): the Songs screen opens on that step,
+// -zoom at UI scale 2 (screenshots of the narrow layout).
+if (FLAGS.mock && /^(?:list|song|midi|routes)(?:-zoom)?$/.test(String(flag('mock-songs') ?? ''))) FLAGS.mockSongs = flag('mock-songs');
+// --- songs ---
 const APP_STARTED_AT = new Date().toISOString();
 
 // Simulated-Orba runs (UI work, screenshots, parallel test runs) get a throwaway userData folder,
@@ -115,22 +136,22 @@ function writeSettings(obj) {
   fs.renameSync(tmp, settingsFile());
 }
 
-// Only the app's own pages (file://) may use Web MIDI. Every other permission is refused, and so is
-// every device chooser: v1 never opens the Orba's serial port (safety rule 1), HID or USB devices.
-const ALLOWED_PERMISSIONS = new Set(['midi', 'midiSysex']);
-const isAppUrl = u => typeof u === 'string' && u.startsWith('file://');
-function fromAppPage(wc, ...urls) {
+// Only the app's own pages (file://) may use Web MIDI, and audio capture (never video) for the Note history sound
+// recorder. Every other permission is refused, and so is every device chooser: v1 never opens the Orba's serial
+// port (safety rule 1), HID or USB devices. The rule itself is permissions.permissionAllowed (a pure function).
+// A --mock run never needs Web MIDI (the simulated Orba replaces it) or a microphone (the recorder simulates its
+// input), so it gets neither: a mock run, including a mock self-test, cannot reach the real Orba even through a bug.
+// --- history ---
+const pageUrls = (wc, ...urls) => {
   let current = null;
   try { current = wc && !wc.isDestroyed() ? wc.getURL() : null; } catch { current = null; }
-  const known = [...urls, current].filter(u => typeof u === 'string' && u && u !== 'null');
-  return known.length > 0 && known.every(isAppUrl);
-}
-// A --mock run never needs Web MIDI (the simulated Orba replaces it), so it gets none: a mock run,
-// including a mock self-test, cannot reach the real Orba even through a bug.
-const midiAllowed = perm => !FLAGS.mock && ALLOWED_PERMISSIONS.has(perm);
+  return [...urls, current];
+};
+const allowed = (kind, wc, perm, details, ...urls) => permissions.permissionAllowed(perm, { mock: FLAGS.mock, kind, details, urls: pageUrls(wc, ...urls) });
 function setupPermissions(ses) {
-  ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(midiAllowed(perm) && fromAppPage(wc, details?.requestingUrl)));
-  ses.setPermissionCheckHandler((wc, perm, origin, details) => midiAllowed(perm) && fromAppPage(wc, details?.requestingUrl, origin));
+  ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(allowed('request', wc, perm, details, details?.requestingUrl)));
+  ses.setPermissionCheckHandler((wc, perm, origin, details) => allowed('check', wc, perm, details, details?.requestingUrl, origin));
+  // --- end history ---
   ses.setDevicePermissionHandler(() => false);
   ses.on('select-serial-port', (event, _portList, _wc, callback) => { event.preventDefault(); callback(''); });
   ses.on('select-hid-device', (event, _details, callback) => { event.preventDefault(); callback(''); });
@@ -358,6 +379,13 @@ ipcMain.handle('library:mockConnect', mainOnly((_e, sound) => {
   library.setMockConnect(sound);
   return true;
 }));
+// --- pads ---
+// The Pads screen's factory drum samples (src/main/padsamples.js): read-only, only <factory root>\SamplePools\<pool>\<folder>\*.wav.
+const padsamples = require('./padsamples.js');
+const padSamples = () => padsamples.createPadSamples({ root: library.ROOTS.find(r => r.kind === 'factory')?.dir });
+ipcMain.handle('pads:listFactory', mainOnly(() => padSamples().list()));
+ipcMain.handle('pads:readFactory', mainOnly((_e, pool, sub, file) => padSamples().read(pool, sub, file)));
+// --- end pads ---
 
 // ---- device backup (files-backup self-test, spec §4 R7) -------------------------------------
 // userData/device-backup/<id>/manifest.json + files/<device path>. A complete backup is never
@@ -582,6 +610,41 @@ ipcMain.handle('audio:openListed', mainOnly(async (_e, token) => {
     return { refused: { code, text: !text || /\\|[A-Za-z]:\/|['"`]\//.test(text) ? 'This file could not be opened.' : text.slice(0, 200) } };
   }
 }));
+// --- songs --- The Songs screen (src/main/songlib.js; the screen is src/renderer/views/songs.js). Read-only but for
+// one write: a NEW dated copy of the Orba's song in userData\songs. The song folders are fixed (the Artiphon factory and
+// user Songs folders, the app's device backups, userData\songs); a simulated run reads the factory songs and its own
+// throwaway userData only. MIDI files come from the file list inside the app (tokens, as audio:list; never a path).
+const songlib = require('./songlib');
+const songsSaved = () => path.join(app.getPath('userData'), 'songs');
+ipcMain.handle('songs:scan', mainOnly(async () => {
+  const artiphonRoots = library.ROOTS.filter(r => !FLAGS.mock || r.kind === 'factory');
+  const roots = await songlib.songRoots({ artiphonRoots, backupRoot: backupRoot(), savedRoot: songsSaved() });
+  return songlib.scanSongs(roots);
+}));
+ipcMain.handle('songs:saveOrbaCopy', mainOnly(async (_e, { data } = {}) => songlib.saveOrbaCopy(songsSaved(), Buffer.from(String(data ?? ''), 'base64'))));
+const MIDI_ROOTS = Object.freeze({ music: AUDIO_ROOTS.music, documents: AUDIO_ROOTS.documents, downloads: AUDIO_ROOTS.downloads, desktop: AUDIO_ROOTS.desktop });
+let midiListed = new Map();   // token -> full path; newest listing only; never logged
+ipcMain.handle('songs:listMidi', mainOnly(async (_e, key) => {
+  if (typeof key !== 'string' || !Object.hasOwn(MIDI_ROOTS, key)) throw new Error('That folder is not offered here.');
+  midiListed = new Map();
+  const none = { key, files: [], truncated: false };
+  if (FLAGS.mock) return none;   // a simulated run never lists a real folder (the page shows stand-in files)
+  let dir;
+  try { dir = MIDI_ROOTS[key][1](); } catch { return none; }
+  let res;
+  try { res = await songlib.listMidi({ dir, label: MIDI_ROOTS[key][0] }); } catch { throw new Error('This folder could not be read.'); }
+  const tokens = new Map();
+  const files = res.files.map(f => { const token = crypto.randomBytes(8).toString('hex'); tokens.set(token, f.full); return { token, name: f.name, where: f.where, size: f.size, mtimeMs: f.mtimeMs }; });
+  midiListed = tokens;
+  return { key, truncated: res.truncated, files };
+}));
+ipcMain.handle('songs:openMidi', mainOnly(async (_e, token) => {
+  const full = typeof token === 'string' ? midiListed.get(token) : null;
+  if (!full) return { refused: 'This file is no longer in the list. Press its folder again.' };
+  try { const r = await songlib.readMidi(full); return { name: r.name, bytes: new Uint8Array(r.bytes) }; }
+  catch (e) { const t = String(e?.message || ''); return { refused: !t || /\\|[A-Za-z]:\//.test(t) ? 'This file could not be opened.' : t.slice(0, 200) }; }
+}));
+// --- songs ---
 // Made sounds live in userData (not the OneDrive Documents folder: online-only files and sync locks
 // would break a re-check before a send); a simulated run's userData is already a throwaway folder.
 const soundsRoot = () => path.join(app.getPath('userData'), 'sounds');

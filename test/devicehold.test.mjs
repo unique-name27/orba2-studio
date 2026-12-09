@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UNDO } from '../src/core/device.js';
+import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UNDO, NEW_KIT_NO_UNDO } from '../src/core/device.js';
 import { MockTransport, mockWav } from '../src/core/mock.js';
 import { FileSession } from '../src/core/files.js';
 import { REG, REGISTERS, PART_KEYS } from '../src/core/registers.js';
@@ -547,6 +547,33 @@ test('noteBassLoaded journals the new Bass; U refuses it unless the earlier soun
     r.dev.noteBassLoaded({ presetName: mine });
     assert.equal(r.dev.journal.at(-1).before, null);
   } finally { r.dev._stopPolling(); }
+});
+
+// --- drumkit --- (review fix 2026-12-08)
+test('noteDrumLoaded: the stock kit the engine found is the way back for U; with none, U refuses in Drum kit words', async () => {
+  const allowedByPart = { song: new Set(stock.songs.map(s => s.filename)) };
+  for (const p of PART_KEYS) allowedByPart[p] = new Set(stock.presets[p].map(x => x.filename));
+  const allowedFiles = new Set(Object.values(allowedByPart).flatMap(s => [...s]));
+  const kit = `MyKit1_${U}.artipreset`;
+  const drum = stock.presets.drum[0].filename;
+  const { dev, t } = await controlDevice({ allowedFiles, allowedByPart });
+  try {
+    dev._stopPolling();
+    dev.noteDrumLoaded({ presetName: kit });
+    assert.equal(dev.journal.at(-1).before, null);
+    t.writes.length = 0;
+    await assert.rejects(dev.undo(), { message: NEW_KIT_NO_UNDO });
+    assert.match(NEW_KIT_NO_UNDO, /Drum kit/);
+    assert.doesNotMatch(NEW_KIT_NO_UNDO, /Bass/);
+    assert.equal(t.writes.length, 0, 'nothing written');
+    dev.noteDrumLoaded({ presetName: kit, before: 'Odd name.artipreset' });
+    assert.equal(dev.journal.at(-1).before, null, 'a file that cannot be selected is never the way back');
+    dev.noteDrumLoaded({ presetName: kit, before: drum });
+    assert.equal(dev.journal.at(-1).before, drum, 'the stock kit the Orba showed before');
+    const e = await dev.undo();
+    assert.equal(e.after, kit);
+    assert.equal(dev.loadedFiles.drum, drum, 'U put the stock kit back');
+  } finally { dev._stopPolling(); }
 });
 
 // regressions-3

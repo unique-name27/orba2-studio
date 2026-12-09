@@ -543,9 +543,10 @@ test('P1 (5.1): app.js reads --mock-fault, --mock-connect, --mock-sounds and --m
   assert.ok(app.indexOf('applyMockFault(transport') > app.indexOf('const transport = flags.mock ? new MockTransport('), 'on the simulated transport');
 });
 
-test('look.css: the two-column nav and one-line mode box apply only to short windows wider than 900 px', () => {
+test('look.css: the two-column nav and one-line mode box apply only to windows under 1041 px tall and wider than 900 px', () => {
   const css = readFileSync(new URL('../src/renderer/look.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
-  const q = '@media (max-height: 760px) and (min-width: 901px) {';
+  // Merged 2026-12-08: thirteen screens need two columns at 1360x860 (one column needs about 1010 px of height).
+  const q = '@media (max-height: 1040px) and (min-width: 901px) {';
   assert.equal(css.split(q).length - 1, 1, 'one compact nav block');
   const block = css.slice(css.indexOf(q) + q.length, css.indexOf('\n}', css.indexOf(q)));
   assert.match(block, /#nav \.nav-list \{ display: grid; grid-template-columns: repeat\(2, minmax\(0, 1fr\)\); grid-auto-rows: var\(--target\);/);
@@ -553,7 +554,7 @@ test('look.css: the two-column nav and one-line mode box apply only to short win
   assert.match(block, /#nav \.mode, #nav \.mode\.ctl \{[^}]*height: 32px;[^}]*white-space: nowrap; overflow: hidden; text-overflow: ellipsis;/);
   assert.match(block, /#nav \.mode \.why, #nav \.mode:not\(\.ctl\) \.why \{ display: inline;/);
   // Nothing else in look.css keys on the window height alone (the 92 px narrow nav stays as it is).
-  assert.doesNotMatch(css.replace(q, ''), /@media \(max-height: 760px\)/);
+  assert.doesNotMatch(css.replace(q, ''), /@media \(max-height: (760|1040)px\)/);
   assert.doesNotMatch(block, /border-radius|box-shadow|purple|glow/);
 });
 

@@ -19,6 +19,8 @@ const busy = reason => new Error(`The Orba is busy: ${reason}`);
 export const TRANSFER_STOPPED = 'A sound transfer stopped early. Control stays off until Check the Orba passes.';
 export const NO_ANSWER_AFTER_TRANSFER = 'The Orba did not answer after the sound transfer. Wait 10 seconds, then press Check the Orba in My sounds. If it still does not answer, unplug it and plug it in again.';
 export const NEW_SOUND_NO_UNDO = 'This load cannot be undone with U. Load your old Bass from My sounds or the Sounds screen.';
+// --- drumkit --- the same refusal for one of the user's own drum kits
+export const NEW_KIT_NO_UNDO = 'This kit load cannot be undone with U. Load your old Drum kit from the Sounds screen.';
 
 /**
  * The only registers scenes, snapshots and "Restore original settings" may write as a group:
@@ -365,6 +367,20 @@ export class OrbaDevice extends Emitter {
     this._journal('preset.bass', before, presetName, 'Bass sound (new)', { newSound: true });
   }
 
+  // --- drumkit ---
+  /**
+   * The same for one of the user's own drum kits, loaded through a FileSession (files.js loadDrumPreset).
+   * before: the stock kit file the caller found from the name the Orba showed (used when this app did not
+   * load the Drum part itself), only if it can be selected again.
+   */
+  noteDrumLoaded({ presetName, before: guess = null } = {}) {
+    if (typeof presetName !== 'string' || !presetName) throw new Error('internal: noteDrumLoaded needs the kit file name');
+    const prev = this.loadedFiles?.drum;
+    const before = this._loadable('drum', prev) ? prev : this._loadable('drum', guess) ? guess : null;
+    this.loadedFiles = { ...(this.loadedFiles || {}), drum: null };
+    this._journal('preset.drum', before, presetName, 'Drum kit (yours)', { newSound: true });
+  }
+
   /**
    * The Add sound latch says a sound transfer stopped early and was not checked yet (also after a
    * restart that found a transfer still marked as running, when a file may be open on the Orba):
@@ -452,7 +468,7 @@ export class OrbaDevice extends Emitter {
     // A new sound loaded through a file session (noteBassLoaded) with no known earlier sound: refused,
     // and the entry stays, so U never undoes an older change while the new sound is still loaded
     // (a later load of that part through selectPreset lifts this).
-    if (e.newSound && !e.before) throw new Error(NEW_SOUND_NO_UNDO);
+    if (e.newSound && !e.before) throw new Error(e.id === 'preset.drum' ? NEW_KIT_NO_UNDO : NEW_SOUND_NO_UNDO);
     // A sound change whose earlier sound is not known cannot be put back. Drop the entry, so the
     // next undo reaches older changes, and report it as skipped (nothing was written).
     if (e.id.startsWith('preset.') && !e.before) {

@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SongEntry name="Chillhop Dream" tagList="#hiphop #electronic" description=
+           "This song is the perfect starting point for your study hall beatmaking. Warm, thumby, and all-around groovy."
+           artist="Artiphon" uuid="20d7773d3c434f5aad6b40e5662a27bd" factory="1" readOnly="1"
+           tempo="100">
+  <TuningEntry key="E" midiOctave="7" name="Major" intervals="P1, M2, M3, P4, P5, M6, M7, P8"
+               transpositionType="RetainIntervals" type="tonal" tuning=
+               "52, 54, 56, 57, 59, 61, 63, 64"/>
+  <Mode name="Drums" quantizationMode="1" scaleType="0">
+    <LoopData writeIndex="312" recordStartTime="0" recordStopTime="2995" lastEventTime="6571"
+              nBars="4" eventData=
+              "wAAAKk4WEgHQ3wFGRhlLAOAAACpEG0gB8PAAMSwaMgAQ8AAmRB1AAiAAACo4HBcBMOABKkMdFQFAaAEkXjE0AFB4ACRRJ6oAYAAAKkAb+wBw4AEqRRk4AZDwACRNLDQAgAAARkYZLACg8AAxTzo0ALAAACZMIPEAwAAAKkUgHQHg4AEqUiAMAdAAACQ4H90AEOABKkQeEQHwAAAkXCc5AiDgAUZOGVwAMAAAKkIZLQFA8AAxYDJAAFAAACRONZwAYPAAKjwaFAFwAAAmWS6KAoDgASo6GAABkGgBJEsqNwCgeAAkRSJjArAAACpEIAIBwOABKk8lFwHg8AAkTipcANAAAEZBJTwAcPAAJjoeRgJgAAAxOBssAIAAACpGHgQBkOABKlIxnQCg8AAkRx5EALDwACRKIaIC"
+              eventDataCrc="38770315"/>
+    <PresetRef name="Lofi" fileName="Lofi_93ad21c3f8f94cb893d4e13ac9087b79.artipreset" fileHash=
+               "35760"/>
+  </Mode>
+  <Mode name="Bass" quantizationMode="2" scaleType="1">
+    <LoopData writeIndex="312" recordStartTime="0" recordStopTime="0" lastEventTime="7679"
+              nBars="4" eventData=
+              "hX8HAAAghwAAT4QAADqAAAA9JylRBwYEAAaECwFBBqQAAYcZAFKE2QFBBqIAAgYAAAOFGAAA/h8GmwADhxAAUoV9AAD/H4TOAEeFAgAA/B+HTwBahJkAOZVBAAAAIJcAAFyUAAAxkAAAOTwdtwUGJwADlZUAAP4fl2kAYJQrATOVKQAA/x+XjwFllN8AM6W5AAAAIKcAAF+kAAA6oAAAO0QS5QGVBgAA/h+UCwAMBkkAA6dpAGSk9QAxpQ0AAPwfpwkAPrUSAAAAILcAAFK0AABHsAAANkQXvgIGBAAItDABTrUxAAD8HwYHAAq3FAFotDAAHQYGABnFGgAAACDHAABLxAAAP8AAADQ/OpwExHIBQseJAE3EFwFCBogAGsTvAELVJwAAACDXAABd1AAAQtAAADRPMrIG"
+              eventDataCrc="3D1A162C"/>
+    <PresetRef name="Lofi" fileName="Thumb_a3b68f901737469c828a715bce103815.artipreset"
+               fileHash="26271"/>
+  </Mode>
+  <Mode name="Chords" quantizationMode="2" scaleType="1">
+    <LoopData writeIndex="464" recordStartTime="0" recordStopTime="0" lastEventTime="7127"
+              nBars="4" eventData=
+              "FAAASBcAAEYQAABAMhC5AxAAAEQyELkDEAAATDIQuQMQAAA7MhC5AxdsAUkUPgBRFNsBQRcFAE0kJQFKJwAATiAAAEA4GxQCIAAARDgbFAIgAABMOBsUAiAAADs4GxQCJ4IBUiRGAE4kSAAMNMAARzcAAEAwAABANRbrAzAAAEQ1FusDMAAATDUW6wMwAAA7NRbrAzQhAks3dABFNNUARTdRAFY0JwAWRM4AQkcAAE5AAAA9NhfoAUAAAEA2F+gBQAAARDYX6AFAAABJNhfoAUT8AE1HPwBURJkAM1T8ADZXAABRUAAAOTAaygNQAAA9MBrKA1AAAEAwGsoDUAAASTAaygNXWAFYVBkAPlQ7AjpXEgBNZPIAMWcAAEhgAAA5NhsAAWAAAD02GwABYAAAQDYbAAFgAABJNhsAAWTwACdnDgA3dMICMXcAAFFwAAA5NhhKAXAAAD02GEoBcAAAQDYYSgFwAABJNhhKAXcaAVV0EAAyhE0AMYcAAGmAAAA2PhtFAIAAAD0+G0UAgAAAQj4bRQCAAABFPhtFAIQ8AA6UHQFElwAATZAAADQ8IcEBkAAAOzwhwQGQAABAPCHBAZAAAEQ8IcEBlGwBSJdKAF4="
+              eventDataCrc="D12C840C"/>
+    <PresetRef name="Lofi Piano" fileName=
+               "LofiPiano_064bae8d75034fd2ae2a048f3341f0c5.artipreset" fileHash="56873"/>
+  </Mode>
+  <Mode name="Lead" quantizationMode="2" scaleType="3">
+    <LoopData writeIndex="382" recordStartTime="0" recordStopTime="0" lastEventTime="3839"
+              nBars="4" eventData=
+              "JM8CJiUAAL8AICcAAFkgAABCMydoAyWLAAD/HydYAGMkeQAuNGQCHTUAAAAAIDcAAGUwAABOHxLeADS0ACpEPAA2RQAAAAAgRwAAN0AAAEwoFl8CROAAQkdEATZEEABBRRQARP4fVIgAM1UAAEQAIFcAAFJQAABJQCvEAwZ7AQFUAwA3BuQAAFcMAFNUJwE3ZBsBOWUAAAAAIGcAAFhgAABATS3YAmcVAWFlLQAA/x9kMAA+ZU0BIP4fdBEAI3UAACAAIHcAAD1wAABCHxjAA2QDAAdnBABkdQUBIP8fdDwAMXcZAEZ1HQJB/h93DwBOdCUAH4QOAEuFAAAgACCHAABbgAAAR0Yi5wCE1AA1hwsAY5QRADuVAAAgACCXAABWkAAAREYj3wKXmwBklD4BPZfMAGaUIgA2pAkAOqUAAAAAIKcAAE6gAABCMSwUBKfJAFykQwBFpCcCRacTAFulAABG/h+kwwAnFKcAMBUAAEcAIBcAAEsQAABALx46Ag=="
+              eventDataCrc="BD9AB99B"/>
+    <PresetRef name="Lofi Plucks" fileName=
+               "LofiPlucks_4d0e45a5d82744d09b600a7eab8bc1cf.artipreset" fileHash="13374"/>
+  </Mode>
+  <Visuals>
+    <CoverArt coverImageRef="Lofi_dc92165c13b940f3881807fb0dcf4352.png" artist="Artiphon"/>
+  </Visuals>
+  <MixPatch partMixes0_level="200" partMixes0_pan="0" partMixes0_fxA="129" partMixes0_fxB="100"
+            partMixes1_level="200" partMixes1_pan="0" partMixes1_fxA="100" partMixes1_fxB="50"
+            partMixes2_level="200" partMixes2_pan="0" partMixes2_fxA="100" partMixes2_fxB="50"
+            drumsLevel="200" drumsReverbLevel="255" delayPatch_time="72" delayPatch_lowCut="30"
+            delayPatch_lowPass="255" delayPatch_feedback="100" delayPatch_tempoSync="0"
+            delayLevel="100" reverbPatch_mode="0" reverbPatch_time="127" reverbPatch_damping=
+            "125" reverbLevel="149">
+    <Compatibility audioEngineMajor="1" audioEngineMinor="1"/>
+  </MixPatch>
+</SongEntry>

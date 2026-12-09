@@ -8,6 +8,15 @@ An unofficial Windows app for the **Artiphon Orba 2**. Plug the Orba into your P
 - keep a history of what you played,
 - put **your own Bass sounds** on the Orba.
 
+New in this version, and not tried on a real Orba yet (see [New in this version](#new-in-this-version)):
+
+- the Orba's drum pads can play sounds on your PC,
+- play the Orba's songs, or save them as MIDI files,
+- practice with a speed trainer, an ear game and simple beats,
+- a set list of scenes, and hands-free gestures,
+- cut a take, save one loop pass, and record the sound,
+- put **your own drum kit** on the Orba (tried on the simulated Orba only).
+
 Artiphon closed in 2025, so there is no official app support any more. An Orba owner made this app. Artiphon did not make it and does not support it.
 
 **This is a test version.** It has been tested on one Orba 2, on firmware 1.1.17. Please read [Before you use My sounds](#before-you-use-my-sounds) and [Firmware](#firmware).
@@ -44,19 +53,23 @@ Nothing touches a real Orba in this mode.
 
 ## What is in it
 
-There are nine screens. Each one's key is shown next to its name: **F1** to **F5**, then **Alt+6** to **Alt+9**.
+There are thirteen screens. Each one's key is shown next to its name. **Alt+1** to **Alt+9** open the first nine screens, as they did in version 0.10, and **Alt+0** opens Pads.
 
-| Screen | What it does |
-| --- | --- |
-| Play | The four parts, the key and all 11 scales, tempo, quantize, metronome and the looper. Lead plays 5 notes of a scale, like the Orba's own Lead; choose **Lead: all 7 notes** to hear modes such as Dorian on Lead too |
-| Sounds | All the factory sounds (with their covers if Artiphon Connect's sound library is on this PC). Pick one and press Load. **My sounds** is here too. Press **List what is on my Orba…** once: the app then offers exactly the sounds on your Orba, your own ones too. Your own sounds' names and covers come from `Documents\Artiphon\Common\Presets`, where Artiphon Connect keeps them. Until the listing, they and any sound pack sounds show as "Not checked". |
-| Mix | Volume, reverb and delay for each part |
-| Looper | Play, pause, record and erase loops (erasing always asks first) |
-| Note history | Keeps the notes you played in the last 15 minutes, so you can save a take after you play it |
-| Scenes | Save a setup and bring it back later. Apply always shows what will change first. |
-| Live view | A picture of the Orba that lights up as you play, with the last note and chord |
-| Settings | How the app looks and sounds, the keyboard map, shortcuts and the Orba's own settings |
-| Diagnostics | Connection details, for when something goes wrong |
+| Screen | Key | What it does |
+| --- | --- | --- |
+| Play | F1 | The four parts, the key and all 11 scales, tempo, quantize, metronome and the looper. Lead plays 5 notes of a scale, like the Orba's own Lead; choose **Lead: all 7 notes** to hear modes such as Dorian on Lead too. It also shows what each pad plays in the key and scale |
+| Sounds | F2 | All the factory sounds (with their covers if Artiphon Connect's sound library is on this PC). Pick one and press Load. **My sounds** is here too. Press **List what is on my Orba…** once: the app then offers exactly the sounds on your Orba, your own ones too. Your own sounds' names and covers come from `Documents\Artiphon\Common\Presets`, where Artiphon Connect keeps them. Until the listing, they and any sound pack sounds show as "Not checked". |
+| Mix | F3 | Volume, reverb and delay for each part |
+| Looper | F4 | Play, pause, record and erase loops (erasing always asks first) |
+| Note history | F5 | Keeps the notes you played in the last 15 minutes, so you can save a take after you play it. Now also: cut a take, save one loop pass, record the sound |
+| Scenes | Alt+6 | Save a setup and bring it back later. Apply always shows what will change first. Now with a set list |
+| Live view | Alt+7 | A picture of the Orba that lights up as you play, with the last note and chord |
+| Settings | Alt+8 | How the app looks and sounds, the keyboard map, shortcuts, hands-free gestures and the Orba's own settings |
+| Diagnostics | Alt+9 | Connection details, for when something goes wrong |
+| Pads | Alt+0 | The Orba's drum pads play sounds on this PC (new) |
+| Songs | G | The Orba songs on this PC: play them on the Orba, or save them as MIDI files (new) |
+| Practice | E | Speed trainer, ear game, pads on the PC, arpeggiator and simple beats (new) |
+| Drum kit | D | Your own drum kit on the Orba (new, simulated Orba only) |
 
 Every screen works from the keyboard, and the buttons are big and stay in fixed places.
 
@@ -70,6 +83,69 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 - Sounds you made in Artiphon Connect are listed too, and you can use them.
 - **Remove** your own sounds from the Orba when you no longer need them.
 
+## New in this version
+
+Everything in this section was tried with the simulated Orba only. None of it has been tried on a real Orba yet. Sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+
+**Stop all sound** (**X**) stops everything these screens play, with a note-off for every note they started.
+
+### Pads (Alt+0)
+
+The Orba's 8 drum pads play 8 sounds you pick, on this PC. Nothing is sent to the Orba.
+
+- Hits only come in while **Drum** is the active part on the Orba. The screen says which part is active.
+- At first the pads use the samples of the Orba's own drum kit, from Artiphon Connect's library on this PC. Without that library, they use drum sounds the app makes.
+- **Change a pad**: tap it on the Orba or on the screen, pick a sound from the list, press **Hear**, then **Use this sound**.
+- The PC pads are off until you press **PC pads: off** to turn them on. Opening the screen does not turn them on.
+- **Pad sets**: keep several sets of 8 sounds and switch with **Next set**. **Num 1** to **Num 8** play the pads on any screen, with **Num Lock** on. With Num Lock off those keys are Home, End and Page Down, so the app does nothing with them.
+- **More… > Pad feel from the Orba**: pressing a pad harder makes ringing hits swell, and sliding your finger out on a pad makes them darker. This is not the same as the hands-free gestures in Settings.
+- **Mute Orba drums** (it asks first) sets the Orba's Drum volume to 0, so you hear only the PC. **Unmute Orba drums** puts the old level back.
+- **Save last 2 min (WAV)** saves what the PC pads played in `Documents\Orba 2 Studio\Pad recordings`.
+- **Send to a music program**: pick a MIDI port, and your music program gets the pads as notes. On Windows, make a port with loopMIDI first. The Orba's own ports are never offered.
+
+### Songs (G)
+
+One list of the Orba songs on this PC: copies saved from your Orba, your own songs, the factory songs and the songs in your Orba backups. Each one shows its tempo, key, sounds and loops.
+
+- **Play it on my Orba** (**Shift+G**): the app sets the song's sounds (only ones that are on your Orba), its tempo and key, and plays its loops until you press **Stop** or **Esc**. This changes your Orba's four sounds, tempo and key to the song's; **U** (Undo) puts them back, one change for each press.
+- **Save as MIDI file**: saves the song's loops in `Documents\Orba 2 Studio\Songs as MIDI`.
+- **Save my Orba's song**: reads the song on your Orba two times and keeps a copy on this PC when both reads are the same. It only reads. If your Orba has no saved song yet, it says so.
+- **Play a MIDI file**: pick a file from Music, Documents, Downloads or Desktop, choose a part for each track, then press **Play it**.
+
+Only the notes of the loops are played and saved, not the knob and bend moves. The app never writes a song onto the Orba.
+
+### Note history (F5): cut, loop pass, record the sound
+
+- **See a take's notes** (**V**): the take as a piano roll. **]** and **[** cut the start one beat at a time, **Shift+[** and **Shift+]** the end. **Save as MIDI** and **Replay as cut** use only the part you kept.
+- **Save one loop pass** (**O**): saves one pass of the playing loop as a MIDI file. The app knows the loop's length after **Timed record** (**R**) in this session; otherwise it saves the last 4 bars and says so. The Orba has only been seen sending a Bass loop over USB, so other parts may come out empty.
+- **Record the sound** (**W**): records a sound input of your PC (the Orba's headphone socket into line in, or a microphone) as a WAV file, and the notes you play as a MIDI file with the same name, in `Documents\Orba 2 Studio\Captures`. It stops by itself after 10 minutes. It starts only from the app window.
+
+### Scenes (Alt+6): set list and gestures
+
+- **Set list**: press **+ Add to the set list** on each scene, in show order. Then **Next in set list** (**S**) applies the next one, and **Shift+S** goes back. It works like Apply scene, so Undo recall still works. The Looper Remote has a **Next in set list** button too, as a wide button at the bottom.
+- **Hands-free gestures** (in Settings): a Bump or a Shake of the Orba can run Next in set list, Next scene, Timed record or Play / Pause. Both are off until you turn them on. A gesture never runs anything that erases or asks first. If one fires by itself while you play, set it to Off.
+
+### Practice (E)
+
+Pick one of five:
+
+- **Speed trainer**: raises the Orba's tempo a little every few loops or minutes. Stop puts your tempo back.
+- **Ear game**: the PC plays a note or a chord, and you play it on the Orba.
+- **Play from the PC**: 8 big pads, or **Shift+1** to **Shift+8**, play the active part's pads on the Orba.
+- **Arpeggiator**: hold a chord on the Chord pads, and the app plays it note by note on Lead.
+- **Simple beats**: four ready beats on the Drum part.
+
+The arpeggiator and the beats follow the Orba's tempo, but they do not lock to its looper.
+
+### Drum kit (D): your own drum kit
+
+**Read this first.** No kit like this has ever been loaded on an Orba 2. If the Orba does not like it, it may restart, or keep restarting, and no fix is known. It was tried on the simulated Orba only. Drum kit asks for the same checks as My sounds (see below) before it sends anything.
+
+1. Once, the first time: **Check the Orba** (it only reads), **Send SUBS13**, **Load SUBS13** (it asks first), play pad 2, then keep it or put your Drum sound back. SUBS13 is one exact kit that was made in Artiphon Connect on the PC this app was tested with. On any other PC the screen stops here and says SUBS13 is not on this PC, so for now Drum kit only works on that one PC.
+2. Then make your own kit: tap a pad, pick one of your sounds, press **Use this sound**, for 1 to 8 pads. Then **Make the kit**, **Send** and **Load** (it asks first).
+
+Each pad sound is cut to at most 4 seconds. A new kit always gets a new name (MyKit1, MyKit2 …), so nothing on the Orba is replaced. The Sounds screen does not load your kits. Removing a kit from the Orba is not in the app yet. Every Drum kit step says that drum kits were tried on the simulated Orba only. After you load a kit, **U** can put back the stock Drum kit that was there before, when the app knows which one it was.
+
 ## Before you use My sounds
 
 1. **Make a backup of your Orba first, once.** Close Orba 2 Studio and plug in the Orba. Then double-click **Back up my Orba** in the app folder, next to Orba 2 Studio.exe. It only reads the Orba and takes about a minute. My sounds sends nothing until a backup is on your PC.
@@ -78,7 +154,9 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 4. Plug the USB cable straight into the PC, with no hub. Disconnect any phone or tablet from the Orba's Bluetooth. Do not restart the PC or touch the cable while a sound is sent.
 5. Close Artiphon Connect while you use Orba 2 Studio.
 
-**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
+Do the same before you use **Drum kit**.
+
+**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. On the Drum kit screen it also sends drum kits in the shape Artiphon Connect makes them; that has not been tried on a real Orba. It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
 
 ### What the app never does
 
@@ -88,6 +166,7 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 - It never removes the Bass sound you are using now.
 - It never removes a sound that one of your songs uses.
 - My sounds never sends, loads or removes a sound until you press a button and say yes.
+- It never writes a song or a MIDI file onto the Orba.
 
 ## Firmware
 
@@ -102,7 +181,7 @@ The app does not read the Orba's firmware version, and it never changes the firm
 
 ## Your data
 
-Orba 2 Studio does not use the internet. Your settings, your sounds, the Orba backup and the logs all stay on your PC, in `%APPDATA%\orba2-studio`. Saved takes and the Sounds to add folder are in `Documents\Orba 2 Studio`. The Back up my Orba log is `%TEMP%\orba2-studio-backup.txt`. **Save a problem report** (in My sounds) puts the details of a problem into a folder on your PC. Nothing is uploaded.
+Orba 2 Studio does not use the internet. Your settings, your sounds, the Orba backup, the pad sets, the set list, the saved songs and the logs all stay on your PC, in `%APPDATA%\orba2-studio`. Saved takes, recordings, songs as MIDI files and the Sounds to add folder are in `Documents\Orba 2 Studio`. The app uses a sound input (line in or microphone) only while **Record the sound** records, and never a camera. The Back up my Orba log is `%TEMP%\orba2-studio-backup.txt`. **Save a problem report** (in My sounds) puts the details of a problem into a folder on your PC. Nothing is uploaded.
 
 ## Run it from the source code
 

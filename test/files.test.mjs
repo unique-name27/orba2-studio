@@ -19,6 +19,7 @@ import { OrbaTransport } from '../src/core/transport.js';
 import { REGISTERS, SCALE_COMMIT, TRANSPORT, SELECT_COMMIT, PAD_TABLES } from '../src/core/registers.js';
 import { removeAllowedByPolicy, parseFactoryList, factoryVersionOf, FACTORY_LIST_FILE, FACTORY_VERSION_FILE, FACTORY_LIST_RANGE } from '../src/core/files.js';
 import { DELETE_CHANGED_REASONS } from '../src/core/files.js';
+import { AUTOSAVE_SONG } from '../src/core/files.js';   // --- songs ---
 import { readdirSync } from 'node:fs';
 import {
   mockFactoryList, mockUsedSound, mockWav, applyMockFault, MOCK_CONTENT_VERSION, MOCK_FACTORY_LIST_FILE, MOCK_FACTORY_LIST_LINES, MOCK_STATE_FILE, MOCK_SONGS,
@@ -121,7 +122,7 @@ test('whitelist is exactly spec §2.13', () => {
   const keys = WHITELIST.map(e => `${e.cmd}:${e.group.toString(16)}/${e.param.toString(16).padStart(4, '0')}`).sort();
   assert.deepEqual(keys, [
     '2:1/000a', '2:1/0010', '2:1/0012', '2:1/001e', '2:3/000f', '2:3/0017', '2:3/001b', '2:3/002c', '2:3/002d', '2:3/002e', '2:3/0032', '2:9/0006',
-    '3:1/0004', '3:1/0005', '3:1/0011', '3:3/0022', '3:3/0027', '3:9/0000', '3:9/0001', '3:9/0002', '3:9/0003', '3:9/0008',
+    '3:1/0004', '3:1/0005', '3:1/0011', '3:3/0022', '3:3/0026', '3:3/0027', '3:9/0000', '3:9/0001', '3:9/0002', '3:9/0003', '3:9/0008',
   ]);
   assert.ok(Object.isFrozen(WHITELIST) && WHITELIST.every(Object.isFrozen));
 });
@@ -1664,4 +1665,107 @@ test('P4b1-F3 applyMockFault touches the transport only: no FileSession, removeO
   for (const bad of ['FileSession', 'removeOnly', 'readOnly', '.s.']) assert.ok(!body.includes(bad), bad);
   assert.deepEqual([...new Set(body.match(/\bt\.\w+/g))], ['t.fault'], 'only t.fault(...) on the transport');
   assert.deepEqual([...REMOVE_MOCK_FAULTS], ['song-unreadable', 'delete-noanswer']);
+});
+
+// --- songs --- the one reserved name a session may open: /Songs/DefaultSavedSong.artisong, for READING, in a plain
+// read-only session only (the Songs screen's "Save my Orba's song"). Writes, deletes, CRCs and every other session
+// still refuse it, and so does every other reserved name, before anything is sent.
+const AUTO = [...slot(AUTOSAVE_SONG.dir), ...slot(AUTOSAVE_SONG.name)];
+const fileOps = t => t.requests.filter(p => p[1] === 0x09);
+
+test('songs: a plain read-only session reads /Songs/DefaultSavedSong.artisong (the exact name only), sending nothing that changes the Orba', async () => {
+  assert.deepEqual({ ...AUTOSAVE_SONG }, { dir: '/Songs', name: MOCK_AUTOSAVE_SONG });
+  const t = mock({ removeSeeds: true });
+  const want = t.fs.get('/Songs', MOCK_AUTOSAVE_SONG).data;
+  const s = new FileSession(t, { timeoutMs: 200, readOnly: true });
+  const got = await s.readFile('/Songs', 'DefaultSavedSong.artisong');
+  assert.deepEqual(got, want);
+  assert.match(new TextDecoder().decode(got), /<SongEntry\b/);
+  assert.equal(t.openFile, null, 'Close was sent');
+  for (const [cmd, g, p] of MUTATING) assert.equal(count(t, cmd, g, p), 0);
+  assert.equal(count(t, SET, 0x09, 0x0000), 1, 'one OpenForRead');
+  // Not a look-alike: another case, another folder, a near name, or the other reserved names.
+  for (const [dir, name] of [['/Songs', 'defaultsavedsong.artisong'], ['/Songs', 'DefaultSavedSong2.artisong'], ['/', 'DefaultSavedSong.artisong'], ['/Songs/X', 'DefaultSavedSong.artisong'],
+    ['/Songs', 'DefaultSavedSong.artisong2'], ['/Songs', 'tmp_x.artisong'], ['/Songs', '._x.artisong'], ['/Songs', '..']]) {
+    const t2 = mock({ removeSeeds: true });
+    await assert.rejects(new FileSession(t2, { timeoutMs: 200, readOnly: true }).readFile(dir, name), /starts with|dots/, `${dir}/${name}`);
+    assert.equal(fileOps(t2).length, 0, `${dir}/${name}: nothing sent`);
+  }
+});
+
+test('songs: any other session refuses to read it, and nothing may write, delete or CRC it, before anything is sent', async () => {
+  // A writable session, a load-sound session and a remove-only session: the read is refused.
+  for (const opts of [{}, { allowWrite: true }, { readOnly: true, enableLoadSound: true }, { removeOnly: true }]) {
+    const t = mock({ removeSeeds: true });
+    let s;
+    try { s = new FileSession(t, { timeoutMs: 200, ...opts }); } catch (e) { assert.fail(`${JSON.stringify(opts)}: ${e.message}`); }
+    await assert.rejects(s.readFile('/Songs', AUTOSAVE_SONG.name), /starts with/, JSON.stringify(opts));
+    assert.equal(fileOps(t).length, 0, JSON.stringify(opts));
+  }
+  // Write and delete: refused in a writable session, and in a read-only one.
+  const t = mock({ removeSeeds: true });
+  const before = t.fs.get('/Songs', MOCK_AUTOSAVE_SONG).data;
+  const w = new FileSession(t, { timeoutMs: 200 });
+  await assert.rejects(w.writeFile('/Songs', AUTOSAVE_SONG.name, [1, 2, 3], { allowWrite: true }), /starts with/);
+  await assert.rejects(w.deleteFile('/Songs', AUTOSAVE_SONG.name, { allowWrite: true }), /starts with|not written by this session|D9/);
+  const ro = new FileSession(t, { timeoutMs: 200, readOnly: true });
+  await assert.rejects(ro.writeFile('/Songs', AUTOSAVE_SONG.name, [1], { allowWrite: true }), /read-only|starts with/);
+  await assert.rejects(ro.deleteFile('/Songs', AUTOSAVE_SONG.name, { allowWrite: true }), /read-only|starts with/);
+  assert.equal(fileOps(t).length, 0);
+  assert.deepEqual(t.fs.get('/Songs', MOCK_AUTOSAVE_SONG).data, before, 'the song is unchanged');
+  // The field guards without the read flag (backup.js, install.js and every other caller) still refuse it.
+  assert.throws(() => fileFields('/Songs', AUTOSAVE_SONG.name), /starts with/);
+  assert.throws(() => checkFile('/Songs', AUTOSAVE_SONG.name), /starts with/);
+  assert.ok(fileFields('/Songs', AUTOSAVE_SONG.name, { autosaveRead: true }));
+  assert.throws(() => fileFields('/Songs', 'tmp_x.artisong', { autosaveRead: true }), /starts with/, 'the flag opens that one name only');
+  assert.throws(() => checkFile('/Songs', AUTOSAVE_SONG.name, { autosaveRead: 'yes' }), /starts with/, 'only true');
+});
+
+test('songs: the encoder lets only OpenForRead in a plain read-only session name the autosave song', () => {
+  assert.ok(encodeCommand(SET, 0x09, 0x0000, AUTO, { readOnly: true }), 'OpenForRead, read-only');
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0000, AUTO), /starts with/, 'OpenForRead, writable session');
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0000, AUTO, { readOnly: true, gates: { loadSound: true } }), /starts with/, 'OpenForRead, load-sound session');
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0000, AUTO, { readOnly: true, removeOnly: true }), /starts with|remove-only/, 'OpenForRead, remove-only');
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0000, AUTO, { removeOnly: true }), /starts with/, 'OpenForRead, remove-only session');
+  for (const ctx of [{}, { readOnly: true }]) {
+    assert.throws(() => encodeCommand(SET, 0x09, 0x0001, AUTO, ctx), /starts with|read-only/, `OpenForWrite ${JSON.stringify(ctx)}`);
+    assert.throws(() => encodeCommand(SET, 0x09, 0x0003, AUTO, ctx), /starts with|read-only/, `DeleteFile ${JSON.stringify(ctx)}`);
+    assert.throws(() => encodeCommand(GET, 0x09, 0x0006, AUTO, { ...ctx, gates: { getFileCrc: true } }), /starts with/, `GetFileCRC ${JSON.stringify(ctx)}`);
+  }
+  // The look-alikes are refused by the encoder too.
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0000, [...slot('/Songs'), ...slot('DefaultSavedSong2.artisong')], { readOnly: true }), /starts with/);
+  assert.throws(() => encodeCommand(SET, 0x09, 0x0000, [...slot('/'), ...slot(AUTOSAVE_SONG.name)], { readOnly: true }), /starts with/);
+});
+
+test('songs: the backup still skips the autosave song (backup.js calls checkFile without the read flag)', () => {
+  const src = readFileSync(new URL('../src/core/backup.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(src, /autosaveRead/);
+  assert.doesNotMatch(src, /AUTOSAVE_SONG/);
+  const files = readFileSync(new URL('../src/core/files.js', import.meta.url), 'utf8');
+  assert.equal((files.match(/fileFields\([^)]*autosaveRead/g) || []).length, 1, 'one fileFields call passes the flag: _read');
+  assert.match(files, /fileFields\(dir, name, \{ autosaveRead: this\.readOnly === true && !this\.removeOnly && !this\.enableLoadSound \}\)/);
+  assert.equal((files.match(/\{ autosaveRead \}/g) || []).length, 1, 'one checkFile call passes it: the encoder, OpenForRead only');
+  assert.match(files, /const autosaveRead = readOnly === true && !removeOnly && gates\.loadSound !== true && entry\.name === 'OpenForRead';/);
+});
+// --- songs ---
+// --- drumkit ---------------------------------------------------------------------------------------------
+import { drumRemoveAllowedByPolicy, DRUM_PRESETS } from '../src/core/files.js';
+test('drumkit: the drum remove rule is its own (K7b form); the Bass rule still refuses every drum path', () => {
+  const H = c => c.repeat(32);
+  assert.equal(DRUM_PRESETS, '/Presets/Drum');
+  assert.equal(drumRemoveAllowedByPolicy('/Presets/Drum', `MyKit1_${H('a')}.artipreset`), true);
+  assert.equal(drumRemoveAllowedByPolicy(`/SamplePools/User/UserDrums_${H('b')}`, `Kick_${H('c')}.wav`), true);
+  assert.equal(drumRemoveAllowedByPolicy('/Presets/Drum', 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset'), true, 'the name rule alone; the factory list is checked at remove time');
+  assert.equal(drumRemoveAllowedByPolicy('/SamplePools/ArtiphonBasic/FactoryDrums', `Kick_${H('c')}.wav`), false);
+  assert.equal(drumRemoveAllowedByPolicy('/Presets/Bass', `MyKit1_${H('a')}.artipreset`), false);
+  for (const [d, n] of [['/Presets/Drum', `MyKit1_${H('a')}.artipreset`], [`/SamplePools/User/UserDrums_${H('b')}`, `Kick_${H('c')}.wav`]]) assert.equal(removeAllowedByPolicy(d, n), d.startsWith('/SamplePools/User/'), `${d}: the Bass rule as before`);
+});
+test('drumkit: loadDrumPreset refuses without both switches or without its pad files; nothing is sent', async () => {
+  const t = new MockTransport({ files: { latencyMs: 0 } });
+  const name = `MyKit1_${'a'.repeat(32)}.artipreset`, bytes = new Uint8Array([0x3c, 0x61, 0x2f, 0x3e]);
+  const files = [{ dir: `/SamplePools/User/UserDrums_${'b'.repeat(32)}`, name: `Kick_${'c'.repeat(32)}.wav`, bytes: new Uint8Array(4) }];
+  await assert.rejects(new FileSession(t, { readOnly: true, timeoutMs: 60 }).loadDrumPreset(name, bytes, { files, allowLoad: true }), /refused/);
+  await assert.rejects(new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 }).loadDrumPreset(name, bytes, { files }), /refused/);
+  await assert.rejects(new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 }).loadDrumPreset(name, bytes, { allowLoad: true }), /refused/);
+  assert.equal(t.requests.length, 0);
 });

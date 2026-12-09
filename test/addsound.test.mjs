@@ -385,6 +385,22 @@ test('the port map check counts as busy for every send, load and check (regressi
   assert.equal(E.sidePreflight({}), null);
 });
 
+test('merged 2026-12-08 (review fix): a song, Practice or a Drum kit pad on the Orba is busy for every send, load and check, as a replay is', () => {
+  const song = 'A song or MIDI file is playing on the Orba. Stop it first.';
+  assert.equal(E.sidePreflight({ songPlaying: true }), song);
+  assert.equal(E.sendBlocker(state(), env({ songPlaying: true })), song);
+  assert.equal(E.checkBlocker(state({ addSound: { latchStopped: 'x' } }), env({ songPlaying: true })), song);
+  assert.equal(E.sidePreflight({ practiceBusy: 'Practice is playing a beat on the Orba. Stop the beat first.' }), 'Practice is playing a beat on the Orba. Stop the beat first.');
+  assert.equal(E.loadBlocker(state(), env({ practiceBusy: 'P.' }), { source: 'app', title: 'Bass1', installedAt: 'x', lastResult: 'on the Orba' }), 'P.');
+  assert.equal(E.sidePreflight({ drumPadSounding: true }), 'A drum pad is still sounding on the Orba. Wait a moment.');
+  assert.equal(E.sidePreflight({ songPlaying: false, practiceBusy: null, drumPadSounding: false }), null);
+  const src = readFileSync(new URL('../src/renderer/engines/addsound.js', import.meta.url), 'utf8');
+  const base = src.slice(src.indexOf('const baseEnv = '), src.indexOf('const preflightNow = '));
+  assert.match(base, /songPlaying: !!ctx\.engines\.songs\?\.isBusy\?\.\(\)/);
+  assert.match(base, /practiceBusy: ctx\.engines\.practice\?\.busyWhy\?\.\(\) \|\| null/);
+  assert.match(base, /drumPadSounding: !!ctx\.engines\.drumkit\?\.isSounding\?\.\(\)/);
+});
+
 test('a name taken by an own sound that is not on the Orba points to its My sounds button (screen-4)', () => {
   const why = t => E.sendBlocker(state(), env({ takenBy: () => t }));
   // The button by the name the sound's own screen in My sounds gives it.

@@ -23,10 +23,16 @@ export const DEFAULT_TABLES = {
   lead: [60, 62, 64, 67, 69, 72, 74, 76],
   chord: [48, 50, 52, 53, 55, 57, 59, 60],
   bass: [48, 50, 52, 53, 55, 57, 59, 60],
-  drum: [36, 38, 42, 46, 45, 50, 70, 49],
+  // --- pads ---
+  // The drum pads 1-8 as every factory kit plays them (the kits' TuningEntry, on the PC and on the Orba).
+  drum: [36, 38, 42, 49, 43, 45, 51, 70],
+  // --- end pads ---
 };
-// Extra drum notes from the manual, as 0-based pad index: 49 -> pad 4, 43 -> pad 5, 51 -> pad 7.
-export const DRUM_ALT = { 49: [3], 43: [4], 51: [6] };
+// --- pads ---
+// Extra drum notes as 0-based pad index. None now: the table above is the kits' own (the old table's
+// 46, 50 and the manual's 49/43/51 guesses lit the wrong pads). Kept, empty, for code that reads it.
+export const DRUM_ALT = {};
+// --- end pads ---
 export const BUMP_NOTE = 39;
 export const SHAKE_NOTE = 69;     // drum part, sent while pad 8 is held
 const DRUM_HOLD_MS = 400;         // drum hits count as "held" until note-off or this long

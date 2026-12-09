@@ -7,6 +7,7 @@
 import { REG, PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
 import { RESERVED, prettyKey } from '../input.js';
+import { mountGestureSettings } from './scenes-gestures.js';   // --- scenes ---
 
 const STYLE_ID = 'settings-view-css';
 const KM_PAGE = 10;
@@ -101,7 +102,7 @@ function refuseReason(chord) {
   const base = parts.at(-1);
   const p = prettyKey(chord);
   if (RESERVED.has(base)) return `${p} is kept free for your automation tools. Pick another key.`;
-  if (parts.includes('Alt') && /^Digit[1-9]$/.test(base)) return 'Alt+number always switches screens. Pick another key.';
+  if (parts.includes('Alt') && /^Digit[0-9]$/.test(base)) return 'Alt+number always switches screens. Pick another key.';
   if (base === 'Tab') return 'Tab moves between buttons. Pick another key.';
   if (base === 'Enter' || base === 'NumpadEnter') return 'Enter presses the button you are on. Pick another key.';
   if (/^(Meta|OS)/.test(base)) return 'The Windows key cannot be used. Pick another key.';
@@ -450,7 +451,7 @@ export default {
       row('Repeat-press guard', 'Ignores a second press of the same control that comes faster than this. Helps with auto-clickers and shaky presses. 0 turns it off.', burst.el)),
     h('div', { class: 'card', style: { marginTop: '14px' } },
       h('h3', { style: { margin: '0 0 6px', font: '600 18px var(--font-display)' } }, 'Keyboard map'),
-      h('p', { class: 'set-note', style: { margin: '0 0 12px' } }, 'Pick a group, then press Change and the new key. F6 to F12, Home, End and Page Down stay free for your automation tools. Alt+1 to 9 always switch screens and Esc cancels. Actions that ask before they run (like erasing) are click-only.'),
+      h('p', { class: 'set-note', style: { margin: '0 0 12px' } }, 'Pick a group, then press Change and the new key. F6 to F12, Home, End and Page Down stay free for your automation tools. Alt+0 to Alt+9 always switch screens and Esc cancels. Actions that ask before they run (like erasing) are click-only.'),
       groupChips.el, h('div', { style: { height: '12px' } }), kmTable,
       h('div', { class: 'km-pager' }, prevBtn, pageInfo, nextBtn),
       h('div', { class: 'row', style: { marginTop: '14px' } }, ui.actionButton('settings.keys.resetAll', { label: 'Reset all keys…', cls: 'danger' })))));
@@ -514,6 +515,10 @@ export default {
       h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Command for auto-run tools'),
       h('p', { class: 'set-note' }, 'This line sends one action to the running app. Put any action name from the keyboard map (the grey name under each action) in place of looper.recordToggle. Actions that ask first, like erasing, are refused from outside.'),
       cmdBox)));
+
+    // --- scenes --- Hands-free gestures (views/scenes-gestures.js): Bump or Shake runs one chosen action.
+    offs.push(mountGestureSettings(el, ctx));
+    // --- end scenes ---
 
     // ---- paint ----
     const paintKeys = () => {

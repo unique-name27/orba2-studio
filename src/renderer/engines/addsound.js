@@ -844,12 +844,18 @@ export function loadBatteryWhy(s) {
   const b = s?.device?.state?.battery;
   return b != null && b < MIN_BATTERY ? `Charge the Orba to at least ${MIN_BATTERY} % (now ${b} %). Or use the stock Bass now.` : null;
 }
-/** Other parts of the app that play or press on the Orba right now (the looper, a scene, a replay, the port map check). */
+/** Other parts of the app that play or press on the Orba right now (the looper, a scene, a replay, the port map check,
+ *  a song or MIDI file, Practice, a Drum kit pad). */
 export function sidePreflight(env = {}) {
   if (env.looperPhase && env.looperPhase !== 'idle') return 'The looper is busy with a take. Wait until it stops.';
   if (env.scenesBusy) return 'A scene is being applied. Wait for it to finish.';
   if (env.replaying) return 'A note replay is playing. Stop it first.';
   if (env.portChecking) return 'The port map check is playing test notes. Finish or stop it first.';
+  // --- merged 2026-12-08 --- the feature screens that send notes to the Orba (Songs, Practice, Drum kit)
+  if (env.songPlaying) return 'A song or MIDI file is playing on the Orba. Stop it first.';
+  if (env.practiceBusy) return String(env.practiceBusy);
+  if (env.drumPadSounding) return 'A drum pad is still sounding on the Orba. Wait a moment.';
+  // --- end merged ---
   return null;
 }
 /** The gates for the user's own sounds: the checklist for this kind of press (realOrba only). */
@@ -1944,6 +1950,11 @@ export default {
       scenesBusy: !!ctx.engines.scenes?.isBusy?.(),
       replaying: !!ctx.engines.capture?.isReplaying?.(),
       portChecking: !!actions.isEnabled?.('diag.portCheck.cancel'),   // enabled only while the check is asking
+      // --- merged 2026-12-08 --- the feature engines that send notes to the Orba (sidePreflight)
+      songPlaying: !!ctx.engines.songs?.isBusy?.(),
+      practiceBusy: ctx.engines.practice?.busyWhy?.() || null,
+      drumPadSounding: !!ctx.engines.drumkit?.isSounding?.(),
+      // --- end merged ---
       takenBy, countFor: countForF0, minCount: MIN_COUNT, maxCount: MAX_COUNT, rangeText: rangeText(),
       connectOpen: connectState.open || null,
       restartForControl: noControlReason != null && s.device?.mode !== 'control' && (s.device?.modeReason || '') === noControlReason,
@@ -4351,6 +4362,22 @@ export default {
       whyNot, stopPreview, noteText, rangeText, takenBy,
       /** A looper take, scene, replay or port check that is running now (plain text), or null. */
       sideBusy: () => sidePreflight(env()),
+      // --- songs --- The Songs screen's one read of the Orba's song (soundtransfer.js readSavedSong): the listing's
+      // own gates and busy note, then the latch synced, so a read that stopped shows here as every stop does.
+      songBlocker: () => { const s = store.get(); return listBlocker(s, env(s)); },
+      async readOrbaSong({ onStep } = {}) {
+        const s0 = store.get();
+        const why = listBlocker(s0, env(s0));
+        if (why) throw own(why);
+        ctx.engines.library?.stopAudition?.();
+        stopPreview();
+        lastRun = { rowId: null, kind: 'song', title: null };
+        setBusy('Reading the song on the Orba');
+        keepAwake(true);
+        try { return await transfer.readSavedSong({ consent: { kind: 'song', at: Date.now() }, onStep }); }
+        finally { setBusy(null); keepAwake(false); syncLatch(); }
+      },
+      // --- songs ---
       rowById, selectedRow: () => selOf(store.get()), pages,
       /** Read the Connect-made sounds (the first time the screen opens; again when the library changes). */
       ensureConnectScan() { connectWanted = true; scanConnect().catch(e => log(`connect scan: ${e?.message || e}`)); },

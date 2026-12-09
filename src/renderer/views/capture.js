@@ -1,8 +1,11 @@
 // Note history screen (id 'capture'): the app keeps the MIDI notes the Orba sends over USB for the
-// last 15 minutes (never sound, never a microphone). Three giant "save what I just played" buttons, the paged
+// last 15 minutes (never sound). Three giant "save what I just played" buttons, the paged
 // take list (fixed rows) with Save / Save as / Replay / Stop, and crash recovery.
-// Everything here runs through actions (capture.*), so keys, the Remote, the pipe and the CLI work too.
+// --- history --- Also (history-view.js): Save one loop pass, a take's notes as a piano roll with beat cuts, and
+// the sound recorder (a PC sound input to WAV, only while Record is on). Each opens in place of the take list.
+// Everything here runs through actions (capture.*, history.*), so keys, the Remote, the pipe and the CLI work too.
 import { PAGE_SIZE, GAP_CHOICES, RETAIN_MS } from '../engines/capture.js';
+import { historyEntry, historyTakeCell, mountHistory } from '../history-view.js';   // --- history ---
 
 const STYLE_ID = 'capture-view-style';
 const CSS = `
@@ -102,7 +105,7 @@ export default {
     const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
     el.append(h('h1', { class: 'h1' }, 'Note history'),
-      h('p', { class: 'sub' }, `The notes you play on the Orba are kept for ${RETAIN_MS / 60000} minutes, so you can save a good idea after you played it. Only the notes the Orba sends over USB (MIDI): no microphone, no sound is recorded.`));
+      h('p', { class: 'sub' }, `The notes you play on the Orba are kept for ${RETAIN_MS / 60000} minutes, so you can save a good idea after you played it. Only the notes the Orba sends over USB (MIDI): no sound is kept here. Sound is recorded only by Record the sound, while you record.`));   // --- history --- wording
 
     if (!store.get().capture) {
       el.append(h('div', { class: 'empty' }, 'Note history did not start, so no notes are being kept right now. Restart the app; if this stays, look at Diagnostics.'));
@@ -129,11 +132,11 @@ export default {
     const facts = h('div', { class: 'cv-facts' }, '');
     const meterFill = h('i', {});
     const safety = h('div', { class: 'cv-safety' }, '');
-    el.append(h('div', { class: 'card cv-band', role: 'region', 'aria-label': 'Note history: MIDI notes only, no microphone' },
+    el.append(h('div', { class: 'card cv-band', role: 'region', 'aria-label': 'Note history: MIDI notes only' },   // --- history --- wording
       recDot,
       h('div', { style: { minWidth: 0 } },
         h('div', { class: 'cv-title' }, 'Keeping notes, not sound'),
-        h('div', { class: 'cv-only' }, 'MIDI notes from the Orba only. No microphone, no audio.'),
+        h('div', { class: 'cv-only' }, 'MIDI notes from the Orba only, no audio. The microphone is used only by Record the sound.'),   // --- history --- wording
         facts,
         h('div', { class: 'meter cv-meter', role: 'img', 'aria-label': 'How much of the 15 minutes is filled' }, meterFill),
         safety)));
@@ -147,6 +150,7 @@ export default {
     // Keep the three labels on one line even when a button has no key assigned.
     for (const b of saves) if (!b.querySelector('.kb')) b.append(h('span', { class: 'kb', 'aria-hidden': 'true', style: { visibility: 'hidden' } }, '-'));
     el.append(h('div', { class: 'cv-saves' }, ...saves));
+    el.append(...[historyEntry(ctx)].filter(Boolean));   // --- history --- Save one loop pass, a take's notes, Record the sound
 
     // ---- last saved ----
     const lastName = h('b', {}, '');
@@ -175,7 +179,7 @@ export default {
       r.stop = btn('■ Stop', { onClick: () => run('capture.replayStop') });
       r.msg = h('div', { class: 'cv-msg' }, 'No takes yet. Play the Orba and each phrase shows up here as a take.');
       r.el = h('div', { class: 'cv-take empty', role: 'listitem' },
-        h('div', { class: 'cv-cell' }, r.num, r.tag),
+        (r.cell = ctx.store.get().history ? historyTakeCell(ctx, () => r.id, r.num, r.tag) : h('div', { class: 'cv-cell' }, r.num, r.tag)),   // --- history ---
         h('div', { class: 'cv-cell' }, r.time, r.ago),
         h('div', { class: 'cv-cell' }, r.len, h('small', {}, 'long')),
         h('div', { class: 'cv-cell' }, r.notes, h('small', {}, 'notes')),
@@ -220,6 +224,7 @@ export default {
       }
       r.el.setAttribute('aria-label', `Take ${tk.id}${tk.open ? ', still playing' : ''}, started ${clock(tk.wall)}, ${dur(tk.durationMs)} long, ${plural(tk.notes, 'note')}, ${partsText}`);
       r.save.setAttribute('aria-label', `Save take ${tk.id}`);
+      if (r.cell.tagName === 'BUTTON') r.cell.setAttribute('aria-label', `See the notes of take ${tk.id}${tk.open ? ', still playing' : ''}`);   // --- history ---
       r.saveAs.setAttribute('aria-label', `Save take ${tk.id} as, choose the file name`);
       r.replay.setAttribute('aria-label', `Replay take ${tk.id} on the Orba`);
       r.stop.setAttribute('aria-label', `Stop replaying take ${tk.id}`);
@@ -297,6 +302,7 @@ export default {
       hotTimer = setTimeout(() => recDot.classList.remove('hot'), 140);
     }));
     offs.push(() => clearTimeout(hotTimer));
+    offs.push(mountHistory(el, ctx));   // --- history --- the piano roll and the sound recorder, in place of the list
   },
   unmount() { offs.forEach(f => f()); offs = []; },
 };

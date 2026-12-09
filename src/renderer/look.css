@@ -82,7 +82,7 @@ body { background: var(--bg); }
   #nav button { grid-template-columns: minmax(0, 1fr) auto; padding: 0 18px 0 22px; }
   #nav #dockExtra { padding: 0 12px; }
 }
-/* Mode box: compact and a fixed size, so ten screen buttons fit at 1360x860 and nothing moves when the
+/* Mode box: compact and a fixed size, so the screen buttons fit and nothing moves when the
    mode changes. The reason is cut at two lines; the full text is in the tooltip, the status line and
    the screen reader announcement. Control on: "Control on" and its reminder share two lines (styles.css). */
 #nav .mode { margin: 0; padding: 6px 18px; border-radius: 0; background: transparent; box-shadow: 0 -1px 0 var(--line); font-size: 14px; line-height: 1.3; color: var(--text-2); }
@@ -97,11 +97,12 @@ body { background: var(--bg); }
   #nav .mode b, #nav .mode.ctl b { display: inline; margin-right: 6px; line-height: 18px; }
   #nav .mode .why { display: inline; }
 }
-/* Short windows (125 % on a 1360x860 screen is about 1088x688): the ten screen buttons sit in two
-   columns of 64 px cells (name over its key), and the mode box is one fixed line (its full text is
-   in the tooltip, the status line and the screen reader announcement), so the nav needs no scroll.
+/* Windows under about 1040 px tall (1360x860 and a maximized 1920x1080 window included): the thirteen
+   screen buttons sit in two columns of 64 px cells (name over its key), and the mode box is one fixed
+   line (its full text is in the tooltip, the status line and the screen reader announcement), so the
+   nav needs no scroll. One column of thirteen 64 px buttons needs about 1010 px of window height.
    Windows 900 px wide or less keep their own 92 px column (styles.css). */
-@media (max-height: 760px) and (min-width: 901px) {
+@media (max-height: 1040px) and (min-width: 901px) {
   #nav .nav-list { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: var(--target); align-content: start; gap: 0; }
   #nav .nav-list button { height: var(--target); grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: center; justify-items: start;
     gap: 2px; padding: 0 8px 0 14px; font-size: 15px; line-height: 1.2; }

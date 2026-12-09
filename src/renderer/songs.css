@@ -1,0 +1,118 @@
+/* Songs screen (views/songs.js). Square and flat like look.css: hairlines, no shadows, one font, part colours as
+   small square lights, the main button always bottom right. Targets stay 64px. The step fills the screen's area
+   (the lists are paged to what fits), so nothing scrolls at 1088 x 688. Below 400px of height (a big UI scale)
+   the screen scrolls, with at least one row shown. */
+#main > .view:has(> .sg) { height: 100%; }
+.sg { height: 100%; min-height: 400px; display: flex; flex-direction: column; gap: 14px; container-type: inline-size; }
+.sg :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+/* the head: the step's title and one line, a few tools on the right */
+.sg-head { flex: none; display: flex; align-items: flex-start; gap: 12px; }
+.sg-titles { flex: 1 1 auto; min-width: 0; }
+.sg-titles .h1 { margin: 0; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-sub { margin: 2px 0 0; color: var(--text-2); font-size: 15px; line-height: 20px; max-height: 40px; overflow: hidden; }
+.sg-tools { flex: none; display: flex; gap: 8px; }
+.sg-tools:empty { display: none; }
+
+/* the body: one list or one panel, cut to what fits */
+.sg-body { flex: 1 1 auto; min-height: 104px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.sg-list { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.sg-list > [role="listitem"] { flex: none; }
+.sg-empty { padding: 22px; }
+
+/* a song or file row: one button, three short lines */
+.sg .btn.sg-row { width: 100%; height: 88px; min-height: 88px; padding: 10px 16px; display: flex; flex-direction: column; align-items: stretch; justify-content: center;
+  gap: 3px; text-align: left; border: 1px solid var(--edge); background: var(--panel); font-weight: 400; overflow: hidden; }
+.sg .btn.sg-row.sg-file { height: 72px; min-height: 72px; }
+.sg-row > span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.sg-r1 { display: flex !important; gap: 12px; align-items: baseline; }
+.sg-r1 b { font: 600 18px/24px var(--font); flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sg-src { color: var(--text-3); font-size: 14px; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; margin-left: auto; }
+.sg-r2 { color: var(--text); font-size: 15px; line-height: 20px; }
+.sg-r3 { color: var(--text-2); font-size: 14px; line-height: 19px; }
+.sg-on { color: var(--text-3); }
+
+/* one song: the four parts */
+.sg-parts { flex: none; display: grid; grid-template-columns: minmax(96px, 120px) minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1.2fr); border-top: 1px solid var(--line); }
+.sg-part { display: contents; }
+.sg-part > span { min-height: 48px; display: flex; align-items: center; padding: 0 12px 0 0; border-bottom: 1px solid var(--line); font-size: 16px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sg-pn { font-weight: 600; gap: 10px; }
+.sg-pn::before { content: ''; flex: none; width: 12px; height: 12px; background: var(--part, var(--text-3)); }
+.sg-pn.part-drum, .sg .chip.part-drum { --part: var(--drum); }
+.sg-pn.part-bass, .sg .chip.part-bass { --part: var(--bass); }
+.sg-pn.part-chord, .sg .chip.part-chord { --part: var(--chord); }
+.sg-pn.part-lead, .sg .chip.part-lead { --part: var(--lead); }
+.sg-ps { font-weight: 600; }
+.sg-pst.ok { color: var(--ok); }
+.sg-pst.off { color: var(--warn); }
+.sg-pst.unk { color: var(--text-3); }
+.sg-pl { color: var(--text-2); }
+.sg-notes { flex: none; color: var(--text-2); font-size: 14px; line-height: 19px; max-width: 110ch; }
+.sg-notes p { margin: 0 0 4px; }
+
+/* save my Orba's song: one state line */
+.sg-state { font: 600 20px/28px var(--font); max-width: 60ch; padding: 18px 0; border-top: 1px solid var(--line); }
+.sg-state.done { color: var(--ok); }
+.sg-state.failed { color: var(--warn); }
+
+/* MIDI files: the folders, then the files */
+.sg-folders { flex: none; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.sg-folders .btn { min-height: 64px; }
+.sg-folders .btn.on { border-color: var(--lit); box-shadow: inset 0 0 0 1px var(--lit); }
+
+/* one MIDI file: where each track plays */
+.sg-rgrid { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 290px); gap: 22px; }
+/* The side scrolls rather than cut its notes: with the Pads package the Play on choice (The Orba / This PC) adds a row (merged 2026-12-08). */
+.sg-side { min-height: 0; display: flex; flex-direction: column; gap: 12px; overflow-x: hidden; overflow-y: auto; scrollbar-width: thin; }
+.sg .sg-side .sg-opts { flex-direction: column; gap: 12px; }
+.sg .sg-side .chips { flex-direction: column; align-items: stretch; gap: 6px; }
+.sg .sg-side .chip { justify-content: flex-start; }
+/* Tempo, and Play on (shown when the Pads package is there): two short choices share one row, so the notes below stay in view. */
+.sg .sg-side .chips.sg-target, .sg .sg-side .chips.sg-two { flex-direction: row; flex-wrap: wrap; align-items: stretch; }
+.sg .sg-side .chips.sg-target .sg-lbl, .sg .sg-side .chips.sg-two .sg-lbl { flex: 1 0 100%; }
+.sg .sg-side .chips.sg-target .chip, .sg .sg-side .chips.sg-two .chip { flex: 1 1 0; min-width: 64px; padding: 0 10px; }
+.sg-lanes { min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+.sg-lane { flex: none; height: 92px; display: flex; flex-direction: column; justify-content: center; gap: 6px; border-bottom: 1px solid var(--line); }
+.sg-lane-t { font-size: 15px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-lane-t b { color: var(--text); font-size: 16px; }
+.sg .chips { flex-wrap: nowrap; align-items: center; }
+.sg .chip { min-height: 64px; min-width: 64px; padding: 0 14px; font-size: 15px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.sg .chip[class*="part-"]::before { content: ''; width: 10px; height: 10px; background: var(--part); flex: none; }
+.sg-route .chip { flex: 1 1 0; min-width: 64px; justify-content: center; }
+.sg-opts { flex: none; display: flex; flex-wrap: wrap; gap: 10px 22px; }
+.sg-lbl { color: var(--text-2); font-size: 15px; margin-right: 4px; }
+
+/* the foot: Back and the pager on the left, the main button bottom right (always the same place) */
+.sg-foot { flex: none; display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(260px, 34%); gap: 12px; align-items: center; min-height: 84px; border-top: 1px solid var(--line); padding-top: 10px; }
+.sg-left { display: flex; gap: 8px; align-items: center; }
+.sg-left .btn { min-height: 64px; }
+.sg .btn.sg-pg { min-width: 64px; font-size: 24px; padding: 0; }
+.sg-pageinfo { color: var(--text-2); font-size: 15px; white-space: nowrap; padding: 0 4px; }
+.sg-midw { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.sg-midd { display: flex; gap: 8px; align-items: center; min-width: 0; }
+.sg-midd:empty { display: none; }
+.sg-midd .btn { min-height: 64px; }
+.sg-mid-why { margin: 0; color: var(--text-3); font-size: 14px; }
+.sg-mid-note { margin: 0; color: var(--text-2); font-size: 14px; line-height: 19px; }
+.sg-playing { margin: 0; color: var(--accent); font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-main { display: flex; justify-content: flex-end; min-width: 0; }
+.sg .btn.sg-mainbtn { width: 100%; min-height: 84px; font-size: 19px; }
+.sg-why { margin: 0; width: 100%; min-height: 64px; display: flex; align-items: center; color: var(--text-2); font-size: 15px; line-height: 20px; }
+
+/* narrow (about 420-640 px): the head's tools and the foot stack; the main button gets its own full row */
+@container (max-width: 640px) {
+  .sg-head { flex-direction: column; }
+  .sg-tools { width: 100%; }
+  .sg-tools .btn { flex: 1 1 0; }
+  .sg-foot { grid-template-columns: auto minmax(0, 1fr); }
+  .sg-main { grid-column: 1 / -1; }
+  .sg-parts { grid-template-columns: minmax(84px, 100px) minmax(0, 1fr); }
+  .sg-pst, .sg-pl { padding-left: 0; }
+  .sg-part > span:nth-child(3), .sg-part > span:nth-child(4) { min-height: 28px; font-size: 14px; }
+  .sg-folders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sg .chip { padding: 0 8px; font-size: 14px; }
+  .sg-route .chip[class*="part-"]::before { display: none; }
+  .sg-rgrid { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(92px, 1fr) auto; gap: 10px; }
+  .sg .sg-side .chips { flex-direction: row; align-items: center; }
+  .sg-src { display: none; }
+}

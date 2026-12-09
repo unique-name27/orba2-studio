@@ -17,6 +17,7 @@ import { startUi, withSoundsMode } from './soundsmode.js';
 import { migrateUi } from '../core/mysounds-migrate.js';
 import { listFromSounds } from './views/mysounds.js';
 import { LIST_ORBA_LABEL, listedSounds, mineKeyOf } from './engines/addsound.js';
+import { isUserKitFile } from '../core/drumkit.js';   // --- drumkit ---
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
@@ -84,6 +85,15 @@ function syncAllowed(s = store.get()) {
     allowedFiles.add(file);
     const part = (typeof c === 'object' && c?.part) || (/\.artisong$/i.test(file) ? 'song' : libPart.get(file));
     if (allowedByPart[part]) allowedByPart[part].add(file);
+  }
+  // --- drumkit --- The generic Load never loads one of the user's own drum kits: those load only through the
+  // drum kit screen's gate (files.js loadDrumPreset). A drum file not on the stock list and not a factory kit of
+  // this PC's library is taken out of the allowed sets and the listed sounds.
+  for (const f of [...allowedByPart.drum]) {
+    if (!isUserKitFile(f, { stockDrum: stockByPart.drum, library: s.library?.presets || [] })) continue;
+    allowedByPart.drum.delete(f);
+    if (!ALLOW_TARGETS.some(t => t !== 'drum' && allowedByPart[t].has(f))) allowedFiles.delete(f);
+    if (orbaListed?.get(f) === 'drum') orbaListed.delete(f);
   }
   allowVersion++;
 }
@@ -154,7 +164,7 @@ ctx.refreshActionKeys = () => refreshActionKeys();
 const pushDevice = () => store.set({ device: { status: device.status, mode: device.mode, modeReason: device.modeReason, state: { ...device.state }, journal: device.journal.length, error: device.lastError } });
 // Feedback 2026-12-08: an older Windows tablet never found the Orba. After a while of looking, the status says what
 // to try; Diagnostics lists every MIDI port Windows shows.
-const NOT_FOUND_HINT = 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this PC (no hub) with a cable that carries data. Close other music apps. Diagnostics (Alt+9) lists every MIDI port Windows sees.';
+const NOT_FOUND_HINT = 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this PC (no hub) with a cable that carries data. Close other music apps. Diagnostics (the last screen in the list) lists every MIDI port Windows sees.';
 const NOT_FOUND_MS = 8000;
 let notFoundTimer = null;
 device.on('status', (s, err) => {
@@ -264,6 +274,12 @@ const panicNow = () => {
   try { const cap = ctx.engines.capture; if (cap?.isReplaying?.()) cap.stopReplay(); } catch (e) { console.error('panic replay', e); }
   try { ctx.engines.library?.stopAudition?.(); } catch (e) { console.error('panic audition', e); }
   try { ctx.engines.addsound?.stopPreview?.(); } catch (e) { console.error('panic add-sound preview', e); }
+  // --- feature packages (merged 2026-12-08): each stops what it plays and sends the note-offs for notes it started ---
+  try { ctx.engines.practice?.stopAll?.(); } catch (e) { console.error('panic practice', e); }   // --- practice --- PC-to-Orba pads, arpeggiator, beats, ear tone
+  try { ctx.engines.songs?.stop?.('Stopped (Stop all sound).'); } catch (e) { console.error('panic songs', e); }   // --- songs --- a song or a MIDI file
+  try { ctx.engines.pads?.stopAll?.(); } catch (e) { console.error('panic pads', e); }   // --- pads --- the PC pads and the music program
+  try { ctx.engines.drumkit?.stopNotes?.(); } catch (e) { console.error('panic drum kit pads', e); }   // --- drumkit --- Play pad
+  // --- end feature packages ---
   if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic();
 };
 // While a sound transfer holds the Orba, the device keeps the all-notes-off and sends it when the hold ends.
@@ -283,6 +299,7 @@ const unloadPhase = as => (as?.removeStarting === true ? 'removing' : as?.job?.p
 window.addEventListener('beforeunload', e => {
   const jp = unloadPhase(store.get().addSound);
   if (UNLOAD_GUARDED.has(jp)) { e.preventDefault(); e.returnValue = ''; }
+  else if (['checking', 'sending', 'loading'].includes(store.get().drumKit?.phase)) { e.preventDefault(); e.returnValue = ''; }   // --- drumkit ---
   try { device.panic(); } catch { /* no ports */ }
   if (saveTimer) {
     clearTimeout(saveTimer); saveTimer = null;
@@ -328,9 +345,9 @@ def({ id: 'sounds.listOrba', label: LIST_ORBA_LABEL, group: 'Sounds', burstMs: 5
 const navList = h('div', { class: 'nav-list' });
 nav.querySelector('.spacer').before(navList);
 const viewKeys = id => [].concat(keymap()[`view.${id}`] ?? []).filter(Boolean);
-// Alt+1..9 reach the first nine screens only (input.js), so later ones show no Alt hint.
-const altHint = i => (i < 9 ? `Alt+${i + 1}` : '');
-const navTitle = (v, i) => { const k = viewKeys(v.id); return `${v.title}${k.length ? ` (${prettyKey(k)})` : ''}${i < 9 ? ` — ${altHint(i)}` : ''}`; };
+// Alt+1..9 reach the first nine screens and Alt+0 the tenth (input.js), so later ones show no Alt hint.
+const altHint = i => (i < 10 ? `Alt+${(i + 1) % 10}` : '');
+const navTitle = (v, i) => { const k = viewKeys(v.id); return `${v.title}${k.length ? ` (${prettyKey(k)})` : ''}${i < 10 ? ` — ${altHint(i)}` : ''}`; };
 VIEWS.forEach((v, i) => {
   def({ id: `view.${v.id}`, label: `Show ${v.title}`, group: 'Screens', burstMs: 150, run: () => showView(v.id) });
   const k = viewKeys(v.id);

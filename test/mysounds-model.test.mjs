@@ -2772,7 +2772,15 @@ test('round 6 K2 (2026-12-08): a confirm over My sounds sits over the tile colum
   };
   const styles = readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
   const sheets = SHEETS();
-  assert.equal(sheets.length, 2, 'styles.css and look.css');
+  // The feature packages each link one more sheet after look.css (merged 2026-12-08); the first two stay, and no
+  // feature sheet has a rule for the selectors measured here (*, .modal-back, .modal, .modal .actions, .btn.big).
+  const sheetNames = [...readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8').matchAll(/<link rel="stylesheet" href="\.\/([\w.-]+\.css)">/g)].map(m => m[1]);
+  assert.deepEqual(sheetNames.slice(0, 2), ['styles.css', 'look.css']);
+  assert.equal(sheets.length, sheetNames.length);
+  for (let i = 2; i < sheets.length; i++) {
+    const top = sheets[i].replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.ok(!/(^|[},]\s*)(\*|\.modal(-back)?|\.modal \.actions|\.btn\.big)\s*[{,]/m.test(top), `${sheetNames[i]} styles none of the rules measured here`);
+  }
   assert.equal(cssDecls(sheets, '*')['box-sizing'], 'border-box');
   const back = cssDecls(sheets, '.modal-back');
   assert.deepEqual([back.position, back.inset], ['fixed', '0']);

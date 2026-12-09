@@ -203,7 +203,9 @@ test('P2 3.1: key A is My sounds (sounds.mine); All sounds (sounds.all) has no k
   assert.match(app, /def\(\{ id: 'sounds\.all', label: 'All sounds', group: 'Screens', burstMs: 150, noKey: true, run: \(\) => showSounds\('all'\) \}\);/);
   const index = src('views/index.js');
   assert.doesNotMatch(index, /addsound/);
-  assert.match(index, /export const VIEWS = \[nowView, soundsView, mixView, looperView, captureView, scenesView, liveView, settingsView, diagnosticsView\];/);
+  // Merged 2026-12-08 (review fix): the first nine screens keep their v0.10 order, so Alt+1..9 open what they did;
+  // the feature screens are appended (Pads Alt+0, Songs G, Practice E, Drum kit D). My sounds is still no screen of its own.
+  assert.match(index, /export const VIEWS = \[nowView, soundsView, mixView, looperView, captureView, scenesView, liveView, settingsView, diagnosticsView,\s*padsView, songsView, practiceView, drumkitView\];/);
   const listeners = [];
   const had = Object.hasOwn(globalThis, 'window'), prev = globalThis.window;
   globalThis.window = { addEventListener: (_t, fn) => listeners.push(fn), removeEventListener() {} };
@@ -216,6 +218,18 @@ test('P2 3.1: key A is My sounds (sounds.mine); All sounds (sounds.all) has no k
     const input = createInput({ actions: { run: id => { ran.push(id); return Promise.resolve(true); } }, getKeymap: () => DEFAULT_KEYS });
     for (const fn of listeners) fn({ code: 'KeyA', repeat: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'BUTTON', dataset: {} }, preventDefault() {} });
     assert.deepEqual(ran, ['sounds.mine']);
+    assert.equal(DEFAULT_KEYS['view.practice'], 'KeyE');
+    assert.ok(!Object.entries(DEFAULT_KEYS).some(([id, k]) => id !== 'view.practice' && [].concat(k).includes('KeyE')), 'E is used once');
+    // A Num digit key with Num Lock off is Home, End, Page Down or an arrow for Windows: it never runs an action.
+    ran.length = 0;
+    const map = { ...DEFAULT_KEYS, 'pads.hit7': ['Numpad7'] };
+    const input2 = createInput({ actions: { run: id => { ran.push(id); return Promise.resolve(true); } }, getKeymap: () => map });
+    const ev = (code, key) => ({ code, key, repeat: false, ctrlKey: false, altKey: false, shiftKey: false, target: { tagName: 'BUTTON', dataset: {} }, preventDefault() {} });
+    for (const fn of listeners) fn(ev('Numpad7', 'Home'));
+    assert.deepEqual(ran.filter(x => x === 'pads.hit7'), [], 'Num Lock off: nothing');
+    for (const fn of listeners) fn(ev('Numpad7', '7'));
+    assert.ok(ran.includes('pads.hit7'), 'Num Lock on: the pad');
+    input2.dispose();
     input.dispose();
   } finally {
     if (had) globalThis.window = prev; else delete globalThis.window;

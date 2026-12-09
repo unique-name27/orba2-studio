@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SongEntry name="Beach Day" tagList="#world #real #fun #acoustic" description=
+           "&quot;Bew! Bew bew bweeeuu!&quot; (What's the onomatopoeia for an airhorn?) This is the Artiphon take on a dub reggae set of sounds. Featuring Caribbean drums, bright brass, and plenty of delay and reverb."
+           artist="ARTIPHON" uuid="8e8ad6a43286481f9d916b270d254280" factory="1" readOnly="1"
+           tempo="60">
+  <TuningEntry scaleWeights="1, 0, 1, 0, 1, 1, 0, 1, 0, 1, 0, 1" key="G" midiOctave="5" name=
+               "Major" intervals="P1, M2, M3, P4, P5, M6, M7, P8" transpositionType=
+               "RetainIntervals" type="tonal" tuning="55, 57, 59, 60, 62, 64, 66, 67"/>
+  <Mode name="Drums" quantizationMode="1" scaleType="0">
+    <LoopData writeIndex="464" recordStartTime="0" recordStopTime="6222" lastEventTime="4600"
+              nBars="4" eventData=
+              "wAAAJD0XGwDQdwAkZSkqAOB4ACpEJS8A8PAAJGwiMwAQeAAkaCAxACB4AEY7IBkAMAAAKkoqHABA8AAkcDQoAFB4ACRnKyYAYHgAKlAkHgBw8AAkeDcqAIB4ACRqJCsAkHgAKjUfGQCg8AAzQyAVALAAACRyOSMAwHgAJHYzIQDQeAAqSCAaAODwACR1MCMA8HgAJHExJQAQeAAqPxskACDwACRvNyIAMHgAJG0xJgBAeAAqPR0kAFDwACRzLioAYHgAMkMmFgBwAAAkZjAhAIB4ACpPLB8AkPAAJHcuLACgeAAkbjUmALB4ACo6HhwAwPAAJHI3MwDQeAAkdC0rAOB4ACpAHSkAIPAAJHA1LgAweAAkbSUrAEAAAEZQPRgAUHgAKkQfKABg8AAkci4wAHB4ACR1JS8AgHgAKjYUKQCQ8AAtOCAaAKAAACR1JzMAsHgAJHQ0JADAeAAzUDAaANAAACpCGzIA4PAAJGopMQDweAAkcC8kABB4ACpHJCYAIPAAKmMuFwAwAAAkajAmAEB4ACRtMCwAUHgAMUc4FgBgAAAqQBwlAHDwACR2KCsAgHgAK0QuFACQAAAkdh4zAKB4ACo/LCUAsPAAMmY5GgA="
+              eventDataCrc="7A346864"/>
+    <PresetRef name="Island" fileName="Airhorn_0bba4975d6ac4bbb8d65907b2897a0e0.artipreset"
+               fileHash="43015"/>
+  </Mode>
+  <Mode name="Bass" quantizationMode="1" scaleType="1">
+    <LoopData writeIndex="0" recordStartTime="0" recordStopTime="0" lastEventTime="0" nBars="0"
+              eventDataCrc="FFFFFFFF"/>
+    <PresetRef name="Island" fileName="PrettyChill_aa25ddb106d746f0b812cade4bf81a3a.artipreset"
+               fileHash="11583"/>
+  </Mode>
+  <Mode name="Chords" quantizationMode="1" scaleType="1">
+    <LoopData writeIndex="960" recordStartTime="0" recordStopTime="7465" lastEventTime="6130"
+              nBars="4" eventData=
+              "dO8AIXcAAEpwAAA3IgkIAHAAAD4iCQgAcAAAQyIJCABwAABHIgkIAIR4AEWHAABPgAAAN1IbDgCAAAA+UhsOAIAAAENSGw4AgAAAR1IbDgCUaAFClwAAUJAAADdQHQkAkAAAPlAdCQCQAABDUB0JAJAAAEdQHQkApOABJ6cAAECgAAA3IAgHAKAAAD4gCAcAoAAAQyAIBwCgAABHIAgHALR4AEW3AABSsAAAN1QeDwCwAAA+VB4PALAAAENUHg8AsAAAR1QeDwDEaAFBxwAAUMAAADdIGAgAwAAAPkgYCADAAABDSBgIAMAAAEdIGAgA1OABMNcAAFfQAAA7QR0TANAAAEJBHRMA0AAAR0EdEwDQAABKQR0TAOR4AB/nAABE4AAAOyQLBwDgAABCJAsHAOAAAEckCwcA4AAASiQLBwD0aAEw9wAAQ/AAADszGBAA8AAAQjMYEADwAABHMxgQAPAAAEozGBAAFOABNRcAAGAQAAA7QxkQABAAAEJDGRAAEAAAR0MZEAAQAABKQxkQACR4ADEnAABcIAAAOz8WCwAgAABCPxYLACAAAEc/FgsAIAAASj8WCwA0aAEzNwAAUDAAADtFIRcAMAAAQkUhFwAwAABHRSEXADAAAEpFIRcAROABNUcAAEZAAABCQSUaAEAAAEVBJRoAQAAATkElGgBAAAA+QSUaAFR4ADBXAABGUAAAQkIiEwBQAABFQiITAFAAAE5CIhMAUAAAPkIiEwBkaAE+ZwAANmAAAEIyEA0AYAAARTIQDQBgAABOMhANAGAAAD4yEA0AdOABSXcAAFBwAABCNhYMAHAAAEU2FgwAcAAATjYWDABwAAA+NhYMAIR4AFGHAABMgAAAQlAiDwCAAABFUCIPAIAAAE5QIg8AgAAAPlAiDwCUaAFUlwAAR5AAAEJXKRIAkAAARVcpEgCQAABOVykSAJAAAD5XKRIApOABLacAADKgAABAJAsMAKAAAEMkCwwAoAAARyQLDACgAABMJAsMALR4ADW3AAArsAAAQDkRCwCwAABDORELALAAAEc5EQsAsAAATDkRCwA0aAEuNwAAIzAAAEA4EgkAMAAAQzgSCQAwAABHOBIJADAAAEw4EgkAROABM0cAACVAAABAOhISAEAAAEM6EhIAQAAARzoSEgBAAABMOhISAFR4ADVXAAAhUAAAQEMYEABQAABDQxgQAFAAAEdDGBAAUAAATEMYEABkaAE5ZwAAKGAAAEBBFA0AYAAAQ0EUDQBgAABHQRQNAGAAAExBFA0A"
+              eventDataCrc="3C6D856E"/>
+    <PresetRef name="Steel Drums" fileName=
+               "SteelDrums_36e53275941549cb95766599da24065a.artipreset" fileHash="27260"/>
+  </Mode>
+  <Mode name="Lead" quantizationMode="1" scaleType="3">
+    <LoopData writeIndex="966" recordStartTime="0" recordStopTime="0" lastEventTime="6479"
+              nBars="4" eventData=
+              "FAQAQRUZAL8AIBcIADQUzgBCFRAAAPsfJGQAPiUAAL8AICcAAFcgAABMRkRPASfgAGAkWABHNJgBRDUAAEQAIDcAAGQwAABDUTGCAER4ADZFAABEACBHAABRQAAARUQjXABEVgARVCIAPlUAAAAAIFcAAFdQAABHXjY0AFUpAET9H2RPADplAAAAACBnAABiYAAASlwy7wFnoABuZKwAOmSdAB9nAABodG8AWnUAACAAIHcAAFZwAABTaiNfAHRYAB11AQBE9h+EHwBUhQAAvwAghwAAWIAAAFFsNTkAhDYADJRCAD6VAAAAACCXAABkkAAAT1w2XwCUXAAHpBwAOqUAAEQAIKcAAFSgAABMWylTAaf2AFykOgBBpyIAOLSOADe1AABEACC3AABmsAAASk0qZwC0YAAlxBgARMUAAAAAIMcAAFPAAABHQhxRAMRLABHULQAz1QAAAAAg1wAAV9AAAEVOJDQA5HgAVuUAAAAAIOcAAF7gAABDVRhSAORKAA70LgA29QAAAAAg9wAAV/AAAEU6D2MA9E4ALBQqAD0VAABEACAXAABUEAAAR1UhRQAkeAA2JQAAAAAgJwAAZiAAAEotJG4ANHgAQTUAAEAAIDcAAF8wAABMUDaHAjQhAUo3IQBkNDwBPTcIAFxESgAtRQAAAAAgRwAAZkAAAFNQC5MART4AAP8fVDoAR1UAAAAAIFcAAFhQAABRUiRNAEcWAGZEAgAJVzEAVWQvAEVlAABEACBnAABXYAAAT0Q3sAFnzgBiZDYAUGSnAB10NQAudQAAIAAgdwAAW3AAAExEL3cAdHQABoQEAEqFAAAAACCHAABcgAAASk0qhwCUeAAmlQAAvwAglwAANZAAAEcXBW4AhAkAHYcAAGWUVAAWlQEARPkfpBoAQqUAAAAAIKcAADugAABFKBsMAaShAFinSgBNtAUAObUAAEQAILcAAFmwAABHWTVhAaUIACD8H6QTAAe3ggBstHwAQsRPAD/FAABEACDHAABfwAAASjwjjgDUeAA91QAAAAAg1wAAYtAAAEdQJH4AxBAAJNRoABHkAAA65QAAvwAg5wAAYuAAAEVOImYA5WAARPkf5AMADPQVAFD1AABEACD3AABb8AAAQ3AnngH1uQBE/B/0BgBN1zIAY9WjAAD4H9QFABTkRwBH5QAAIAAg5wAAUeAAAFNNHWUB5EEBPvQnAFb1AAAAACD3AABI8AAAUT9CTgH0xQBm94QAWfQDAAf1AQBE+h8UGwA7FQAAPQAgFwAANhAAAE8tFRoB"
+              eventDataCrc="592A810D"/>
+    <PresetRef name="Island Brass" fileName="Brassy_06909fd596434f51a5874ddde4fd2788.artipreset"
+               fileHash="55199"/>
+  </Mode>
+  <Visuals>
+    <CoverArt coverImageRef="Islands_ca77b807b72944e2916ca02d394afbad.png" artist="Artiphon"/>
+  </Visuals>
+  <MixPatch partMixes0_level="200" partMixes0_pan="0" partMixes0_fxA="129" partMixes0_fxB="100"
+            partMixes1_level="200" partMixes1_pan="0" partMixes1_fxA="100" partMixes1_fxB="50"
+            partMixes2_level="200" partMixes2_pan="0" partMixes2_fxA="100" partMixes2_fxB="50"
+            drumsLevel="200" drumsReverbLevel="255" delayPatch_time="72" delayPatch_lowCut="30"
+            delayPatch_lowPass="255" delayPatch_feedback="100" delayPatch_tempoSync="0"
+            delayLevel="100" reverbPatch_mode="0" reverbPatch_time="127" reverbPatch_damping=
+            "125" reverbLevel="149">
+    <Compatibility audioEngineMajor="1" audioEngineMinor="1"/>
+  </MixPatch>
+</SongEntry>

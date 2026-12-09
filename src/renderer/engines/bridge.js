@@ -7,7 +7,8 @@ import { PART_KEYS, PART_NAMES, TRANSPORT_STATE_NAMES, isRecordingState } from '
 
 const EXTERNAL = new Set(['remote', 'pipe', 'cli', 'hotkey']);
 const SOURCE_NAMES = { remote: 'the Looper Remote', pipe: 'the command pipe', cli: 'a shortcut', hotkey: 'a global hotkey' };
-const REMOTE_BUTTONS = ['looper.recordToggle', 'transport.play', 'transport.pause', 'looper.timedRecord', 'tempo.tap', 'panic', 'remote.close'];
+const REMOTE_BUTTONS = ['looper.recordToggle', 'transport.play', 'transport.pause', 'looper.timedRecord', 'tempo.tap', 'panic', 'remote.close',
+  'scenes.setlistNext'];   // --- scenes --- (the Remote shows it only while the set list has scenes)
 const BOOT_WAIT_MS = 15000;    // start-up commands wait at most this long for the Orba
 const PUSH_MIN_MS = 100;       // status pushes to the Remote: at most 10 per second
 const CORNER_NAMES = { topLeft: 'top-left', topRight: 'top-right', bottomLeft: 'bottom-left', bottomRight: 'bottom-right' };
@@ -124,6 +125,7 @@ export default {
         statusText: s.status?.text || '', statusLevel: s.status?.level || 'info',
         enabled: Object.fromEntries(REMOTE_BUTTONS.map(id => [id, actions.isEnabled(id)])),
         contrast: s.settings?.contrast || 'normal', motion: s.settings?.motion || 'normal',
+        setlist: ctx.engines?.setlist?.remoteInfo?.() || { n: 0 },   // --- scenes ---
         at: Date.now(),
       };
     };
@@ -134,6 +136,7 @@ export default {
       pushTimer = setTimeout(push, Math.max(0, PUSH_MIN_MS - (performance.now() - lastPush)));
     }
     offs.push(store.subscribe(schedulePush, ['device', 'status', 'settings']));
+    offs.push(store.subscribe(schedulePush, ['setlist', 'scenes', 'library']));   // --- scenes ---
 
     // ---- running external commands -------------------------------------------------------------
     const bootUntil = performance.now() + BOOT_WAIT_MS;

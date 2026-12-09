@@ -1,0 +1,42 @@
+/* The drum kit screen (views/drumkit.js). Square, flat, one font: the look of look.css. The main button is
+   always at the bottom right of the screen and the other presses in one row at the bottom left. */
+#main > .view:has(> .dk) { height: 100%; }
+#main .dk { height: 100%; min-height: 0; display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; gap: 10px; font-family: var(--font); color: var(--text); }
+#main .dk-head .h1 { margin: 0; line-height: 32px; }
+#main .dk-kick { display: flex; gap: 12px; font-size: 15px; line-height: 20px; color: var(--text-2); }
+#main .dk-kick .mock { margin-left: auto; color: var(--text-3); }
+#main .dk-text p { margin: 0 0 6px; font-size: 17px; line-height: 24px; max-width: 760px; }
+#main .dk-text p.dk-honest { font-size: 15px; line-height: 21px; color: var(--warn); }
+#main .dk-body { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; }
+#main .dk-list { margin: 0; padding: 8px 12px 8px 30px; border: 1px solid var(--warn); color: var(--text); font: 14px/22px var(--mono); overflow-wrap: anywhere; }
+
+/* the 8 pads: 4 by 2, as the drawing of the Orba's pads in the app (pad 1 top left) */
+#main .dk-pads { display: grid; grid-template-columns: repeat(4, minmax(64px, 1fr)); gap: 8px; max-width: 760px; }
+#main .dk-pad { min-height: 84px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 4px; padding: 6px 10px; text-align: left;
+  border: 2px solid var(--edge); background: var(--panel); color: var(--text); box-sizing: border-box; overflow: hidden; }
+#main .dk-pad b { font-weight: 600; font-size: 16px; }
+#main .dk-pad span { font-size: 14px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#main .dk-pad.mine { border-color: var(--drum); }
+#main .dk-pad.mine span { color: var(--text); }
+#main .dk-pads.small .dk-pad { min-height: 64px; }
+
+/* folders and files */
+#main .dk-folders { display: flex; flex-wrap: wrap; gap: 8px; }
+#main .dk-folders .btn.on { border-color: var(--lit); background: var(--lit); color: var(--lit-ink); box-shadow: none; }
+#main .dk-files { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; }
+#main .dk-file { min-height: 64px; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; text-align: left; padding: 6px 10px; overflow: hidden; }
+#main .dk-file b { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .dk-file span { font-weight: 400; font-size: 13px; color: var(--text-2); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .dk-file.on { border-color: var(--lit); box-shadow: inset 0 0 0 2px var(--lit); }
+#main .dk-pager { display: flex; align-items: center; gap: 10px; color: var(--text-2); }
+
+/* the fixed button row */
+#main .dk-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 8px; border-top: 1px solid var(--line); }
+#main .dk-side { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; }
+#main .dk-main { margin-left: auto; min-width: 240px; }
+#main .btn.primary.dk-main { background: var(--lit); border-color: var(--lit); color: var(--lit-ink); }
+#main .dk-why { min-height: 84px; display: flex; align-items: center; justify-content: flex-end; text-align: right; max-width: 420px; color: var(--text-2); font-size: 15px; line-height: 21px; }
+@media (max-width: 760px) {
+  #main .dk-main { min-width: 0; width: 100%; }
+  #main .dk-why { max-width: none; justify-content: flex-start; text-align: left; }
+}

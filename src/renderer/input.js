@@ -14,6 +14,11 @@ export const DEFAULT_KEYS = {
   'capture.saveLast2': 'KeyN', 'undo': 'KeyU', 'panic': 'KeyX',
   // My sounds (the Sounds screen in mode 'mine', SPEC 3.1).
   'sounds.mine': 'KeyA',
+  // --- feature screens (merged 2026-12-08) --- the screens without an F key or an Alt+number of their own
+  'view.songs': 'KeyG',     // --- songs ---
+  'view.practice': 'KeyE',  // --- practice --- (E for exercise; P, R and T are taken)
+  'view.drumkit': 'KeyD',   // --- drumkit ---
+  // --- end feature screens ---
 };
 
 export function chordOf(e) {
@@ -28,7 +33,8 @@ export function prettyKey(chord) {
   if (Array.isArray(chord)) chord = chord[0];
   if (!chord) return '';
   return chord.split('+').map(p => p.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Numpad/, 'Num ')
-    .replace('Equal', '+').replace('Minus', '−').replace('Comma', ',').replace('Period', '.').replace('Space', 'Space')).join('+');
+    .replace('Equal', '+').replace('Minus', '−').replace('Comma', ',').replace('Period', '.').replace('Space', 'Space')
+    .replace('BracketLeft', '[').replace('BracketRight', ']')).join('+');   // --- history --- the beat-cut keys
 }
 
 export function createInput({ actions, getKeymap, isTyping = () => false, onCapture = null }) {
@@ -56,10 +62,13 @@ export function createInput({ actions, getKeymap, isTyping = () => false, onCapt
       return;
     }
     if (isTyping(e)) return;
-    // Alt+1..9 jump to any screen
-    if (e.altKey && /^Digit[1-9]$/.test(e.code)) {
+    // --- pads --- With Num Lock off the Num digit keys are Home, End, Page Down and the arrows: keys the user's
+    // automation tools take (input.js RESERVED). Then a Num digit key never runs an action here.
+    if (/^Numpad[0-9]$/.test(e.code) && !/^[0-9]$/.test(e.key || '')) return;
+    // Alt+1..9 jump to the first nine screens, Alt+0 to the tenth (merged 2026-12-08)
+    if (e.altKey && /^Digit[0-9]$/.test(e.code)) {
       e.preventDefault();
-      document.dispatchEvent(new CustomEvent('orba:view-index', { detail: Number(e.code.slice(5)) - 1 }));
+      document.dispatchEvent(new CustomEvent('orba:view-index', { detail: (Number(e.code.slice(5)) + 9) % 10 }));
       return;
     }
     const map = getKeymap();

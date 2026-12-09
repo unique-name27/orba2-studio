@@ -12,9 +12,13 @@ It never touches firmware, storage, the serial port or undocumented registers.
 
 ## Safety rules (non-negotiable)
 1. The ONLY path to the device is `OrbaDevice` (`src/core/device.js`) → `REGISTERS` allowlist
-   (`src/core/registers.js`). No other module builds SysEx. No serial/HID/USB code in v1
-   (the main process grants only `midi`/`midiSysex`, and only to the app's own pages, denies
-   device permissions and cancels the serial, HID and USB choosers).
+   (`src/core/registers.js`). No other module builds SysEx. No serial/HID/USB code in v1 (the main
+   process grants only `midi`/`midiSysex`, plus `media` for audio capture only (never video: every
+   type in `details.mediaTypes`, or the check's `mediaType`, must be `audio`) for the Note history
+   sound recorder, and all of it only to the app's own `file://` pages; a `--mock` run gets none of
+   them; everything else is denied; the rule is `permissionAllowed` in `src/main/permissions.js`; it
+   also denies device permissions and cancels the serial, HID and USB choosers). Changed with the
+   user's OK on 2026-12-08 for the sound recorder.
 2. No SET before the **Original Baseline** exists: a double read, CRC-clean, saved once to
    `userData/baseline.json` and never overwritten (`device.ensureBaseline()`).
 3. Every SET: validate → send → ACK → read back → journal entry with the before value (undo).
@@ -45,7 +49,8 @@ It never touches firmware, storage, the serial port or undocumented registers.
 9. File transfer (`src/core/files.js`, spec `SOUND-TRANSFER-SPEC.md`) is the only other path that
    builds device payloads, and only for group-9 file ops and group-1 bulk registers. One encoder
    (`encodeCommand`) refuses anything outside the spec §2.13 whitelist and re-checks every field
-   slot (≤ 127 bytes, full path ≤ 108, allowed characters, no reserved names). Never overwrite a
+   slot (≤ 127 bytes, full path ≤ 108, allowed characters, no reserved names; the one exception is
+   reading `/Songs/DefaultSavedSong.artisong`, below). Never overwrite a
    name a fresh listing shows; verify every write by read-back; resend only RxBulkTransfer blocks;
    delete only files the same `FileSession` wrote and whose Close answered 00 (never while a file
    may be open, never after a Close that got no answer or 0x12; only inside Connect's delete
@@ -62,11 +67,31 @@ It never touches firmware, storage, the serial port or undocumented registers.
    remove only from a sound's own screen, after a read-only pre-check and a confirm. On a real Orba, Add sound sends and
    loads the user's own sounds only after the five first-time checks (spec R13) passed, with the
    checklist ticked in this app session.
+   The one reserved name that may be named at all: `/Songs/DefaultSavedSong.artisong` (the Orba's own saved
+   song, `files.js` `AUTOSAVE_SONG`), for **reading only**, and only in a plain `readOnly` session (not
+   remove-only, not load-sound). Only OpenForRead may carry it; OpenForWrite, DeleteFile and GetFileCRC still
+   refuse it, as does every other caller of `checkFile` / `fileFields` (the backup still skips it). Its one user
+   is the Songs screen's "Save my Orba's song" (`soundtransfer.js` `readSavedSong`): the look session, its own
+   hold (`SONG_HOLD_REASON`), no transfer marker, the file read twice and refused unless both reads match; the
+   copy goes to `userData/songs` on the PC. The app never writes a song or a MIDI file onto the Orba.
+   Drum kits (the Drum kit screen, 2026-12-08, simulator only; spec rungs D1-D3, §3.5): the same transfer runs them (`checkKitFactory`
+   in the look session, `installKit` in the write session, `loadKit` in the load session), only for kits that pass
+   `checkKitAgainstTemplate` (Connect's SUBS13 shape, `src/core/drumkit.js`). Kit files go only to `/Presets/Drum` and
+   `/SamplePools/User/UserDrums_<32hex>`, new names only. A kit loads only through `FileSession.loadDrumPreset`
+   (every kit file and factory drum sound listed, every kit file read back, then 03@0026 + 03@0022; 03@0021 is never
+   sent). The drum remove rule `drumRemoveAllowedByPolicy` is separate from the Bass one and not used by any
+   delete yet. The Sounds screen's Load never loads a user kit (app.js takes them out of the allowed sets). On a real
+   Orba a kit is sent or loaded only after the same first-time checks as Add sound (`preflight().whyNot`).
 
 ## Process model
 - **Main process** `src/main/`: window + permissions, read-only library & vault, settings,
   baseline/journal/capture files in `userData`, single-instance + `--do <action>` CLI relay,
   named pipe `\\.\pipe\orba2-studio` (`do <actionId>`), Looper Remote window, desktop shortcuts.
+  Feature IPC (all `mainOnly`, no path ever reaches the page): `pads:listFactory` / `pads:readFactory`
+  (`padsamples.js`, read-only, the Artiphon factory `SamplePools` WAVs only), `songs:scan` (`songlib.js`,
+  read-only: Artiphon user and factory Songs, the app's device backups, `userData/songs`), `songs:saveOrbaCopy`
+  (a NEW dated file in `userData/songs`, never an overwrite), `songs:listMidi` / `songs:openMidi` (tokens, like
+  `audio:list`).
 - **Main window renderer** `src/renderer/`: owns Web MIDI (backgroundThrottling off), the device,
   the store, the action registry, all engines and all views.
 - **Remote window** `src/renderer/remote.html`: always-on-top, non-activating, giant buttons.
@@ -74,7 +99,9 @@ It never touches firmware, storage, the serial port or undocumented registers.
   It loads `src/main/remote-preload.js`, which exposes only `window.orbaRemote`
   (`run(id)`, `hello()`, `onStatus(cb)`), never the main window's `window.host`. `remote.js`
   uses nothing else. The state it shows comes from the bridge snapshot (`transportName` uses the
-  shared names below; `playing` is always false until the playing value is seen on hardware).
+  shared names below; `playing` is always false until the playing value is seen on hardware). While the
+  set list has scenes, a full-width **Next in set list** button (`scenes.setlistNext`, in `REMOTE_BUTTONS`)
+  sits on top; it is hidden otherwise.
 
 ## Renderer modules
 | file | role |
@@ -89,14 +116,30 @@ It never touches firmware, storage, the serial port or undocumented registers.
 | `renderer/ui.js` | DOM helpers + components (button, tile, stepper, chips, confirm, status) |
 | `renderer/app.js` | bootstrap, nav, header, dock, view switching |
 | `renderer/views/<id>.js` | one file per screen (contract below) |
-| `renderer/engines/<name>.js` | non-UI logic: capture, looper, scenes, earcons, keyscale |
+| `renderer/engines/<name>.js` | non-UI logic: capture, looper, scenes, earcons, keyscale, history, setlist, gestures, songs, practice, pads, drumkit |
+| `renderer/<pkg>.css` | each feature screen's own sheet, linked after `look.css` and scoped to its screen: `scenes.css` (`.sl-*`, `.gx`, the Remote's `#pad`), `practice.css` (`.pr-*`, `.pn-*`), `history.css` (`.hx-*`), `songs.css` (`.sg*`), `pads.css` (`.pd-*`), `drumkit.css` (`.dk-*`) |
+| `renderer/history-math.js` | Note history additions, pure: piano-roll layout, beat cuts, one loop pass, 16-bit PCM store, WAV writer, sample-rate converter |
+| `renderer/history-view.js` | Note history additions on screen: entry row, piano roll with cuts, sound recorder |
+| `renderer/history-rec.js`, `renderer/history-worklet.js` | the sound recorder: a PC audio input (`getUserMedia`, audio only) through an AudioWorklet tap to 48 kHz 16-bit samples; simulated on `--mock` |
+| `renderer/views/scenes-setlist.js`, `renderer/views/scenes-gestures.js` | the Scenes screen's set list mode (play and arrange steps); the Settings section for hands-free gestures |
+| `core/artisong.js` | Orba song files, pure: name, tempo, key, scale, the four sounds, loop notes (`decodeLoopEvents`), song to MIDI plan |
+| `renderer/songplay.js` | the note player for songs and MIDI files (timestamps ahead, loops, note-offs on stop) |
+| `renderer/practice-core.js`, `renderer/padnames.js` | Practice, pure: pad notes and chord names, speed trainer, ear game, arpeggio and beat clocks; the Play screen's "What the pads play" table |
+| `renderer/padsmodel.js`, `renderer/padsounds.js` | the Pads screen, pure: pad map, learn, pad sets, the kit parser, the music-program filter, the WAV render; the app's own built-in drum sounds |
+| `core/drumkit.js`, `core/vendor/drum-template.js` | the user's drum kit: Connect's SUBS13 shape as a template, `buildDrumKit`, `checkKitAgainstTemplate`, pad WAV shaping, `isUserKitFile` |
+| `renderer/drumkitscreen.js` | the Drum kit screen's step model (pure) |
+| `main/permissions.js` | the permission rule of safety rule 1, a pure function (`permissionAllowed`) |
+| `main/padsamples.js`, `main/songlib.js` | read-only PC files for Pads (factory drum WAVs) and Songs (song folders, MIDI files), plus the one dated song copy |
 
 ### Store
 `store.get()` returns the state tree; `store.set(partial)` shallow-merges top-level keys and
 notifies; `store.update(key, fn)`; `store.subscribe(fn)` → unsubscribe. Top-level keys:
 `device` (mirror of `OrbaDevice.state` + `status`), `ui` (view, uiScale, contrast…), `library`,
 `settings` (persisted via `host.setSettings`), `capture`, `looper`, `scenes`, `automation`
-(bridge: Remote open, vault progress, hotkeys, pipe), `status` (fixed status-line text).
+(bridge: Remote open, vault progress, hotkeys, pipe), `status` (fixed status-line text), and the
+feature engines' own keys: `setlist`, `history`, `songs`, `practice`, `drumKit` (the Pads screen keeps
+its state inside its engine). New settings keys: `gestures`, `practice`, `padsOn`, `padsGestures`,
+`padsVolume`, `padsDaw`, `historyInputId`, `drumKit`; each reads a missing value as its default.
 
 ### Actions
 `actions.define({ id, label, group, run(args, ctx), enabled?(state), danger?: 'confirm',
@@ -124,12 +167,19 @@ open, timed take running, replay running, port check asking, search box focused 
 remove it as soon as it is not.
 
 ### Default keys (avoid F6–F12, Home, End, PageDown — used by the user's automation tools)
-F1 Play · F2 Sounds · F3 Mix · F4 Looper · F5 Capture · Alt+1…9 any screen ·
+F1 Play · F2 Sounds · F3 Mix · F4 Looper · F5 Capture · Alt+1…9 the first nine screens, Alt+0 the
+tenth (nav order: the nine v0.10 screens as they were — Play, Sounds, Mix, Looper, Note history, Scenes,
+Live view, Settings, Diagnostics — then Pads (Alt+0), Songs, Practice, Drum kit) · G Songs · E Practice · D Drum kit ·
 1 Drum, 2 Bass, 3 Chord, 4 Lead (matches the Orba's [A]+pad 1–4) · Space looper record/overdub ·
 P play/pause · R timed record · Shift+R overdub one pass · T tap tempo · +/− tempo ·
 K / Shift+K key up/down · L / Shift+L scale next/prev · , / . previous/next sound for the active
 part · Q quantize cycle · M metronome cycle · N save last 2 min · Shift+N save last 5 min ·
-U undo · X panic (all notes off) · Esc cancel.
+U undo · X panic (all notes off) · A My sounds · I say where I am (Add sound) · Esc cancel.
+Feature keys (declared on their actions): Num 1–8 the PC pads (Pads; only with Num Lock on: with it off they are
+Home, End, Page Down and the arrows, and input.js runs nothing for them) · Shift+1–8 the Practice pads
+on the Orba · S / Shift+S next/previous in set list · Shift+G play the open song · V a take's notes ·
+[ ] start cut, Shift+[ Shift+] end cut · O save one loop pass · W record the sound. No two actions
+share a default key.
 All remappable by pressing the new key (except `danger` and `noKey` actions, which are
 click-only). Auto-repeat ignored. Actions may declare their own default with `keys: [...]`
 (app defaults and the user's remaps win).
@@ -152,8 +202,10 @@ click-only). Auto-repeat ignored. Actions may declare their own default with `ke
   explicit note-offs (all 128 notes) to every part: on its own port (firmware 1.0.x), or on its
   own channel of the one shared port (1.1.17+, `transport.onPartChannel`). Not yet tested on
   hardware. The `panic` action first stops a running capture replay
-  (`engines.capture.stopReplay()`, which sends its own all-off) and a sound preview
-  (`engines.library.stopAudition()`), then runs `engines.notes.allOff()` if present, else
+  (`engines.capture.stopReplay()`, which sends its own all-off; it also ends a cut replay) and a sound preview
+  (`engines.library.stopAudition()`, `engines.addsound.stopPreview()`), then everything the feature
+  engines play (`practice.stopAll()`, `songs.stop()`, `pads.stopAll()`, `drumkit.stopNotes()`, each sending
+  the note-offs for the notes it started), then runs `engines.notes.allOff()` if present, else
   `device.panic()` (one all-off path). With a confirm dialog open, Panic is the only key that runs.
 - `device.snapshot()` / `applySnapshot()` only cover the safe set (rule 6).
 
@@ -172,7 +224,8 @@ nav buttons. UI scale 100–250 % via `host.setZoom`. The shell never clips at a
 grid track is `minmax(0, …)`, `#main` scrolls, the nav's screen list scrolls on its own (Panic
 and the mode box always stay in view), and compact layouts kick in by CSS width (they follow
 the zoom): ≤ 1200 px tighter dock, ≤ 900 px narrow nav (icon over a short name), header labels
-hidden; ≤ 760 px dock without the looper info slot or key hints; ≤ 600 px Record/Play show their
+hidden; wider than 900 px but under 1041 px tall, the screen list in two columns (name over
+its key) so all thirteen screens fit without a scroll; ≤ 760 px dock without the looper info slot or key hints; ≤ 600 px Record/Play show their
 symbol only and the header shows the connection as a dot (text in the tooltip). The dock
 scrolls sideways only below the window minimum. Views must cope with a content area down to
 about 420 px wide (use `minmax(0, …)` tracks, wrapping rows, `.grid.cols-4` for 4→2→1).
@@ -187,6 +240,12 @@ earcons/speech.
 - **capture**: always-on ring buffer of incoming MIDI + 1 s JSONL journal (crash recovery),
   take splitting at silence, "save last 30 s / 2 / 5 min / take" → SMF type 1, 480 PPQ, one
   track per part, tempo + key meta. Replay a take through the Orba's part ports.
+- **history** (after capture and looper): on the Note history screen, a take's notes as a piano roll
+  with its start and end cut one beat per press (`[` `]`, Shift for the end); Save as MIDI and Replay use
+  the cut take (capture's `buildRange` / `replayRange`, so Stop, Esc and panic end it). Save one loop pass
+  (O): the looper's loop length (bars x tempo, from Timed record), or the last 4 bars at today's tempo when
+  unknown (said so). Record the sound (W): a PC sound input to a 48 kHz 16-bit WAV in Captures, with the notes
+  played meanwhile as a MIDI file of the same name; opened only from the app window (`external: false`).
 - **looper**: count-in (host click + numerals + optional speech), record N bars → auto close →
   play; overdub one pass; transport sends bypass the poll queue; state learned from `07@0001`.
 - **scenes**: factory songs whose 4 presets are all in the stock list ("Ready") + My Scenes
@@ -203,13 +262,36 @@ earcons/speech.
   Remote. Its `list` query returns only actions that are not `danger`, not `external: false`
   and not `noKey`.
 
+Feature engines (merged 2026-12-08; all tried on the simulated Orba only). They install after the
+engines they use and before the bridge. None adds a register, and none builds SysEx: notes go
+only through `device.sendToPart`, and files only through `soundtransfer.js`.
+- **setlist** (Scenes screen, set list mode): My scenes and Ready factory scenes in show order, in
+  `userData/scenes/setlist.json`. Next / Previous apply a scene through `scenes.recall` (so Undo recall
+  works), skip scenes that are not ready and wrap after the last; Start again sends nothing.
+- **gestures**: Bump (note 39) or Shake (note 69, or CC2 ≥ 64 on the Drum part) can run one of four
+  actions (`settings.gestures`, off by default) through the registry with source `midi`: a 1.5 s
+  quiet time, never a `danger` or `external: false` action, never while a confirm is open.
+- **songs** (Songs screen): the song library from `songs:scan`, song to MIDI, Play on the Orba
+  (`selectPreset` only for sounds in `allowedByPart`, tempo and key through their actions, loops until
+  Stop), Play a MIDI file, and Save my Orba's song (`readSavedSong`, rule 9).
+- **practice** (Practice screen): speed trainer (writes only the `tempo` register, and puts the old
+  tempo back on Stop), ear game (a Web Audio tone on the PC), PC pads, arpeggiator and beats on the
+  Orba through `sendToPart`.
+- **pads** (Pads screen): plays the Orba's Drum pad hits on the PC with Web Audio (never sends to the
+  Orba), pad sets in `userData/pads`, the music-program send (a non-Orba MIDI port only; never SysEx or
+  Program Change), Mute / Unmute Orba drums through `mix.mute.drum` / `mix.unmute.drum`.
+- **drumkit** (Drum kit screen): the drum kit rungs D1-D3 (rule 9) and Play pad through `sendToPart`.
+
 ## Testing
 `npm test` (node:test, unit + mock device) · `npx electron . --mock --screenshot=out.png
 --view=<id>` for every view (always with `--mock`; add `--width=1088 --height=688` to see the
 125 % layout) · `npx electron . --selftest=<names>` against the real unit (read-only unless
 named `write-*`, which restore the baseline; only when the user asks). Never touch COM3.
 Never scan. With `--mock` every self-test runs on the simulated Orba, and the main process refuses
-Web MIDI to `--mock` runs. File-transfer self-tests (`src/renderer/filetests.js`, read-only, each in
+Web MIDI and audio capture to `--mock` runs (the sound recorder simulates its inputs there). Screenshot states for the
+feature screens (mock only): `--practice=<step>[-run]`, `--history-shot=roll|cut|record|recording`,
+`--mock-songs=list|song|midi|routes[-zoom]`, and `--view=` ids `pads-*`, `drumkit-*`, `scenes-setlist|arrange|browse`.
+File-transfer self-tests (`src/renderer/filetests.js`, read-only, each in
 its own run, Artiphon Connect closed): `files-gets` (R2), `files-list` (R3/R4), `files-read` (R5),
 `files-backup` (R7: `userData/device-backup/<id>/` + SHA-256 `manifest.json`, resumable;
 `--backup-samples` adds /SamplePools, `--backup-max-files=N` stops cleanly after N new files,

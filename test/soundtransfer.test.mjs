@@ -1384,12 +1384,12 @@ test('static: soundtransfer.js makes exactly 4 sessions and 1 load call, checks 
   assert.match(src, /function planSound\(sound\) \{[\s\S]*?planUserPresetInstall\([\s\S]*?checkPresetAgainstTemplate\(plan\.preset\.bytes/);
   // source order inside each run: plan, then the confirmation, then held() (Connect check, then the hold)
   const body = name => { const i = src.indexOf(`async ${name}(`); assert.ok(i > 0, name); const j = src.indexOf('} finally { busy = false; }', i); return src.slice(i, j); };
-  for (const name of ['installAndVerify', 'loadAfterVerify', 'verifyOnOrba', 'healthCheck', 'listOnOrba']) {
+  for (const name of ['installAndVerify', 'loadAfterVerify', 'verifyOnOrba', 'healthCheck', 'listOnOrba', 'readSavedSong']) {   // readSavedSong: --- songs ---
     const b = body(name);
     const at = re => { const m = re.exec(b); assert.ok(m, `${name}: ${re}`); return m.index; };
     assert.ok(at(/begin\('/) < at(/takeConsent\(consent, /), `${name}: refusals first`);
     assert.ok(at(/takeConsent\(consent, /) < at(/await held\(/), `${name}: the confirmation before the Connect check and the hold`);
-    if (name !== 'healthCheck' && name !== 'listOnOrba') assert.ok(at(/planSound\(sound\)/) < at(/takeConsent\(/), `${name}: the plan and its gate before the confirmation`);
+    if (name !== 'healthCheck' && name !== 'listOnOrba' && name !== 'readSavedSong') assert.ok(at(/planSound\(sound\)/) < at(/takeConsent\(/), `${name}: the plan and its gate before the confirmation`);
     if (name !== 'healthCheck') assert.ok(at(/lookSession\(tx\)|writableSession\(tx\)|loadSession\(tx\)/) < at(/await readVersion\(s, step, r, /), `${name}: the version read inside the session`);
     if (name === 'healthCheck') assert.doesNotMatch(b, /readVersion/, 'Check the Orba stays minimal');
   }
@@ -1415,7 +1415,18 @@ test('static: soundtransfer.js makes exactly 4 sessions and 1 load call, checks 
   const held = src.slice(src.indexOf('async function held('), src.indexOf('const failWith'));
   assert.ok(held.indexOf('await connectBlocked()') > 0 && held.indexOf('await connectBlocked()') < held.indexOf('await hold('), 'Connect is checked before the port is taken');
   assert.ok(held.indexOf('await hold(') < held.indexOf('host.transferState.set('), 'the marker right after the hold');
-  assert.match(held, /await hold\(kind === 'verify' \? VERIFY_HOLD_REASON : HOLD_REASONS\[kind\], holdOptions\)/, 'the verify run has its own hold reason');
+  // --- songs --- the song read (readSavedSong) has its own hold reason too, kept out of HOLD_REASONS like the verify run's.
+  assert.match(held, /await hold\(kind === 'verify' \? VERIFY_HOLD_REASON : kind === 'song' \? SONG_HOLD_REASON : HOLD_REASONS\[kind\], holdOptions\)/, 'the verify run and the song read have their own hold reasons');
+  // --- songs --- readSavedSong: the look session only, the version recorded, then only the autosave song read (twice); no marker.
+  const sg = body('readSavedSong');
+  assert.match(sg, /begin\('song'\)/);
+  assert.match(sg, /takeConsent\(consent, \{ kind: 'song' \}\)/);
+  assert.match(sg, /await held\('song', null, /);
+  assert.match(sg, /const s = lookSession\(tx\);/);
+  assert.match(sg, /readVersion\(s, step, r, null, \{ record: true \}\)/);
+  assert.deepEqual(sg.match(/readFile\([^)]*\)/g), ['readFile(AUTOSAVE_SONG.dir, AUTOSAVE_SONG.name)', 'readFile(AUTOSAVE_SONG.dir, AUTOSAVE_SONG.name)'], 'the autosave song, twice, nothing else');
+  for (const bad of [/writableSession/, /loadSession/, /removeSession/, /loadBassPreset/, /installUserPreset/, /removeUserPreset/, /deleteCheckedFile/, /writeFile/, /deleteFile/, /mkdir/, /recover\(/, /planSound/, /transferState/]) assert.doesNotMatch(sg, bad, `readSavedSong: ${bad}`);
+  assert.ok(!src.match(/const RUN_KINDS = new Set\(\[[^\]]*'song'/), 'the song read leaves no marker');
   assert.equal((src.match(/[^.\w]hold\(/g) || []).length, 1, 'one place takes the hold');
   assert.equal((src.match(/host\.connectCheck\(/g) || []).length, 1, 'Connect is checked through one helper');
   assert.match(src, /async \(label, fn, opts\) => \{\s*await yieldToUi\(\);/, 'every step first lets the window paint');

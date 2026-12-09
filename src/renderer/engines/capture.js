@@ -141,7 +141,7 @@ export function collect(list, prior = [], { until = null, oneShot = null } = {})
 }
 
 /** Turn collected events into SMF bytes. ctx = { tempo (BPM), key (register), scale, midiMode }. */
-export function render(c, ctx, title) {
+export function render(c, ctx, title, { endAt = null } = {}) {   // --- history --- endAt: the file lasts at least to there
   const bpm = Math.max(20, Math.min(300, Number(ctx.tempo) || 120));
   const tick = t => msToTicks(t - c.t0, bpm, PPQ);
   const tracks = new Map();
@@ -156,6 +156,7 @@ export function render(c, ctx, title) {
   const list = [...tracks.values()].sort((a, b) => a.info.order - b.info.order);
   const bytes = writeSmf({
     ppq: PPQ, tempoBpm: bpm, keySig: keySignature(rootOf(ctx.key), ctx.scale ?? 0), name: title,
+    endTick: endAt != null && endAt > c.t0 ? tick(endAt) : 0,   // --- history ---
     tracks: list.map(x => ({ name: x.info.name, events: x.events })),
   });
   return { bytes, notes: c.notes, durationMs: c.tEnd - c.t0, parts: list.map(x => x.info) };
@@ -595,11 +596,52 @@ export function createCapture(ctx, { now = () => performance.now(), wallNow = ()
     confirmTitle: 'Skip recovering that session?', confirmBody: 'The notes from the session that closed unexpectedly will not be offered again. Its safety journal is cleared out later with the app’s housekeeping.', confirmLabel: 'Do not recover',
     run: ({ name } = {}) => skipRecovery(name) });
 
+  // --- history ---
+  // For the Note history additions (engines/history.js): a take's own times, the notes of any span of the buffer
+  // as a file (with its own start, so a cut take or one loop pass keeps its rests and beat grid), the save that
+  // writes it like every other capture file, and the replay of a span of a take (the same scheduler, Stop, Esc and
+  // panic as replay()). Nothing here changes what the functions above do.
+  const takeRaw = id => {
+    const tk = findTake(id);
+    return tk ? { id: tk.id, start: tk.start, end: tk.open ? now() : tk.end, open: tk.open, wall: tk.wall, notes: tk.notes, ctx: { ...tk.ctx } } : null;
+  };
+  /** The buffer's events from..to (ms); notes still held are released at `until` (default `to`). */
+  const rangeOf = (from, to, midiMode, until = to) => collectRing(from, to, { until, oneShot: oneShotFor(midiMode) });
+  /** A MIDI file of from..to whose time 0 is t0 (at most the first note), lasting at least to endAt. */
+  function buildRange({ from, to, until = to, t0 = from, endAt = null, ctx: c, title, name, what }) {
+    const col = rangeOf(from, to, c?.midiMode, until);
+    if (!col) return { empty: true };
+    const built = render({ ...col, t0: Math.min(t0, col.t0) }, c, title, { endAt });
+    return { ...built, name, what };
+  }
+  function replayRange(id, from, to, { until = to } = {}) {
+    const tk = findTake(id, { finished: true });
+    if (!tk) { status(takes.length ? 'That take is still being played or is no longer in the buffer.' : 'No takes yet. Play something on the Orba, then pause for a moment.', 'warn'); return false; }
+    if (tk.open) { status('That take is still being recorded. Pause for a moment, then replay it.', 'warn'); return false; }
+    if (device.status !== 'ready') { status('Connect your Orba 2 to replay a take.', 'warn'); return false; }
+    const c = rangeOf(from, to, tk.ctx.midiMode, until);
+    if (!c) { status(`No notes of take ${tk.id} are left between the cuts.`, 'warn'); return false; }
+    const startIn = rp ? LOOKAHEAD_MS + 120 : 60;
+    if (rp) finishReplay(rp, { stopped: true });
+    const base = Math.min(from, c.t0);
+    const items = [...c.chase.map(b => ({ dt: 0, b })), ...c.events.map(e => ({ dt: e.t - base, b: e.b }))];
+    rp = { id: tk.id, items, i: 0, t0: now() + startIn, dur: c.tEnd - base, mode: tk.ctx.midiMode, fallbackPart: PART_KEYS[device.state?.activePart ?? 0] || 'lead', held: new Map(), parts: new Set() };
+    holdEscape(true);
+    if (timers) pumpTimer = setInterval(pump, PUMP_MS);
+    pump();
+    status(`Replaying take ${tk.id} as cut on the Orba (${Math.max(1, Math.round(rp.dur / 1000))} s). Stop ends it.`);
+    push();
+    return true;
+  }
+  const historyApi = { now: () => now(), wallOf, ctxAt, takeRaw, rangeOf, buildRange, writeAuto, replayRange, replayingId: () => (rp ? rp.id : null) };
+  // --- end history ---
+
   const scanned = scanRecovery().catch(e => console.error('capture recovery scan', e));
   push();
 
   return {
     ready: scanned,
+    history: historyApi,   // --- history ---
     saveLast, saveTake, saveAs, buildLast, buildTake, replay, stopReplay, recover, skipRecovery,
     takes: () => takes.map(summary),
     stats: () => ({ events: ring.size, notes: ring.notes, oldest: ring.oldest, newest: ring.newest, session: session?.file || null, journalOk }),
