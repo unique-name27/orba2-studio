@@ -14,7 +14,8 @@
     "backup": "electron . --selftest=files-backup",
     "build:win": "node tools/build-win.mjs",
     "build:web": "node tools/build-web.mjs",
-    "serve:web": "node tools/serve-web.mjs"
+    "serve:web": "node tools/serve-web.mjs",
+    "publish:web": "node tools/publish-web.mjs"
   },
   "keywords": [],
   "author": "",

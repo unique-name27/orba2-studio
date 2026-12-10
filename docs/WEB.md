@@ -4,11 +4,14 @@ The same app as the desktop version, run as a web page in Chrome or Edge on a co
 Orba 2 over USB (Web MIDI). It **never reads or changes the files on the Orba**: adding or removing your own sounds
 (My sounds), Drum kit, backups and "Save my Orba's song" stay in the desktop app.
 
+It is published at **https://orba.johnklein.lol/** (`?demo` for the simulated Orba).
+
 ## Running it
 
 ```
 npm run serve:web          # builds dist/web/ and serves it at http://localhost:8845/
 npm run build:web          # only builds dist/web/
+npm run publish:web        # builds and pushes it to GitHub Pages (https://orba.johnklein.lol/); --dry-run pushes nothing
 ```
 
 - `http://localhost:8845/` opens the start screen: **Connect my Orba** (the real Orba) or **Try it without an Orba**
@@ -16,10 +19,20 @@ npm run build:web          # only builds dist/web/
 - `http://localhost:8845/?demo` opens the simulated Orba at once. `?view=<screen id>` opens a screen first.
 - The page must be on `https://` or `localhost`, or the browser does not offer Web MIDI.
 - Only one program can use the Orba at a time: close the desktop app and Artiphon Connect first.
-- Only one tab at a time can use the Orba (a Web Lock, `orba2-studio-orba`).
+- Only one tab at a time can use the Orba (a Web Lock, `orba2-studio-orba`). The lock, the settings and the stored
+  baseline belong to one address: a tab on `localhost:8845` and a tab on the published page do not see each other.
 
 The real Orba is reached only after the user presses **Connect my Orba**: the browser asks for MIDI permission inside
 that click. The address alone never opens it. The demo never asks for MIDI or a microphone.
+
+## Where it is published, and why there
+
+GitHub Pages serves the `gh-pages` branch of this repository (one commit per publish, holding exactly `dist/web/`
+and a `CNAME` file). The page has **its own address**, `orba.johnklein.lol` (a CNAME record at the johnklein.lol
+DNS host pointing to `unique-name27.github.io`), because Chrome gives the MIDI and SysEx permission to a whole
+address (scheme and host), not to a path. Under `unique-name27.github.io/orba2-studio/` that permission would also
+belong to every other GitHub Pages site of the account, and a page there could reach the Orba without the guards
+below. Do not publish it under a shared address, and do not load scripts from other sites into it.
 
 ## What keeps the Orba's files safe
 
@@ -65,6 +78,7 @@ Songs and Practice keep time in a hidden tab (their timers run in a worker, `web
   imports need), without the self-test and Looper Remote pages. It refuses to finish if any copied module imports a
   file that is not in the build.
 - `tools/serve-web.mjs`: a small local server for `dist/web/`.
+- `tools/publish-web.mjs`: builds and pushes the `gh-pages` commit (needs a clean checkout).
 - `test/web.test.mjs`: the guards, the host, the start screen and the build.
 
 ## Not checked yet

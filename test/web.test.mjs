@@ -517,6 +517,14 @@ test('build: dist has app/ and core/ side by side, no self-test or remote files,
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });
 
+test('publish: importing the publish tool runs nothing, and the page gets an address of its own', async () => {
+  const pub = await import('../tools/publish-web.mjs');
+  assert.equal(typeof pub.publishWeb, 'function');
+  assert.equal(pub.PAGES_BRANCH, 'gh-pages');
+  assert.match(pub.PAGES_DOMAIN, /^[a-z0-9-]+(\.[a-z0-9-]+)+$/);
+  assert.doesNotMatch(pub.PAGES_DOMAIN, /github\.io$/, 'a github.io address is shared with the account\'s other sites');
+});
+
 test('serve: only files inside the build are served; folders serve their index.html', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'orba-serve-'));
   try {
