@@ -7,6 +7,7 @@
 // The state is the store key `history` (engines/history.js); every press runs an action, so keys work too.
 // A control that cannot be used is hidden (never greyed out) and the screen says why.
 import { rollLayout, beatsWords, clockOf, noteName, laneOrder, laneName } from './history-math.js';
+import { savedPlace } from './place.js';
 
 const PART_VAR = { lead: '--lead', chord: '--chord', bass: '--bass', drum: '--drum' };   // look.css: one colour per part everywhere
 const pad2 = n => String(n).padStart(2, '0');
@@ -275,10 +276,10 @@ export function mountHistory(el, ctx) {
         : q.phase === 'starting' ? 'Opening the sound input…'
         : 'Not recording. Press Record to start.');
       const ls = q.lastSaved;
-      put(qLast, ls ? `Last saved: ${ls.stem}.wav (${clockOf(ls.seconds * 1000)})${ls.mid ? ` and .mid (${plural(ls.notes, 'note')})` : ', no notes, so no MIDI file'}. In Documents › Orba 2 Studio › Captures.`
-        : 'Files go to Documents › Orba 2 Studio › Captures. Nothing recorded yet in this session.');
+      put(qLast, ls ? `Last saved: ${ls.stem}.wav (${clockOf(ls.seconds * 1000)})${ls.mid ? ` and .mid (${plural(ls.notes, 'note')})` : ', no notes, so no MIDI file'}. In ${savedPlace(ctx.flags, 'Captures')}.`
+        : `Files go to ${savedPlace(ctx.flags, 'Captures')}. Nothing recorded yet in this session.`);
       qBack.hidden = busy;
-      qShow.hidden = !ls || busy;
+      qShow.hidden = !ls || busy || !!ctx.flags?.web;   // the web version has no folder to show
       put(qWhy, busy ? 'Stop and save first, then go back.' : (hs.simulated ? '' : 'Not tried with your Orba yet.'));
       put(qMain.firstChild, q.phase === 'recording' ? '■ Stop and save' : q.phase === 'saving' ? 'Saving…' : q.phase === 'starting' ? 'Starting…' : '● Record');
       qMain.classList.toggle('on', q.phase === 'recording');

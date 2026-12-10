@@ -13,6 +13,7 @@
 import { parseArtisong, songSmfPlan, loopNotes, loopParts, songBars, keyText, songFileStem, toBase64, SONG_PARTS, LOOP_PPQ } from '../../core/artisong.js';
 import { writeSmf, keySignature } from '../../core/smf.js';
 import { createNotePlayer, readMidiForPlay, defaultRouting, midiPlayerLanes, msPerTickOf, TARGET_PARTS, LOOKAHEAD_MS } from '../songplay.js';
+import { savedPlace } from '../place.js';
 
 export const AREA_MIDI = 'Songs as MIDI';
 export const EAR_NOTE = "Playing on the Orba's sounds has not been checked by ear on firmware 1.1.17 yet. If a part plays the wrong sound, run the port check in Diagnostics.";
@@ -22,6 +23,9 @@ export const NOT_CHECKED_WORDS = 'not checked on your Orba yet';
 /** Save my Orba's song has only read the simulated Orba so far. */
 export const SAVE_NOT_TRIED = 'Not tried on a real Orba yet.';
 export const MIDI_FOLDERS = Object.freeze([['music', 'Music'], ['documents', 'Documents'], ['downloads', 'Downloads'], ['desktop', 'Desktop']]);
+/** The web version (docs/WEB.md): a page cannot list this computer's folders, so its one folder is the MIDI files dropped on it. */
+export const WEB_MIDI_FOLDERS = Object.freeze([['dropped', 'Dropped on this page']]);
+export const NO_DROPPED_MIDI = 'No MIDI files dropped yet. Drag a MIDI file (.mid) from your computer onto this page.';
 export const ROUTE_CHOICES = Object.freeze(['drum', 'bass', 'chord', 'lead', 'off']);
 const KIND_ORDER = { saved: 0, user: 1, factory: 2, backup: 3 };
 const PART_WIRE = Object.fromEntries(SONG_PARTS.map(p => [p.part, p.wire]));
@@ -115,6 +119,7 @@ export default {
     const status = (t, l) => ui.status(t, l);
     const log = m => { try { console.log('[songs]', m); } catch { /* none */ } };
     const mock = !!flags?.mock;
+    const FOLDERS = flags?.web ? WEB_MIDI_FOLDERS : MIDI_FOLDERS;
     let mockFiles = null;
     let midiData = null;   // the open MIDI file's lanes (readMidiForPlay), kept out of the store
 
@@ -203,8 +208,11 @@ export default {
       return player.stop(reason);
     }
     function startPlayer({ lanes, msPerTick, loop, target, title, kind, id, afterStop = false }) {
+      // host.timers (the web version): a worker's timers, which a browser does not slow while the tab is hidden.
+      const t = host.timers;
+      const timers = t ? { setInterval: t.setInterval, clearInterval: t.clearInterval, setTimeout: t.setTimeout, clearTimeout: t.clearTimeout } : {};
       const p = createNotePlayer({ lanes, msPerTick, loop, mode: target === 'pc' ? 'onTime' : 'ahead', out: target === 'pc' ? padsOut : orbaOut, onEnd,
-        ...(afterStop ? { startInMs: AFTER_STOP_MS } : {}) });
+        ...timers, ...(afterStop ? { startInMs: AFTER_STOP_MS } : {}) });
       player = p; playInfo = { kind, id, title, target };
       if (!p.start()) { player = null; playInfo = null; return false; }
       holdEscape(true);
@@ -291,7 +299,7 @@ export default {
       if (m.empty) throw new Error(`${row.title} has no loops with notes, so there is nothing to save as a MIDI file.`);
       if (typeof host.saveAuto !== 'function') throw new Error('This window cannot save files.');
       const path = await host.saveAuto({ subdir: AREA_MIDI, name: m.name, data: toBase64(m.bytes), encoding: 'base64' });
-      status(`Saved ${m.name} (${plural(m.notes, 'note')}, ${plural(m.bars, 'bar')}) in Documents › Orba 2 Studio › ${AREA_MIDI}.`);
+      status(`Saved ${m.name} (${plural(m.notes, 'note')}, ${plural(m.bars, 'bar')}) in ${savedPlace(flags, AREA_MIDI)}.`);
       set({ lastMidi: { name: m.name, path, at: Date.now() } });
       return { path, name: m.name, notes: m.notes };
     }
@@ -349,7 +357,7 @@ export default {
 
     // ---- MIDI files -------------------------------------------------------------------------------------
     async function listFolder(key) {
-      if (!MIDI_FOLDERS.some(([k]) => k === key)) throw new Error('That folder is not offered here.');
+      if (!FOLDERS.some(([k]) => k === key)) throw new Error('That folder is not offered here.');
       setMidi({ folder: key, phase: 'listing', files: [], page: 0, error: null, truncated: false });
       let res;
       try {
@@ -361,11 +369,12 @@ export default {
         return [];
       }
       let files = (res?.files || []).map(f => ({ token: f.token, name: f.name, where: f.where, size: f.size, mtimeMs: f.mtimeMs }));
-      if (mock && !files.length && key === 'music') { mockFiles ||= mockMidiFiles(); files = mockFiles.map(({ bytes, ...f }) => f); }
+      if (mock && !files.length && key === FOLDERS[0][0]) { mockFiles ||= mockMidiFiles(); files = mockFiles.map(({ bytes, ...f }) => f); }
       files.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
       setMidi({ phase: 'listed', files, truncated: !!res?.truncated });
-      const label = MIDI_FOLDERS.find(([k]) => k === key)[1];
-      status(files.length ? `${plural(files.length, 'MIDI file')} in ${label}${res?.truncated ? ' (the list stopped early: there may be more)' : ''}.` : `No MIDI files in ${label} or the folders in it.`);
+      const label = FOLDERS.find(([k]) => k === key)[1];
+      status(files.length ? `${plural(files.length, 'MIDI file')} in ${label}${res?.truncated ? ' (the list stopped early: there may be more)' : ''}.`
+        : key === 'dropped' ? NO_DROPPED_MIDI : `No MIDI files in ${label} or the folders in it.`);
       return files;
     }
     async function openMidi(token) {
@@ -490,7 +499,7 @@ export default {
       setMidiPageSize(n) { const k = Math.max(1, Math.min(12, Math.floor(Number(n)) || 4)); if (k !== M().pageSize) setMidi({ pageSize: k, page: Math.min(M().page, pageCount(M().files.length, k) - 1) }); },
       setLanePageSize(n) { const k = Math.max(1, Math.min(8, Math.floor(Number(n)) || 3)); if (k !== M().lanePageSize) setMidi({ lanePageSize: k, lanePage: Math.min(M().lanePage, pageCount(M().file?.lanes.length || 0, k) - 1) }); },
       routeOf: id => new Map(M().routing).get(id) || 'off',
-      TARGET_PARTS, PART_LABEL, MIDI_FOLDERS,
+      TARGET_PARTS, PART_LABEL, MIDI_FOLDERS: FOLDERS,
     };
   },
 };

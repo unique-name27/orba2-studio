@@ -73,6 +73,15 @@ const partList = order => order.map((k, i) => `output ${i + 1} plays ${PART_NAME
  *  nothing is connected). Records without a layout field were made on four outputs. */
 const otherLayout = (pm, device) => (pm && device.t?.ports ? (pm.layout === 'single') !== isSingle(device) : null);
 
+/** The web version's browser, from its user agent: 'Edge 131', 'Chrome 131', or the agent's last word. */
+export function browserName(ua = '') {
+  const edge = /Edg\/([\d]+)/.exec(ua)?.[1];
+  if (edge) return `Edge ${edge}`;
+  const chrome = /Chrome\/([\d]+)/.exec(ua)?.[1];
+  if (chrome) return `Chrome ${chrome}`;
+  return String(ua).trim().split(/\s+/).pop() || '?';
+}
+
 /** Plain-text report. No personal data: no file paths, no user names, no sound or song names. */
 export async function buildReport(ctx) {
   const { device, store } = ctx;
@@ -85,7 +94,9 @@ export async function buildReport(ctx) {
   const chrome = /Chrome\/([\d.]+)/.exec(ua)?.[1] || '?';
   const L = [];
   L.push('Orba 2 Studio diagnostics', `Made: ${new Date().toISOString()}`);
-  L.push(`App ${version} · Electron ${electron} · Chrome ${chrome} · ${navigator.platform}${ctx.flags?.mock ? ' · SIMULATED ORBA (--mock)' : ''}`);
+  const sim = ctx.flags?.mock ? ' · SIMULATED ORBA (--mock)' : '';
+  if (ctx.flags?.web) L.push(`App ${version} · web page in ${browserName(ua)} · ${navigator.platform}${ctx.flags?.mock ? ' · SIMULATED ORBA (demo)' : ''}`);
+  else L.push(`App ${version} · Electron ${electron} · Chrome ${chrome} · ${navigator.platform}${sim}`);
   // Which Windows (feedback 2026-12-08: an older tablet did not find the Orba). Windows 11 reports platform 13 or more.
   let os = /\(([^)]*)\)/.exec(ua)?.[1] || '?';
   try {
@@ -104,7 +115,8 @@ export async function buildReport(ctx) {
   const all = typeof t.allPorts === 'function' ? t.allPorts() : null;
   if (all) {
     const show = l => (l.length ? l.map(p => `${p.name} (${p.state}${p.connection === 'open' ? ', open' : ''})`).join(' | ') : 'none');
-    L.push(`Every MIDI input Windows shows: ${show(all.inputs)}`, `Every MIDI output Windows shows: ${show(all.outputs)}`);
+    const who = ctx.flags?.web ? 'this browser' : 'Windows';
+    L.push(`Every MIDI input ${who} shows: ${show(all.inputs)}`, `Every MIDI output ${who} shows: ${show(all.outputs)}`);
   }
   L.push(`Current part order: ${currentOrder(device).map(k => k || '—').join(', ')}`);
   L.push(`Counters: sent ${stats.sent ?? 0}, replies ${stats.replies ?? 0}, timeouts ${stats.timeouts ?? 0}, CRC errors ${stats.crcErrors ?? 0}`);
@@ -302,7 +314,7 @@ export function installDiagnostics(ctx) {
   def({ id: 'diag.copyReport', label: 'Copy the diagnostics report', run: async () => {
     const text = await buildReport(ctx);
     try { await navigator.clipboard.writeText(text); }
-    catch { throw new Error('Could not copy: Windows did not allow the clipboard. Click the Orba 2 Studio window first, then try again.'); }
+    catch { throw new Error(`Could not copy: ${ctx.flags?.web ? 'the browser' : 'Windows'} did not allow the clipboard. Click the Orba 2 Studio window first, then try again.`); }
     ui.status(`Copied the diagnostics report (${text.split('\n').length} lines). Paste it into an email or message. It has no file paths, names or sound names in it.`);
   } });
 }

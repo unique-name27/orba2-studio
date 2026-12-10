@@ -5,6 +5,8 @@ import { Emitter, OrbaTransport } from './transport.js';
 import { padTable, isValidPadTable, keyRegisterValue, PAD_TABLE_ADDR } from './scales.js';
 
 const GET = 0x02, SET = 0x03;
+/** holdForFiles with noFiles (the web version): nothing is read from or written to the Orba's files. */
+export const NO_FILES_TEXT = 'The web version does not read or change the files on your Orba. Use the desktop app for that.';
 const u16 = a => [(a >> 8) & 0xff, a & 0xff];
 // SET acknowledgement. The spec documents `30 20 00 00 00`; the user's unit (verified
 // 2026-11-28) answers `01 00 00` and applies the value. Read-back remains the real check.
@@ -40,8 +42,11 @@ export class OrbaDevice extends Emitter {
    * @param opts.baselineRetryMs / opts.baselineTries  double-read retries for the baseline (3 s, 3 tries)
    * @param opts.holdDrainMs  how long holdForFiles waits for running calls to finish (5 s)
    */
-  constructor(transport = new OrbaTransport(), { host = null, allowedFiles = null, allowedByPart = null, baselineRetryMs = 3000, baselineTries = 3, holdDrainMs = 5000 } = {}) {
+  constructor(transport = new OrbaTransport(), { host = null, allowedFiles = null, allowedByPart = null, baselineRetryMs = 3000, baselineTries = 3, holdDrainMs = 5000, noFiles = false } = {}) {
     super();
+    // The web version (docs/WEB.md): no file session ever runs, so holdForFiles refuses before anything happens. Fixed
+    // for the life of the device (not writable).
+    Object.defineProperty(this, 'noFiles', { value: noFiles === true, writable: false, configurable: false, enumerable: true });
     this.t = transport;
     this.host = host;
     this.allowedFiles = allowedFiles;
@@ -246,6 +251,7 @@ export class OrbaDevice extends Emitter {
    * { mode, modeReason } (see _release).
    */
   async holdForFiles(reason, { forHealthCheck = false } = {}) {
+    if (this.noFiles) throw Object.assign(new Error(NO_FILES_TEXT), { kind: 'refused' });
     if (typeof reason !== 'string' || !reason.trim()) throw new Error('internal: a hold needs a reason');
     if (this._hold) throw busy(this._hold.reason);
     // A health check brings control back, so it also needs the safety baseline.

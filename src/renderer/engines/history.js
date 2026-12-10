@@ -12,6 +12,7 @@
 import { cutRange, loopPass, rollNotes, keptNotes, beatsWords, clockOf, bpmOf, wavBytes, MAX_REC_MS } from '../history-math.js';
 import { createRecorder, plainAudioError } from '../history-rec.js';
 import { partOf, fileStamp, oneShotFor } from './capture.js';
+import { downloadPlace } from '../place.js';
 
 const SUBDIR = 'Captures';
 const TICK_MS = 250;
@@ -20,7 +21,7 @@ const TICK_MS = 250;
 const EDGE = 1e-6;
 const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 const secs = ms => `${Math.max(1, Math.round(ms / 1000))} s`;
-const where = path => { const s = String(path || ''); const i = s.search(/[\\/]Orba 2 Studio[\\/]/); return i >= 0 ? `Documents › ${s.slice(i + 1).split(/[\\/]+/).slice(0, -1).join(' › ')}` : 'Documents › Orba 2 Studio › Captures'; };
+const where = path => { if (downloadPlace(path)) return downloadPlace(path); const s = String(path || ''); const i = s.search(/[\\/]Orba 2 Studio[\\/]/); return i >= 0 ? `Documents › ${s.slice(i + 1).split(/[\\/]+/).slice(0, -1).join(' › ')}` : 'Documents › Orba 2 Studio › Captures'; };
 
 /**
  * @param opts.recorder  a stand-in recorder (tests); else history-rec.js, simulated on --mock runs

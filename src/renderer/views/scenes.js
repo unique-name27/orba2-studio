@@ -449,7 +449,8 @@ function mountBrowse(el, ctx) {
       const lib = st.library || {};
       let msg = '';
       if (!lib.loaded) msg = 'Reading the song library on this PC…';
-      else if (!all.length) msg = 'No songs were found in the Artiphon library on this PC (Public Documents\\Artiphon\\Common\\Songs). Factory scenes come from those song files.';
+      else if (!all.length) msg = ctx.flags?.web ? 'Factory scenes come from the Artiphon song files on a computer, which this page cannot read: the desktop app has them. Your own scenes work here.'
+        : 'No songs were found in the Artiphon library on this PC (Public Documents\\Artiphon\\Common\\Songs). Factory scenes come from those song files.';
       else if (!shown.length) msg = 'No factory scenes match this filter. Choose All tags or All factory scenes.';
       facMsg.textContent = msg;
       facMsg.hidden = !msg;

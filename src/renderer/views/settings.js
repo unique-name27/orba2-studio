@@ -97,7 +97,13 @@ function kmView(actions) {
   return { groups, items, pages };
 }
 
-function refuseReason(chord) {
+/** Keys a browser keeps for itself (the page never hears them, or they close the tab, leave the page or zoom it): the web
+ * version refuses them as remaps. F5 and Ctrl+R are not here: the web page stops the browser's reload on them. */
+export const BROWSER_OWNED = new Set(['Ctrl+KeyW', 'Ctrl+KeyT', 'Ctrl+KeyN', 'Ctrl+Shift+KeyT', 'Ctrl+Shift+KeyN', 'Ctrl+Shift+KeyW',
+  'Ctrl+Tab', 'Ctrl+Shift+Tab', 'Ctrl+KeyL', 'Ctrl+KeyF', 'Ctrl+KeyP', 'Ctrl+KeyS', 'Ctrl+KeyO', 'Ctrl+KeyH', 'Ctrl+KeyJ', 'Ctrl+KeyD',
+  'Ctrl+Equal', 'Ctrl+Minus', 'Ctrl+Digit0', 'Ctrl+NumpadAdd', 'Ctrl+NumpadSubtract', 'Ctrl+Numpad0', 'Alt+ArrowLeft', 'Alt+ArrowRight', 'Alt+KeyD', 'Alt+F4']);
+
+export function refuseReason(chord, { web = false } = {}) {
   const parts = chord.split('+');
   const base = parts.at(-1);
   const p = prettyKey(chord);
@@ -106,6 +112,7 @@ function refuseReason(chord) {
   if (base === 'Tab') return 'Tab moves between buttons. Pick another key.';
   if (base === 'Enter' || base === 'NumpadEnter') return 'Enter presses the button you are on. Pick another key.';
   if (/^(Meta|OS)/.test(base)) return 'The Windows key cannot be used. Pick another key.';
+  if (web && BROWSER_OWNED.has(chord)) return `Your browser keeps ${p} for itself. Pick another key.`;
   return null;
 }
 
@@ -200,7 +207,7 @@ export function installSettings(ctx, { play } = {}) {
     km.capturing = null; kmNotify();
     const label = actions.get(id)?.label || id;
     if (chord === 'Escape') { ui.status('Key change cancelled. The old key is kept.'); return; }
-    const why = refuseReason(chord);
+    const why = refuseReason(chord, { web: !!ctx.flags?.web });
     if (why) { ui.status(why, 'warn'); return; }
     const p = prettyKey(chord);
     const map = ctx.keymap();
@@ -398,7 +405,9 @@ export default {
     const motion = ui.chips({ label: 'Motion', value: S().motion,
       options: [{ label: 'Normal', value: 'normal' }, { label: 'Reduced', value: 'reduced' }], onChange: v => run(`settings.motion.${v}`) });
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Appearance'), h('div', { class: 'card set-card' },
-      row('Screen size', 'Makes everything bigger, buttons too. 100% to 250%.', size.el),
+      // The web version (docs/WEB.md): a page cannot set the browser's zoom, so the browser's own keys do it.
+      ctx.flags?.web ? row('Screen size', 'Hold Ctrl and press + to make everything bigger, or − to make it smaller. Ctrl and 0 puts it back.', h('span', {}, ''))
+        : row('Screen size', 'Makes everything bigger, buttons too. 100% to 250%.', size.el),
       row('Contrast', 'High contrast uses pure black and white with bright highlights.', contrast.el),
       row('Motion', 'Reduced turns off animations and fades.', motion.el))));
 
@@ -495,7 +504,7 @@ export default {
     if (actions.get('vault.create')) libBtns.append(ui.actionButton('vault.create', { label: 'Make a safe copy of the sound library (the factory sounds and your own)' }));
     if (actions.get('vault.open')) libBtns.append(ui.actionButton('vault.open', { label: 'Open the safe copies folder' }));
     libBtns.append(ui.actionButton('capture.openFolder', { label: 'Open captures folder' }));
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Library'), h('div', { class: 'card' },
+    if (!ctx.flags?.web) el.append(h('div', { class: 'section' }, h('h2', {}, 'Library'), h('div', { class: 'card' },
       libBox,
       actions.get('vault.create') ? h('p', { class: 'set-note' }, 'Artiphon is gone, so the library on this PC may be the last copy. The safe copy goes to Documents › Orba 2 Studio › Library Vault and is checked file by file. The original files are only read, never changed. If some of your files are online-only in OneDrive, the app tells you how to include them.') : null,
       libBtns)));
@@ -506,7 +515,7 @@ export default {
     for (const id of ocIds) if (actions.get(id)) ocBtns.append(ui.actionButton(id));
     const hkNote = h('p', { class: 'set-note', 'aria-live': 'polite' });
     const cmdBox = h('code', { class: 'oc-cmd' });
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Outside control'), h('div', { class: 'card' },
+    if (!ctx.flags?.web) el.append(h('div', { class: 'section' }, h('h2', {}, 'Outside control'), h('div', { class: 'card' },
       h('p', { class: 'set-note', style: { marginTop: 0 } }, 'Run the looper without this window in front: the Looper Remote (a small always-on-top window with big buttons), desktop shortcuts, global hotkeys, and a command for auto-run tools. Anything that could erase or change an Orba device setting only works from this window.'),
       ocBtns.childElementCount ? ocBtns : h('div', { class: 'empty' }, 'Outside control is not available in this run.'),
       h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Global hotkeys'),

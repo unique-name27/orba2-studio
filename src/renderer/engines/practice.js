@@ -541,5 +541,6 @@ export function createPractice(ctx, deps = {}) {
 
 export default {
   id: 'practice',
-  async install(ctx) { return createPractice(ctx); },
+  // host.timers (the web version): a worker's timers, which a browser does not slow while the tab is hidden.
+  async install(ctx) { const t = ctx.host?.timers; return createPractice(ctx, t ? { setInterval: t.setInterval, clearInterval: t.clearInterval, setTimeout: t.setTimeout, clearTimeout: t.clearTimeout } : {}); },
 };

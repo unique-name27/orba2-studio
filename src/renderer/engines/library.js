@@ -7,7 +7,7 @@
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
 import { padTable, rootOf } from '../../core/scales.js';
-import { NOT_ON_ORBA, NOT_LISTED, LIST_TO_CHECK, deviceReason, mineRowFor } from '../soundsgrid.js';
+import { NOT_ON_ORBA, NOT_LISTED, LIST_TO_CHECK as LIST_TO_CHECK_DESKTOP, deviceReason, mineRowFor } from '../soundsgrid.js';
 
 export const PAGE_SIZE = 12;
 export const TAB_PARTS = ['drum', 'bass', 'chord', 'lead'];          // Orba pad order ([A] + pad 1-4)
@@ -30,8 +30,10 @@ const stemOf = f => String(f || '').replace(/_[0-9a-f]{32}\.\w+$/i, '').replace(
  * again: this app loaded this same file into this part last, so an unchanged name is that sound still. A sound only
  * on the Orba whose name did not change is not known to be another sound (it may be the one playing already).
  */
-export function loadWords(e, part, nameBefore, got, { again = false } = {}) {
+export function loadWords(e, part, nameBefore, got, { again = false, web = false } = {}) {
   const P = PART_NAMES[part] || 'the part';
+  // The web version cannot list the Orba's files (docs/WEB.md): the desktop app can.
+  const LIST_TO_CHECK = web ? 'The desktop app can list what is on your Orba.' : LIST_TO_CHECK_DESKTOP;
   const g = norm(got), b = norm(nameBefore);
   const named = !!g && ((e?._keys || []).includes(g) || g === norm(e?.stem));
   if (named || (!g && !b) || (e?.source === 'orba' && g && g !== b) || (again && g && g === b)) return { ok: true, text: `Loaded ${e.name} into ${P}.` };
@@ -301,7 +303,7 @@ export default {
           lastDone[part] = fileName;
           lastLoadedPart = part;
           markRecent(fileName);
-          const said = loadWords(e, part, nameBefore, got, { again });
+          const said = loadWords(e, part, nameBefore, got, { again, web: !!ctx.flags?.web });
           const ok = said.ok;
           if (ok && got && e.source === 'orba' && !e._keys.includes(norm(got))) { orbaNames.set(fileName, got); e._keys.push(norm(got)); }
           ui.status(said.text, ok ? 'info' : 'warn');

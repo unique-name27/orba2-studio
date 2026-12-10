@@ -42,7 +42,10 @@ export const SOURCES = Object.freeze([
   { key: 'toadd', label: 'Sounds to add' }, { key: 'downloads', label: 'Downloads' }, { key: 'documents', label: 'Documents' },
   { key: 'music', label: 'Music' }, { key: 'desktop', label: 'Desktop' },
 ]);
-const FOLDER_KEYS = new Set(['toadd', 'downloads', 'documents', 'music', 'desktop']);
+/** The web version (docs/WEB.md): no factory library, My sounds or folders of this computer; files dropped on the page instead. */
+export const WEB_SOURCES = Object.freeze([{ key: 'builtin', label: 'Built-in' }, { key: 'dropped', label: 'Dropped on this page' }]);
+export const sourcesFor = flags => (flags?.web ? WEB_SOURCES : SOURCES);
+const FOLDER_KEYS = new Set(['toadd', 'downloads', 'documents', 'music', 'desktop', 'dropped']);
 const STEPS = new Set(['home', 'choose', 'list', 'sets', 'more', 'daw', 'learn']);
 const BACK = { choose: 'home', list: 'choose', sets: 'home', more: 'home', daw: 'more', learn: 'more', home: 'home' };
 
@@ -484,16 +487,16 @@ export function createPads({
     }
     if (FOLDER_KEYS.has(key)) {
       let res = null;
-      if (mock) res = MOCK_LISTING[key];
+      if (mock && key !== 'dropped') res = MOCK_LISTING[key];   // a dropped file is real, in the demo too
       else { try { res = await host.listAudio?.(key); } catch (e) { return { rows: [], note: e?.message || 'This folder could not be read.' }; } }
-      const rows = (res?.files || []).map(f => ({ kind: 'file', token: f.token, name: f.name, ext: f.ext, where: f.where, seconds: f.seconds ?? null }));
-      return { rows, note: rows.length ? '' : 'No sound files in this folder.' };
+      const rows = (res?.files || []).map(f => ({ kind: 'file', token: f.token, name: f.name, ext: f.ext, where: f.where, seconds: f.seconds ?? null, dropped: key === 'dropped' }));
+      return { rows, note: rows.length ? '' : key === 'dropped' ? 'No sound files dropped yet. Drag a sound file (WAV, MP3 and the like) from your computer onto this page.' : 'No sound files in this folder.' };
     }
     return { rows: [], note: '' };
   }
   /** A file row's bytes (from the in-app file list's token). */
   async function fileBytes(row) {
-    if (mock) return mockBytes(row.token);
+    if (mock && !row.dropped) return mockBytes(row.token);
     const r = await host.openListedAudio(row.token);
     if (r?.refused) throw new Error(r.refused.text || 'This file could not be opened.');
     if (!r?.bytes) throw new Error('This file could not be opened.');
@@ -630,6 +633,7 @@ export default {
     });
 
     async function openList(pad) {
+      if (!sourcesFor(flags).some(s => s.key === scr.src)) scr.src = sourcesFor(flags)[0].key;
       go('list', { pad, sel: -1, rows: [], note: '', loading: true });
       await loadRows(scr.src);
     }
@@ -708,7 +712,7 @@ export default {
       }
       api.hit(i, 100);
     } });
-    sdef({ id: 'pads.source', label: 'Show a list of sounds', burstMs: 0, enabled: at('list'), run: ({ key } = {}) => { if (SOURCES.some(s => s.key === key)) loadRows(key); } });
+    sdef({ id: 'pads.source', label: 'Show a list of sounds', burstMs: 0, enabled: at('list'), run: ({ key } = {}) => { if (sourcesFor(flags).some(s => s.key === key)) loadRows(key); } });
     sdef({ id: 'pads.select', label: 'Select a sound', burstMs: 0, enabled: at('list'), run: ({ index } = {}) => { const i = Number(index); if (i >= 0 && i < scr.rows.length) { scr.sel = i; paint(); } } });
     sdef({ id: 'pads.hear', label: 'Hear the selected sound', burstMs: 200, enabled: s => at('list')(s) && scr.sel >= 0, run: async () => {
       const row = scr.rows[scr.sel];

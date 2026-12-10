@@ -108,6 +108,8 @@ export function bassNowLine({ bassName = '', rows = [], all = 0, onOrba = 0, mat
 }
 export const LIBRARY_READING = 'Reading the sound library on this PC…';
 export const NO_LIBRARY = 'No Artiphon sound library was found on this PC, so the stock Orba 2 sounds show by name only.';
+/** The web version (docs/WEB.md) never reads the computer's folders. */
+export const NO_LIBRARY_WEB = 'The stock Orba 2 sounds show by name only on this page.';
 /** The detail panel's meta line: part, artist, "uses its own sound files", "your library", "only on your Orba" (a sound a
  * listing found that is not on this PC). */
 export const metaLine = e => [PART_NAMES[e?.part] || '', e?.artist ? `by ${e.artist}` : '', e?.usesSamples ? 'uses its own sound files' : '',

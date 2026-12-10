@@ -6,6 +6,7 @@
 // Everything here runs through actions (capture.*, history.*), so keys, the Remote, the pipe and the CLI work too.
 import { PAGE_SIZE, GAP_CHOICES, RETAIN_MS } from '../engines/capture.js';
 import { historyEntry, historyTakeCell, mountHistory } from '../history-view.js';   // --- history ---
+import { savedPlace } from '../place.js';
 
 const STYLE_ID = 'capture-view-style';
 const CSS = `
@@ -277,7 +278,7 @@ export default {
         put(lastMeta, `${plural(c.lastSaved.notes, 'note')} · ${clock(c.lastSaved.at)} · ${dirOf(c.lastSaved.path)}`);
       } else {
         put(lastName, 'Nothing saved yet in this session');
-        put(lastMeta, 'Saved files go to Documents › Orba 2 Studio › Captures.');
+        put(lastMeta, `Saved files go to ${savedPlace(ctx.flags, 'Captures')}.`);
       }
 
       // takes

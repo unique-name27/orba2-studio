@@ -5,9 +5,9 @@
 import { prettyKey } from '../input.js';
 import { PARTS_UI } from '../ui.js';
 import { PAD_COUNT, DRUM_CH, isDefaultMap } from '../padsmodel.js';
-import { SOURCES, DRUM_ONLY, FILE_NOT_FOUND } from '../engines/pads.js';
+import { sourcesFor, DRUM_ONLY, FILE_NOT_FOUND } from '../engines/pads.js';
 
-const SHORT = { factory: 'Factory', mine: 'My sounds', builtin: 'Built-in', toadd: 'To add', downloads: 'Downloads', documents: 'Documents', music: 'Music', desktop: 'Desktop' };
+const SHORT = { factory: 'Factory', mine: 'My sounds', builtin: 'Built-in', toadd: 'To add', downloads: 'Downloads', documents: 'Documents', music: 'Music', desktop: 'Desktop', dropped: 'Dropped here' };
 const partName = idx => PARTS_UI.find(p => p.idx === idx)?.name || null;
 const secs = s => (Number.isFinite(s) && s > 0 ? `${s < 10 ? s.toFixed(1) : Math.round(s)} s` : '');
 
@@ -112,7 +112,7 @@ export default {
     function list() {
       const cur = api.pads()[scr.pad];
       const chips = h('div', { class: 'chips pd-src', role: 'radiogroup', 'aria-label': 'Where the sounds come from' });
-      for (const s of SOURCES) {
+      for (const s of sourcesFor(ctx.flags)) {
         const b = h('button', { type: 'button', class: 'chip', role: 'radio', 'data-k': `src-${s.key}`, 'aria-checked': String(scr.src === s.key), 'aria-pressed': String(scr.src === s.key), 'aria-label': s.label, title: s.label }, SHORT[s.key]);
         b.addEventListener('click', () => run('pads.source', { key: s.key }));
         chips.append(b);

@@ -12,7 +12,9 @@
     "selftest": "electron . --selftest=read",
     "test": "node --test \"test/**/*.test.mjs\"",
     "backup": "electron . --selftest=files-backup",
-    "build:win": "node tools/build-win.mjs"
+    "build:win": "node tools/build-win.mjs",
+    "build:web": "node tools/build-web.mjs",
+    "serve:web": "node tools/serve-web.mjs"
   },
   "keywords": [],
   "author": "",

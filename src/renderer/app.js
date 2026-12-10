@@ -11,8 +11,9 @@ import { createStore } from './store.js';
 import { createActions } from './actions.js';
 import { createInput, DEFAULT_KEYS, prettyKey } from './input.js';
 import { createUI, h, clear, PARTS_UI, setActionDisabled } from './ui.js';
-import { VIEWS } from './views/index.js';
-import { ENGINES } from './engines/index.js';
+import { VIEWS as ALL_VIEWS } from './views/index.js';
+import { ENGINES as ALL_ENGINES } from './engines/index.js';
+import { guardRequests } from '../core/webguard.js';
 import { startUi, withSoundsMode } from './soundsmode.js';
 import { migrateUi } from '../core/mysounds-migrate.js';
 import { listFromSounds } from './views/mysounds.js';
@@ -22,6 +23,14 @@ import { isUserKitFile } from '../core/drumkit.js';   // --- drumkit ---
 const $ = sel => document.querySelector(sel);
 const host = window.host;
 const flags = await host.flags();
+// The web version (docs/WEB.md, web/web-host.js): it plays and controls the Orba, and never runs a file session (the
+// device's noFiles and the wire guard below). My sounds and the Drum kit screen change the Orba's files, so their
+// screens and engines are left out, and their keys say they are in the desktop app.
+const web = flags.web === true;
+const WEB_LEFT_OUT = new Set(['drumkit', 'addsound']);
+const VIEWS = web ? ALL_VIEWS.filter(v => !WEB_LEFT_OUT.has(v.id)) : ALL_VIEWS;
+const ENGINES = web ? ALL_ENGINES.filter(e => !WEB_LEFT_OUT.has(e.id)) : ALL_ENGINES;
+if (web) document.documentElement.dataset.web = flags.mock ? 'demo' : 'real';
 // SPEC 7 item 1: the old Add sound screen is My sounds on the Sounds page now (lastView, its key), before
 // anything reads lastView. Written back once on a real run (below, migratedMySounds: 1).
 const uiMigration = migrateUi(await host.getSettings());
@@ -55,6 +64,8 @@ const store = createStore({
   library: { presets: [], songs: [], roots: [], loaded: false },
   status: { text: '', level: 'info' },
 });
+// The web version has no My sounds: the Sounds page always opens on the grid of every sound.
+if (web) store.set({ ui: withSoundsMode(store.get().ui, 'all') });
 
 // Confirmed files: a filename string, or { file | fileName | filename, part }. A plain filename
 // gets its part from its extension (.artisong = song) or from the scanned library folder; until
@@ -114,10 +125,13 @@ const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags
 // (REMOVE_MOCK_FAULTS: song-unreadable, delete-noanswer[:k]) on the simulated Orba; a name in neither list is refused.
 const mockFaultKnown = n => MOCK_FAULTS.includes(n) || REMOVE_MOCK_FAULTS.includes(String(n).split(':')[0]);
 if (flags.mock && flags.mockFault && !(mockFaultKnown(flags.mockFault) && applyMockFault(transport, flags.mockFault))) console.error('mock fault: unknown name', flags.mockFault);
+// The web version: only the documented registers go out (core/webguard.js), the simulated Orba too.
+if (web) guardRequests(transport);
 const device = new OrbaDevice(transport, {
   host: flags.mock ? null : { getBaseline: host.getBaseline, saveBaseline: host.saveBaseline, appendJournal: host.appendJournal },
   allowedFiles,
   allowedByPart,
+  noFiles: web,
 });
 // The Play screen's Lead choice: every key or scale change (keys, Play, scenes, undo) writes Lead's pads with it.
 device.leadAllNotes = settings.leadAllNotes === true;
@@ -164,7 +178,9 @@ ctx.refreshActionKeys = () => refreshActionKeys();
 const pushDevice = () => store.set({ device: { status: device.status, mode: device.mode, modeReason: device.modeReason, state: { ...device.state }, journal: device.journal.length, error: device.lastError } });
 // Feedback 2026-12-08: an older Windows tablet never found the Orba. After a while of looking, the status says what
 // to try; Diagnostics lists every MIDI port Windows shows.
-const NOT_FOUND_HINT = 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this PC (no hub) with a cable that carries data. Close other music apps. Diagnostics (Alt+9) lists every MIDI port Windows sees.';
+const NOT_FOUND_HINT = web
+  ? 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this computer (no hub) with a cable that carries data. Close the Orba 2 Studio desktop app, Artiphon Connect and other music apps. Diagnostics (Alt+9) lists every MIDI port this browser sees.'
+  : 'Your Orba 2 is not found yet. Turn it on, and plug its USB cable straight into this PC (no hub) with a cable that carries data. Close other music apps. Diagnostics (Alt+9) lists every MIDI port Windows sees.';
 const NOT_FOUND_MS = 8000;
 let notFoundTimer = null;
 device.on('status', (s, err) => {
@@ -173,7 +189,7 @@ device.on('status', (s, err) => {
   else if (!notFoundTimer && !flags.mock) notFoundTimer = setTimeout(() => { notFoundTimer = null; if (device.status === 'searching') ui.status(NOT_FOUND_HINT, 'warn'); }, NOT_FOUND_MS);
   if (s === 'ready') ui.status('Orba 2 connected.');
   else if (s === 'searching') ui.status('Looking for your Orba 2. Plug it in with USB and turn it on.', 'warn');
-  else if (s === 'error') ui.status(`Could not talk to the Orba: ${err}. If Artiphon Connect is open, close it.`, 'error');
+  else if (s === 'error') ui.status(`Could not talk to the Orba: ${err}. If ${web ? 'the Orba 2 Studio desktop app or ' : ''}Artiphon Connect is open, close it.`, 'error');
 });
 // A sound transfer's hold reason is not a warning: the Add sound screen says what it is doing itself.
 device.on('mode', (m, why) => { pushDevice(); if (m === 'observe' && why && why !== device.held) ui.status(why, 'warn'); });
@@ -300,6 +316,8 @@ window.addEventListener('beforeunload', e => {
   const jp = unloadPhase(store.get().addSound);
   if (UNLOAD_GUARDED.has(jp)) { e.preventDefault(); e.returnValue = ''; }
   else if (['checking', 'sending', 'loading'].includes(store.get().drumKit?.phase)) { e.preventDefault(); e.returnValue = ''; }   // --- drumkit ---
+  // The web version: a tab closed while Note history records loses the recording (a download cannot start now).
+  else if (web && ['starting', 'recording', 'saving'].includes(store.get().history?.rec?.phase)) { e.preventDefault(); e.returnValue = ''; }
   try { device.panic(); } catch { /* no ports */ }
   if (saveTimer) {
     clearTimeout(saveTimer); saveTimer = null;
@@ -458,6 +476,46 @@ function applyAppearance(s) {
 store.subscribe(applyAppearance, ['settings']);
 applyAppearance(store.get());
 
+// ---- the web version (docs/WEB.md) -------------------------------------------------------------
+// Desktop-only actions keep their keys and names, but say where they are instead of running: their buttons are hidden
+// (web/web.css), and a key or a remap reaches only these words. Defined after the engines, so these win.
+const WEB_DESKTOP_ONLY = Object.freeze({
+  'sounds.mine': 'My sounds adds and removes sounds on your Orba, so it is in the desktop app only.',
+  'sounds.listOrba': 'Listing the sounds on your Orba reads its files, so it is in the desktop app only.',
+  'view.drumkit': 'Drum kit sends sounds to your Orba, so it is in the desktop app only.',
+  'songs.saveFromOrba': 'Saving the song on your Orba reads its files, so it is in the desktop app only.',
+  'capture.openFolder': 'This page saves files as downloads: they are in your Downloads folder.',
+  'capture.revealLast': 'This page saves files as downloads: they are in your Downloads folder.',
+  'history.showSaved': 'This page saves files as downloads: they are in your Downloads folder.',
+  'looper.revealObservations': 'The looper notes stay in this browser; the desktop app keeps them as a file.',
+  // A page cannot set the browser's zoom: the browser's own keys do it (Settings says so).
+  'settings.uiScale.set': 'Hold Ctrl and press + or − to change the size of this page. Ctrl and 0 puts it back.',
+  'settings.uiScale.up': 'Hold Ctrl and press + to make this page bigger.',
+  'settings.uiScale.down': 'Hold Ctrl and press − to make this page smaller.',
+  'settings.uiScale.reset': 'Hold Ctrl and press 0 to put this page back to its usual size.',
+});
+function installWebOnly() {
+  for (const [id, words] of Object.entries(WEB_DESKTOP_ONLY)) {
+    const had = actions.get(id);
+    def({ id, label: had?.label || (id === 'view.drumkit' ? 'Show Drum kit' : id), group: had?.group || 'Screens', burstMs: 150, noKey: had?.noKey, external: had?.external, run: () => ui.status(words, 'warn') });
+  }
+  // Files dropped on the page (web-host.js): MIDI files for Songs, sound files for Pads. An open list of them shows them at once.
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  document.addEventListener('orba:dropped', async e => {
+    const { audio = 0, midi = 0, skipped = [] } = e.detail || {};
+    const got = [midi ? `${plural(midi, 'MIDI file')} for Songs (Play a MIDI file)` : '', audio ? `${plural(audio, 'sound file')} for Pads` : ''].filter(Boolean);
+    const left = skipped.length ? ` Not used: ${skipped.slice(0, 3).join(', ')}${skipped.length > 3 ? '…' : ''} (only MIDI files up to 2 MB and sound files up to 50 MB).` : '';
+    // The open list first (its own count line), then what was added, so that line is the one left showing.
+    const sg = store.get().songs;
+    const ps = ctx.engines.pads?.screen;
+    try {
+      if (midi && sg?.step === 'midi' && sg.midi?.folder === 'dropped') await actions.run('songs.midiFolder', { key: 'dropped' }, { source: 'click' });
+      if (audio && ps?.step === 'list' && ps.src === 'dropped') await actions.run('pads.source', { key: 'dropped' }, { source: 'click' });
+    } catch (err) { console.error('dropped files', err); }
+    ui.status(got.length ? `Added ${got.join(' and ')}.${left}` : `Nothing was added.${left}`, got.length ? 'info' : 'warn');
+  });
+}
+
 // ---- engines, library, device ------------------------------------------------------------
 // SPEC 5.1, simulated runs only: MockConn1 (--mock-connect) goes to main before the first library scan,
 // and the engine copies it onto the simulated Orba (=orba|checked); --mock-sounds seeds the sound store.
@@ -483,6 +541,7 @@ if (flags.mock && flags.mockReadonly) {
 for (const eng of ENGINES) {
   try { ctx.engines[eng.id] = await eng.install(ctx); } catch (e) { console.error('engine', eng.id, e); }
 }
+if (web) installWebOnly();
 refreshActionKeys();
 showView(store.get().ui.view);
 paintChrome(store.get());

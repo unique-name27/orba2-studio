@@ -10,8 +10,9 @@
 //             Main: Play it.
 // A press that cannot run now is hidden, and the line in its place says why. Everything runs through songs.* actions.
 import { keyText, loopParts } from '../../core/artisong.js';
-import { EAR_NOTE, NOTES_ONLY, SAVE_NOT_TRIED, whenText } from '../engines/songs.js';
+import { EAR_NOTE, NOTES_ONLY, SAVE_NOT_TRIED, NO_DROPPED_MIDI, whenText } from '../engines/songs.js';
 import { prettyKey } from '../input.js';
+import { savedPlace } from '../place.js';
 
 const ROW_H = 88, FILE_H = 72, LANE_H = 92, GAP = 8;
 const PART_ORDER = ['drum', 'bass', 'chord', 'lead'];
@@ -58,6 +59,8 @@ function mainSpot(s) {
   if (play?.kind === 'setup') return h('p', { class: 'sg-why', role: 'status' }, 'Setting up the song on your Orba…');
   const st = s.songs.step;
   if (st === 'list') {
+    // The web version never reads the Orba's files, so there is no Save my Orba's song (docs/WEB.md).
+    if (ctx.flags?.web) return btn('main', 'Play a MIDI file', run('songs.midi'), { cls: 'primary big sg-mainbtn' });
     const why = eng.saveWhy();
     return why ? h('p', { class: 'sg-why' }, `Save my Orba’s song: ${why}`) : btn('main', 'Save my Orba’s song', run('songs.saveFromOrba'), { cls: 'primary big sg-mainbtn', title: 'Read the song on your Orba and keep a dated copy on this PC' });
   }
@@ -101,14 +104,18 @@ function listStep(s, body, head, left) {
   const counts = sg.rows.length ? `${plural(sg.rows.length, 'song')} on this PC` : '';
   head.sub.textContent = sg.scan.phase === 'scanning' ? 'Looking for songs on this PC…'
     : sg.scan.phase === 'failed' ? sg.scan.error
+    : ctx.flags?.web ? 'Play a MIDI file on your Orba: drag it from your computer onto this page, then press Play a MIDI file.'
     : `${counts}${counts ? '. ' : ''}Press a song to see it, play it on your Orba or save it as a MIDI file.`;
-  head.tools.append(btn('tomidi', 'Play a MIDI file', run('songs.midi')), btn('rescan', 'Look again', run('songs.rescan'), { title: 'Look for songs on this PC again' }));
+  // The web version has no song list (it cannot read this computer's folders): Play a MIDI file is its main button.
+  if (!ctx.flags?.web) head.tools.append(btn('tomidi', 'Play a MIDI file', run('songs.midi')), btn('rescan', 'Look again', run('songs.rescan'), { title: 'Look for songs on this PC again' }));
   const list = h('div', { class: 'sg-list', role: 'list', 'aria-label': 'Songs on this PC' });
   body.append(list);
   if (sg.scan.phase !== 'done' && !sg.rows.length) {
     list.append(h('div', { class: 'empty sg-empty' }, sg.scan.phase === 'failed' ? 'The songs could not be read. Press Look again.' : 'Looking for songs…'));
   } else if (!sg.rows.length) {
-    list.append(h('div', { class: 'empty sg-empty' }, 'No Orba songs on this PC yet. Artiphon Connect keeps them in Documents › Artiphon › Common › Songs. Save my Orba’s song keeps a copy of the song on your Orba here.'));
+    list.append(h('div', { class: 'empty sg-empty' }, ctx.flags?.web
+      ? 'This page cannot see the Orba songs on this computer: the desktop app plays those. You can play a MIDI file here: drop one on this page.'
+      : 'No Orba songs on this PC yet. Artiphon Connect keeps them in Documents › Artiphon › Common › Songs. Save my Orba’s song keeps a copy of the song on your Orba here.'));
   }
   const n = eng.pageCount(sg.rows.length, sg.pageSize);
   const page = Math.min(sg.page, n - 1);
@@ -151,7 +158,7 @@ function songStep(s, body, head, left, mid) {
   for (const pr of song.problems.slice(0, 2)) notes.push(pr);
   body.append(h('div', { class: 'sg-notes' }, ...notes.map(t => h('p', {}, t))));
   left.append(btn('back', 'Back', run('songs.back'), { aria: 'Back to the song list' }));
-  if (row.loops) mid.append(btn('savemidi', 'Save as MIDI file', run('songs.saveMidi'), { title: 'Save the loops as a MIDI file in Documents › Orba 2 Studio › Songs as MIDI' }));
+  if (row.loops) mid.append(btn('savemidi', 'Save as MIDI file', run('songs.saveMidi'), { title: `Save the loops as a MIDI file in ${savedPlace(ctx.flags, 'Songs as MIDI')}` }));
   else mid.append(h('p', { class: 'sg-mid-why' }, 'No loops, so there is no MIDI file to save.'));
   return null;
 }
@@ -170,7 +177,8 @@ function midiStep(s, body, head, left) {
   const { h } = ctx.ui;
   const m = s.songs.midi;
   head.title.textContent = 'Play a MIDI file';
-  head.sub.textContent = 'Press a folder. The app shows the MIDI files in it and in the folders inside it (two levels).';
+  head.sub.textContent = ctx.flags?.web ? 'Drag a MIDI file (.mid) from your computer onto this page, then press Dropped on this page.'
+    : 'Press a folder. The app shows the MIDI files in it and in the folders inside it (two levels).';
   const folders = h('div', { class: 'sg-folders', role: 'group', 'aria-label': 'Folders' });
   for (const [key, label] of eng.MIDI_FOLDERS) {
     const b = btn(`folder:${key}`, label, run('songs.midiFolder', { key }), { cls: m.folder === key ? 'on' : '' });
@@ -182,7 +190,7 @@ function midiStep(s, body, head, left) {
   body.append(list);
   if (m.phase === 'listing') list.append(h('div', { class: 'empty sg-empty' }, 'Looking…'));
   else if (m.phase === 'failed') list.append(h('div', { class: 'empty sg-empty' }, m.error || 'This folder could not be read.'));
-  else if (m.phase === 'listed' && !m.files.length) list.append(h('div', { class: 'empty sg-empty' }, 'No MIDI files here. Press another folder.'));
+  else if (m.phase === 'listed' && !m.files.length) list.append(h('div', { class: 'empty sg-empty' }, m.folder === 'dropped' ? NO_DROPPED_MIDI : 'No MIDI files here. Press another folder.'));
   const n = eng.pageCount(m.files.length, m.pageSize);
   const page = Math.min(m.page, n - 1);
   for (const f of m.files.slice(page * m.pageSize, (page + 1) * m.pageSize)) {
