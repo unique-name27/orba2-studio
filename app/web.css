@@ -1,0 +1,19 @@
+/* The web version's start screen (web-host.js startScreen). Square and flat, the app's own colors (look.css). */
+.ws { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center; padding: 24px; background: var(--bg); overflow-y: auto; }
+.ws-box { width: min(560px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.ws-title { margin: 0; font-size: 30px; }
+.ws-lead { margin: 0; font-size: 19px; color: var(--text); }
+.ws-box p { margin: 0; color: var(--text-2); }
+.ws-msg { min-height: 3em; color: var(--warn) !important; }
+.ws-msg:empty { visibility: hidden; }
+.ws-main { width: 100%; }
+.ws-demo { align-self: flex-start; }
+.ws-note { font-size: 14px; color: var(--text-3) !important; border-top: 1px solid var(--line); padding-top: 12px; }
+
+/* Desktop-only buttons (app.js WEB_DESKTOP_ONLY): not on the web page. Their keys say where they are instead. */
+:root[data-web] button[data-action="sounds.mine"],
+:root[data-web] button[data-action="sounds.listOrba"],
+:root[data-web] button[data-action="capture.openFolder"],
+:root[data-web] button[data-action="capture.revealLast"],
+:root[data-web] button[data-action="history.showSaved"],
+:root[data-web] button[data-action="looper.revealObservations"] { display: none !important; }

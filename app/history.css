@@ -1,0 +1,72 @@
+/* Note history additions (package history): the entry row, the piano roll with its beat cuts and the sound
+   recorder (history-view.js). Loaded after look.css; view styles come later still, so rules are #main-prefixed.
+   Square and flat like the rest: no rounded corners, no shadows, no glow. Each part has the app's own part colour
+   (look.css), the same as on the dock and every other screen, so a colour always means the same part. */
+
+#main .cv-page[hidden], #main .hx-screen[hidden], #main .hx-screen [hidden] { display: none !important; }
+#main .hx-gone { visibility: hidden; }
+
+/* ---- the entry row on the take list ---- */
+#main .hx-entry { margin: 0 0 14px; }
+#main .hx-entry-btns { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--gap); }
+#main .hx-entry-btns .btn { min-height: 72px; font-size: 18px; padding: 0 12px; }
+#main .hx-entry-btns .btn > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#main .hx-entry-note { margin: 8px 0 0; color: var(--text-2); font-size: 15px; }
+
+/* the "Take N" cell of a take row opens its notes */
+#main .hx-takebtn { all: unset; box-sizing: border-box; display: flex; flex-direction: column; justify-content: center; min-width: 0;
+  min-height: 64px; height: 64px; padding: 0 8px; margin-left: -8px; cursor: pointer; border: 1px solid transparent; }
+#main .hx-takebtn:hover { border-color: var(--edge); background: var(--panel); }
+#main .hx-takebtn:focus-visible { outline: 3px solid var(--focus); outline-offset: 0; }
+#main .hx-takebtn b { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+
+/* ---- a sub-screen fills the screen area, the main button bottom right ---- */
+#main .view:has(> .hx-screen:not([hidden])) { height: 100%; }
+#main .hx-screen { display: flex; flex-direction: column; gap: 12px; height: 100%; min-height: 380px; min-width: 0; }
+#main .hx-top .h1 { margin: 0; }
+#main .hx-top .h1:focus { outline: none; }
+#main .hx-info { margin: 4px 0 0; color: var(--text-2); font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .hx-foot { display: flex; align-items: center; gap: var(--gap); flex-wrap: wrap; margin-top: auto; }
+#main .hx-foot .hx-why { flex: 1 1 160px; min-width: 0; margin: 0; color: var(--text-2); font-size: 14px; }
+#main .hx-main { min-height: 84px; min-width: 220px; font-size: 20px; margin-left: auto; }
+#main .hx-main.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+/* the roll */
+#main .hx-rollbox { flex: 1 1 auto; min-height: 150px; position: relative; border: 1px solid var(--line); }
+#main .hx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+#main .hx-cuts { display: grid; gap: 8px; }
+#main .hx-cut { display: grid; grid-template-columns: minmax(0, 1fr) 200px 200px; align-items: center; gap: var(--gap); min-width: 0; }
+#main .hx-cutlbl { min-width: 0; }
+#main .hx-cutlbl b { display: block; font-size: 17px; }
+#main .hx-cutlbl small { display: block; color: var(--text-2); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* the recorder */
+#main .hx-rec .hx-info { white-space: normal; max-height: 42px; }
+#main .hx-recbody { flex: 1 1 auto; display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 24px; min-height: 0; }
+#main .hx-inputs { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+#main .hx-inhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+#main .hx-inhead b { font-size: 17px; }
+#main .hx-inlist { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; overflow: auto; min-height: 0; align-content: start; }
+#main .hx-input { justify-content: flex-start; text-align: left; padding: 0 14px; min-width: 0; }
+#main .hx-input > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#main .hx-inwhy { margin: 0; color: var(--text-2); font-size: 14px; }
+#main .hx-inwhy.warn { color: var(--warn); }
+#main .hx-readout { display: flex; flex-direction: column; gap: 10px; min-width: 0; border-left: 1px solid var(--line); padding-left: 24px; }
+#main .hx-clock { font: 600 48px/1 var(--font-display); }
+#main .hx-level { height: 14px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; }
+#main .hx-level > i { display: block; height: 100%; width: 0; background: var(--ok); }
+#main .hx-level.hot > i { background: var(--warn); }
+#main .hx-state { margin: 0; font-size: 16px; font-weight: 600; }
+#main .hx-last { margin: 0; color: var(--text-2); font-size: 14px; }
+
+/* narrow (a big UI scale): one column, smaller labels */
+@media (max-width: 700px) {
+  #main .hx-entry-btns { grid-template-columns: minmax(0, 1fr); }
+  #main .hx-recbody { grid-template-columns: minmax(0, 1fr); }
+  #main .hx-readout { border-left: 0; padding-left: 0; border-top: 1px solid var(--line); padding-top: 10px; }
+  #main .hx-inlist { grid-template-columns: minmax(0, 1fr); }
+  #main .hx-cut { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); }
+  #main .hx-cut .btn { min-width: 0; padding: 0 8px; }
+  #main .hx-main { min-width: 0; flex: 1 1 100%; }
+  #main .hx-info { white-space: normal; }
+}

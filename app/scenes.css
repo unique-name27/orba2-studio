@@ -1,0 +1,91 @@
+/* Scenes package: the set list on the Scenes screen (views/scenes-setlist.js), the Next in set list button on the
+   Looper Remote (remote.js) and the Hands-free gestures section of Settings (views/scenes-gestures.js).
+   Loaded after look.css in index.html and remote.html. Square and flat, the app's one font, no shadows.
+   View styles are injected after this file, so the screen rules are prefixed with #main. */
+
+/* ---- the set list frame: one step, main button at the bottom right ---------------------------- */
+#main > .view:has(> .sl) { height: 100%; }
+#main .sl { height: 100%; min-height: 440px; display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 14px; }
+#main .sl [hidden] { display: none !important; }
+#main .sl .sl-gone { visibility: hidden; }
+#main .sl-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; }
+#main .sl-titles { min-width: 0; }
+#main .sl-head .h1 { margin: 0; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .sl-kick { margin: 2px 0 0; font-size: 15px; line-height: 20px; color: var(--text-2); }
+#main .sl-back { min-width: 170px; }
+#main .sl-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; min-height: 0; }
+
+#main .sl-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: hidden; }
+#main .sl-listhead { font: 600 15px/24px var(--font); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .sl-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; border-top: 1px solid var(--line); }
+#main .sl-rows > li { min-width: 0; }
+#main .sl-row { display: grid; grid-template-columns: 40px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px;
+  padding: 0 12px 0 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; }
+#main .sl-num { font: 600 17px var(--font); color: var(--text-3); text-align: right; }
+#main .sl-name { min-width: 0; font: 600 17px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .sl-tag { padding: 2px 8px; border: 1px solid var(--edge); font: 600 13px/18px var(--font); color: var(--text-2); white-space: nowrap; }
+#main .sl-row.now { background: var(--panel); border-left: 3px solid var(--accent); }
+#main .sl-row.now .sl-tag { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+#main .sl-row.next .sl-tag { border-color: var(--lit); color: var(--text); }
+#main .sl-row.warn .sl-tag { color: var(--warn); border-color: var(--warn); }
+#main .sl-row.warn .sl-name { color: var(--text-2); }
+/* arrange: each row is a 64 px button; the picked one has a solid light edge */
+#main .sl-pickrow { width: 100%; min-height: var(--target); margin: 0 0 6px; border: 1px solid var(--edge); background: var(--panel); cursor: pointer; }
+#main .sl-pickrow:hover { background: var(--panel-2); }
+#main .sl-pickrow.picked { border: 2px solid var(--lit); background: var(--panel-2); }
+#main .sl-rows:has(.sl-pickrow) { border-top: 0; }
+#main .sl-pager { margin-top: 4px; }
+#main .sl-pager .btn { width: 100%; min-width: 0; }
+#main .sl-empty { padding: 24px; text-align: left; font-size: 16px; }
+
+#main .sl-side { min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 10px; }
+#main .sl-now { padding: 0 0 12px; border-bottom: 1px solid var(--line); min-width: 0; }
+#main .sl-now .k { display: block; font: 600 15px/20px var(--font); color: var(--text-3); }
+#main .sl-now b { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font: 600 22px/28px var(--font); overflow-wrap: anywhere; }
+#main .sl-now p { margin: 4px 0 0; font-size: 15px; line-height: 20px; color: var(--text-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+#main .sl-now p.bad { color: var(--danger); }
+#main .sl-group { display: grid; gap: 10px; }
+#main .sl-pair { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+#main .sl-side .btn { width: 100%; min-width: 0; padding: 0 12px; }
+#main .sl-small { margin: 0; font-size: 14px; line-height: 19px; color: var(--text-3); }
+#main .sl-spacer { flex: 1 1 auto; min-height: 0; }
+/* The main button: the lit key (as My sounds' main button). */
+#main .btn.sl-main { flex: none; min-height: 96px; height: 96px; justify-content: space-between; padding: 0 18px; background: var(--lit); color: var(--lit-ink); border: 2px solid var(--lit); }
+#main .btn.sl-main:hover:not([aria-disabled="true"]) { background: var(--text); border-color: var(--text); }
+#main .btn.sl-main .sl-lab { min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; font-size: 20px; }
+#main .btn.sl-main .sl-lab b { font: 600 20px/24px var(--font); }
+#main .btn.sl-main .sl-lab small { max-width: 100%; font: 600 15px/20px var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .btn.sl-main .kb { flex: none; font: 600 14px var(--font); opacity: .8; }
+#main .sl-why { flex: none; min-height: 96px; display: flex; align-items: center; padding: 10px 14px; border: 1px dashed var(--edge); color: var(--text-2); font-size: 15px; line-height: 20px; }
+@media (max-width: 720px) {
+  #main .sl { height: auto; min-height: 0; }
+  #main .sl-body { grid-template-columns: minmax(0, 1fr); }
+  #main .sl-side { order: -1; }
+  #main .sl-spacer { display: none; }
+  #main .sl-head { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* ---- All scenes: the set list button in the header, Add to the set list in the preview ---------- */
+#main .scn-steps .sl-open { grid-column: 1 / -1; }
+#main .sl-addrow { display: grid; gap: 6px; }
+#main .sl-addrow[hidden], #main .sl-addrow [hidden] { display: none !important; }
+#main .sl-addrow .btn { width: 100%; }
+#main .sl-addrow p { margin: 0; font-size: 15px; color: var(--text-2); }
+
+/* ---- Settings: Hands-free gestures --------------------------------------------------------------- */
+#main .gx .gx-note { margin: 0 0 12px; max-width: 90ch; }
+#main .gx .set-card + .gx-note { margin: 12px 0 0; }
+
+/* ---- Looper Remote: Next in set list, a full-width row at the bottom while the set list has scenes -------
+   Every Remote button stays at least 120 px (remote.html). With the set list the six go 3 across, so three rows of
+   120 px fit the default 440 x 600 window; the first six keep their order (Record top left). In a window too
+   narrow for 3 across they stay 2 across and the pad scrolls rather than shrink a button. */
+#pad.has-set { grid-template-columns: repeat(3, minmax(120px, 1fr)); grid-template-rows: repeat(3, minmax(120px, 1fr)); overflow-y: auto; overflow-x: hidden; }
+@media (max-width: 399px) { #pad.has-set { grid-template-columns: repeat(2, minmax(120px, 1fr)); grid-template-rows: repeat(4, minmax(120px, 1fr)); } }
+#pad .rbtn[hidden] { display: none; }
+#pad.has-set .rbtn { gap: 4px; }
+#pad.has-set .rbtn .ic { font-size: 34px; }
+#pad .rbtn.setlist { grid-column: 1 / -1; min-height: 120px; flex-direction: row; justify-content: flex-start; gap: 16px; padding: 8px 18px; text-align: left; }
+#pad .rbtn.setlist .ic { font-size: 30px; }
+#pad .rbtn.setlist small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#pad .rbtn.setlist > span:last-child { min-width: 0; }

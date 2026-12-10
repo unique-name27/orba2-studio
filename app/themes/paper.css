@@ -1,0 +1,371 @@
+/* Orba 2 Studio: "paper" theme (design trial, loaded after styles.css with --theme=paper).
+   Warm off-white paper, near-black ink, black primary buttons, one blue accent for selection and
+   focus. Flat and typographic: hairline rules instead of boxes, sentence case, one small radius.
+   Targets stay 64 px; every color is a token so data-contrast="high" keeps working. */
+
+:root {
+  --bg: #f6f3ec;
+  --bg-2: #f6f3ec;
+  --panel: #fdfbf7;          /* raised paper: inputs, dialogs */
+  --panel-2: #ebe6dc;        /* flat fill: buttons, chips */
+  --line: #dcd6ca;           /* hairline */
+  --text: #1b1a17;
+  --text-2: #4d4940;
+  --text-3: #68635a;
+  --accent: #2446c7;
+  --accent-ink: #ffffff;
+  --ok: #1a6e42;
+  --warn: #975600;
+  --danger: #b5271c;
+  --focus: #2446c7;
+  --drum: #e2683c;
+  --bass: #c48d12;
+  --chord: #2a9e90;
+  --lead: #9271e8;
+  --radius: 8px;
+  --radius-sm: 8px;
+  --gap: 16px;
+  --target: 64px;
+
+  /* theme tokens, all derived so high contrast follows */
+  --ink: var(--text);                    /* primary button */
+  --on-ink: var(--bg);
+  --on-part: #141310;                    /* text on a part-colored fill (>= 4.7:1 on all four) */
+  --on-danger: #ffffff;
+  --fill: var(--panel-2);
+  --fill-hover: color-mix(in srgb, var(--text) 9%, var(--panel-2));
+  --sel-bg: color-mix(in srgb, var(--text) 6%, var(--bg));
+  --line-strong: color-mix(in srgb, var(--text) 38%, var(--bg));
+  --danger-tint: color-mix(in srgb, var(--danger) 9%, var(--bg));
+  --warn-tint: color-mix(in srgb, var(--warn) 8%, var(--bg));
+  --btn-border: transparent;
+  --scrim: rgba(27, 26, 23, .38);
+  color-scheme: light;
+}
+/* High contrast: base styles.css sets the surfaces and text; these are the extra tokens. */
+:root[data-contrast="high"] {
+  --accent-ink: #000;
+  --ok: #5fd39a; --warn: #ffb648; --danger: #ff6b6b;
+  --on-danger: #000;
+  --btn-border: var(--line);
+  --line-strong: var(--line);
+  --fill-hover: #2a2a2a;
+  --sel-bg: #1c1c1c;
+  --scrim: rgba(0, 0, 0, .75);
+  color-scheme: dark;
+}
+
+html, body { font: 16px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+/* ---- shell ------------------------------------------------------------------------------ */
+#brand { gap: 0; padding: 0 22px; background: var(--bg); border-bottom: 1px solid var(--line); }
+#brand .logo { display: none; }                      /* decorative */
+#brand .title { font: 600 17px/1.2 var(--font-display); letter-spacing: 0; }
+#brand .title small { margin-top: 1px; font: 14px/1.2 var(--font); color: var(--text-3); }
+
+#header { gap: 0; padding: 0 8px 0 0; background: var(--bg); border-bottom: 1px solid var(--line); }
+.slot { height: 40px; gap: 8px; padding: 0 18px; border-radius: 0; background: transparent; }
+#header .slot + .slot { border-left: 1px solid var(--line); }
+.slot .k { font-size: 15px; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+.slot .v { font-size: 16px; font-weight: 600; }
+.dot { width: 10px; height: 10px; }
+#statusLine { font-size: 16px; color: var(--text-2); }
+
+#nav { background: var(--bg); border-right: 1px solid var(--line); padding: 8px 10px 8px; gap: 6px; }
+#nav .nav-list { gap: 2px; padding: 2px; }
+#nav button { grid-template-columns: minmax(0, 1fr) auto; gap: 10px; padding: 0 14px 0 16px; border-radius: var(--radius-sm); color: var(--text-2); font-size: 16px; }
+#nav button .ic { display: none; }                   /* decorative glyphs */
+#nav button .kb { font: 13px var(--mono); color: var(--text-3); }
+#nav button:hover { background: var(--sel-bg); color: var(--text); }
+#nav button[aria-current="page"] { background: var(--sel-bg); color: var(--text); font-weight: 600; box-shadow: inset 3px 0 0 var(--accent); }
+#nav button[aria-current="page"] .kb { color: var(--text-2); }
+
+#nav #dockExtra { padding: 0 2px; }
+#nav #dockExtra .btn { border: 2px solid var(--btn-border); background: var(--danger-tint); color: var(--danger); font-weight: 700; }
+#nav #dockExtra .btn:hover { background: color-mix(in srgb, var(--danger) 16%, var(--bg)); }
+#nav #dockExtra .btn .kb { color: var(--danger); opacity: .8; }
+
+#nav .mode { margin: 0 2px; padding: 10px 6px 0; border-radius: 0; background: var(--bg); border-top: 1px solid var(--line); font-size: 15px; line-height: 1.35; color: var(--text-2); }
+#nav .mode b { font-size: 15px; color: var(--text); }
+#nav .mode.ctl { padding-block: 0; border-top: 0; border-block: 8px solid var(--bg); box-shadow: 0 -1px 0 var(--line); }
+
+#main { padding: 28px 34px 32px; }
+#dock { gap: 10px; padding: 0 16px; background: var(--bg); border-top: 1px solid var(--line); }
+
+/* ---- buttons ---------------------------------------------------------------------------- */
+.btn { border: 2px solid var(--btn-border); border-radius: var(--radius-sm); background: var(--fill); color: var(--text); font-weight: 600; }
+.btn:hover:not(:disabled):not([aria-disabled="true"]) { border-color: var(--btn-border); background: var(--fill-hover); }
+.btn:disabled, .btn[aria-disabled="true"] { opacity: .5; }
+.btn.primary { background: var(--ink); color: var(--on-ink); border-color: var(--btn-border); }
+.btn.primary:hover:not(:disabled):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--ink) 84%, var(--bg)); }
+.btn.danger { background: var(--fill); color: var(--danger); border-color: var(--btn-border); }
+.btn.danger:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--danger-tint); }
+.btn.on { background: var(--accent); color: var(--accent-ink); border-color: var(--btn-border); box-shadow: none; }
+.btn.on:hover:not(:disabled):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--accent) 88%, var(--text)); }
+.btn .kb { font: 13px var(--mono); opacity: .62; }
+.btn.big { min-height: 84px; font-size: 18px; }
+/* Record: a red dot on a neutral button; solid red only while it is recording. */
+.btn.rec { background: var(--fill); color: var(--text); border-color: var(--btn-border); }
+.btn.rec > span:first-child::first-letter { color: var(--danger); }
+.btn.rec .sym { color: var(--danger); }
+.btn.rec.on { background: var(--danger); color: var(--on-danger); }
+.btn.rec.on > span:first-child::first-letter, .btn.rec.on .sym { color: var(--on-danger); }
+
+/* ---- type and structure ----------------------------------------------------------------- */
+.h1 { font: 600 28px/1.2 var(--font-display); letter-spacing: -.2px; margin: 0 0 6px; }
+.sub { color: var(--text-2); margin: 0 0 26px; max-width: 78ch; }
+.section { margin: 0 0 30px; padding-top: 18px; border-top: 1px solid var(--line); }
+.section > h2 { font: 600 17px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; margin: 0 0 14px; }
+.card { background: transparent; border: 0; border-radius: 0; padding: 0; }
+:root[data-contrast="high"] .card { border: 1px solid var(--line); padding: 14px; }
+
+.stepper { gap: 6px; border: 0; border-radius: 0; overflow: visible; }
+.stepper button { border: 2px solid var(--btn-border); border-radius: var(--radius-sm); background: var(--fill); color: var(--text); font-size: 26px; }
+.stepper button:hover:not(:disabled):not([aria-disabled="true"]) { background: var(--fill-hover); }
+.stepper button:focus-visible { outline-offset: 3px; }
+.stepper .val { background: transparent; font: 600 24px/1.1 var(--font-display); font-variant-numeric: tabular-nums; }
+.stepper .val small { font: 14px var(--font); color: var(--text-3); margin-top: 2px; }
+
+.chips { gap: 8px; }
+.chip { border-radius: var(--radius-sm); border: 2px solid var(--btn-border); background: var(--fill); color: var(--text); font-weight: 600; }
+.chip:hover { background: var(--fill-hover); }
+.chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--btn-border); }
+
+/* Parts: the color is a dot by the name; the selected part is filled with its color. */
+.tile { min-height: 140px; padding: 18px 18px 16px; border: 2px solid var(--btn-border); border-radius: var(--radius); background: var(--fill); gap: 4px; }
+.tile:hover { background: var(--fill-hover); }
+.tile::before { inset: auto; top: 23px; left: 18px; width: 12px; height: 12px; border-radius: 50%; }
+.tile[aria-pressed="true"]::before { background: var(--on-part); }
+.tile[aria-pressed="true"] { background: var(--part, var(--accent)); color: var(--on-part); border-color: var(--btn-border); box-shadow: none; }
+.tile .tname { padding-left: 22px; font: 600 15px/1.4 var(--font); color: var(--text-2); text-transform: none; letter-spacing: 0; }
+.tile .tsound { font: 600 21px/1.25 var(--font-display); }
+.tile .tmeta { color: var(--text-2); font-size: 15px; }
+.tile .kb { top: 16px; right: 16px; font: 13px var(--mono); color: var(--text-3); }
+.tile[aria-pressed="true"] .tname, .tile[aria-pressed="true"] .tmeta, .tile[aria-pressed="true"] .kb { color: var(--on-part); }
+.tile[aria-pressed="true"] .activity { background: var(--on-part); }
+.activity { width: 12px; height: 12px; right: 16px; bottom: 16px; }
+/* Part name labels elsewhere (Play > Quantize): a dot instead of colored text. */
+#main .grid > .tname { display: flex; align-items: center; gap: 10px; color: var(--text) !important; font-size: 16px; }
+#main .grid > .tname::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--part); }
+
+.meter { height: 8px; border-radius: 4px; background: var(--panel-2); }
+.meter > i { background: var(--text); }
+
+.modal-back { background: var(--scrim); }
+.modal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 28px; box-shadow: 0 18px 50px rgba(27, 26, 23, .18); }
+.modal h3 { font: 600 22px var(--font-display); }
+.modal p { color: var(--text-2); }
+
+.empty { color: var(--text-2); border: 1px dashed var(--line-strong); border-radius: var(--radius); background: transparent; }
+.kbd { font: 13px var(--mono); background: var(--panel-2); color: var(--text); border-radius: 4px; }
+table.data { font-size: 15px; }
+table.data th, table.data td { border-bottom: 1px solid var(--line); }
+table.data th { color: var(--text-3); font-weight: 600; }
+
+/* ---- dock ------------------------------------------------------------------------------- */
+/* Part buttons get an inline colored border from app.js; the color moves to a dot. */
+#dock .btn[class*="part-"] { border-color: var(--btn-border) !important; }
+#dock .btn[class*="part-"]::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--part); }
+#dock .btn[class*="part-"].on { background: var(--part); color: var(--on-part); }
+#dock .btn[class*="part-"].on::before { background: var(--on-part); }
+#dock .slot { padding: 0 14px; }
+#dock .slot .k { color: var(--text-3); }
+
+/* ---- Sounds ----------------------------------------------------------------------------- */
+#main .snd-head { margin: 0 0 18px; gap: 18px; }
+#main .snd-libline { color: var(--text-2); }
+#main .snd-bar { gap: 12px; margin: 0 0 14px; }
+#main .snd-tabs .chip { border-color: var(--btn-border); display: inline-flex; align-items: center; justify-content: center; gap: 10px; }
+#main .snd-tabs .chip::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--part); }
+#main .snd-tabs .chip[aria-checked="true"] { background: var(--part); color: var(--on-part); }
+#main .snd-tabs .chip[aria-checked="true"]::before { background: var(--on-part); }
+#main .snd-search input { border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
+#main .snd-search input::placeholder { color: var(--text-3); }
+#main .snd-search input:focus { border-color: var(--focus); }
+#main .snd-search input:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+#main .snd-tags { padding-left: 12px; border-left: 1px solid var(--line); }
+#main .snd-tags .snd-more { border-style: solid; color: var(--text-2); }
+#main .snd-body { gap: 26px; }
+#main .snd-pager { margin: 0 0 14px; }
+#main .snd-pageinfo { color: var(--text-2); font-weight: 600; }
+#main .snd-card { border: 0; border-radius: var(--radius-sm); background: transparent; }
+#main .snd-card.sel { border: 0; box-shadow: none; }
+#main .snd-main { border-radius: var(--radius-sm); }
+#main .snd-main:focus-visible { outline-offset: 3px; }
+#main .snd-cover { border-radius: var(--radius-sm); background: var(--panel-2); }
+#main .snd-card.sel .snd-cover { box-shadow: 0 0 0 3px var(--bg), 0 0 0 5px var(--accent); }
+/* The chosen sound: its name plate turns accent, like a selected file label. */
+#main .snd-text { margin-top: 6px; padding: 4px 6px 5px; border-radius: 4px; }
+#main .snd-card.sel .snd-text { background: var(--accent); color: var(--accent-ink); }
+#main .snd-card.sel .snd-tagline { color: var(--accent-ink); opacity: .85; }
+#main .snd-name { font-size: 15px; font-weight: 600; }
+#main .snd-tagline { font-size: 13px; color: var(--text-3); min-height: 18px; }
+/* Cover captions: a dark caption reads on any cover; "Loaded" is the one that stands out. */
+#main .snd-badge { left: 5px; bottom: 5px; max-width: calc(100% - 10px); padding: 1px 6px; border: 0; border-radius: 4px; font-size: 12px; font-weight: 600; background: rgba(20, 19, 16, .78); color: #fff; }
+#main .snd-badge.onorba { color: #fff; }
+#main .snd-badge.libonly { color: #ffd59a; }
+#main .snd-badge.loaded { background: var(--accent); color: var(--accent-ink); }
+#main .snd-star span { width: 36px; height: 36px; background: color-mix(in srgb, var(--panel) 90%, transparent); color: var(--text-2); font-size: 19px; }
+#main .snd-star:hover span { background: var(--panel); color: var(--text); }
+#main .snd-star[aria-pressed="true"] span { color: var(--accent); }
+#main .snd-hint { color: var(--text-3); font-size: 15px; margin-top: 14px; }
+
+#main .snd-detail { gap: 12px; padding: 0 0 0 24px; border-left: 1px solid var(--line); }
+#main .snd-dtop { grid-template-columns: 120px minmax(0, 1fr); gap: 16px; }
+#main .snd-dcover { width: 120px; border-radius: var(--radius-sm); background: var(--panel-2); }
+#main .snd-dname { font: 600 22px/1.2 var(--font-display); }
+:root[data-contrast="high"] #main .snd-detail { padding: 14px; }
+#main .snd-dmeta { color: var(--text-2); font-size: 15px; }
+#main .snd-dbadge { padding: 3px 9px; border: 0; border-radius: 4px; font-size: 14px; font-weight: 600; background: var(--panel-2); color: var(--text); }
+#main .snd-dbadge.loaded { background: var(--ink); color: var(--on-ink); }
+#main .snd-dbadge.onorba { color: var(--text); }
+#main .snd-dbadge.libonly { color: var(--warn); }
+#main .snd-why { font-size: 15px; color: var(--text-2); }
+#main .snd-desc { color: var(--text-2); }
+#main .snd-detail h3 { margin: 10px 0 0; padding-top: 14px; border-top: 1px solid var(--line); font: 600 16px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .snd-gest { font-size: 15px; }
+#main .snd-small { font-size: 14px; color: var(--text-3); }
+
+/* ---- Mix -------------------------------------------------------------------------------- */
+#main .mx-top { gap: 20px; margin: 0 0 26px; }
+#main .mx-master { padding: 4px 0 4px 20px; border-left: 1px solid var(--line); }
+#main .mx-master .k { font-size: 15px; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+#main .mx-master .v { font: 600 26px/1.2 var(--font-display); }
+#main .mx-master .note { font-size: 14px; color: var(--text-2); }
+#main .mx-strips { gap: 26px; }
+#main .mx-strip { padding: 16px 0 0; border-top: 4px solid var(--part); gap: 12px; }
+:root[data-contrast="high"] #main .mx-strip { padding: 14px; border-top-width: 6px; }
+#main .mx-part { font: 600 16px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .mx-badge { font: 600 13px/14px var(--font); text-transform: none; letter-spacing: 0; padding: 4px 7px; border: 0; border-radius: 4px; background: var(--panel-2); color: var(--text-2); }
+#main .mx-badge.muted { color: var(--danger); border: 0; }
+#main .mx-badge.solo { color: var(--accent); border: 0; }
+#main .mx-badge.lock { color: var(--text); border: 0; }
+#main .mx-sound { font: 600 20px/1.25 var(--font-display); }
+#main .mx-info { font-size: 15px; line-height: 20px; height: 40px; color: var(--text-2); }
+#main .mx-pair .btn.on { background: var(--part); color: var(--on-part); border-color: var(--btn-border); box-shadow: none; }
+#main .mx-param { gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+#main .mx-param .stepper { gap: 6px; }
+#main .mx-quick { gap: 6px; }
+/* Quick levels are secondary to the stepper: outlined, not filled. */
+#main .mx-quick .chip { border-radius: var(--radius-sm); background: transparent; border: 1px solid var(--line-strong); }
+#main .mx-quick .chip:hover:not([aria-disabled="true"]) { background: var(--sel-bg); }
+#main .mx-quick .chip.on { background: var(--part); color: var(--on-part); border-color: var(--part); }
+#main .mx-foot { margin-top: 26px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--text-2); font-size: 15px; }
+
+/* ---- Looper ----------------------------------------------------------------------------- */
+#main .lv .chip.part-drum[aria-pressed="true"], #main .lv .chip.part-bass[aria-pressed="true"],
+#main .lv .chip.part-chord[aria-pressed="true"], #main .lv .chip.part-lead[aria-pressed="true"] { background: var(--part); color: var(--on-part); border-color: var(--btn-border); }
+#main .lv .chip[class*="part-"] { display: inline-flex; align-items: center; gap: 10px; }
+#main .lv .chip[class*="part-"]::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--part); }
+#main .lv .chip[class*="part-"][aria-pressed="true"]::before { background: var(--on-part); }
+/* The state band: hairlines above and below; an active phase shows as a colored top rule. */
+#main .lv-band { padding: 20px 0; border: 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0; background: transparent; }
+#main .lv-band[data-phase="countin"] { box-shadow: inset 0 3px 0 var(--accent); }
+#main .lv-band[data-phase="recording"], #main .lv-band[data-phase="overdub"] { box-shadow: inset 0 3px 0 var(--danger); }
+#main .lv-band[data-phase="closing"] { box-shadow: inset 0 3px 0 var(--warn); }
+:root[data-contrast="high"] #main .lv-band { border: 2px solid var(--line); padding: 18px 20px; }
+#main .lv-phase { font: 600 34px/1.1 var(--font-display); }
+#main .lv-tag { padding: 0; border: 0; border-radius: 0; font-size: 15px; font-weight: 600; color: var(--warn); }
+#main .lv-detail { font-size: 19px; font-weight: 600; }
+#main .lv-meter { height: 10px; border-radius: 5px; }
+#main .lv-facts { font-size: 15px; color: var(--text-2); }
+#main .lv-num { border-radius: var(--radius); background: var(--panel-2); }
+#main .lv-num b { font-weight: 600; color: var(--text-3); }
+#main .lv-num small { font-size: 14px; color: var(--text-2); text-transform: none; letter-spacing: 0; }
+#main .lv-num.accent { background: color-mix(in srgb, var(--accent) 14%, var(--panel-2)); }
+#main .lv-controls { margin: 22px 0 12px; }
+#main .lv-summary { color: var(--text-2); }
+#main .lv-opt h3 { margin: 0 0 10px; font: 600 16px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .lv-opt p, #main .lv-note { font-size: 15px; color: var(--text-2); }
+
+/* ---- Note history (capture) --------------------------------------------------------------- */
+/* Calm and plainly not a recorder: a grey MIDI light that blinks green on a note, never red. */
+#main .cv-band { padding: 18px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); border-radius: 0; gap: 16px; grid-template-columns: 28px minmax(0, 1fr); }
+:root[data-contrast="high"] #main .cv-band { border: 1px solid var(--line); padding: 18px; }
+#main .cv-rec { width: 12px; height: 12px; background: var(--line-strong); opacity: 1; }
+#main .cv-rec.hot { background: var(--ok); }
+#main .cv-title { font: 600 22px/1.2 var(--font-display); }
+#main .cv-facts { font-size: 17px; font-weight: 600; color: var(--text); }
+#main .cv-meter { height: 6px; border-radius: 3px; margin: 10px 0 8px; }
+#main .cv-meter > i { background: var(--text-3); }
+#main .cv-safety { font-size: 15px; color: var(--text-2); }
+#main .cv-saves { margin: 22px 0 18px; }
+#main .cv-saves .btn { font-size: 22px; font-weight: 600; }
+#main .cv-saves .btn .kb { font-size: 14px; }
+#main .cv-saves .btn .kb:empty { display: block; height: 20px; visibility: hidden; }   /* keeps all three labels on one line */
+#main .cv-last { padding: 4px 0 2px; }
+#main .cv-last .what b { font-size: 17px; font-weight: 600; }
+#main .cv-last .what small { font-size: 15px; color: var(--text-2); }
+#main .cv-banner { padding: 16px 18px; border: 0; border-radius: var(--radius); background: var(--warn-tint); box-shadow: inset 4px 0 0 var(--warn); }
+#main .cv-banner.done { background: color-mix(in srgb, var(--ok) 8%, var(--bg)); box-shadow: inset 4px 0 0 var(--ok); }
+:root[data-contrast="high"] #main .cv-banner { border: 2px solid var(--warn); }
+#main .cv-head .lbl { color: var(--text-2); font-weight: 600; }
+#main .cv-list { gap: 0; border-top: 1px solid var(--line); }
+#main .cv-take { border: 0; border-radius: 0; background: transparent; border-bottom: 1px solid var(--line); padding: 0 6px 0 14px; }
+#main .cv-take.open { box-shadow: inset 3px 0 0 var(--text-3); border-color: var(--line); }
+#main .cv-take.playing { box-shadow: inset 3px 0 0 var(--accent); border-color: var(--line); background: var(--sel-bg); }
+#main .cv-take.empty { background: transparent; border: 0; border-bottom: 1px dashed var(--line); }
+#main .cv-msg { color: var(--text-2); }
+#main .cv-cell b { font: 600 18px var(--font-display); }
+#main .cv-cell small { font-size: 14px; color: var(--text-3); }
+#main .cv-cell small.live { color: var(--text-2); }
+#main .cv-parts { font-size: 15px; color: var(--text-2); }
+#main .cv-parts i { width: 12px; height: 12px; }
+#main .cv-btns .btn.on { background: var(--accent); color: var(--accent-ink); }
+#main .cv-pager { margin-top: 14px; }
+#main .cv-pager .info { color: var(--text-2); }
+#main .cv-note { font-size: 15px; color: var(--text-2); }
+
+/* ---- Settings ---------------------------------------------------------------------------- */
+#main .set-card { padding: 0; }
+#main .set-row { padding: 16px 0; border-bottom: 1px solid var(--line); }
+#main .set-row:last-child { border-bottom: 0; }
+#main .set-row .lbl b { font-size: 17px; font-weight: 600; }
+#main .set-row .lbl small { font-size: 15px; color: var(--text-2); }
+#main .set-note { font-size: 15px; color: var(--text-2); }
+#main .set-warn { border: 0; border-radius: var(--radius); padding: 14px 16px; background: var(--warn-tint); box-shadow: inset 4px 0 0 var(--warn); }
+:root[data-contrast="high"] #main .set-warn { border: 2px solid var(--warn); }
+#main .km-table td.km-name code { font-size: 13px; color: var(--text-3); }
+#main .km-table td.km-key small { font-size: 13px; }
+#main .lib-root { border-bottom: 1px solid var(--line); }
+#main .lib-root code { font-size: 13px; color: var(--text-2); }
+#main .oc-cmd { background: var(--panel-2); border: 0; border-radius: var(--radius-sm); color: var(--text); }
+:root[data-contrast="high"] #main .oc-cmd { border: 1px solid var(--line); }
+
+/* ---- Scenes ------------------------------------------------------------------------------ */
+#main .scn-sechead h2 { font: 600 17px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .scn-count { color: var(--text-2); font-size: 15px; }
+#main .scn-input { border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
+#main .scn-input:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+#main .scn-tags { border-left: 1px solid var(--line); }
+#main .scn-card { border: 2px solid var(--btn-border); border-radius: var(--radius); background: var(--fill); }
+#main .scn-card:hover { border-color: var(--btn-border); background: var(--fill-hover); }
+#main .scn-card[aria-pressed="true"] { background: var(--sel-bg); border-color: var(--btn-border); box-shadow: inset 0 0 0 2px var(--accent); }
+#main .scn-cover { border-radius: 6px; }
+#main .scn-meta, #main .scn-dmeta, #main .scn-desc, #main .scn-note, #main .scn-progress p { font-size: 15px; }
+#main .scn-badge { padding: 2px 8px; border: 0; border-radius: 4px; font-size: 13px; font-weight: 600; background: var(--panel-2); color: var(--text-2); }
+#main .scn-badge.ok { color: var(--ok); }
+#main .scn-badge.warn { color: var(--warn); }
+#main .scn-badge.on { background: var(--accent); color: var(--accent-ink); }
+#main .scn-msg { background: var(--bg); }
+#main .scn-detail h3 { font: 600 16px var(--font); color: var(--text); text-transform: none; letter-spacing: 0; }
+#main .scn-small { font-size: 14px; color: var(--text-3); }
+
+/* ---- Live view ---------------------------------------------------------------------------- */
+#main .lvw-lamp { border: 0; border-radius: var(--radius-sm); background: var(--panel-2); }
+#main .lvw-stat .k, #main .lvw-mhead b { font-size: 15px; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+#main .lvw-mhead b { color: var(--text); }
+#main .lvw-bar { border: 0; border-radius: 4px; background: var(--panel-2); }
+#main .lvw-pad.lit .num, #main .lvw-pad.lit .nn { fill: var(--on-part); }
+#main .lvw-hint, #main .lvw-mhead span, #main .lvw-mode { font-size: 14px; }
+
+/* ---- Diagnostics -------------------------------------------------------------------------- */
+#main .dg-stat { background: transparent; border-radius: 0; padding: 4px 0 4px 16px; border-left: 1px solid var(--line); }
+#main .dg-stat span { font-size: 14px; color: var(--text-3); text-transform: none; letter-spacing: 0; }
+#main .dg-mon { background: var(--panel); border: 1px solid var(--line); }
+#main .dg-answers .btn { border: 2px solid var(--btn-border); box-shadow: inset 0 -5px 0 var(--part, var(--line)); }
+#main .dg-result { border: 0; border-radius: var(--radius); background: var(--panel-2); box-shadow: inset 4px 0 0 var(--line-strong); }
+#main .dg-result.ok { box-shadow: inset 4px 0 0 var(--ok); }
+#main .dg-result.warn { box-shadow: inset 4px 0 0 var(--warn); }
+:root[data-contrast="high"] #main .dg-result { border: 2px solid var(--line); }

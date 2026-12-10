@@ -1,0 +1,122 @@
+// Play screen: the four parts, key + all 11 scales, tempo, quantize, metronome and the looper.
+import { PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
+import { rootOf } from '../../core/scales.js';
+import { LEAD_NOTE, LEAD_CHOICES } from '../leadwords.js';
+import { PARTS_UI, setActionDisabled } from '../ui.js';
+// --- practice ---
+import { padNamesBlock } from '../padnames.js';
+// --- end practice ---
+
+const CH_TO_PART = { 0: 'lead', 15: 'chord', 8: 'bass', 9: 'drum' };   // per-part MIDI mode channels
+const QNAMES = ['As played', 'Grid', 'Swing'];
+
+let offs = [];
+export default {
+  id: 'now', title: 'Play', icon: '◉',
+  mount(el, ctx) {
+    const { ui, store, device, actions } = ctx;
+    const { h } = ui;
+    const st = () => store.get().device.state;
+
+    el.append(h('h1', { class: 'h1' }, 'Play'), h('p', { class: 'sub' }, 'Pick a part, set the key and tempo, and run the looper. Every control has a key shown on it.'));
+
+    // ---- parts ----
+    const tiles = {};
+    // Four across on a normal window; two (or one) across at large UI scales (styles.css .cols-4).
+    const partGrid = h('div', { class: 'grid cols-4' });
+    for (const p of PARTS_UI) {
+      const name = h('div', { class: 'tsound' }, '—');
+      const meta = h('div', { class: 'tmeta' }, '');
+      const dot = h('i', { class: 'activity', 'aria-hidden': 'true' });
+      const t = h('button', { class: `tile part-${p.key}`, type: 'button', 'aria-pressed': 'false', 'aria-label': `${p.name} part` },
+        h('span', { class: 'kb' }, String(p.pad)), h('div', { class: 'tname' }, p.name), name, meta, dot);
+      t.addEventListener('click', () => actions.run(`part.${p.key}`, {}, { source: 'click' }));
+      tiles[p.key] = { t, name, meta, dot };
+      partGrid.append(t);
+    }
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Parts'), partGrid));
+
+    // ---- key & scale ----
+    const keyChips = ui.chips({ label: 'Key', options: NOTE_NAMES.map((n, i) => ({ label: n, value: i })), value: rootOf(st().key),
+      onChange: v => actions.run('key.set', { root: v }, { source: 'click' }) });
+    const scaleChips = ui.chips({ label: 'Scale', options: SCALES.map((n, i) => ({ label: n, value: i })), value: st().scale,
+      onChange: v => actions.run('key.set', { scale: v }, { source: 'click' }) });
+    // The Lead choice (key.leadAll, leadwords.js): saved at once; with a 7-note scale and Control on, also sent now.
+    const leadAllNow = () => ctx.settings.get().leadAllNotes === true;
+    const leadChips = ui.chips({ label: 'Lead pads', options: LEAD_CHOICES, value: leadAllNow(),
+      onChange: all => actions.run('key.leadAll', { all }, { source: 'click' }) });
+    // --- practice --- : what each pad plays (chord names on Chord, note names on Lead and Bass), under the choices.
+    const padNamesUi = padNamesBlock(ctx);
+    offs.push(padNamesUi.off);
+    // --- end practice ---
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Key and scale'),
+      h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '12px' } }), leadChips.el, padNamesUi.el,
+        h('p', { class: 'sub', style: { margin: '12px 0 0' } }, LEAD_NOTE),
+        h('p', { class: 'sub', style: { margin: '8px 0 0' } }, 'Keys: K / Shift+K change the key, L / Shift+L change the scale.'))));
+
+    // ---- tempo + timing ----
+    const tempo = ui.stepper({ label: 'Tempo', value: Math.round((st().tempo ?? 12000) / 100), min: 50, max: 200,
+      format: v => ({ main: v, sub: 'BPM' }),
+      // The stepper shows its new value before the write. If the write was refused (repeat-press
+      // guard, read-only) or failed, show the Orba's tempo again, so the next click steps from it.
+      onChange: v => actions.run('tempo.set', { bpm: v }, { source: 'click' }).then(ok => { if (!ok) tempo.set(Math.round((st().tempo ?? 12000) / 100)); }) });
+    const tap = ui.actionButton('tempo.tap', { label: 'Tap tempo', cls: 'big' });
+    const metro = ui.chips({ label: 'Metronome', options: [{ label: 'Off', value: 0 }, { label: 'While recording', value: 1 }, { label: 'Always', value: 2 }], value: st().metronome,
+      onChange: v => device.set('metronome', v).then(() => ui.status('Metronome changed.')).catch(e => ui.status(e.message, 'error')) });
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Tempo and metronome'),
+      h('div', { class: 'card row' }, tempo.el, tap, h('div', { style: { width: '20px' } }), metro.el)));
+
+    // ---- quantize per part ----
+    const qRows = {};
+    const qGrid = h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(0, 120px) minmax(0, 1fr)' } });
+    for (const p of PARTS_UI) {
+      const c = ui.chips({ label: `${p.name} quantize`, options: QNAMES.map((n, i) => ({ label: n, value: i })), value: st()[`quantize.${p.key}`],
+        onChange: v => device.set(`quantize.${p.key}`, v).then(() => ui.status(`${p.name} quantize: ${QNAMES[v]}.`)).catch(e => ui.status(e.message, 'error')) });
+      qRows[p.key] = c;
+      qGrid.append(h('div', { class: `tname part-${p.key}`, style: { alignSelf: 'center', fontWeight: 600, color: `var(--${p.key})` } }, p.name), c.el);
+    }
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Quantize (how the looper lines up your playing)'), h('div', { class: 'card' }, qGrid)));
+
+    // ---- looper ----
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Looper'),
+      h('div', { class: 'card row' },
+        ui.actionButton('looper.recordToggle', { label: '● Record / overdub', cls: 'rec big' }),
+        ui.actionButton('transport.play', { label: '▶ Play', cls: 'big' }),
+        ui.actionButton('transport.pause', { label: '❚❚ Pause', cls: 'big' }),
+        h('div', { style: { flex: 1 } }),
+        ui.actionButton('looper.eraseActive', { label: 'Erase part…', cls: 'danger' }),
+        ui.actionButton('looper.eraseSong', { label: 'Erase song…', cls: 'danger' }))));
+
+    // ---- paint ----
+    const paint = s => {
+      const ds = s.device.state;
+      for (const p of PARTS_UI) {
+        const tl = tiles[p.key];
+        tl.t.setAttribute('aria-pressed', String(PART_KEYS[ds.activePart] === p.key));
+        tl.name.textContent = ds[`${p.key}Name`] || '—';
+        tl.meta.textContent = `Quantize: ${QNAMES[ds[`quantize.${p.key}`]] ?? '—'}`;
+        qRows[p.key].set(ds[`quantize.${p.key}`]);
+      }
+      keyChips.set(rootOf(ds.key));
+      scaleChips.set(ds.scale);
+      leadChips.set(leadAllNow());
+      metro.set(ds.metronome);
+      if (ds.tempo) tempo.set(Math.round(ds.tempo / 100));
+      for (const b of el.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));
+    };
+    offs.push(store.subscribe(paint, ['device', 'settings']));
+    paint(store.get());
+
+    // activity lights from the performance stream
+    offs.push(device.on('midi', d => {
+      if ((d[0] & 0xf0) !== 0x90 || d[2] === 0) return;
+      const part = CH_TO_PART[d[0] & 0x0f];
+      const tl = part && tiles[part];
+      if (!tl) return;
+      tl.dot.classList.add('hot');
+      clearTimeout(tl.timer);
+      tl.timer = setTimeout(() => tl.dot.classList.remove('hot'), 120);
+    }));
+  },
+  unmount() { offs.forEach(f => f()); offs = []; },
+};
