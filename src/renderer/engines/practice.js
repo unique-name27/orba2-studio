@@ -21,6 +21,11 @@ export const PAD_KEYS = Object.freeze(['Shift+Digit1', 'Shift+Digit2', 'Shift+Di
 /** Said on every screen that sends notes (item 6 of the brief). */
 export const NOT_CHECKED = 'Sending notes to the Orba has not been checked by ear on firmware 1.1.17 yet.';
 const CH_TO_PART = { 0: 'lead', 15: 'chord', 8: 'bass', 9: 'drum' };   // per-part MIDI mode channels (0-based)
+// How hard the PC "taps" the Orba. Its sounds follow tap strength closely (a stock Lead's loudness follows velocity at
+// 206 of 255), and at 100 of 127 the PC pads sounded very quiet on the real Orba (2026-12-11), so the PC plays at full
+// strength. The beats keep a softer off-beat for their swing.
+export const PC_VELOCITY = 127;
+export const BEAT_SOFT = 96;
 const PAD_MS = { drum: 150, other: 450 };
 const DEMO_GAP_MS = 300;
 const TICK_MS = 250;
@@ -190,7 +195,7 @@ export function createPractice(ctx, deps = {}) {
     const note = padNotes(part, music())[i];
     const k = `${part}:${note}`;
     if (padTimers.has(k)) { cancel(padTimers.get(k)); send(part, [0x80, note, 0]); }
-    if (!send(part, [0x90, note, 100])) { padTimers.delete(k); throw new Error(notReadyWhy()); }
+    if (!send(part, [0x90, note, PC_VELOCITY])) { padTimers.delete(k); throw new Error(notReadyWhy()); }
     // A note-off the Orba cannot take now (a file transfer holds it): ask for all notes off, which a hold keeps for its end.
     padTimers.set(k, later(() => { padTimers.delete(k); if (!send(part, [0x80, note, 0])) askPanic(); }, part === 'drum' ? PAD_MS.drum : PAD_MS.other));
     st.lastPad = { pad: i, part, at: now() };
@@ -311,7 +316,7 @@ export function createPractice(ctx, deps = {}) {
   const arpClock = createStepClock({
     now, send, bpm: orbaBpm, part: 'lead', later,
     division: () => config().arp.division,
-    next: i => (st.arp.running && seq.length ? [{ note: Math.min(127, seq[i % seq.length] + 12), vel: 100 }] : null),
+    next: i => (st.arp.running && seq.length ? [{ note: Math.min(127, seq[i % seq.length] + 12), vel: PC_VELOCITY }] : null),
   });
   function arpStart() {
     if (!ready()) throw new Error(`${notReadyWhy()} Then hold a chord on its Chord pads.`);
@@ -335,7 +340,7 @@ export function createPractice(ctx, deps = {}) {
   const beatClock = createStepClock({
     now, send, bpm: orbaBpm, part: 'drum', later,
     division: () => 8, gate: () => 60,
-    next: i => (st.beat.running ? beatNotes(BEATS[config().beat.pattern], i).map(note => ({ note, vel: i % 2 === 0 ? 110 : 80 })) : null),
+    next: i => (st.beat.running ? beatNotes(BEATS[config().beat.pattern], i).map(note => ({ note, vel: i % 2 === 0 ? PC_VELOCITY : BEAT_SOFT })) : null),
   });
   function beatStart() {
     if (!ready()) throw new Error(notReadyWhy());

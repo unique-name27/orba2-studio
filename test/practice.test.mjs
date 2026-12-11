@@ -170,14 +170,14 @@ test('the 8 PC pads send the active part’s pad note, with a note-off after it;
     assert.ok(!d.danger && !d.noKey);
   }
   r.eng.playPad(3);
-  assert.deepEqual(r.device.sent.map(s => [s.part, s.bytes]), [['drum', [0x90, 49, 100]]]);
+  assert.deepEqual(r.device.sent.map(s => [s.part, s.bytes]), [['drum', [0x90, 49, 127]]]);
   r.clock.advance(200);
   assert.deepEqual(r.device.sent.at(-1).bytes, [0x80, 49, 0]);
   r.device.state.activePart = 1;                   // Chord: its pad note
   r.eng.playPad(1);
-  assert.deepEqual(r.device.sent.at(-1), { part: 'chord', bytes: [0x90, 50, 100], at: r.clock.now() });
+  assert.deepEqual(r.device.sent.at(-1), { part: 'chord', bytes: [0x90, 50, 127], at: r.clock.now() });
   r.eng.playPad(1);                                // again before the off: off first, then on
-  assert.deepEqual(r.device.sent.slice(-2).map(s => s.bytes), [[0x80, 50, 0], [0x90, 50, 100]]);
+  assert.deepEqual(r.device.sent.slice(-2).map(s => s.bytes), [[0x80, 50, 0], [0x90, 50, 127]]);
   r.device.status = 'searching';
   assert.throws(() => r.eng.playPad(0), /Connect your Orba 2 first/);
   r.device.status = 'ready'; r.device.held = 'Sending a sound';
@@ -395,8 +395,8 @@ test('beats in the engine: 1/8 notes on the Drum part at the Orba’s tempo, acc
   const drum = ons(r.device.sent).filter(s => s.part === 'drum');
   const kicks = drum.filter(s => s.bytes[1] === 36).map(s => Math.round(s.at - drum[0].at));
   assert.deepEqual(kicks.slice(0, 3), [0, 1200, 1500], 'Rock: kick on steps 1, 5 and 6');
-  assert.equal(drum[0].bytes[2], 110);
-  assert.ok(drum.some(s => s.bytes[2] === 80));
+  assert.equal(drum[0].bytes[2], 127, 'the PC plays at full strength (quiet at 100 on the real Orba)');
+  assert.ok(drum.some(s => s.bytes[2] === 96));
   assert.ok(r.device.sent.every(s => s.part === 'drum'));
   r.ctx.actions.run('practice.beatStop');
   const n = r.device.sent.length;
