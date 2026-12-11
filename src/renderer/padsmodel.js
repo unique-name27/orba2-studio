@@ -35,6 +35,12 @@ export function cleanMap(m) {
   });
 }
 export const isDefaultMap = m => cleanMap(m).every((e, i) => e.note === FACTORY_PAD_NOTES[i] && e.ch === DRUM_CH && !e.learned);
+/** The map with the Drum sound's own pad notes (8 notes) on every pad that was not learned (a learned pad keeps its note). */
+export function withPadNotes(m, notes) {
+  const c = cleanMap(m);
+  if (!Array.isArray(notes) || notes.length !== PAD_COUNT || !notes.every(isByte7)) return c;
+  return c.map((e, i) => (e.learned ? e : { ...e, note: notes[i] }));
+}
 
 /**
  * The pad (0-7) a note plays, or -1. channel: the wire channel 0-15 (the status byte's low nibble), or

@@ -69,7 +69,7 @@ There are thirteen screens. Each one's key is shown next to its name. **Alt+1** 
 | Pads | Alt+0 | The Orba's drum pads play sounds on this PC (new) |
 | Songs | G | The Orba songs on this PC: play them on the Orba, or save them as MIDI files (new) |
 | Practice | E | Speed trainer, ear game, pads on the PC, arpeggiator and simple beats (new) |
-| Drum kit | D | Your own drum kit on the Orba (new, simulated Orba only) |
+| My drum kit | D | Your own drum kit on the Orba (new, simulated Orba only) |
 
 Every screen works from the keyboard, and the buttons are big and stay in fixed places.
 
@@ -137,14 +137,16 @@ Pick one of five:
 
 The arpeggiator and the beats follow the Orba's tempo, but they do not lock to its looper.
 
-### Drum kit (D): your own drum kit
+### My drum kit (D): your own drum kit
 
-**Read this first.** No kit like this has ever been loaded on an Orba 2. If the Orba does not like it, it may restart, or keep restarting, and no fix is known. It was tried on the simulated Orba only. Drum kit asks for the same checks as My sounds (see below) before it sends anything.
+**Read this first.** No kit like this has ever been loaded on an Orba 2. If the Orba does not like it, it may restart, or keep restarting, and no fix is known. It was tried on the simulated Orba only. My drum kit asks for the same checks as My sounds (see below) before it sends anything.
 
-1. Once, the first time: **Check the Orba** (it only reads), **Send SUBS13**, **Load SUBS13** (it asks first), play pad 2, then keep it or put your Drum sound back. SUBS13 is one exact kit that was made in Artiphon Connect on the PC this app was tested with. On any other PC the screen stops here and says SUBS13 is not on this PC, so for now Drum kit only works on that one PC.
-2. Then make your own kit: tap a pad, pick one of your sounds, press **Use this sound**, for 1 to 8 pads. Then **Make the kit**, **Send** and **Load** (it asks first).
+1. Pick a sound for each of the 8 drum pads. Click a pad on the screen, or tap it on the Orba while Drum is the part you play. Pick a sound from a list: **Orba drums** (the Orba's own drum sounds, from Artiphon Connect's library on this PC), **Built-in**, **My sounds**, **Sounds to add**, or your Downloads, Documents, Music or Desktop folder. **Hear** plays the sound the way the pad will play it. **Use this sound** goes on to the next pad. **Keep** leaves the pad as it is. A pad you do not change keeps the Orba 2 Drum sound.
+2. Or press **Use my PC pads' sounds** to take all 8 sounds of the Pads screen in one press.
+3. Press **Put my kit on my Orba**. It asks you once. Then the app reads what is on your Orba (only the first time), sends your kit and loads it as your Drum sound.
+4. Tap the pads. Press **Keep my kit**, or put your old Drum sound back (only for a stock kit).
 
-Each pad sound is cut to at most 4 seconds. A new kit always gets a new name (MyKit1, MyKit2 …), so nothing on the Orba is replaced. The Sounds screen does not load your kits. Removing a kit from the Orba is not in the app yet. Every Drum kit step says that drum kits were tried on the simulated Orba only. After you load a kit, **U** can put back the stock Drum kit that was there before, when the app knows which one it was.
+The app keeps your picks, so next time you start from your last kit. Each pad sound is cut to at most 4 seconds. An Orba drum sound is sent as a copy, as your own sound. A new kit always gets a new name (MyKit1, MyKit2 …), so nothing on the Orba is replaced. The Sounds screen does not load your kits. Removing a kit from the Orba is not in the app yet. After a kit loads, **U** (Undo) can also put back the stock Drum kit that was there before, when the app knows which one it was. When your Drum sound is a kit from this app, the beats on the Practice screen and the Pads screen use that kit's pad notes.
 
 ## Before you use My sounds
 
@@ -154,9 +156,9 @@ Each pad sound is cut to at most 4 seconds. A new kit always gets a new name (My
 4. Plug the USB cable straight into the PC, with no hub. Disconnect any phone or tablet from the Orba's Bluetooth. Do not restart the PC or touch the cable while a sound is sent.
 5. Close Artiphon Connect while you use Orba 2 Studio.
 
-Do the same before you use **Drum kit**.
+Do the same before you use **My drum kit**.
 
-**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. On the Drum kit screen it also sends drum kits in the shape Artiphon Connect makes them; that has not been tried on a real Orba. It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
+**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. On the My drum kit screen it also sends drum kits in the shape Artiphon Connect makes them; that has not been tried on a real Orba. It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
 
 ### What the app never does
 

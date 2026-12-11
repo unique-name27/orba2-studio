@@ -9,6 +9,8 @@ import { padTable } from '../core/scales.js';
 
 /** The Drum pads' notes, pads 1-8: the tuning of every factory kit (research: 32 of 32 kits on the Orba, 48 of 48 on the PC). */
 export const KIT_NOTES = Object.freeze([36, 38, 42, 49, 43, 45, 51, 70]);
+/** Another kit's 8 pad notes (a kit made on My drum kit sends 48-60), when they are 8 notes 0-127; else null. */
+const goodDrumNotes = n => (Array.isArray(n) && n.length === 8 && n.every(x => Number.isInteger(x) && x >= 0 && x <= 127) ? n : null);
 export const MELODIC = Object.freeze(['lead', 'chord', 'bass']);
 const clampNote = n => Math.max(0, Math.min(127, Math.round(n)));
 export const pcName = n => NOTE_NAMES[((n % 12) + 12) % 12];
@@ -82,8 +84,8 @@ export const pcsKey = notes => [...new Set((notes || []).map(n => ((n % 12) + 12
  * The 8 notes a part's pads play. Drum: the kit tuning. Lead, Chord, Bass: the tables this app wrote to the Orba
  * this session (tables), else the ones it would write for the key and scale the Orba reports.
  */
-export function padNotes(part, { root = 0, scale = 0, leadAll = false, tables = null } = {}) {
-  if (part === 'drum') return [...KIT_NOTES];
+export function padNotes(part, { root = 0, scale = 0, leadAll = false, tables = null, drumNotes = null } = {}) {
+  if (part === 'drum') return [...(goodDrumNotes(drumNotes) || KIT_NOTES)];
   const t = tables?.[part];
   if (Array.isArray(t) && t.length === 8 && t.every(Number.isInteger)) return [...t];
   return padTable(part, root, scale, { leadAll });
@@ -263,8 +265,8 @@ export const BEATS = Object.freeze([
   { id: 'hiphop', label: 'Hip hop', steps: [[1, 3], [], [2, 3], [1], [3], [1], [2, 3], []] },
   { id: 'half', label: 'Half time', steps: [[1, 7], [7], [7], [7], [2, 7], [7], [7], [1, 7]] },
 ].map(b => Object.freeze({ ...b, steps: Object.freeze(b.steps.map(s => Object.freeze(s))) })));
-/** The drum notes of one step of a beat. */
-export const beatNotes = (beat, i) => (beat.steps[((i % 8) + 8) % 8] || []).map(p => KIT_NOTES[p - 1]);
+/** The drum notes of one step of a beat: pad p plays notes[p - 1] (the Drum sound's own pad notes; the stock kits' by default). */
+export const beatNotes = (beat, i, notes = KIT_NOTES) => { const n = goodDrumNotes(notes) || KIT_NOTES; return (beat.steps[((i % 8) + 8) % 8] || []).map(p => n[p - 1]); };
 
 /**
  * A step clock that sends timed notes ahead of time (Web MIDI timestamps), like the take replay. Used by the

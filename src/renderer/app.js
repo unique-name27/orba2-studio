@@ -24,7 +24,7 @@ const $ = sel => document.querySelector(sel);
 const host = window.host;
 const flags = await host.flags();
 // The web version (docs/WEB.md, web/web-host.js): it plays and controls the Orba, and never runs a file session (the
-// device's noFiles and the wire guard below). My sounds and the Drum kit screen change the Orba's files, so their
+// device's noFiles and the wire guard below). My sounds and the My drum kit screen change the Orba's files, so their
 // screens and engines are left out, and their keys say they are in the desktop app.
 const web = flags.web === true;
 const WEB_LEFT_OUT = new Set(['drumkit', 'addsound']);
@@ -482,7 +482,7 @@ applyAppearance(store.get());
 const WEB_DESKTOP_ONLY = Object.freeze({
   'sounds.mine': 'My sounds adds and removes sounds on your Orba, so it is in the desktop app only.',
   'sounds.listOrba': 'Listing the sounds on your Orba reads its files, so it is in the desktop app only.',
-  'view.drumkit': 'Drum kit sends sounds to your Orba, so it is in the desktop app only.',
+  'view.drumkit': 'Making your own drum kit for your Orba is in the desktop app.',
   'songs.saveFromOrba': 'Saving the song on your Orba reads its files, so it is in the desktop app only.',
   'capture.openFolder': 'This page saves files as downloads: they are in your Downloads folder.',
   'capture.revealLast': 'This page saves files as downloads: they are in your Downloads folder.',
@@ -497,7 +497,7 @@ const WEB_DESKTOP_ONLY = Object.freeze({
 function installWebOnly() {
   for (const [id, words] of Object.entries(WEB_DESKTOP_ONLY)) {
     const had = actions.get(id);
-    def({ id, label: had?.label || (id === 'view.drumkit' ? 'Show Drum kit' : id), group: had?.group || 'Screens', burstMs: 150, noKey: had?.noKey, external: had?.external, run: () => ui.status(words, 'warn') });
+    def({ id, label: had?.label || (id === 'view.drumkit' ? 'Show My drum kit' : id), group: had?.group || 'Screens', burstMs: 150, noKey: had?.noKey, external: had?.external, run: () => ui.status(words, 'warn') });
   }
   // Files dropped on the page (web-host.js): MIDI files for Songs, sound files for Pads. An open list of them shows them at once.
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;

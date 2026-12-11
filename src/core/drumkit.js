@@ -235,6 +235,41 @@ export function buildDrumKit({ name, pads, now = new Date(), uuid = newUuid } = 
   return { title: name, stem: name, presetName, presetBytes, samples, pads: outPads, factoryRefs: gate.factoryRefs, totalBytes, createdAt: now.toISOString() };
 }
 
+/** A pad sound's WAV (canonical, 16-bit mono) back to floats: what the pad will play. */
+export function wavToMono(wav) {
+  const b = toU8(wav);
+  checkWavCanonical(b, 'the pad sound');
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength), n = (b.length - 44) >> 1, out = new Float32Array(n);
+  for (let i = 0; i < n; i++) out[i] = v.getInt16(44 + 2 * i, true) / 32768;
+  return out;
+}
+/**
+ * A pad sound as the kit will get it, from any sound (mono 48 kHz floats): the WAV padWavFromMono makes (silence
+ * cut, at most 4 s, full scale, 16-bit mono 48 kHz), and the same sound as floats for Hear. -> { wav, mono, seconds }.
+ */
+export function padSoundFromMono(mono, opts) {
+  const wav = padWavFromMono(mono, opts);
+  return { wav, mono: wavToMono(wav), seconds: (wav.length - 44) / (2 * SAMPLE_RATE) };
+}
+
+/**
+ * The sound each pad plays when the user does not change it: the template's own factory sound on pads 1-8
+ * (sampleIndex 0-7), which are Orba 2 Drum's pad sounds. -> [{ pad, index, dir, pool, sub, file, name }] x 8.
+ */
+export const ORBA_PAD_NAMES = Object.freeze(['Kick', 'Snare', 'Closed hi-hat', 'Open hi-hat', 'Low tom', 'Yea (voice)', 'Crash', 'Shaker']);
+export const ORBA_KIT_NAME = 'Orba 2 Drum';
+export const ORBA_PAD_SOUNDS = Object.freeze(kitFactoryRefs(DRUM_TEMPLATE).filter(r => r.sampleIndex < PAD_COUNT).sort((a, b) => a.sampleIndex - b.sampleIndex)
+  .map(r => { const [, , pool, sub] = r.dir.split('/'); return Object.freeze({ pad: r.sampleIndex + 1, index: r.sampleIndex, dir: r.dir, pool, sub, file: r.name, name: ORBA_PAD_NAMES[r.sampleIndex] }); }));
+
+/** A kit this app made (MyKit1, MyKit2 ..., or a name it sent): its pads send the template's notes 48-60. */
+export function isAppKitName(name, kitNames = []) {
+  const n = String(name ?? '').trim().toLowerCase();
+  if (!n) return false;
+  return /^mykit\d{1,3}$/.test(n) || [...(kitNames || [])].some(k => String(k).trim().toLowerCase() === n);
+}
+/** The notes pads 1-8 send with this Drum sound: the template's map for a kit of this app, else the stock kits' map. */
+export const drumPadNotes = (drumName, kitNames = []) => [...(isAppKitName(drumName, kitNames) ? PAD_NOTES : STOCK_PAD_NOTES)];
+
 /** Which refs are not listed as files: listings is a Map(dir -> [{ name, dir }]) of the folders read (exact names). */
 export function missingRefs(refs, listings) {
   return refs.filter(r => !(listings.get(r.dir) || []).some(e => e.name === r.name && !e.dir));

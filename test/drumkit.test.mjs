@@ -1,5 +1,5 @@
 // The user's own drum kit (src/core/drumkit.js, install.js and files.js drum parts, the transfer's kit runs, the
-// kit screen's model, the Sounds page bypass). Connect's own kits are copies in test/fixtures/drumkit/ (read only
+// My drum kit screens' model and engine, the Sounds page bypass). Connect's own kits are copies in test/fixtures/drumkit/ (read only
 // from the user's Artiphon folder once, never at test time). No hardware: the simulated Orba only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import {
   DRUM_PRESETS, PAD_NOTES, CONNECT_KIT, USER_PITCH, buildKitText, checkKitAgainstTemplate, buildDrumKit, kitFactoryRefs, padNameFrom, nextKitName,
   padWavFromMono, missingRefs, padOfNote, isUserKitFile, kitRemoveBlock, mockConnectKit, mockWav, sizesOf,
+  wavToMono, padSoundFromMono, ORBA_PAD_SOUNDS, drumPadNotes, isAppKitName,
 } from '../src/core/drumkit.js';
 import { DRUM_TEMPLATE, DRUM_TEMPLATE_SIZE, DRUM_TEMPLATE_CRC } from '../src/core/vendor/drum-template.js';
 import { presetBytesToText, presetTextToBytes, parseXml, writeXml } from '../src/core/artipreset.js';
@@ -14,8 +15,9 @@ import { planDrumKitInstall, installDrumKit, checkDrumFactoryOnOrba, verifyDrumK
 import { FileSession, encodeCommand, field, crc16arc, joinPath, removeAllowedByPolicy, drumRemoveAllowedByPolicy, WHITELIST, SET, GET, checkFile } from '../src/core/files.js';
 import { MockTransport, MOCK_CONTENT_VERSION } from '../src/core/mock.js';
 import { createSoundTransfer } from '../src/renderer/soundtransfer.js';
-import { seedMockDrums } from '../src/renderer/engines/drumkit.js';
-import { screenOf, screenModel } from '../src/renderer/drumkitscreen.js';
+import { seedMockDrums, installDrumKit as installKitEngine } from '../src/renderer/engines/drumkit.js';
+import { screenOf, screenModel, sourcesFor, padSound } from '../src/renderer/drumkitscreen.js';
+import { fromBase64 } from '../src/renderer/padsmodel.js';
 
 const FX = new URL('./fixtures/drumkit/', import.meta.url);
 const fx = name => new Uint8Array(readFileSync(new URL(name, FX)));
@@ -272,7 +274,7 @@ test('the kit remove rule (K7b): only a user kit in /Presets/Drum or a sound in 
 });
 
 // ---- the transfer's kit runs on the simulated Orba ---------------------------------------------------------------
-function harness(t) {
+function harness(t, { realClock = false } = {}) {
   let state = null, clock = 1_000_000;
   const host = { connectCheck: async () => null, saveTranscript: async () => {}, transferState: { get: async () => state, set: async o => { state = o; }, clear: async () => { state = null; } } };
   let active = false;
@@ -282,7 +284,7 @@ function harness(t) {
     let done = false;
     return { transport: { request: (p, o) => (done ? Promise.reject(new Error('ended')) : t.request(p, o)) }, release: async () => { done = true; active = false; return { mode: 'control', modeReason: '' }; } };
   };
-  const tr = createSoundTransfer({ hold, host, sessionOptions: { timeoutMs: 60 }, sleep: async () => {}, now: () => clock });
+  const tr = createSoundTransfer({ hold, host, sessionOptions: { timeoutMs: 60 }, sleep: async () => {}, now: () => (realClock ? Date.now() : clock) });
   return { tr, get marker() { return state; }, at: () => clock - Math.floor(Math.random() * 1000) };
 }
 
@@ -322,38 +324,76 @@ test('the transfer: a kit whose factory sounds are missing is never sent (D1 ins
   assert.deepEqual(fileOps(t), [], 'nothing created or written');
 });
 
-// ---- the screen model -----------------------------------------------------------------------------------------
-test('the kit screen: one step per screen in ladder order; the kit maker only after D2 passed; hidden presses say why', () => {
-  const base = { phase: 'idle', marks: {}, last: null, pads: {}, picking: null, kit: null, missing: [] };
-  assert.equal(screenOf(base), 'check');
-  assert.equal(screenOf({ ...base, marks: { d1At: 'x' } }), 'send');
-  assert.equal(screenOf({ ...base, marks: { d1At: 'x', d2SentAt: 'x' } }), 'load');
-  assert.equal(screenOf({ ...base, marks: { d1At: 'x', d2SentAt: 'x' }, last: { kind: 'connect', title: 'SUBS13', pad: 2, decision: null } }), 'decide');
-  assert.equal(screenOf({ ...base, marks: { d1At: 'x', d2SentAt: 'x', d2LoadedAt: 'x' } }), 'load', 'loaded, but not kept: not passed');
-  const passed = { ...base, marks: { d1At: 'x', d2SentAt: 'x', d2PassedAt: 'x' } };
-  assert.equal(screenOf(passed), 'pads');
-  assert.equal(screenOf({ ...passed, picking: 2 }), 'pick');
-  assert.equal(screenOf({ ...passed, kit: { title: 'MyKit1', pads: [{ index: 0, pad: 1, name: 'Kick' }] } }), 'kit');
-  assert.equal(screenOf({ ...passed, phase: 'sending' }), 'busy');
-  const m1 = screenModel(base, { blocker: () => 'Plug in your Orba 2 and turn it on.' });
-  assert.equal(m1.main, null);
-  assert.equal(m1.why, 'Plug in your Orba 2 and turn it on.');
-  assert.equal(screenModel(base).main.id, 'drumkit.check');
-  const dec = screenModel({ ...base, last: { kind: 'connect', title: 'SUBS13', pad: 2, before: 'Orba 2 Drum', beforeFile: 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset', decision: null, played: false } });
-  assert.equal(dec.main.label, 'Play pad 2');
-  assert.deepEqual(dec.side.map(a => a.id), ['drumkit.putBack'], 'Keep only after pad 2 was played');
-  const dec2 = screenModel({ ...base, last: { kind: 'connect', title: 'SUBS13', pad: 2, before: 'Orba 2 Drum', beforeFile: 'x', decision: null, played: true } });
-  assert.deepEqual(dec2.side.map(a => a.id), ['drumkit.keep', 'drumkit.putBack']);
-  const pads = screenModel(passed);
-  assert.equal(pads.main, null);
-  assert.match(pads.why, /at least one pad/);
-  assert.equal(screenModel({ ...passed, pads: { 0: { name: 'Kick' } } }).main.id, 'drumkit.make');
-  const pick = screenModel({ ...passed, picking: 2 });
-  assert.equal(pick.main, null);
-  assert.equal(screenModel({ ...passed, picking: 2, chosen: 'tok' }).main.label, 'Use this sound');
-  const kit = screenModel({ ...passed, kit: { title: 'MyKit1', pads: [{ index: 0, pad: 1, name: 'Kick' }], sentAt: null } });
-  assert.equal(kit.main.id, 'drumkit.sendKit');
-  assert.equal(screenModel({ ...passed, kit: { title: 'MyKit1', pads: [{ index: 0, pad: 1, name: 'Kick' }], sentAt: 'x' } }).main.id, 'drumkit.loadKit');
+// ---- the screen model (My drum kit: start, pick, kit, busy, done) ----------------------------------------------
+const blank = () => ({ phase: 'idle', screen: 'start', picks: Array(8).fill(null), picking: null, rows: [], sel: -1, last: null, error: '' });
+const allText = m => [m.title, ...m.lines, m.why || '', m.main?.label || '', ...m.side.map(a => a.label)].join(' | ');
+test('My drum kit screens: start, pick, kit, busy and done, one main button each; no SUBS13, no template, no step ladder', () => {
+  const d = blank();
+  assert.equal(screenOf(d), 'start');
+  const st = screenModel(d, { pcPadsKnown: true });
+  assert.equal(st.title, 'My drum kit');
+  assert.equal(st.lines[0], 'Pick a sound for each of the 8 drum pads, then put the kit on your Orba. Pads you do not change keep the Orba 2 Drum sound.');
+  assert.deepEqual([st.main.id, st.main.label, st.main.args], ['drumkit.pad', 'Pick pad 1’s sound', { pad: 1 }]);
+  assert.equal(st.body, 'pads');
+  assert.ok(st.clickPads, 'a drawn pad opens its pick screen');
+  assert.deepEqual(st.side, [], 'Use my PC pads’ sounds only when the Pads screen has 8 sounds');
+  assert.match(allText(st), /when all 8 pads on the Pads screen/, 'and the screen says why it is not there');
+  assert.match(st.honest, /simulated Orba only/);
+  assert.match(screenModel({ ...d, marks: { firstKitLoadAt: '2026-12-11T00:00:00Z' } }, {}).honest, /has loaded on your Orba before/, 'after a first real load the line stays true');
+  assert.deepEqual(screenModel(d, { pcPads: true, pcPadsKnown: true }).side.map(a => a.id), ['drumkit.fromPcPads']);
+  assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(k => padSound(d, k).name), ['Kick', 'Snare', 'Closed hi-hat', 'Open hi-hat', 'Low tom', 'Yea (voice)', 'Crash', 'Shaker']);
+  const picked = { ...d, picks: [null, { id: 'abcdef', source: 'builtin', name: 'Clap', file: 'Built-in: Clap', seconds: 0.3 }, null, null, null, null, null, null] };
+  assert.deepEqual([screenModel(picked).main.id, screenModel(picked).main.label], ['drumkit.toKit', 'Change my kit']);
+  // pick
+  const pick = { ...picked, screen: 'pick', picking: 2, src: 'builtin', rows: [{ kind: 'builtin', id: 'clap', name: 'Clap' }], sel: -1 };
+  assert.equal(screenOf(pick), 'pick');
+  let m = screenModel(pick, { hasOrbaDrums: true });
+  assert.equal(m.title, 'Pad 3 of 8: pick a sound');
+  assert.equal(m.lines[0], 'Now: Closed hi-hat.');
+  assert.equal(m.main, null);
+  assert.equal(m.why, 'Pick a sound in the list first.');
+  assert.deepEqual(m.side.map(a => [a.id, a.label]), [['drumkit.back', 'Back'], ['drumkit.keepPad', 'Keep Closed hi-hat']], 'Back is first, in the same place as on the kit screen');
+  m = screenModel({ ...pick, sel: 0 }, { hasOrbaDrums: true });
+  assert.deepEqual([m.main.id, m.main.label], ['drumkit.use', 'Use this sound']);
+  assert.deepEqual(m.side.map(a => a.id), ['drumkit.back', 'drumkit.hear', 'drumkit.keepPad']);
+  assert.match(allText(screenModel(pick, { hasOrbaDrums: false })), /Orba drums is not here: the Artiphon sound library is not on this PC/);
+  assert.deepEqual(sourcesFor({ hasOrbaDrums: false }).map(x => x.key), ['builtin', 'mine', 'toadd', 'downloads', 'documents', 'music', 'desktop'], 'Orba drums hidden without the library');
+  assert.equal(sourcesFor({ hasOrbaDrums: true })[0].label, 'Orba drums');
+  assert.equal(screenModel({ ...pick, picks: [null, null, { id: 'abcdeg', source: 'file', name: 'Tin can', file: 'Tin can.wav' }, null, null, null, null, null] }).lines[0], 'Now: Tin can.');
+  // kit
+  const kit = { ...picked, screen: 'kit' };
+  m = screenModel(kit, { blocker: () => null });
+  assert.equal(m.title, 'Your kit');
+  assert.deepEqual([m.main.id, m.main.label], ['drumkit.putOn', 'Put my kit on my Orba']);
+  assert.deepEqual(m.side.map(a => a.id), ['drumkit.back', 'drumkit.clear']);
+  assert.equal(screenModel(kit, { blocker: () => 'Charge the Orba to at least 50 % (now 31 %).' }).why, 'Charge the Orba to at least 50 % (now 31 %).', 'a missing requirement in the main button’s place');
+  assert.equal(screenModel(kit, { blocker: () => 'x' }).main, null);
+  assert.match(screenModel({ ...d, screen: 'kit' }).why, /Change at least one pad first/);
+  const asked = [];
+  screenModel(kit, { blocker: (k, o) => { asked.push([k, o]); return null; } });
+  assert.deepEqual(asked, [['send', { except: ['orba'] }]], 'the listing is done by the app itself, never asked of the user');
+  screenModel(kit, { blocker: (k, o) => { asked.push([k, o]); return null; }, kit: { title: 'MyKit1', sentAt: 'x', sameRecipe: true } });
+  assert.equal(asked.at(-1)[0], 'load', 'a kit that is on the Orba already only loads');
+  assert.match(screenModel(kit, { blocker: () => null, drumName: 'MyKit1', kit: { title: 'MyKit1', sentAt: 'x', sameRecipe: true } }).why, /MyKit1 is your Drum sound now/);
+  assert.ok(screenModel(kit, { blocker: () => null, drumName: 'MyKit1', kit: { title: 'MyKit1', sentAt: 'x', sameRecipe: false } }).main, 'another recipe: a new kit');
+  // busy and done
+  m = screenModel({ ...kit, phase: 'sending', note: 'Sending MyKit1 to your Orba.', progress: 'Sending sound file 1 of 1 (40 %)' });
+  assert.equal(m.screen, 'busy');
+  assert.deepEqual(m.lines.slice(0, 2), ['Sending MyKit1 to your Orba.', 'Sending sound file 1 of 1 (40 %)']);
+  assert.equal(m.main, null);
+  const done = { ...kit, last: { title: 'MyKit1', before: 'Orba 2 Drum', beforeFile: 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset', decision: null } };
+  m = screenModel(done);
+  assert.equal(m.screen, 'done');
+  assert.equal(m.title, 'Your kit is on your Orba');
+  assert.equal(m.lines[0], 'Tap the pads to hear it.', 'the first line does not repeat the title');
+  assert.deepEqual([m.main.id, m.main.label], ['drumkit.keep', 'Keep my kit']);
+  assert.deepEqual(m.side.map(a => [a.id, a.label]), [['drumkit.putBack', 'Put Orba 2 Drum back']]);
+  m = screenModel({ ...done, last: { ...done.last, before: 'Lofi Mine', beforeFile: null } });
+  assert.deepEqual(m.side, [], 'Put back only for a stock kit');
+  assert.match(allText(m), /Lofi Mine cannot be put back from here, because it is not a stock kit/);
+  for (const x of [d, picked, pick, { ...pick, sel: 0 }, kit, done, { ...kit, phase: 'loading' }]) {
+    assert.doesNotMatch(allText(screenModel(x, { blocker: () => null, pcPadsKnown: true })), /SUBS13|template|Step \d of/i);
+  }
 });
 
 // ---- the Sounds page bypass and the panic hook (source checks: what this package changed) ----------------------
@@ -378,137 +418,374 @@ test('the Sounds page never loads a user kit: isUserKitFile, and app.js takes us
   assert.match(eng, /device\.sendToPart\('drum', \[0x80, /, 'note-offs for the notes it started');
 });
 
-// ---- the engine: Play pad goes only through device.sendToPart, and Stop all sound ends it ------------------
-test('the engine: Play pad sends a note-on to the Drum part and its note-off; stopNotes (panic) ends a sounding pad at once', async () => {
+// ---- the engine: My drum kit, run with the transfer on the simulated Orba ----------------------------------------
+const FINGER_SNAP = 'orba2_factory_drums_9_snap_0123456789abcdef0123456789abcdef.wav';
+const SIX = (() => { const x = new Float32Array(48000 * 6); for (let i = 4800; i < x.length; i++) x[i] = 0.3 * Math.sin(i / 9) * Math.exp(-(i - 4800) / 90000); return x; })();
+async function kitRig({ mock = true, host = {}, settings = null, addsound = {}, device = {}, state = {}, pads = null, deps = {}, confirm = null } = {}) {
   const { createStore } = await import('../src/renderer/store.js');
-  const { default: engine } = await import('../src/renderer/engines/drumkit.js');
-  const sent = [], defs = new Map(), said = [];
-  let accept = true;
-  const store = createStore({ ui: { view: 'now' }, device: { status: 'ready', mode: 'control', state: { drumName: 'Orba 2 Drum' } } });
+  const store = createStore({ ui: { view: 'drumkit' }, device: { status: 'ready', mode: 'control', state: { drumName: 'Orba 2 Drum', ...state } } });
+  const defs = new Map(), said = [], asked = [], ran = [], played = [];
   const ctx = {
-    store, flags: { mock: true }, host: {}, engines: {},
-    device: { sendToPart: (part, msg) => { sent.push([part, ...msg]); return accept; } },
-    actions: { define: d => defs.set(d.id, d), run: () => {} },
-    ui: { status: (t, k) => said.push([t, k]), confirm: async () => false },
+    store, flags: { mock }, host, settings,
+    engines: { addsound: { sideBusy: () => null, orba: () => ({ item: { ok: true }, expectedVersion: MOCK_CONTENT_VERSION }), kitRunStarted() {}, kitRunEnded() {}, ...addsound }, ...(pads ? { pads } : {}) },
+    device: { on: () => {}, sendToPart: () => true, noteDrumLoaded() {}, selectPreset: async () => {}, ...device },
+    actions: { define: d => defs.set(d.id, d), run: async (id, args) => { ran.push([id, args]); if (defs.has(id)) return defs.get(id).run(args); return true; } },
+    ui: { status: (t, k) => said.push([t, k]), confirm: async o => { asked.push(o); return confirm ? confirm(o) : true; } },
   };
-  const api = await engine.install(ctx);
-  defs.get('drumkit.playPad').run({ pad: 2 });
-  assert.deepEqual(sent, [['drum', 0x90, 50, 100]]);
-  api.stopNotes();
-  assert.deepEqual(sent, [['drum', 0x90, 50, 100], ['drum', 0x80, 50, 0]], 'the note-off at once');
-  api.stopNotes();
-  assert.equal(sent.length, 2, 'nothing left sounding');
-  accept = false;
-  assert.throws(() => defs.get('drumkit.playPad').run({ pad: 3 }), /nothing was played/);
-  for (const d of defs.values()) assert.ok(!/^drumkit\.(check|sendConnect|loadConnect|putBack|sendKit|loadKit|keep)$/.test(d.id) || d.external === false, `${d.id}: only from the app window`);
-  assert.ok(!defs.has('drumkit.open'), 'the screen opens with view.drumkit (key D)');
+  const api = await installKitEngine(ctx, { decode: async b => ({ mono: wavToMono(b) }), makePreview: () => ({ playSequence: items => played.push(items), stop() {} }), ...deps });
+  const D = () => store.get().drumKit;
+  const run = (id, args = {}) => defs.get(id).run(args);
+  return { ctx, store, defs, said, asked, ran, played, api, D, run };
+}
+const factoryHost = () => ({
+  pads: {
+    listFactory: async () => ({ missing: false, files: [...ORBA_PAD_SOUNDS.map(o => ({ pool: o.pool, sub: o.sub, file: o.file })), { pool: 'ArtiphonBasic', sub: 'FactoryDrums', file: FINGER_SNAP }] }),
+    readFactory: async (pool, sub, file) => mockWav(file === FINGER_SNAP ? 7200 : 2400, file === FINGER_SNAP ? 900 : 200),
+  },
 });
 
-test('the engine (review fix): Keep only after Play pad; Load my kit needs D2; a sounding pad is seen by the transfer gate; a refused note-off asks for a panic', async () => {
-  const { createStore } = await import('../src/renderer/store.js');
-  const { default: engine } = await import('../src/renderer/engines/drumkit.js');
-  const defs = new Map(), said = [];
-  let accept = true, panics = 0;
-  const store = createStore({ ui: { view: 'now' }, device: { status: 'ready', mode: 'control', state: { drumName: 'Orba 2 Drum' } } });
-  const ctx = {
-    store, flags: { mock: true }, host: {}, engines: {},
-    device: { sendToPart: () => accept, panic: () => { panics++; } },
-    actions: { define: d => defs.set(d.id, d), run: () => {} },
-    ui: { status: (t, k) => said.push([t, k]), confirm: async () => false },
-  };
-  const api = await engine.install(ctx);
-  assert.equal(defs.get('drumkit.keep').external, false, 'Keep sets the D2 mark: the app window only');
-  store.set({ drumKit: { ...store.get().drumKit, last: { kind: 'connect', title: 'SUBS13', presetName: 'x', before: 'Orba 2 Drum', beforeFile: null, pad: 2, decision: null, played: false } } });
-  assert.throws(() => defs.get('drumkit.keep').run(), /Play pad 2 first/);
-  assert.equal(store.get().drumKit.marks.d2PassedAt, undefined, 'no D2 mark without a played pad');
-  defs.get('drumkit.playPad').run({ pad: 2 });
-  assert.equal(api.isSounding(), true, 'the transfer gate sees the pad note');
-  defs.get('drumkit.keep').run();
-  assert.ok(store.get().drumKit.marks.d2PassedAt, 'played, then kept: D2 passed');
-  api.stopNotes();
-  assert.equal(api.isSounding(), false);
-  // A note-off that cannot go out (a transfer holds the Orba): all notes off, which the hold keeps for its end.
-  defs.get('drumkit.playPad').run({ pad: 1 });
-  accept = false;
-  api.stopNotes();
-  assert.equal(panics, 1);
-  accept = true;
-  // Load my kit: refused before D2 passed, even with a kit marked as sent.
-  const fresh = new Map();
-  const ctx2 = { ...ctx, store: createStore({ ui: { view: 'now' }, device: { status: 'ready', mode: 'control', state: {} } }), actions: { define: d => fresh.set(d.id, d), run: () => {} } };
-  await engine.install(ctx2);
-  said.length = 0;
-  await fresh.get('drumkit.loadKit').run();
-  assert.match(said.at(-1)?.[0] || '', /must play on your Orba/);
+test('My drum kit (no SUBS13): pick an Orba drum for pad 3, one question, then the kit is sent as a user copy and loaded on the simulated Orba', async () => {
+  const t = orba();
+  const x = harness(t, { realClock: true });
+  await x.tr.init();
+  const r = await kitRig({ host: factoryHost(), addsound: { transfer: x.tr } });
+  assert.equal(r.D().hasOrbaDrums, true);
+  assert.deepEqual(r.D().marks, {}, 'nothing was passed before: no SUBS13 step, no mark');
+  // pad 1: its own Orba 2 Drum sound is first in Orba drums; Use keeps it (no copy)
+  await r.run('drumkit.pad', { pad: 1 });
+  assert.equal(r.api.screen(), 'pick');
+  assert.equal(r.D().src, 'orba');
+  assert.equal(r.D().rows[r.D().sel].file, ORBA_PAD_SOUNDS[0].file, 'the pad’s own sound is picked first');
+  await r.run('drumkit.use');
+  assert.equal(r.D().picks[0], null, 'the pad keeps its Orba 2 Drum sound');
+  assert.equal(r.D().picking, 1, 'and moves on to pad 2');
+  await r.run('drumkit.keepPad');
+  assert.equal(r.D().picking, 2, 'Keep moves on too');
+  // pad 3: the Finger snap of Artiphon's library on this PC
+  const i = r.D().rows.findIndex(x => x.file === FINGER_SNAP);
+  assert.equal(r.D().rows[i].name, 'Finger snap');
+  r.run('drumkit.select', { index: i });
+  await r.run('drumkit.use');
+  assert.deepEqual([r.D().picks[2].source, r.D().picks[2].name, r.D().picks[2].file], ['orba', 'Finger snap', FINGER_SNAP]);
+  assert.equal(r.D().picking, 3);
+  r.run('drumkit.back');
+  assert.equal(r.api.screen(), 'start');
+  r.run('drumkit.toKit');
+  assert.equal(r.api.screen(), 'kit');
+  await r.run('drumkit.putOn');
+  assert.equal(r.asked.length, 1, 'ONE question');
+  assert.equal(r.asked[0].title, 'Put your kit on your Orba?');
+  assert.equal(r.asked[0].confirmLabel, 'Put my kit on my Orba');
+  assert.match(r.asked[0].body, /may restart, or keep restarting, and no fix for that is known/, 'the restart warning, the first time in this app run');
+  assert.match(r.asked[0].body, /no hub/, 'and the four things (SAFETY_LINE)');
+  assert.match(r.asked[0].body, /Your Drum sound now is Orba 2 Drum: after, you can put it back\./);
+  assert.doesNotMatch(r.asked[0].body, /SUBS13/);
+  // what went to the simulated Orba: one new folder and WAV (pool User), the kit last; never a factory file
+  const writes = fileOps(t).filter(o => o.startsWith('write'));
+  assert.equal(writes.length, 2);
+  assert.match(writes[0], /^write \/SamplePools\/User\/UserDrums_[0-9a-f]{32}\/Fingersnap_[0-9a-f]{32}\.wav$/);
+  assert.match(writes[1], /^write \/Presets\/Drum\/MyKit1_[0-9a-f]{32}\.artipreset$/);
+  assert.ok(!fileOps(t).some(o => /Factory|ArtiphonBasic/.test(o)), 'no factory path is ever written');
+  const kit = r.api.kit();
+  const g = checkKitAgainstTemplate(kit.presetBytes, { presetName: kit.presetName });
+  assert.deepEqual(g.pads.map(p => [p.pad, p.name]), [[3, 'Fingersnap']], 'pad 3 is a user sound (pool User)');
+  const tplRefs = new Set(kitFactoryRefs(DRUM_TEMPLATE).map(f => `${f.dir}/${f.name}`));
+  assert.equal(g.factoryRefs.length, 12);
+  assert.ok(g.factoryRefs.every(f => tplRefs.has(`${f.dir}/${f.name}`)), 'only the template’s own factory sounds: never a new factory reference');
+  assert.doesNotMatch(presetBytesToText(kit.presetBytes), new RegExp(FINGER_SNAP), 'the library’s file is copied, not referred to');
+  assert.deepEqual([...kit.samples.values()][0], padWavFromMono(wavToMono(mockWav(7200, 900))), 'the copy is the library sound, cut as a pad sound');
+  // loaded: 03@0026 and its commit only, then the done screen
+  assert.deepEqual(appSets(t), [0x0026, 0x0022]);
+  assert.equal(t.regs.drumName, 'MyKit1');
+  assert.equal(r.api.screen(), 'done');
+  assert.deepEqual(r.D().last.before, 'Orba 2 Drum');
+  assert.ok(r.D().marks.kitNames.includes('MyKit1'));
+  assert.equal(r.D().marks.d2PassedAt, undefined);
+  r.run('drumkit.keep');
+  assert.equal(r.api.screen(), 'start');
+  // The same kit again after the Drum sound changed: it is on the Orba, so it only loads, and the warning is not asked again.
+  r.store.set({ device: { ...r.store.get().device, state: { drumName: 'Orba 2 Drum' } } });
+  r.run('drumkit.toKit');
+  const before = fileOps(t).length;
+  await r.run('drumkit.putOn');
+  assert.equal(r.asked[1].title, 'Load MyKit1 as your Drum sound?');
+  assert.doesNotMatch(r.asked[1].body, /no fix for that is known/);
+  assert.match(r.asked[1].body, /MyKit1 is on your Orba already, so nothing is sent\./);
+  assert.equal(fileOps(t).length, before, 'nothing written again');
+  assert.equal(r.api.screen(), 'done');
 });
 
-test('the engine: each kit run tells My sounds its kind and kit, and syncs the stop at its end; a second kit skips a name already sent', async () => {
-  const { createStore } = await import('../src/renderer/store.js');
-  const { default: engine } = await import('../src/renderer/engines/drumkit.js');
-  const defs = new Map(), said = [], told = [], installs = [], asked = [];
-  let stop = null, failNext = false;
+test('My drum kit: Hear plays the sound as the pad gets it (silence cut, 4 s at most, mono 48 kHz), not the whole file', async () => {
+  const r = await kitRig({ deps: { decode: async () => ({ mono: SIX }) } });
+  await r.run('drumkit.pad', { pad: 5 });
+  assert.equal(r.D().src, 'builtin', 'no Artiphon library: Built-in first');
+  await r.run('drumkit.source', { key: 'downloads' });
+  r.run('drumkit.select', { index: 0 });
+  await r.run('drumkit.hear');
+  assert.equal(r.played.length, 1);
+  const [it] = r.played[0];
+  const cut = padSoundFromMono(SIX);
+  assert.equal(it.buffer.length, 4 * 48000, 'cut to 4 s');
+  assert.deepEqual(it.buffer, cut.mono, 'the very samples the pad gets');
+  assert.equal(it.dur, 4);
+  assert.ok(SIX.subarray(0, 4800).every(v => v === 0), 'the file starts with 0.1 s of silence');
+  assert.ok(Math.max(...it.buffer.subarray(0, 2000).map(Math.abs)) > 0.8, 'the silence before it is cut and the sound made full scale');
+});
+
+test('My drum kit: the picks are kept on this PC (source, file, name and the cut WAV); the next visit starts from them; each send is a new kit', async () => {
+  const files = new Map();
+  const host = { data: { read: async (a, n) => files.get(`${a}/${n}`) ?? null, write: async (a, n, t) => { files.set(`${a}/${n}`, t); return true; }, list: async a => [...files.keys()].filter(k => k.startsWith(`${a}/`)).map(k => k.slice(a.length + 1)), remove: async (a, n) => files.delete(`${a}/${n}`) } };
+  const setStore = {};
+  const settings = { get: () => setStore, save: p => Object.assign(setStore, p) };
+  let orbaOk = false, backupOk = false;
+  const installs = [], loads = [];
   const transfer = {
-    get stopped() { return stop; }, get busy() { return false; },
-    checkKitFactory: async () => { stop = 'Checking SUBS13 stopped early: the Orba stopped answering.'; throw new Error(stop); },
-    planKit: k => ({ preset: { name: k.presetName }, wavs: [...k.samples.keys()], totalBytes: 1000 }),
-    installKit: async (kit, o) => { installs.push([kit.title, o.resume]); if (failNext) { failNext = false; throw new Error('Sending stopped early: the Orba stopped answering.'); } return { ok: true }; },
+    busy: false, stopped: null,
+    planKit: k => { checkKitAgainstTemplate(k.presetBytes, { presetName: k.presetName }); return { preset: { name: k.presetName }, wavs: [...k.samples.keys()], totalBytes: k.totalBytes }; },
+    installKit: async (kit, o) => { installs.push([kit.title, o.resume, o.consent.kind]); return { ok: true }; },
+    loadKit: async (kit, o) => { loads.push([kit.title, o.consent.kind]); return { ok: true }; },
   };
-  const addsound = { transfer, sideBusy: () => null, kitRunStarted: r => told.push(['start', r]), kitRunEnded: () => told.push(['end', stop]) };
-  const store = createStore({ ui: { view: 'drumkit' }, device: { status: 'ready', mode: 'control', state: { drumName: 'Orba 2 Drum' } } });
-  const ctx = {
-    store, flags: { mock: true }, host: {}, engines: { addsound },
-    device: { sendToPart: () => true },
-    actions: { define: d => defs.set(d.id, d), run: () => {} },
-    ui: { status: (t, k) => said.push([t, k]), confirm: async o => { asked.push(o.body); return true; } },
+  const addsound = {
+    transfer,
+    orba: () => ({ item: { ok: orbaOk }, expectedVersion: 'v1' }),
+    preflight: () => ({ auto: [{ id: 'backup', ok: backupOk, needsFor: { send: true, load: true }, why: 'There is no complete backup.' }, { id: 'orba', ok: orbaOk, needsFor: { send: true, load: true }, why: 'Press List what is on my Orba… first.' }], whyNot: () => null }),
   };
-  const api = await engine.install(ctx);
-  await defs.get('drumkit.check').run();
-  assert.deepEqual(told, [['start', { kind: 'verify', title: 'SUBS13' }], ['end', stop]], 'a stopped check is synced to My sounds at once');
-  stop = null; told.length = 0;
-  // D2 passed (Play pad, then Keep), then a 1-pad kit is made and sent.
-  store.set({ drumKit: { ...store.get().drumKit, last: { kind: 'connect', title: 'SUBS13', presetName: 'x', before: 'Orba 2 Drum', beforeFile: null, pad: 2, decision: null, played: false } } });
-  defs.get('drumkit.playPad').run({ pad: 2 });
-  defs.get('drumkit.keep').run();
-  api.stopNotes();
-  const mono = new Float32Array(48000);
-  for (let i = 100; i < mono.length; i++) mono[i] = 0.25 * Math.sin(i / 7);
-  const wav = padWavFromMono(mono);
-  const pads = { 3: { name: 'Clap', file: 'Clap.wav', seconds: 1, wav } };
-  store.set({ drumKit: { ...store.get().drumKit, pads } });
-  await defs.get('drumkit.make').run();
-  assert.equal(store.get().drumKit.kit.title, 'MyKit1');
-  await defs.get('drumkit.sendKit').run();
-  assert.deepEqual(told, [['start', { kind: 'install', title: 'MyKit1' }], ['end', null]]);
-  assert.deepEqual(store.get().drumKit.marks.kitNames, ['MyKit1']);
-  // The Orba was not listed again: the next kit is still MyKit2.
-  defs.get('drumkit.newKit').run();
-  store.set({ drumKit: { ...store.get().drumKit, pads } });
-  await defs.get('drumkit.make').run();
-  assert.equal(store.get().drumKit.kit.title, 'MyKit2');
-  // A send that stops part way: Send again finishes the same kit (resume), and its question says so.
-  failNext = true;
-  await defs.get('drumkit.sendKit').run();
-  assert.equal(store.get().drumKit.kit.sentAt, null, 'not sent');
-  await defs.get('drumkit.sendKit').run();
-  assert.deepEqual(installs, [['MyKit1', false], ['MyKit2', false], ['MyKit2', true]]);
-  assert.match(asked.at(-1), /^Part of MyKit2 may be on your Orba from the send that stopped\. The app checks those files and writes the rest/);
-  assert.match(asked.at(-2), /^The app writes 2 new files/);
-  assert.ok(store.get().drumKit.kit.sentAt, 'sent');
+  const taps = [];
+  const device = { on: (ev, fn) => { if (ev === 'midi') taps.push(fn); }, state: { midiMode: 0, activePart: 3 } };
+  const a = await kitRig({ mock: false, host, settings, addsound, device });
+  // A tap on the Orba's pad 2 (a stock kit's note 38 on channel 10) opens pad 2.
+  taps[0](new Uint8Array([0x99, 38, 90]));
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(a.D().picking, 1);
+  await a.run('drumkit.source', { key: 'builtin' });
+  a.run('drumkit.select', { index: a.D().rows.findIndex(x => x.name === 'Clap') });
+  await a.run('drumkit.use');
+  const rec = JSON.parse(files.get('drumkits/recipe.json'));
+  assert.deepEqual(rec.pads.map(p => p && [p.source, p.name, p.file]), [null, ['builtin', 'Clap', 'Built-in: Clap'], null, null, null, null, null, null]);
+  const id = rec.pads[1].id;
+  assert.ok(files.has(`drumkits/pad-${id}.txt`), 'the cut WAV is kept too');
+  // a tap on the kit's own note 52 (pad 3) jumps to pad 3 from the pick screen
+  taps[0](new Uint8Array([0x99, 52, 90]));
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(a.D().picking, 2);
+  // a tap on the same pad (to hear it) keeps the screen as it is: the list and the selection stay
+  await a.run('drumkit.source', { key: 'builtin' });
+  a.run('drumkit.select', { index: 3 });
+  const rowsNow = a.D().rows;
+  taps[0](new Uint8Array([0x99, 52, 90]));
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(a.D().picking, 2);
+  assert.equal(a.D().sel, 3, 'the selection stays');
+  assert.equal(a.D().rows, rowsNow, 'the list is not read again');
+  // Another visit (the app started again): the picks are there.
+  const b = await kitRig({ mock: false, host, settings, addsound, device });
+  assert.equal(b.D().picks[1].name, 'Clap');
+  assert.equal(screenModel(b.D()).main.label, 'Change my kit');
+  b.run('drumkit.toKit');
+  // A missing requirement is said in plain words, with what to do.
+  assert.match(b.api.blocker('send', { except: ['orba'] }), /^First make a backup of your Orba, once: close this app, then double-click Back up my Orba/);
+  backupOk = true;
+  assert.equal(b.api.blocker('send', { except: ['orba'] }), null, 'the listing is not asked of the user');
+  b.ctx.actions.define({ id: 'addsound.listOrba', run: async args => { b.ran.push(['listed', args]); orbaOk = true; } });
+  await b.run('drumkit.putOn');
+  assert.match(b.asked[0].body, /^First the app reads what is on your Orba \(about 20 seconds\)\. That only reads\./);
+  assert.deepEqual(b.ran.find(x => x[0] === 'listed'), ['listed', { auto: true }], 'the app lists the Orba by itself (read only)');
+  assert.deepEqual(installs, [['MyKit1', false, 'install']]);
+  assert.deepEqual(loads, [['MyKit1', 'load']]);
+  assert.deepEqual(b.api.kit().pads.map(p => [p.pad, p.name]), [[2, 'Clap']]);
+  assert.deepEqual([...b.api.kit().samples.values()][0], fromBase64(files.get(`drumkits/pad-${id}.txt`)), 'built from the kept WAV');
+  assert.deepEqual(setStore.drumKit.kitNames, ['MyKit1']);
+  assert.equal(setStore.drumKit.d2PassedAt, undefined);
+  assert.ok(JSON.parse(files.get('drumkits/current.json')).sentAt, 'the kit on this PC knows it was sent');
+  b.run('drumkit.keep');
+  // A changed pad is a new kit with a new name; nothing is overwritten.
+  await b.run('drumkit.pad', { pad: 5 });
+  await b.run('drumkit.source', { key: 'builtin' });
+  b.run('drumkit.select', { index: b.D().rows.findIndex(x => x.name === 'Cowbell') });
+  await b.run('drumkit.use');
+  b.run('drumkit.toKit');
+  await b.run('drumkit.putOn');
+  assert.deepEqual(installs, [['MyKit1', false, 'install'], ['MyKit2', false, 'install']]);
+  assert.deepEqual(b.api.kit().pads.map(p => p.pad), [2, 5]);
 });
 
-test('the engine: Start a new kit forgets the kit saved on this PC (drumkits/current.json), as Keep does', async () => {
-  const { createStore } = await import('../src/renderer/store.js');
-  const { default: engine } = await import('../src/renderer/engines/drumkit.js');
-  const defs = new Map(), writes = [];
-  const store = createStore({ ui: { view: 'drumkit' }, device: { status: 'ready', mode: 'control', state: {} } });
-  const ctx = {
-    store, flags: {}, engines: {},
-    host: { data: { read: async () => null, write: async (...a) => { writes.push(a); return true; } } },
-    device: { on: () => {}, sendToPart: () => true },
-    actions: { define: d => defs.set(d.id, d), run: () => {} },
-    ui: { status: () => {}, confirm: async () => false },
+test('My drum kit: Use my PC pads’ sounds fills all 8 pads in one press (a pad that plays its own Orba 2 Drum sound keeps it)', async () => {
+  const mono = new Float32Array(9600); for (let i = 0; i < mono.length; i++) mono[i] = Math.sin(i / 5) * Math.exp(-i / 2000);
+  const slots = [{ kind: 'factory', pool: 'ArtiphonBasic', sub: 'FactoryDrums', file: ORBA_PAD_SOUNDS[0].file, name: 'Kick' }, ...[1, 2, 3, 4, 5, 6, 7].map(k => ({ kind: 'builtin', id: 'clap', name: `Clap ${k}` }))];
+  const pads = { started: Promise.resolve(), subscribe() { return () => {}; }, pads: () => slots.map(slot => ({ status: 'ok', slot })), padSamples: () => mono, currentSet: () => ({ name: 'Party set' }) };
+  const r = await kitRig({ pads });
+  await new Promise(res => setTimeout(res, 0));
+  assert.equal(r.D().pcPads, true);
+  assert.deepEqual(screenModel(r.D(), { pcPads: true }).side.map(x => x.label), ['Use my PC pads’ sounds']);
+  await r.run('drumkit.fromPcPads');
+  assert.equal(r.D().picks[0], null);
+  assert.deepEqual(r.D().picks.slice(1).map(p => [p.source, p.name, p.file]), [1, 2, 3, 4, 5, 6, 7].map(k => ['pcpads', `Clap ${k}`, 'PC pads: Party set']));
+  assert.equal(r.api.screen(), 'kit');
+  assert.equal(r.asked.length, 0, 'no picks before: nothing to ask');
+  // With picks there, it asks once (as Clear all pads does); Not now keeps every pick.
+  const kept = r.D().picks;
+  let answer = false;
+  const q = await kitRig({ pads, confirm: () => answer });
+  await new Promise(res => setTimeout(res, 0));
+  q.store.set({ drumKit: { ...q.D(), picks: kept } });
+  await q.run('drumkit.fromPcPads');
+  assert.equal(q.asked.length, 1);
+  assert.equal(q.asked[0].title, 'Use your PC pads’ sounds?');
+  assert.match(q.asked[0].body, /Your picks now go\./);
+  assert.equal(q.D().picks, kept, 'Not now: the picks stay');
+  answer = true;
+  await q.run('drumkit.fromPcPads');
+  assert.equal(q.asked.length, 2);
+  assert.notEqual(q.D().picks[1].id, kept[1].id, 'Yes: the PC pads’ sounds');
+});
+
+test('My drum kit: a kit this app made plays its pads on notes 48-60 (the stock kits 36-70); the Practice and Pads screens follow the Drum sound', () => {
+  assert.deepEqual(drumPadNotes('MyKit7'), [...PAD_NOTES]);
+  assert.deepEqual(drumPadNotes('mykit12'), [...PAD_NOTES]);
+  assert.deepEqual(drumPadNotes('Orba 2 Drum'), [36, 38, 42, 49, 43, 45, 51, 70]);
+  assert.deepEqual(drumPadNotes(''), [36, 38, 42, 49, 43, 45, 51, 70], 'not known: the stock notes');
+  assert.equal(isAppKitName('Party', ['party']), true, 'a kit name this app sent');
+  assert.equal(isAppKitName('MyKitchen'), false);
+  assert.deepEqual([1, 2, 3, 4, 5, 6, 7, 8].map(p => padOfNote(PAD_NOTES[p - 1])), [1, 2, 3, 4, 5, 6, 7, 8]);
+});
+
+// ---- the engine: Play pad goes only through device.sendToPart, and Stop all sound ends it ------------------
+test('the engine: Play pad sends a note-on to the Drum part and its note-off; stopNotes (panic) ends a sounding pad at once; a refused note-off asks for a panic', async () => {
+  const sent = [];
+  let accept = true, panics = 0;
+  const r = await kitRig({ device: { sendToPart: (part, msg) => { sent.push([part, ...msg]); return accept; }, panic: () => { panics++; } } });
+  r.run('drumkit.playPad', { pad: 2 });
+  assert.deepEqual(sent, [['drum', 0x90, 50, 100]]);
+  assert.equal(r.api.isSounding(), true, 'the transfer gate sees the pad note');
+  r.api.stopNotes();
+  assert.deepEqual(sent, [['drum', 0x90, 50, 100], ['drum', 0x80, 50, 0]], 'the note-off at once');
+  assert.equal(r.api.isSounding(), false);
+  r.api.stopNotes();
+  assert.equal(sent.length, 2, 'nothing left sounding');
+  r.run('drumkit.playPad', { pad: 1 });
+  accept = false;
+  r.api.stopNotes();
+  assert.equal(panics, 1, 'all notes off, which a hold keeps for its end');
+  assert.throws(() => r.run('drumkit.playPad', { pad: 3 }), /nothing was played/);
+  for (const id of ['drumkit.putOn', 'drumkit.keep', 'drumkit.putBack']) assert.equal(r.defs.get(id).external, false, `${id}: only from the app window`);
+  for (const id of ['drumkit.check', 'drumkit.sendConnect', 'drumkit.loadConnect', 'drumkit.sendKit', 'drumkit.loadKit', 'drumkit.newKit', 'drumkit.make', 'drumkit.open']) assert.ok(!r.defs.has(id), `${id} is gone`);
+});
+
+test('the engine: a kit run tells My sounds its kind and kit; a send that stops part way is finished by the next press (resume), never under a new name', async () => {
+  const told = [], installs = [];
+  let failNext = true;
+  const transfer = {
+    stopped: null, busy: false,
+    planKit: k => ({ preset: { name: k.presetName }, wavs: [...k.samples.keys()], totalBytes: k.totalBytes }),
+    installKit: async (kit, o) => { installs.push([kit.title, o.resume]); if (failNext) { failNext = false; throw new Error('Sending stopped early: the Orba stopped answering.'); } return { ok: true }; },
+    loadKit: async () => ({ ok: true }),
   };
-  await engine.install(ctx);
-  defs.get('drumkit.newKit').run();
-  assert.deepEqual(writes, [['drumkits', 'current.json', '']]);
+  const r = await kitRig({ addsound: { transfer, kitRunStarted: x => told.push(['start', x]), kitRunEnded: () => told.push(['end']) } });
+  await r.run('drumkit.pad', { pad: 4 });
+  r.run('drumkit.select', { index: r.D().rows.findIndex(x => x.name === 'Clap') });
+  await r.run('drumkit.use');
+  r.run('drumkit.toKit');
+  await r.run('drumkit.putOn');
+  assert.match(r.said.at(-1)[0], /Sending stopped early/);
+  assert.equal(r.api.screen(), 'kit', 'back on the kit screen, with the reason said');
+  assert.equal(r.D().error, 'Sending stopped early: the Orba stopped answering.');
+  assert.deepEqual(told, [['start', { kind: 'install', title: 'MyKit1' }], ['end']]);
+  await r.run('drumkit.putOn');
+  assert.deepEqual(installs, [['MyKit1', false], ['MyKit1', true]], 'the same kit again, finished');
+  assert.deepEqual(told.slice(2), [['start', { kind: 'install', title: 'MyKit1' }], ['end'], ['start', { kind: 'load', title: 'MyKit1' }], ['end']]);
+  assert.equal(r.api.screen(), 'done');
+});
+
+// A real-Orba rig (the gates on) with fakes: the listing, the Connect check and the transfer.
+async function gatedRig({ installKit = async () => ({ ok: true }), loadKit = async () => ({ ok: true }) } = {}) {
+  const live = { awake: false, orbaOk: false, connectOpen: null, rechecks: 0, seen: [] };
+  const host = { keepAwake: async on => { live.awake = !!on; } };
+  const transfer = {
+    busy: false, stopped: null,
+    planKit: k => ({ preset: { name: k.presetName }, wavs: [...k.samples.keys()], totalBytes: k.totalBytes }),
+    installKit: async (kit, o) => { live.seen.push(['install', kit.title, live.awake]); return installKit(kit, o); },
+    loadKit: async (kit, o) => { live.seen.push(['load', kit.title, live.awake]); return loadKit(kit, o); },
+  };
+  const addsound = {
+    transfer,
+    orba: () => ({ item: { ok: live.orbaOk }, expectedVersion: 'v1' }),
+    recheckConnect: async () => { live.rechecks++; },
+    preflight: () => ({ auto: [{ id: 'connect', ok: !live.connectOpen, needsFor: { send: true, load: true }, why: live.connectOpen }], whyNot: () => null }),
+  };
+  const r = await kitRig({ mock: false, host, addsound });
+  await r.run('drumkit.pad', { pad: 2 });
+  await r.run('drumkit.source', { key: 'builtin' });
+  r.run('drumkit.select', { index: r.D().rows.findIndex(x => x.name === 'Clap') });
+  await r.run('drumkit.use');
+  r.run('drumkit.toKit');
+  return { ...r, live, host };
+}
+
+test('the engine: the first kit run lists the Orba itself, keeps the PC awake through the send and the load, and says why a listing did not work', async () => {
+  const r = await gatedRig();
+  assert.ok(r.live.rechecks >= 1, 'the Connect check runs when the screen shows');
+  // Connect open: said in the main button's place, with what to do; nothing is asked or sent.
+  r.live.connectOpen = 'Artiphon Connect is open. Close it first.';
+  assert.equal(r.api.blocker('send', { except: ['orba'] }), 'Artiphon Connect is open. Close it. Within 10 seconds, Put my kit on my Orba comes back here.');
+  assert.equal(screenModel(r.D(), { blocker: r.api.blocker }).why, 'Artiphon Connect is open. Close it. Within 10 seconds, Put my kit on my Orba comes back here.');
+  const checks = r.live.rechecks;
+  await r.run('drumkit.putOn');
+  assert.equal(r.live.rechecks, checks + 1, 'checked again just before the question');
+  assert.deepEqual([r.asked.length, r.live.seen], [0, []]);
+  r.live.connectOpen = 'This app could not check whether Artiphon Connect is open. Close Connect if it is open. The app checks again every 10 seconds.';
+  assert.equal(r.api.blocker('send', { except: ['orba'] }), r.live.connectOpen, 'a check that could not run keeps its own words');
+  r.live.connectOpen = null;
+  // The listing refused (Connect seen only by the listing): its own reason, never "try again in a moment".
+  r.store.set({ addSound: { job: { phase: 'idle', error: null } } });
+  r.ctx.actions.define({ id: 'addsound.listOrba', run: async () => {
+    r.host.keepAwake(true);
+    r.store.set({ addSound: { job: { phase: 'idle', error: { text: 'Artiphon Connect is open. Nothing was sent.', next: 'Close it, then try again.' } } } });
+    r.host.keepAwake(false);
+  } });
+  await r.run('drumkit.putOn');
+  assert.equal(r.D().error, 'Your Orba could not be listed, so nothing was sent. Artiphon Connect is open. Close it, then try again.');
+  assert.deepEqual(r.live.seen, [], 'nothing sent');
+  assert.equal(r.live.awake, false);
+  // The listing works, and turns keep-awake off at its end (as checkOrba does): the send and the load are awake again.
+  r.ctx.actions.define({ id: 'addsound.listOrba', run: async () => { r.host.keepAwake(true); r.live.orbaOk = true; r.host.keepAwake(false); } });
+  await r.run('drumkit.putOn');
+  assert.deepEqual(r.live.seen, [['install', 'MyKit1', true], ['load', 'MyKit1', true]], 'awake while sending and while loading');
+  assert.equal(r.live.awake, false, 'and off after the run');
+  assert.equal(r.api.screen(), 'done');
+});
+
+test('the engine: a kit whose file on the Orba is not the PC’s (or is gone) is forgotten, so the next press sends a new kit, said in plain words', async () => {
+  const H = c => c.repeat(32);
+  let failInstall = `/SamplePools/User/UserDrums_${H('a')}/Clap_${H('b')}.wav is on the Orba with different bytes; files are never overwritten (spec D1, F2)`;
+  let failLoad = null;
+  const r = await gatedRig({
+    installKit: async () => { if (failInstall) { const m = failInstall; failInstall = null; throw new Error(m); } return { ok: true }; },
+    loadKit: async () => { if (failLoad) { const m = failLoad; failLoad = null; throw new Error(m); } return { ok: true }; },
+  });
+  r.live.orbaOk = true;
+  await r.run('drumkit.putOn');
+  assert.equal(r.D().error, 'MyKit1 could not be finished: a file of it on your Orba is not the one this PC has. Nothing was overwritten. Press Put my kit on my Orba again: the app sends your kit as a new kit.');
+  assert.doesNotMatch(r.D().error, /SamplePools|spec|_[0-9a-f]{32}/, 'no paths or spec words');
+  assert.equal(r.api.kit(), null, 'the kit is forgotten');
+  assert.equal(r.D().kit, null);
+  await r.run('drumkit.putOn');
+  assert.deepEqual(r.live.seen.map(x => x.slice(0, 2)), [['install', 'MyKit1'], ['install', 'MyKit2'], ['load', 'MyKit2']], 'a new kit, a new name: nothing overwritten');
+  r.run('drumkit.keep');
+  // A sent kit that is gone from the Orba: the load-only press refuses, the kit is forgotten, the next press sends anew.
+  r.store.set({ device: { ...r.store.get().device, state: { drumName: 'Orba 2 Drum' } } });
+  r.run('drumkit.toKit');
+  failLoad = `refused: /Presets/Drum/MyKit2_${H('c')}.artipreset is not on the Orba; nothing loaded`;
+  await r.run('drumkit.putOn');
+  assert.match(r.asked.at(-1).title, /^Load MyKit2/);
+  assert.equal(r.D().error, 'MyKit2 could not be loaded: a file of it is missing on your Orba or is not the one this PC has. Nothing was loaded. Press Put my kit on my Orba again: the app sends your kit as a new kit.');
+  assert.equal(r.api.kit(), null);
+  await r.run('drumkit.putOn');
+  assert.deepEqual(r.live.seen.slice(3).map(x => x.slice(0, 2)), [['load', 'MyKit2'], ['install', 'MyKit3'], ['load', 'MyKit3']]);
+  // A factory sound that is missing: a new kit would not help, so the kit is kept and the words say so as before.
+  r.run('drumkit.keep');
+  r.store.set({ device: { ...r.store.get().device, state: { drumName: 'Orba 2 Drum' } } });
+  r.run('drumkit.toKit');
+  failLoad = `refused: /SamplePools/ArtiphonBasic/FactoryDrums/orba2_factory_drums_1_kick_${H('d')}.wav is not on the Orba; nothing loaded`;
+  await r.run('drumkit.putOn');
+  assert.equal(r.api.kit()?.title, 'MyKit3', 'kept');
 });

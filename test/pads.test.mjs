@@ -185,6 +185,33 @@ test('engine: an Orba Drum hit plays its pad on the PC with the velocity gain; L
   assert.equal(api.hit(8, 100), false);
 });
 
+test('engine: with a kit made on My drum kit as the Drum sound, the Orba’s taps are read by its pad notes (48-60); a learned pad keeps its note', async () => {
+  assert.deepEqual(M.withPadNotes(M.defaultMap(), [48, 50, 52, 53, 55, 57, 59, 60]).map(e => e.note), [48, 50, 52, 53, 55, 57, 59, 60]);
+  assert.deepEqual(M.withPadNotes(M.defaultMap(), [1, 2]).map(e => e.note), [36, 38, 42, 49, 43, 45, 51, 70], 'not 8 notes: unchanged');
+  const { api, device, settings } = await make({ state: { drumName: 'MyKit1' }, settingsInit: { drumKit: { kitNames: ['Party'] } } });
+  assert.equal(api.noteToPad(48, 9), 0, 'the kit’s pad 1');
+  assert.equal(api.noteToPad(60, 9), 7);
+  assert.equal(api.noteToPad(36, 9), -1);
+  assert.equal(api.pads()[0].map.note, 48, 'the screen shows the note it listens to');
+  on(device, 50, 64);
+  assert.equal(FakeAudio.last.sources.length, 1, 'a tap on the kit’s pad 2 plays PC pad 2');
+  device.state.drumName = 'Orba 2 Drum';
+  assert.equal(api.noteToPad(36, 9), 0);
+  assert.equal(api.noteToPad(48, 9), -1);
+  device.state.drumName = 'Party';
+  assert.equal(api.noteToPad(50, 9), 1, 'a kit name this app sent');
+  api.learnInto(2, 61, 9);
+  assert.equal(api.noteToPad(61, 9), 2, 'a learned pad keeps its own note');
+  assert.equal(api.noteToPad(52, 9), -1);
+  api.learnInto(4, 50, 9);
+  assert.equal(api.noteToPad(50, 9), 4, 'learning the kit’s pad 2 note swaps: pad 5 has it now');
+  assert.equal(api.noteToPad(55, 9), 1, 'and pad 2 has pad 5’s note');
+  assert.deepEqual(api.map().map(e => e.learned), [false, true, true, false, true, false, false, false]);
+  assert.equal(api.padSamples(0)?.length > 0, true, 'My drum kit can take a PC pad’s sound');
+  assert.equal(api.padSamples(9), null);
+  assert.ok(settings);
+});
+
 test('engine: at most 32 voices; the oldest is faded out and stopped to make room', async () => {
   const { api, device } = await make();
   for (let i = 0; i < 40; i++) on(device, 36, 100);

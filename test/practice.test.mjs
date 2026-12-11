@@ -404,6 +404,27 @@ test('beats in the engine: 1/8 notes on the Drum part at the Orba’s tempo, acc
   assert.ok(r.device.sent.slice(n).every(s => (s.bytes[0] & 0xf0) === 0x80), 'only note-offs after Stop');
 });
 
+test('My drum kit: with a kit this app made as the Drum sound, the beats and the Drum PC pads send that kit’s notes (48-60)', () => {
+  assert.deepEqual(beatNotes(BEATS[0], 0, [48, 50, 52, 53, 55, 57, 59, 60]), [48, 52], 'pad 1 and pad 3 of the kit');
+  assert.deepEqual(beatNotes(BEATS[0], 0, [1, 2]), [36, 42], 'not 8 notes: the stock kits’ notes');
+  assert.deepEqual(padNotes('drum', { drumNotes: [48, 50, 52, 53, 55, 57, 59, 60] }), [48, 50, 52, 53, 55, 57, 59, 60]);
+  const r = rig({ state: { tempo: 10000, drumName: 'MyKit2', activePart: 3 } });
+  r.eng.beatStart();
+  r.clock.advance(700);
+  const notes = ons(r.device.sent).filter(s => s.part === 'drum').map(s => s.bytes[1]);
+  assert.deepEqual(notes.slice(0, 3), [48, 52, 52], 'Rock: kick + closed hat, then hat');
+  r.ctx.actions.run('practice.beatStop');
+  r.device.sent.length = 0;
+  r.eng.playPad(1);
+  assert.deepEqual(r.device.sent[0].bytes, [0x90, 50, 127], 'PC pad 2 is the kit’s pad 2');
+  // A stock kit again: the stock notes.
+  r.device.state.drumName = 'Orba 2 Drum';
+  r.clock.advance(1000);
+  r.device.sent.length = 0;
+  r.eng.playPad(1);
+  assert.deepEqual(r.device.sent[0].bytes, [0x90, 38, 127]);
+});
+
 test('step clock (review fix): after a refused send it stops, and a new kick() plays again', () => {
   const c = fakeClock(0);
   let ok = true;
