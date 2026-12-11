@@ -4,14 +4,14 @@ The same app as the desktop version, run as a web page in Chrome or Edge on a co
 Orba 2 over USB (Web MIDI). It **never reads or changes the files on the Orba**: adding or removing your own sounds
 (My sounds), Drum kit, backups and "Save my Orba's song" stay in the desktop app.
 
-It is published at **https://orba.johnklein.lol/** (`?demo` for the simulated Orba).
+It is published at **https://unique-name27.github.io/orba2-studio/** (`?demo` for the simulated Orba).
 
 ## Running it
 
 ```
 npm run serve:web          # builds dist/web/ and serves it at http://localhost:8845/
 npm run build:web          # only builds dist/web/
-npm run publish:web        # builds and pushes it to GitHub Pages (https://orba.johnklein.lol/); --dry-run pushes nothing
+npm run publish:web        # builds and pushes it to GitHub Pages; --dry-run pushes nothing
 ```
 
 - `http://localhost:8845/` opens the start screen: **Connect my Orba** (the real Orba) or **Try it without an Orba**
@@ -25,14 +25,17 @@ npm run publish:web        # builds and pushes it to GitHub Pages (https://orba.
 The real Orba is reached only after the user presses **Connect my Orba**: the browser asks for MIDI permission inside
 that click. The address alone never opens it. The demo never asks for MIDI or a microphone.
 
-## Where it is published, and why there
+## Where it is published
 
-GitHub Pages serves the `gh-pages` branch of this repository (one commit per publish, holding exactly `dist/web/`
-and a `CNAME` file). The page has **its own address**, `orba.johnklein.lol` (a CNAME record at the johnklein.lol
-DNS host pointing to `unique-name27.github.io`), because Chrome gives the MIDI and SysEx permission to a whole
-address (scheme and host), not to a path. Under `unique-name27.github.io/orba2-studio/` that permission would also
-belong to every other GitHub Pages site of the account, and a page there could reach the Orba without the guards
-below. Do not publish it under a shared address, and do not load scripts from other sites into it.
+GitHub Pages serves the `gh-pages` branch of this repository (one commit per publish, holding exactly `dist/web/`).
+
+What sharing the `unique-name27.github.io` address means: Chrome gives the MIDI and SysEx permission to a whole
+address (scheme and host), not to a folder. Once someone allows MIDI on this page, every other GitHub Pages site of
+the same account has that permission too, and a page there could reach the Orba without the guards below. Those
+sites are the same owner's, and none of them uses MIDI, so this matters only if one of them ran bad code (for example
+a script it loads from another site) while an Orba is plugged in. To rule it out completely, publish the page on an
+address of its own (a GitHub organization's `<name>.github.io`, or a custom domain). Never load scripts from other
+sites into this page.
 
 ## What keeps the Orba's files safe
 
