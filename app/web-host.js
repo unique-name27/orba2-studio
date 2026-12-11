@@ -9,7 +9,7 @@
 // Settings and app data are kept in this browser (localStorage and IndexedDB) for the real Orba, and in memory only
 // for the simulated one. Saved files become downloads. Files dropped on the page are offered to Pads and Songs.
 
-export const WEB_VERSION = '0.10.0 web (d8674be)';
+export const WEB_VERSION = '0.10.0 web (d6513ff)';
 export const SETTINGS_KEY = 'orba2-studio:settings';
 export const BASELINE_KEY = 'orba2-studio:baseline';
 export const LOCK_NAME = 'orba2-studio-orba';
