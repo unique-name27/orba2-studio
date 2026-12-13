@@ -19,9 +19,13 @@ New in this version, and not tried on a real Orba yet (see [New in this version]
 
 Artiphon closed in 2025, so there is no official app support any more. An Orba owner made this app. Artiphon did not make it and does not support it.
 
-**This is a test version.** It has been tested on one Orba 2, on firmware 1.1.17. Please read [Before you use My sounds](#before-you-use-my-sounds) and [Firmware](#firmware).
+**This is a beta version. Use it at your own risk.** It has been tested on one Orba 2, on firmware 1.1.17. Please read [Before you use My sounds](#before-you-use-my-sounds) and [Firmware](#firmware).
 
 ## Get it
+
+**In a browser, nothing to install:** open https://unique-name27.github.io/orba2-studio/ in Chrome or Edge on a computer and press **Connect my Orba**, or **Try it without an Orba** to look around first. The browser version plays and controls the Orba, but it never reads or changes the files on it. Adding your own sounds and drum kits, backups and saving your Orba's song are only in the Windows app.
+
+**The Windows app:**
 
 1. Go to [Releases](https://github.com/unique-name27/orba2-studio/releases) and download `Orba2Studio-<version>-windows-x64.zip`.
 2. Unzip it anywhere, for example to your Desktop.
