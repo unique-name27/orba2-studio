@@ -1,6 +1,6 @@
 # Orba 2 Studio
 
-An unofficial Windows app for the **Artiphon Orba 2**. Plug the Orba into your PC with USB. You can then:
+An unofficial app for the **Artiphon Orba 2**, for Windows or in a browser. Plug the Orba into your computer with USB. You can then:
 
 - browse and switch sounds,
 - mix the parts,
@@ -89,7 +89,7 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 
 ## New in this version
 
-Everything in this section was tried with the simulated Orba only. None of it has been tried on a real Orba yet. Sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+Everything in this section was tried with the simulated Orba only, except **Play from the PC** on the Practice screen: it sounded very quiet on a real Orba, so it now plays at full strength. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
 
 **Stop all sound** (**X**) stops everything these screens play, with a note-off for every note they started.
 
@@ -143,7 +143,7 @@ The arpeggiator and the beats follow the Orba's tempo, but they do not lock to i
 
 ### My drum kit (D): your own drum kit
 
-**Read this first.** No kit like this has ever been loaded on an Orba 2. If the Orba does not like it, it may restart, or keep restarting, and no fix is known. It was tried on the simulated Orba only. My drum kit asks for the same checks as My sounds (see below) before it sends anything.
+**Read this first.** No kit made by this app has been loaded on a real Orba 2 yet. If the Orba does not like it, it may restart, or keep restarting, and no fix is known. It was tried on the simulated Orba only. My drum kit asks for the same checks as My sounds (see below) before it sends anything.
 
 1. Pick a sound for each of the 8 drum pads. Click a pad on the screen, or tap it on the Orba while Drum is the part you play. Pick a sound from a list: **Orba drums** (the Orba's own drum sounds, from Artiphon Connect's library on this PC), **Built-in**, **My sounds**, **Sounds to add**, or your Downloads, Documents, Music or Desktop folder. **Hear** plays the sound the way the pad will play it. **Use this sound** goes on to the next pad. **Keep** leaves the pad as it is. A pad you do not change keeps the Orba 2 Drum sound.
 2. Or press **Use my PC pads' sounds** to take all 8 sounds of the Pads screen in one press.
