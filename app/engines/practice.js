@@ -6,6 +6,7 @@
 // stopAll() (called by the panic action in app.js) stops every note this engine started; the speed trainer is no
 // sound, so it keeps running until its own Stop, which puts the tempo from before Start back.
 import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
+import { drumPadNotes } from '../../core/drumkit.js';
 import { rootOf } from '../../core/scales.js';
 import {
   KIT_NOTES, MELODIC, pcName, padNotes, padNames, chordPads, chordSymbol, parseChordShapes, shapeKindFor,
@@ -118,7 +119,9 @@ export function createPractice(ctx, deps = {}) {
   const control = () => device.status === 'ready' && device.mode === 'control';
   const activePart = () => PART_KEYS[ds().activePart ?? 0] || 'lead';
   const orbaBpm = () => (ds().tempo || 12000) / 100;
-  const music = () => ({ root: rootOf(ds().key ?? 24), scale: ds().scale ?? 0, leadAll: settings().leadAllNotes === true, tables: device.padTables || null });
+  // A kit made on My drum kit plays its pads on notes 48-60 (the stock kits 36-70): the Drum notes follow the Orba's Drum sound.
+  const drumNotes = () => drumPadNotes(ds().drumName, settings().drumKit?.kitNames);
+  const music = () => ({ root: rootOf(ds().key ?? 24), scale: ds().scale ?? 0, leadAll: settings().leadAllNotes === true, tables: device.padTables || null, drumNotes: drumNotes() });
   const partFor = ch => {
     try { const p = ctx.engines?.notes?.partFor?.(ch); if (p) return p; } catch { /* the notes engine is not there */ }
     return CH_TO_PART[ch] || activePart();
@@ -340,7 +343,7 @@ export function createPractice(ctx, deps = {}) {
   const beatClock = createStepClock({
     now, send, bpm: orbaBpm, part: 'drum', later,
     division: () => 8, gate: () => 60,
-    next: i => (st.beat.running ? beatNotes(BEATS[config().beat.pattern], i).map(note => ({ note, vel: i % 2 === 0 ? PC_VELOCITY : BEAT_SOFT })) : null),
+    next: i => (st.beat.running ? beatNotes(BEATS[config().beat.pattern], i, drumNotes()).map(note => ({ note, vel: i % 2 === 0 ? PC_VELOCITY : BEAT_SOFT })) : null),
   });
   function beatStart() {
     if (!ready()) throw new Error(notReadyWhy());

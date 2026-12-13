@@ -21,6 +21,7 @@ import * as M from '../padsmodel.js';
 import { BUILTIN, BUILTIN_IDS, BUILTIN_KIT, builtinSamples } from '../padsounds.js';
 import { fileStamp } from './capture.js';
 import { MOCK_LISTING, mockBytes } from '../../core/starters.js';
+import { drumPadNotes } from '../../core/drumkit.js';
 
 export const AREA = 'pads';
 export const SETS_FILE = 'sets.json';
@@ -307,7 +308,10 @@ export function createPads({
   // ---- incoming MIDI ------------------------------------------------------------------------------
   let learn = null;                 // { pad, all } while a pad is being learned
   const modeNow = () => ({ midiMode: device?.state?.midiMode ?? 0, drumActive: device?.state?.activePart === 3 });
-  const noteToPad = (note, channel = null) => M.padForNote(map(), note, channel, modeNow());
+  // A kit made on My drum kit sends notes 48-60 for pads 1-8 (the stock kits 36-70): the pads that were not
+  // learned follow the Orba's Drum sound, so its taps still play the PC pads.
+  const kitNotes = () => drumPadNotes(device?.state?.drumName, S().drumKit?.kitNames);
+  const noteToPad = (note, channel = null) => M.padForNote(M.withPadNotes(map(), kitNotes()), note, channel, modeNow());
   const isOn = () => S().padsOn === true;
   function onMidi(d) {
     if (!d || d.length < 2) return;
@@ -337,7 +341,8 @@ export function createPads({
 
   // ---- learning ----------------------------------------------------------------------------------
   function learnInto(pad, note, ch) {
-    data.map = M.learnInto(map(), pad, note, ch);
+    // Learned on the notes the pads answer to now (a kit's notes swap too); the pads not learned are kept as stock.
+    data.map = M.learnInto(M.withPadNotes(map(), kitNotes()), pad, note, ch).map((e, i) => (e.learned ? e : { ...e, note: M.FACTORY_PAD_NOTES[i] }));
     saveSoon();
   }
   function learnTap(note, ch, vel) {
@@ -550,7 +555,9 @@ export function createPads({
     isReady: () => ready,
     // the screen's
     subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    pads: () => pads.map((p, i) => ({ status: p.status, why: p.why, slot: currentSet()?.pads[i] ?? null, map: map()[i] })),
+    pads: () => { const m = M.withPadNotes(map(), kitNotes()); return pads.map((p, i) => ({ status: p.status, why: p.why, slot: currentSet()?.pads[i] ?? null, map: m[i] })); },
+    /** Pad i's sound as it plays here (48 kHz mono floats, at most 20 s; do not change it), or null. My drum kit uses it. */
+    padSamples: i => (pads[i]?.status === 'ok' && pads[i].samples?.length ? pads[i].samples : null),
     sets: () => (data?.sets || []).map(s => ({ id: s.id, name: s.name, current: s.id === data.current })),
     currentSet: () => { const s = currentSet(); return s ? { id: s.id, name: s.name } : null; },
     map: () => map().map(e => ({ ...e })),
