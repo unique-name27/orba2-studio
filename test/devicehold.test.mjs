@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UNDO, NEW_KIT_NO_UNDO } from '../src/core/device.js';
+import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UNDO, NEW_KIT_NO_UNDO, newSoundNoUndo } from '../src/core/device.js';
 import { MockTransport, mockWav } from '../src/core/mock.js';
 import { FileSession } from '../src/core/files.js';
 import { REG, REGISTERS, PART_KEYS } from '../src/core/registers.js';
@@ -546,6 +546,63 @@ test('noteBassLoaded journals the new Bass; U refuses it unless the earlier soun
     r.dev.loadedFiles.bass = `INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset`;   // not allowlisted
     r.dev.noteBassLoaded({ presetName: mine });
     assert.equal(r.dev.journal.at(-1).before, null);
+  } finally { r.dev._stopPolling(); }
+});
+
+// Own sounds for Lead and Chord (ownparts.js): noteSoundLoaded is noteBassLoaded for any of the three parts.
+test('noteSoundLoaded journals a new Lead or Chord sound as preset.<part>; U refuses it in that part\'s words; a later load of the part lifts it', async () => {
+  const allowedByPart = { song: new Set(stock.songs.map(s => s.filename)) };
+  for (const p of PART_KEYS) allowedByPart[p] = new Set(stock.presets[p].map(x => x.filename));
+  const allowedFiles = new Set(Object.values(allowedByPart).flatMap(s => [...s]));
+  const mine = `Mine_${U}.artipreset`;
+  const pick = e => ({ id: e.id, label: e.label, before: e.before, after: e.after, newSound: e.newSound });
+  assert.equal(newSoundNoUndo('bass'), NEW_SOUND_NO_UNDO, 'the Bass words are the ones U always gave');
+  assert.equal(newSoundNoUndo('lead'), 'This load cannot be undone with U. Load your old Lead from My sounds or the Sounds screen.');
+  assert.equal(newSoundNoUndo('chord'), 'This load cannot be undone with U. Load your old Chord from My sounds or the Sounds screen.');
+  for (const [part, word] of [['lead', 'Lead'], ['chord', 'Chord']]) {
+    const { dev, t } = await controlDevice({ allowedFiles, allowedByPart });
+    try {
+      dev._stopPolling();
+      const tempo0 = dev.state.tempo;
+      await dev.set('tempo', tempo0 === 9500 ? 9600 : 9500);   // an older change that U must not reach past the load
+      dev.noteSoundLoaded(part, { presetName: mine });
+      assert.deepEqual(pick(dev.journal.at(-1)), { id: `preset.${part}`, label: `${word} sound (new)`, before: null, after: mine, newSound: true }, part);
+      assert.equal(dev.loadedFiles[part], null);
+      t.writes.length = 0;
+      await assert.rejects(dev.undo(), { message: newSoundNoUndo(part) }, part);
+      assert.equal(t.writes.length, 0, 'nothing written');
+      assert.equal(dev.journal.at(-1).after, mine, 'the entry stays');
+      // A load of another part does not lift it; a load of its own part (the way back, sound.load) does.
+      await dev.selectPreset('bass', BASS_STOCK);
+      assert.equal((await dev.undo()).skipped, true, 'the Bass load (its earlier sound is unknown)');
+      await assert.rejects(dev.undo(), { message: newSoundNoUndo(part) }, `${part}: a Bass load does not lift it`);
+      const back = stock.presets[part][0].filename;
+      await dev.selectPreset(part, back);
+      assert.equal(dev.journal.find(j => j.after === mine).newSound, false, 'lifted by the load of its part');
+      assert.equal((await dev.undo()).skipped, true, 'the way back: its earlier sound (the new one) cannot be selected');
+      const u2 = await dev.undo();
+      assert.deepEqual([u2.skipped, u2.after], [true, mine], 'the new-sound entry is passed now');
+      assert.equal((await dev.undo()).id, 'tempo', 'the older change is reached again');
+      assert.equal(dev.state.tempo, tempo0);
+    } finally { dev._stopPolling(); }
+  }
+  // A Lead this app loaded through selectPreset is the way back for U; the Bass entry is not touched.
+  const r = await controlDevice({ allowedFiles, allowedByPart });
+  try {
+    r.dev._stopPolling();
+    const lead = stock.presets.lead[0].filename;
+    await r.dev.selectPreset('lead', lead);
+    r.dev.noteSoundLoaded('lead', { presetName: mine });
+    assert.equal(r.dev.journal.at(-1).before, lead);
+    assert.equal(r.dev.loadedFiles.lead, null);
+    const e = await r.dev.undo();
+    assert.equal(e.after, mine);
+    assert.equal(r.dev.loadedFiles.lead, lead, 'U put the Lead back');
+    // refused: no part of My sounds, or no preset file name; nothing journaled
+    const n = r.dev.journal.length;
+    for (const bad of ['drum', 'song', '__proto__', 'Lead', undefined]) assert.throws(() => r.dev.noteSoundLoaded(bad, { presetName: mine }), /needs Bass, Lead or Chord/, String(bad));
+    assert.throws(() => r.dev.noteSoundLoaded('chord', {}), /preset file name/);
+    assert.equal(r.dev.journal.length, n);
   } finally { r.dev._stopPolling(); }
 });
 

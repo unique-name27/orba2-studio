@@ -665,6 +665,38 @@ test('E2-N main.js: the close question names the way back that is on screen', as
   }
 });
 
+// Own sounds for Lead and Chord (ownparts.js): the close question names the part of the sound that is not kept yet,
+// and says so when it is the first sound of that part from this app.
+test('main.js: the close question names the Lead or the Chord, and the first one of its part', async () => {
+  const LEAD = { id: `Wob_${'b'.repeat(32)}`, title: 'Wob', before: 'Orba 2 Lead' };
+  const cases = [
+    [{ ...LEAD, part: 'lead' }, 'Wob is your Lead sound now. Your Orba may start with it next time.', 'To put Orba 2 Lead back, go back to the app and press Put Orba 2 Lead back.'],
+    [{ ...LEAD, part: 'lead', way: 'stock' }, 'Wob is your Lead sound now. Your Orba may start with it next time.', 'To change it, go back to the app and press Use the stock Lead now.'],
+    [{ ...LEAD, part: 'lead', first: true, way: 'stock' }, 'Wob is your Lead sound now. Your Orba may start with it next time.\nIt is the first Lead sound from this app on your Orba.', 'To change it, go back to the app and press Use the stock Lead now.'],
+    [{ ...LEAD, before: 'Orba 2 Chord', part: 'chord', first: true }, 'Wob is your Chord sound now. Your Orba may start with it next time.\nIt is the first Chord sound from this app on your Orba.', 'To put Orba 2 Chord back, go back to the app and press Put Orba 2 Chord back.'],
+    [{ ...LEAD, before: 'Orba 2 Chord', part: 'chord', way: 'stock' }, 'Wob is your Chord sound now. Your Orba may start with it next time.', 'To change it, go back to the app and press Use the stock Chord now.'],
+    // a Bass record, with or without part 'bass': the words it always had
+    [{ ...PENDING, part: 'bass', way: 'stock' }, 'Bassy is your Bass sound now. Your Orba may start with it next time.', 'To change it, go back to the app and press Use the stock Bass now.'],
+  ];
+  for (const [rec, message, detail] of cases) {
+    const h = await loadMain(['--mock']);
+    assert.equal(await h.invoke('app:pendingBass', rec), true);
+    assert.equal(h.win.close(), false);
+    await settle();
+    assert.deepEqual(h.calls.box.at(-1), {
+      type: 'warning', title: 'Orba 2 Studio', message, detail,
+      buttons: ['Go back to the app', 'Close, and decide next time'], defaultId: 0, cancelId: 0, noLink: true,
+    }, JSON.stringify(rec));
+    assert.deepEqual(h.calls.sent, [['app:showPutBack']]);
+  }
+  // refused like any other bad record: another part, a first that is not true or false, a first Bass
+  for (const bad of [{ ...LEAD, part: 'drum' }, { ...LEAD, part: 'lead', first: 'yes' }, { ...PENDING, first: true }]) {
+    const k = await loadMain(['--mock']);
+    await assert.rejects(k.invoke('app:pendingBass', bad), /^Error: refused: /, JSON.stringify(bad));
+    assert.equal(k.win.close(), true, 'a refused record sets nothing');
+  }
+});
+
 // P1 (5.1): a simulated run never lists this PC's own Connect sounds; with --mock-connect the page hands
 // main MockConn1, which the library then serves from memory as a Connect (user) Bass sound.
 test('main.js P1 (5.1): a simulated run leaves out the user folders; MockConn1 only with --mock --mock-connect, served from memory', async () => {

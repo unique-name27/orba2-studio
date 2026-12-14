@@ -10,8 +10,8 @@
 // to the injected trash function (main.js passes shell.trashItem, the Recycle Bin).
 // No electron import, so node tests run it on a temp folder. Also here: the unfinished-transfer
 // marker (createTransferState), the checked read of a picked audio file (readPickedAudio), the newest
-// complete device backup (latestBackup, read only) and the check of the "not kept yet" Bass record
-// that main's close question uses (cleanPendingBass).
+// complete device backup (latestBackup, read only) and the check of the "not kept yet" record (a Bass, Lead
+// or Chord sound) that main's close question uses (cleanPendingBass).
 'use strict';
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -25,18 +25,24 @@ const MB = 1024 * 1024;
 const LIMITS = Object.freeze({ file: 64 * MB, sound: 200 * MB, json: 256 * 1024 });
 const MAX_SAMPLES = 10;           // sample k is one digit (spec §3.2 path limit)
 const MAX_RESULT = 500;           // manifest.lastResult
-const MAX_BASS_NAME = 60;         // manifest.bassBefore, and the pending Bass record's title and before
+const MAX_BASS_NAME = 60;         // manifest.bassBefore, and the pending record's title and before
 const MAX_BACK_REF = 120;         // manifest.backRef
-// keptAt, bassBefore and backRef: the keep-or-put-back decision after a load (the Bass before it, and
-// what puts it back). The page writes { bassBefore, backRef, keptAt: null } before a load.
-// SPEC 5.5 [B3]: failedAt / failedWhy (the load did not work), unclearAt (an unplug or close after the
-// assign), lastBassAt (the last time the app knew it to be the Bass), awayCheckedAt and foundAt (listings).
+// The parts a sound is made for, and their words (core/ownparts.js OWN_PARTS: main is CommonJS, so it keeps
+// this copy; a test checks that the two agree). manifest.part is one of them; a sound.json from before Lead and
+// Chord sounds has none and reads as 'bass' (nothing is rewritten). It is set when the sound is saved, never later.
+const PART_WORDS = Object.freeze({ bass: 'Bass', lead: 'Lead', chord: 'Chord' });
+// keptAt, bassBefore and backRef: the keep-or-put-back decision after a load (the sound of its part before
+// it, and what puts it back). The page writes { bassBefore, backRef, keptAt: null } before a load. The names
+// keep "Bass" from before Lead and Chord sounds; for those they mean the Lead or the Chord.
+// SPEC 5.5 [B3]: failedAt / failedWhy (the load did not work; 'notHeard': the user did not hear it), unclearAt
+// (an unplug or close after the assign), lastBassAt (the last time the app knew it to be its part's sound),
+// awayCheckedAt and foundAt (listings).
 // P4b2a (SPEC 6.5 D3/D4): removedAt (a remove of this app deleted every file of it) and removeStartedAt (a remove
 // ran on it: written before its first delete, kept by every later form; the restart rule's own time).
 const UPDATE_KEYS = Object.freeze(['installedAt', 'loadedAt', 'lastResult', 'keptAt', 'bassBefore', 'backRef',
   'failedAt', 'failedWhy', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt', 'removedAt', 'removeStartedAt']);
 const STAMP_KEYS = Object.freeze(['installedAt', 'loadedAt', 'keptAt', 'failedAt', 'unclearAt', 'lastBassAt', 'awayCheckedAt', 'foundAt', 'removedAt', 'removeStartedAt']);
-const FAILED_WHYS = Object.freeze(['error', 'noAnswer', 'mismatch']);
+const FAILED_WHYS = Object.freeze(['error', 'noAnswer', 'mismatch', 'notHeard']);
 const AUDIO_EXTS = Object.freeze(['wav', 'mp3', 'flac', 'ogg', 'm4a']);
 const TRANSFER_STATE_MAX = 8 * 1024;
 
@@ -81,13 +87,16 @@ function bytesOf(v, what, max) {
 
 /**
  * The manifest as it is stored: known fields only, each checked; count and totalBytes must match the
- * files. A field a v0 sound.json does not have (keptAt, bassBefore, backRef) reads as null.
+ * files. A field a v0 sound.json does not have (keptAt, bassBefore, backRef) reads as null; one without
+ * part reads as 'bass'.
  */
 function cleanManifest(m, { stem, count, totalBytes }) {
   if (!isPlain(m)) throw fail('the manifest is not an object');
   const bad = what => fail(`manifest ${what}`);
   if (!isText(m.title, 64) || !m.title) throw bad('title');
   if (m.stem !== stem) throw bad('stem does not match the sound id');
+  const part = m.part ?? 'bass';
+  if (typeof part !== 'string' || !Object.hasOwn(PART_WORDS, part)) throw bad('part');
   if (typeof m.f0 !== 'number' || !Number.isFinite(m.f0) || m.f0 <= 0) throw bad('f0');
   if (!Number.isInteger(m.T0)) throw bad('T0');
   if (m.count !== count) throw bad(`count ${m.count} does not match the ${count} samples`);
@@ -113,7 +122,7 @@ function cleanManifest(m, { stem, count, totalBytes }) {
   const failedWhy = m.failedWhy ?? null;
   if (failedWhy !== null && !FAILED_WHYS.includes(failedWhy)) throw bad('failedWhy');
   return {
-    title: m.title, stem, f0: m.f0, T0: m.T0, count, noteName: m.noteName, totalBytes, createdAt: m.createdAt,
+    title: m.title, stem, part, f0: m.f0, T0: m.T0, count, noteName: m.noteName, totalBytes, createdAt: m.createdAt,
     source: { name: src.name, seconds: src.seconds }, installedAt, loadedAt, lastResult, keptAt, bassBefore, backRef,
     failedAt: marks.failedAt, failedWhy, unclearAt: marks.unclearAt, lastBassAt: marks.lastBassAt,
     awayCheckedAt: marks.awayCheckedAt, foundAt: marks.foundAt, removedAt: marks.removedAt, removeStartedAt: marks.removeStartedAt,
@@ -349,7 +358,7 @@ function createSoundStore(rootDir, { trash = null, fs = fsp, limits = {} } = {})
 
     /**
      * Change only manifest.installedAt / loadedAt / keptAt / failedAt / unclearAt / lastBassAt /
-     * awayCheckedAt / foundAt / removedAt / removeStartedAt (time stamps or null), failedWhy ('error', 'noAnswer', 'mismatch' or null),
+     * awayCheckedAt / foundAt / removedAt / removeStartedAt (time stamps or null), failedWhy ('error', 'noAnswer', 'mismatch', 'notHeard' or null),
      * lastResult (text <= 500 or null), bassBefore (text <= 60 or null) and backRef (a sound id,
      * 'connect:<preset file>', a preset file name, or null). An empty bassBefore or backRef is stored as null.
      */
@@ -358,7 +367,7 @@ function createSoundStore(rootDir, { trash = null, fs = fsp, limits = {} } = {})
         if (!isPlain(patch) || !Object.keys(patch).length) throw fail('nothing to update');
         for (const k of Object.keys(patch)) if (!UPDATE_KEYS.includes(k)) throw fail(`${k} cannot be changed`);
         for (const k of STAMP_KEYS) if (k in patch && !stampOrNull(patch[k])) throw fail(`${k} is not a time`);
-        if ('failedWhy' in patch && patch.failedWhy !== null && !FAILED_WHYS.includes(patch.failedWhy)) throw fail('failedWhy is not one of error, noAnswer, mismatch');
+        if ('failedWhy' in patch && patch.failedWhy !== null && !FAILED_WHYS.includes(patch.failedWhy)) throw fail('failedWhy is not one of error, noAnswer, mismatch, notHeard');
         if ('lastResult' in patch && !resultOrNull(patch.lastResult)) throw fail(`lastResult is not text of at most ${MAX_RESULT} characters`);
         if ('bassBefore' in patch && !bassNameOrNull(blankToNull(patch.bassBefore))) throw fail(`bassBefore is not text of at most ${MAX_BASS_NAME} characters`);
         if ('backRef' in patch && !backRefOrNull(blankToNull(patch.backRef))) throw fail('backRef is not a sound id, a Connect preset or a preset file name');
@@ -474,16 +483,18 @@ async function latestBackup(root, { fs = fsp, maxBytes = 32 * MB } = {}) {
 
 /**
  * The way back the page shows for an undecided load, so the close question names the button that is
- * really on screen: Put <before> back, Use the stock Bass now, First time 5, or First time 4's answer first.
+ * really on screen: Put <before> back, or Use the stock Bass (Lead, Chord) now.
  */
 const PENDING_WAYS = Object.freeze(['putBack', 'stock']);
 
 /**
- * The page's "this sound is the Bass now and not kept yet" record for main's close question:
- * null, or { id, title, before, way? } with id a sound id, 'connect:<preset file>' or null, and way
- * one of PENDING_WAYS (left out: Put <before> back). Control characters become spaces and title and
- * before are cut to 60 characters (they are only shown); any other shape, an empty title or before,
- * or another way, is refused.
+ * The page's "this sound is its part's sound now and not kept yet" record for main's close question:
+ * null, or { id, title, before, way?, part?, first? } with id a sound id, 'connect:<preset file>' or null, way
+ * one of PENDING_WAYS (left out: Put <before> back), part 'lead' or 'chord' (left out, or 'bass': the Bass) and
+ * first true when it is the first sound of that part from this app on the Orba (never for the Bass). Control
+ * characters become spaces and title and before are cut to 60 characters (they are only shown); any other
+ * shape, an empty title or before, another way or part, or a first that is not true or false, is refused.
+ * A Bass record comes back as it did before Lead and Chord sounds: no part, no first.
  */
 function cleanPendingBass(v) {
   if (v === null || v === undefined) return null;
@@ -498,10 +509,15 @@ function cleanPendingBass(v) {
   };
   const way = v.way ?? null;
   if (way !== null && !PENDING_WAYS.includes(way)) throw fail('the pending Bass way back is not one this app shows');
-  return { id, title: line(v.title, 'title'), before: line(v.before, 'before'), ...(way ? { way } : {}) };
+  const part = v.part ?? 'bass';
+  if (typeof part !== 'string' || !Object.hasOwn(PART_WORDS, part)) throw fail('the pending sound is not for Bass, Lead or Chord');
+  const first = v.first ?? false;
+  if (typeof first !== 'boolean') throw fail('the pending sound\'s first is not true or false');
+  if (first && part === 'bass') throw fail('a Bass sound is never the first of its part');
+  return { id, title: line(v.title, 'title'), before: line(v.before, 'before'), ...(way ? { way } : {}), ...(part !== 'bass' ? { part } : {}), ...(first ? { first } : {}) };
 }
 
 module.exports = {
-  SOUND_ID_RE, PRESET_FILE_RE, FORMAT, LIMITS, AUDIO_EXTS, UPDATE_KEYS, PENDING_WAYS,
+  SOUND_ID_RE, PRESET_FILE_RE, FORMAT, LIMITS, AUDIO_EXTS, UPDATE_KEYS, PENDING_WAYS, PART_WORDS,
   createSoundStore, createTransferState, readPickedAudio, latestBackup, cleanPendingBass, readPlain,
 };

@@ -488,8 +488,8 @@ test('Port map check and sound preview while a sound transfer holds the port: of
 });
 
 // P1 (5.1, B1): the simulated Orba holds its content version file (40 hex digits, no line end, like the real
-// one), and --mock-fault names one fault for the next Bass assign only (core/mock.js applyMockFault).
-test('P1 (5.1): the simulated Orba has its content version file; each --mock-fault spoils one Bass assign, no more', async () => {
+// one), and --mock-fault names one fault for the next Bass, Lead or Chord assign only (core/mock.js applyMockFault).
+test('P1 (5.1): the simulated Orba has its content version file; each --mock-fault spoils one Bass, Lead or Chord assign, no more', async () => {
   const { MockFs, MOCK_CONTENT_VERSION, MOCK_VERSION_FILE, MOCK_FAULTS, applyMockFault } = await import('../src/core/mock.js');
   assert.match(MOCK_CONTENT_VERSION, /^[0-9a-f]{40}$/);
   assert.deepEqual({ ...MOCK_VERSION_FILE }, { dir: '/', name: 'temari_factory_content_version.txt' });
@@ -520,4 +520,96 @@ test('P1 (5.1): the simulated Orba has its content version file; each --mock-fau
   await assert.rejects(n.request(assign, { timeout: 5, retries: 0 }), /^Error: timeout for 03 03 00 27$/);
   assert.equal(n.regs.bassName, 'Bassy', 'acted on');
   assert.deepEqual(await n.request(assign, { timeout: 5, retries: 0 }), plain, 'one load only');
+  // Own sounds for Lead and Chord: the fault spoils the first assign of Bass, Chord (03/0028) or Lead (03/0029),
+  // one assign per load, so a Lead or Chord load gets it as a Bass load does; the Drum assign never.
+  for (const [addr, reg] of [[0x0029, 'leadName'], [0x0028, 'chordName']]) {
+    const own = [0x03, 0x03, 0x00, addr, ...name, 0];
+    const e = new MockTransport({ files: { latencyMs: 0 } });
+    assert.equal(applyMockFault(e, 'load-error'), true);
+    assert.deepEqual(await e.request(other), await new MockTransport({ files: { latencyMs: 0 } }).request(other), 'the Drum assign is not touched');
+    assert.deepEqual(await e.request(own), [0x01, 0x00, 0x16], `${reg}: UnableToCreate`);
+    assert.notEqual(e.regs[reg], 'Bassy', `${reg}: the errored assign did nothing`);
+    assert.deepEqual(await e.request(own), plain, `${reg}: one load only`);
+    assert.equal(e.regs[reg], 'Bassy');
+    assert.deepEqual(await e.request(assign), plain, 'the Bass assign after it is plain too: one fault for one load');
+    const q = new MockTransport({ files: { latencyMs: 0 } });
+    assert.equal(applyMockFault(q, 'load-noanswer'), true);
+    await assert.rejects(q.request(own, { timeout: 5, retries: 0 }), new RegExp(`^Error: timeout for 03 03 00 ${addr.toString(16)}$`));
+    assert.equal(q.regs[reg], 'Bassy', `${reg}: acted on`);
+    assert.equal(q.regs.bassName, 'Orba 2 Bass', 'the Bass is not touched');
+    assert.deepEqual(await q.request(assign, { timeout: 5, retries: 0 }), plain, 'one load only');
+  }
+});
+
+// Own sounds for Lead and Chord (ownparts.js): the simulated Orba's used sound of each part, the Lead and Chord ones
+// (and their songs) only when asked for; mockStoreSounds makes Lead and Chord rows only when asked for.
+test('mockUsedSound(part) and MockFs usedParts: the Bass seeds are as before; a Lead and a Chord used sound, each named by its own song', async () => {
+  const { MockFs, mockUsedSound, MOCK_USED_NAME, MOCK_USED_NAMES, MOCK_SONGS, MOCK_PART_SONGS } = await import('../src/core/mock.js');
+  const { crc16arc } = await import('../src/core/files.js');
+  const text = b => String.fromCharCode(...b);
+  const bass = mockUsedSound();
+  assert.deepEqual(bass, mockUsedSound('bass'));
+  assert.deepEqual([bass.part, bass.presetDir, bass.title, MOCK_USED_NAMES.bass], ['bass', '/Presets/Bass', MOCK_USED_NAME, MOCK_USED_NAME]);
+  // MockUsed1's bytes are the ones every remove test knows (pinned).
+  assert.equal(bass.presetName, 'MockUsed1_4d6f636b557365640000000000000001.artipreset');
+  assert.equal(bass.poolFolder, 'MockUsed1_4d6f636b557365640000000000000002');
+  assert.deepEqual([bass.presetBytes.length, crc16arc(bass.presetBytes)], [919, 55778]);
+  assert.match(text(bass.presetBytes), /\r\n {13}mode="Bass" artist="" factory="0">/);
+  const ids = new Set();
+  for (const [part, mode, dir, title] of [['lead', 'Lead', '/Presets/Lead', 'MockLead1'], ['chord', 'Chords', '/Presets/Chord', 'MockChrd1']]) {
+    const u = mockUsedSound(part);
+    assert.deepEqual([u.part, u.presetDir, u.title, MOCK_USED_NAMES[part]], [part, dir, title, title], part);
+    assert.match(text(u.presetBytes), new RegExp(`<PresetEntry name="${title}" [^>]*\\bmode="${mode}" artist="" factory="0">`), part);
+    assert.equal(text(u.presetBytes).replaceAll(title, 'X').replace(/mode="\w+"/, 'M').replace(/[0-9a-f]{32}/g, 'ID'),
+      text(bass.presetBytes).replaceAll(MOCK_USED_NAME, 'X').replace(/mode="\w+"/, 'M').replace(/[0-9a-f]{32}/g, 'ID'), `${part}: only its name, ids and mode differ`);
+    assert.deepEqual([...u.samples.keys()].map(n => n.slice(0, title.length + 1)), [`${title}0`, `${title}1`]);
+    for (const x of [u.presetName.slice(0, -11), u.poolFolder, ...u.samples.keys()]) ids.add(x.match(/[0-9a-f]{32}/)[0]);
+  }
+  for (const x of [bass.presetName.slice(0, -11), bass.poolFolder, ...bass.samples.keys()]) ids.add(x.match(/[0-9a-f]{32}/)[0]);
+  assert.equal(ids.size, 12, 'every id is its own');
+  for (const bad of ['drum', 'song', '__proto__', 'Lead', 5]) assert.throws(() => mockUsedSound(bad), /no used sound/, String(bad));
+  // The remove seeds without usedParts: as before (MockUsed1 only, three songs and the autosave song).
+  const base = new MockFs({ removeSeeds: true });
+  const names = (fs, d) => fs.list(d).map(e => e.name).sort();
+  assert.deepEqual(names(base, '/Presets/Lead').filter(n => !/^(LeadPiano|1981)_/.test(n)), []);
+  assert.deepEqual(names(base, '/Presets/Chord').filter(n => !/^StringSection_/.test(n)), []);
+  for (const n of Object.values(MOCK_PART_SONGS)) assert.equal(base.get('/Songs', n), null, n);
+  // With usedParts: each used sound in its part's folder and pool, and its own song names it (and no other does).
+  const both = new MockFs({ removeSeeds: true, usedParts: ['lead', 'chord'] });
+  const plainSongs = [MOCK_SONGS.plain, MOCK_SONGS.uses, MOCK_SONGS.unreadable];
+  for (const n of plainSongs) assert.deepEqual(both.get('/Songs', n).data, base.get('/Songs', n).data, `${n} as before`);
+  assert.deepEqual(both.get('/Presets/Bass', bass.presetName).data, bass.presetBytes);
+  for (const part of ['lead', 'chord']) {
+    const u = mockUsedSound(part);
+    assert.deepEqual(both.get(u.presetDir, u.presetName).data, u.presetBytes, part);
+    assert.equal(both.get(u.presetDir, u.presetName).factory, false);
+    for (const [n, b] of u.samples) assert.deepEqual(both.get(`/SamplePools/User/${u.poolFolder}`, n).data, b);
+    const song = text(both.get('/Songs', MOCK_PART_SONGS[part]).data);
+    assert.match(song, new RegExp(`<PresetRef fileName="${u.presetName}" name="${u.title}"`), part);
+    assert.equal((song.match(/<PresetRef /g) || []).length, 4, 'one sound per part');
+    assert.doesNotMatch(song, new RegExp(part === 'lead' ? 'LeadPiano_' : 'StringSection_'), `${part}: in place of the stock ${part}`);
+    for (const n of [...plainSongs, MOCK_PART_SONGS[part === 'lead' ? 'chord' : 'lead']]) assert.doesNotMatch(text(both.get('/Songs', n).data), new RegExp(u.title), `${n} does not name ${u.title}`);
+  }
+  const one = new MockTransport({ files: { latencyMs: 0, removeSeeds: true, usedParts: ['lead'] } });
+  assert.ok(one.fs.get('/Presets/Lead', mockUsedSound('lead').presetName) && !one.fs.get('/Presets/Chord', mockUsedSound('chord').presetName), 'only the parts asked for');
+  assert.equal(new MockFs({ usedParts: ['lead'] }).get('/Presets/Lead', mockUsedSound('lead').presetName), null, 'only with the remove seeds');
+  for (const bad of [['bass'], ['drum'], 'lead', [null]]) assert.throws(() => new MockFs({ removeSeeds: true, usedParts: bad }), /usedParts/, JSON.stringify(bad));
+});
+
+test('mockStoreSounds: Bass sounds as before unless parts asks for Lead or Chord; each manifest names its part', async () => {
+  const { mockStoreSounds } = await import('../src/core/mockconnect.js');
+  const { checkPresetAgainstTemplate } = await import('../src/core/soundbuild.js');
+  const [a, b, c] = mockStoreSounds(3);
+  const [la, lb, lc] = mockStoreSounds(3, { parts: ['bass', 'lead', 'chord'] });
+  assert.deepEqual([a, b, c].map(s => s.manifest.part), ['bass', 'bass', 'bass']);
+  assert.deepEqual([la, lb, lc].map(s => s.manifest.part), ['bass', 'lead', 'chord']);
+  assert.deepEqual(la, a, 'a Bass sound is the same either way');
+  for (const [s, part] of [[a, 'bass'], [b, 'bass'], [lb, 'lead'], [lc, 'chord']]) {
+    assert.equal(checkPresetAgainstTemplate(s.presetBytes, { presetName: `${s.id}.artipreset`, part }).stem, s.manifest.stem, `${s.id} passes the ${part} gate`);
+  }
+  assert.throws(() => checkPresetAgainstTemplate(lb.presetBytes, { part: 'bass' }), /does not match the Bass template/);
+  assert.deepEqual([lb.manifest.title, lb.manifest.count, lb.poolFolder], [b.manifest.title, b.manifest.count, b.poolFolder], 'the same name, files and ids as the Bass one would have');
+  assert.deepEqual(mockStoreSounds(2, { parts: ['lead'] }).map(s => s.manifest.part), ['lead', 'bass'], 'Bass past the end of parts');
+  assert.throws(() => mockStoreSounds(1, { parts: ['drum'] }), /drum/);
+  assert.throws(() => mockStoreSounds(1, { parts: 'lead' }), /parts/);
 });

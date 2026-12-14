@@ -19,7 +19,7 @@ import { MOCK_FAULTS, REMOVE_MOCK_FAULTS } from '../src/core/mock.js';
 
 const require = createRequire(import.meta.url);
 const { SOUND_ID_RE, FORMAT, createSoundStore, createTransferState, readPickedAudio } = require('../src/main/soundstore.js');
-const { PRESET_FILE_RE, UPDATE_KEYS, latestBackup, cleanPendingBass } = require('../src/main/soundstore.js');
+const { PRESET_FILE_RE, UPDATE_KEYS, latestBackup, cleanPendingBass, PART_WORDS } = require('../src/main/soundstore.js');
 const { isConnectRunning, connectCheck } = require('../src/main/automation.js');
 const src = name => fs.readFileSync(new URL(`../src/main/${name}`, import.meta.url), 'utf8');
 
@@ -35,14 +35,14 @@ const hex = c => c.repeat(32);
 const sha = b => crypto.createHash('sha256').update(b).digest('hex');
 const bytes = (n, seed) => Uint8Array.from({ length: n }, (_, i) => (i * 31 + seed * 7) & 0xff);
 /** A small made sound shaped like buildBassSound's output (the store does not look inside the bytes). */
-function makeSound({ stem = 'Bassy', presetHex = 'a', poolHex = 'b', count = 3, createdAt = '2026-11-29T10:00:00.000Z', title = stem } = {}) {
+function makeSound({ stem = 'Bassy', presetHex = 'a', poolHex = 'b', count = 3, createdAt = '2026-11-29T10:00:00.000Z', title = stem, part = 'bass' } = {}) {
   const id = `${stem}_${hex(presetHex)}`;
   const poolFolder = `${stem}_${hex(poolHex)}`;
   const samples = Array.from({ length: count }, (_, k) => ({ name: `${stem}${k}_${hex(String(k))}.wav`, bytes: bytes(400 >> k, k + 1) }));
   const presetBytes = bytes(300, 99);
   const totalBytes = presetBytes.length + samples.reduce((n, s) => n + s.bytes.length, 0);
   const manifest = {
-    title, stem, f0: 89.76889038085938, T0: 41, count, noteName: 'F2', totalBytes, createdAt,
+    title, stem, part, f0: 89.76889038085938, T0: 41, count, noteName: 'F2', totalBytes, createdAt,   // part: the stored manifest always has it ('bass' when missing)
     source: { name: 'my bass.wav', seconds: 2.5 }, installedAt: null, loadedAt: null, lastResult: null,
     keptAt: null, bassBefore: null, backRef: null,   // v1: the stored manifest always has these (missing reads as null)
     // P1 (SPEC 5.5 [B3], 4.3): the load and listing marks, null until set (missing reads as null too).
@@ -482,6 +482,90 @@ test('cleanPendingBass: { id, title, before } for the close question, or null', 
     'title missing': { id, before: 'b' }, 'title empty': { id, title: '', before: 'b' }, 'title only spaces': { id, title: ' \n ', before: 'b' },
     'title a number': { id, title: 5, before: 'b' }, 'before missing': { id, title: 'a' }, 'before empty': { id, title: 'a', before: '' },
   })) assert.throws(() => cleanPendingBass(v), refused(/^refused: /), what);
+});
+
+// Own sounds for Lead and Chord (ownparts.js): the pending record names the part and whether it is the first.
+test('cleanPendingBass: part and first for a Lead or Chord sound; a Bass record comes back as before', () => {
+  const id = `Wob_${hex('a')}`;
+  const base = { id, title: 'Wob', before: 'Orba 2 Lead' };
+  for (const bass of [{}, { part: 'bass' }, { part: null }, { first: false }, { part: 'bass', first: false }, { first: null }]) {
+    assert.deepEqual(cleanPendingBass({ ...base, ...bass }), base, `a Bass record has no part and no first: ${JSON.stringify(bass)}`);
+  }
+  assert.deepEqual(cleanPendingBass({ ...base, part: 'lead' }), { ...base, part: 'lead' });
+  assert.deepEqual(cleanPendingBass({ ...base, part: 'chord', first: false }), { ...base, part: 'chord' });
+  assert.deepEqual(cleanPendingBass({ ...base, part: 'lead', first: true, way: 'stock' }), { ...base, way: 'stock', part: 'lead', first: true });
+  assert.deepEqual(cleanPendingBass({ ...base, part: 'chord', first: true }), { ...base, part: 'chord', first: true });
+  for (const [what, v] of Object.entries({
+    'part drum': { part: 'drum' }, 'part Lead': { part: 'Lead' }, 'part __proto__': { part: '__proto__' }, 'part toString': { part: 'toString' },
+    'part empty': { part: '' }, 'part a number': { part: 1 }, 'part a list': { part: ['lead'] },
+    'first a word': { part: 'lead', first: 'yes' }, 'first 1': { part: 'lead', first: 1 }, 'first for the Bass': { first: true }, 'first for part bass': { part: 'bass', first: true },
+  })) assert.throws(() => cleanPendingBass({ ...base, ...v }), refused(/^refused: /), what);
+});
+
+test('manifest.part: saved and listed; a sound.json without it reads as bass (nothing rewritten); a bad one is refused; update never changes it', async () => {
+  const { OWN_PARTS } = await import('../src/core/ownparts.js');
+  assert.deepEqual(Object.entries(PART_WORDS), Object.entries(OWN_PARTS).map(([k, v]) => [k, v.word]), 'main\'s copy of the part words agrees with ownparts.js');
+  assert.ok(Object.isFrozen(PART_WORDS));
+  const root = tempDir();
+  const store = createSoundStore(root);
+  const lead = makeSound({ stem: 'Wob', part: 'lead', createdAt: '2026-12-14T10:02:00.000Z' });
+  const chord = makeSound({ stem: 'Pad', part: 'chord', count: 5, createdAt: '2026-12-14T10:01:00.000Z' });
+  const bass = makeSound({ stem: 'Old', createdAt: '2026-12-14T10:00:00.000Z' });
+  for (const x of [lead, chord, bass]) assert.deepEqual((await store.save(x)).manifest, x.manifest);
+  assert.deepEqual((await createSoundStore(root).list()).map(r => [r.manifest.stem, r.manifest.part]), [['Wob', 'lead'], ['Pad', 'chord'], ['Old', 'bass']]);
+  assert.equal(readDoc(root, lead.id).manifest.part, 'lead', 'on disk');
+  assert.equal((await store.read(chord.id)).manifest.part, 'chord');
+  // A sound.json from before Lead and Chord sounds: no part; it reads as 'bass' and the file is not rewritten.
+  const doc0 = readDoc(root, bass.id);
+  delete doc0.manifest.part;
+  writeDoc(root, bass.id, doc0);
+  const text0 = fs.readFileSync(path.join(root, bass.id, 'sound.json'), 'utf8');
+  for (const fresh of [store, createSoundStore(root)]) {
+    assert.equal((await fresh.list()).find(r => r.id === bass.id).manifest.part, 'bass');
+    assert.deepEqual((await fresh.read(bass.id)).manifest, bass.manifest);
+  }
+  assert.equal(fs.readFileSync(path.join(root, bass.id, 'sound.json'), 'utf8'), text0, 'reading rewrites nothing');
+  // save() without a part: stored as 'bass'.
+  const { part: _drop, ...noPart } = makeSound({ stem: 'NoPart' }).manifest;
+  const np = makeSound({ stem: 'NoPart' });
+  assert.equal((await store.save({ ...np, manifest: noPart })).manifest.part, 'bass');
+  assert.equal(readDoc(root, np.id).manifest.part, 'bass');
+  // A bad part: refused on save, nothing written; a stored one hides the sound.
+  for (const bad of ['drum', 'Lead', '', '__proto__', 'toString', 5, ['lead'], {}]) {
+    const x = makeSound({ stem: 'Bad', part: bad });
+    await assert.rejects(store.save(x), refused(/^refused: manifest part$/), JSON.stringify(bad));
+    assert.equal(fs.existsSync(path.join(root, x.id)), false, 'nothing written');
+  }
+  const good = readDoc(root, lead.id);
+  writeDoc(root, lead.id, { ...good, manifest: { ...good.manifest, part: 'drum' } });
+  assert.deepEqual((await createSoundStore(root).list()).map(r => r.id).includes(lead.id), false, 'skipped');
+  await assert.rejects(createSoundStore(root).read(lead.id), /manifest part/);
+  writeDoc(root, lead.id, good);
+  // update never changes the part (it is set when the sound is saved).
+  assert.ok(!UPDATE_KEYS.includes('part'));
+  for (const patch of [{ part: 'bass' }, { part: 'lead' }, { loadedAt: null, part: 'chord' }]) await assert.rejects(store.update(lead.id, patch), refused(/^refused: part cannot be changed$/), JSON.stringify(patch));
+  assert.deepEqual(readDoc(root, lead.id), good, 'refused updates changed nothing');
+  // A later update keeps it.
+  assert.equal((await store.update(lead.id, { loadedAt: '2026-12-14T10:05:00.000Z' })).manifest.part, 'lead');
+  assert.equal(readDoc(root, lead.id).manifest.part, 'lead');
+});
+
+test('failedWhy notHeard: the user did not hear a sound after its load (its first load on a part); stored, listed and cleared like the others', async () => {
+  const root = tempDir();
+  const store = createSoundStore(root);
+  const s = makeSound({ stem: 'Wob', part: 'lead' });
+  await store.save(s);
+  const at = '2026-12-14T10:05:00.000Z';
+  const r = await store.update(s.id, { failedAt: at, failedWhy: 'notHeard' });
+  assert.deepEqual([r.manifest.failedAt, r.manifest.failedWhy], [at, 'notHeard']);
+  assert.deepEqual([(await createSoundStore(root).list())[0].manifest.failedWhy, readDoc(root, s.id).manifest.failedWhy], ['notHeard', 'notHeard']);
+  assert.equal((await store.read(s.id)).manifest.failedWhy, 'notHeard');
+  for (const bad of ['notheard', 'not heard', 'NotHeard']) await assert.rejects(store.update(s.id, { failedWhy: bad }), refused(/^refused: failedWhy is not one of error, noAnswer, mismatch, notHeard$/), bad);
+  // save() takes it too
+  const t = makeSound({ stem: 'Wob2', part: 'chord' });
+  const tm = { ...t.manifest, failedAt: at, failedWhy: 'notHeard' };
+  assert.deepEqual((await store.save({ ...t, manifest: tm })).manifest, tm);
+  assert.deepEqual((await store.update(s.id, { failedAt: null, failedWhy: null })).manifest.failedWhy, null);
 });
 
 test('P1 marks (SPEC 5.5, 4.3): failedAt, failedWhy, unclearAt, lastBassAt, awayCheckedAt and foundAt read as null when missing, round-trip, and are checked', async () => {

@@ -5,6 +5,7 @@
 import { Emitter, onPartChannel } from './transport.js';
 import { REGISTERS, PART_KEYS, SCALE_COMMIT } from './registers.js';
 import { crc16arc, le32, readLe32, ATTR, joinPath } from './files.js';
+import { OWN_PARTS } from './ownparts.js';
 
 /**
  * The device's listing entries, written out here on purpose instead of using files.js's
@@ -105,15 +106,31 @@ export const MOCK_SONGS = Object.freeze({
 export const MOCK_AUTOSAVE_SONG = 'DefaultSavedSong.artisong';
 /** The user sound MOCK_SONGS.uses names: a small Bass user sound on the simulated Orba (2 sound files). */
 export const MOCK_USED_NAME = 'MockUsed1';
+/**
+ * The used sound of each part (mockUsedSound(part)): the Bass one is MockUsed1. The Lead and Chord ones are on the
+ * simulated Orba only when asked for (MockFs usedParts), each with its own song (MOCK_PART_SONGS) that names it.
+ */
+export const MOCK_USED_NAMES = Object.freeze({ bass: MOCK_USED_NAME, lead: 'MockLead1', chord: 'MockChrd1' });
+const USED_ID_FROM = Object.freeze({ bass: 0, lead: 10, chord: 20 });   // each part's ids: USED_HEAD + 1..4 after this
+/** The songs that name the Lead and the Chord used sound (seeded with them). */
+export const MOCK_PART_SONGS = Object.freeze({
+  lead: `MockSong4_${hexId(SONG_HEAD, 4)}.artisong`,
+  chord: `MockSong5_${hexId(SONG_HEAD, 5)}.artisong`,
+});
 const ascii = s => Uint8Array.from(s, c => c.charCodeAt(0));
-/** -> { part, presetName, presetBytes, samples: Map(fileName -> bytes), poolFolder, title }: the same bytes every run. */
-export function mockUsedSound() {
-  const t = MOCK_USED_NAME;
-  const presetName = `${t}_${hexId(USED_HEAD, 1)}.artipreset`, poolFolder = `${t}_${hexId(USED_HEAD, 2)}`;
-  const files = [[`${t}0_${hexId(USED_HEAD, 3)}.wav`, mockWav(300)], [`${t}1_${hexId(USED_HEAD, 4)}.wav`, mockWav(150)]];
+/**
+ * -> { part, presetDir, presetName, presetBytes, samples: Map(fileName -> bytes), poolFolder, title }: the same bytes
+ * every run. part 'bass' (MockUsed1, in /Presets/Bass), 'lead' (mode "Lead", /Presets/Lead) or 'chord' (mode
+ * "Chords", /Presets/Chord).
+ */
+export function mockUsedSound(part = 'bass') {
+  if (typeof part !== 'string' || !Object.hasOwn(OWN_PARTS, part)) throw new Error(`mockUsedSound: no used sound for the part "${part}"`);
+  const t = MOCK_USED_NAMES[part], k = USED_ID_FROM[part], { mode, dir } = OWN_PARTS[part];
+  const presetName = `${t}_${hexId(USED_HEAD, k + 1)}.artipreset`, poolFolder = `${t}_${hexId(USED_HEAD, k + 2)}`;
+  const files = [[`${t}0_${hexId(USED_HEAD, k + 3)}.wav`, mockWav(300)], [`${t}1_${hexId(USED_HEAD, k + 4)}.wav`, mockWav(150)]];
   const ss = files.map(([n], i) => `      <SampledSound sampleIndex="${i}" pitch="${55 * 2 ** i}" loopStart="0" loopEnd="0" name="${t}${i}"\r\n                    fileName="${n}" pool="User"\r\n                    subdirectory="${poolFolder}"/>`).join('\r\n');
-  const xml = `<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<PresetEntry name="${t}" description="" tagList="#custom" uuid="${hexId(USED_HEAD, 1)}" readOnly="0"\r\n             mode="Bass" artist="" factory="0">\r\n  <SoundPreset name="${t}">\r\n    <Samples>\r\n${ss}\r\n    </Samples>\r\n  </SoundPreset>\r\n  <Compatibility audioEngineMajor="1" audioEngineMinor="4" samplePlayback="1"/>\r\n</PresetEntry>\r\n`;
-  return { part: 'bass', presetName, presetBytes: Uint8Array.from(ascii(xml)), samples: new Map(files), poolFolder, title: t };
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<PresetEntry name="${t}" description="" tagList="#custom" uuid="${hexId(USED_HEAD, k + 1)}" readOnly="0"\r\n             mode="${mode}" artist="" factory="0">\r\n  <SoundPreset name="${t}">\r\n    <Samples>\r\n${ss}\r\n    </Samples>\r\n  </SoundPreset>\r\n  <Compatibility audioEngineMajor="1" audioEngineMinor="4" samplePlayback="1"/>\r\n</PresetEntry>\r\n`;
+  return { part, presetDir: dir, presetName, presetBytes: Uint8Array.from(ascii(xml)), samples: new Map(files), poolFolder, title: t };
 }
 const songXml = (title, refs) => ascii(`<?xml version="1.0" encoding="UTF-8"?>\r\n\r\n<SongEntry name="${title}" tempo="100.0" tagList="#mock" uuid="0">\r\n${refs.map(([file, name]) => `  <PresetRef fileName="${file}" name="${name}" fileHash="0"/>\r\n`).join('')}</SongEntry>\r\n`);
 // The seeded factory settings files: [dir, name, title, size, listing CRC or null]. CRCs as the real unit listed
@@ -140,12 +157,17 @@ export function mockFactoryList(own, lines = MOCK_FACTORY_LIST_LINES) {
   return ascii(out.slice(0, lines).map(l => `${l}\r\n`).join(''));
 }
 
-/** Folder tree: { dir: true, name, children: Map(lower-case name -> node) } / { dir: false, name, data, attr, listCrc, factory }. */
+/**
+ * Folder tree: { dir: true, name, children: Map(lower-case name -> node) } / { dir: false, name, data, attr, listCrc, factory }.
+ * usedParts: with removeSeeds, also the Lead and/or Chord used sound and its song (['lead'], ['chord'] or both);
+ * left out, the remove seeds are as they were before Lead and Chord sounds existed.
+ */
 export class MockFs {
-  constructor({ seed = true, removeSeeds = false } = {}) {
+  constructor({ seed = true, removeSeeds = false, usedParts = [] } = {}) {
+    if (!Array.isArray(usedParts) || !usedParts.every(p => p === 'lead' || p === 'chord')) throw new Error('MockFs: usedParts takes only lead and chord');
     this.root = { dir: true, name: '', children: new Map() };
     if (seed) this._seed();
-    if (seed && removeSeeds) this._seedRemove();
+    if (seed && removeSeeds) this._seedRemove([...new Set(usedParts)]);
   }
   _segs(path) {
     if (typeof path !== 'string' || !path.startsWith('/')) return null;
@@ -195,9 +217,10 @@ export class MockFs {
    * The remove seeds (SPEC 6.6): the factory settings files say factory="1" readOnly="1" as the real ones do
    * (same names, sizes and listing CRCs) and every seeded factory file carries the factory flag; the factory
    * list names them all; PersistentState.xml; three songs (one names MockUsed1) and the reserved autosave
-   * song; and MockUsed1 itself (a user sound: no factory flag).
+   * song; and MockUsed1 itself (a user sound: no factory flag). usedParts: the Lead and Chord used sounds to add, each
+   * in its part's folder, and each one's song (MOCK_PART_SONGS: the stock sounds with that part's used sound).
    */
-  _seedRemove() {
+  _seedRemove(usedParts = []) {
     for (const p of FACTORY_PRESETS) this.addFile(p[0], p[1], presetSeed(p, ' factory="1" readOnly="1"'), { factory: true });
     const keep = (dir, name) => { const n = this.get(dir, name); if (n) n.factory = true; return joinPath(dir, name); };
     const own = [
@@ -215,6 +238,13 @@ export class MockFs {
     this.addFile('/Songs', MOCK_AUTOSAVE_SONG, songXml('Orba 2 Song', stock), { attr: ATTR.ARCHIVE });
     this.addFile('/Presets/Bass', used.presetName, used.presetBytes);
     for (const [name, bytes] of used.samples) this.addFile(`/SamplePools/User/${used.poolFolder}`, name, bytes);
+    for (const part of usedParts) {
+      const u = mockUsedSound(part), at = { chord: 2, lead: 3 }[part];   // its place in `stock`: drum, bass, chord, lead
+      const refs = stock.map((r, i) => (i === at ? [u.presetName, u.title] : r));
+      this.addFile('/Songs', MOCK_PART_SONGS[part], songXml(`Mock Song ${part === 'lead' ? 4 : 5}`, refs), { attr: ATTR.ARCHIVE });
+      this.addFile(u.presetDir, u.presetName, u.presetBytes);
+      for (const [name, bytes] of u.samples) this.addFile(`/SamplePools/User/${u.poolFolder}`, name, bytes);
+    }
   }
 }
 
@@ -228,7 +258,7 @@ export class MockTransport extends Emitter {
    *     unit sent on 1.1.17; 2 = the simulator's [size][0][0]; 0 = Connect's reading; an array = those
    *     exact bytes, D11), writtenListCrc 0x4040 (what 1.0.8
    *     listed for files Connect wrote; null = the real CRC), engineVersion null (InvalidParameterId,
-   *     as 1.0.8 answered), latencyMs 2 }
+   *     as 1.0.8 answered), latencyMs 2, removeSeeds false, usedParts [] (MockFs) }
    */
   constructor({ autoplay = false, layout = 'multi', files = {} } = {}) {
     super();
@@ -248,7 +278,7 @@ export class MockTransport extends Emitter {
     this.fileLog = [];  // group-9 operations: { op, addr, args, code }
     this.faults = [];   // injected faults, see fault()
     this.fopts = { bulkBufSize: 512, maxMessage: 504, txSlice: 200, rxBusyPolls: 1, txBusyPolls: 1, firstReplyPad: 8, writtenListCrc: 0x4040, engineVersion: null, latencyMs: 2, ...files };
-    this.fs = new MockFs({ seed: files.seed !== false, removeSeeds: files.removeSeeds === true });
+    this.fs = new MockFs({ seed: files.seed !== false, removeSeeds: files.removeSeeds === true, usedParts: files.usedParts ?? [] });
     this.deletes = [];  // every DeleteFile the simulated Orba acted on: { dir, name, factory } (factory: the seeds' flag)
     this.bulk = { rx: new Uint8Array(this.fopts.bulkBufSize), rxType: null, rxLen: 0, rxResult: 0, rxBusy: 0, tx: new Uint8Array(0), txPos: 0, txResult: 0, txBusy: 0, lsSource: null, processRx: 0, processTx: 0 };
     this.openFile = null;   // { mode: 'read'|'write', dir, name, node | chunks, size, existed }
@@ -530,9 +560,10 @@ export class MockTransport extends Emitter {
 }
 
 /**
- * Named faults for simulated runs (--mock-fault=<name>, app.js): what the next load's assign (SET 03/0027,
- * AssignBassPreset) gets. 'load-noanswer': the Orba acts on it, but its answer is lost. 'load-error': the
- * Orba answers with an error and does nothing. One load each; never on a real Orba.
+ * Named faults for simulated runs (--mock-fault=<name>, app.js): what the next load's assign gets, the first SET
+ * 03/0027 (AssignBassPreset), 03/0028 (AssignChordPreset) or 03/0029 (AssignLeadPreset): one assign per load, so
+ * a Bass load gets it as before. 'load-noanswer': the Orba acts on it, but its answer is lost. 'load-error': the
+ * Orba answers with an error and does nothing. One load each; never the Drum assign; never on a real Orba.
  */
 export const MOCK_FAULTS = Object.freeze(['load-noanswer', 'load-error']);
 /**
@@ -543,8 +574,9 @@ export const MOCK_FAULTS = Object.freeze(['load-noanswer', 'load-error']);
  */
 export const REMOVE_MOCK_FAULTS = Object.freeze(['song-unreadable', 'delete-noanswer']);
 const slotIs = (p, at, text) => { const b = p.slice(at, at + 128); const k = b.indexOf(0); return String.fromCharCode(...b.slice(0, k < 0 ? b.length : k)) === text; };
+const OWN_ASSIGNS = [0x0027, 0x0028, 0x0029].map(a => MockTransport.match(0x03, 0x03, a));   // Bass, Chord, Lead
 export function applyMockFault(t, name) {
-  const assign = MockTransport.match(0x03, 0x03, 0x0027);
+  const assign = p => OWN_ASSIGNS.some(m => m(p));
   if (name === 'load-noanswer') { t.fault(assign, { mode: 'drop-reply', times: 1 }); return true; }
   if (name === 'load-error') { t.fault(assign, { mode: 'reply', reply: [0x01, 0x00, E.UnableToCreate], times: 1 }); return true; }
   if (name === 'song-unreadable') {

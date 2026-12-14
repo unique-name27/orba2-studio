@@ -251,22 +251,24 @@ const isReloadKey = input => (input.control || input.meta) && !input.alt
   && (/^[a-z]$/i.test(String(input.key || '')) ? String(input.key).toLowerCase() === 'r' : input.code === 'KeyR');
 
 // ---- Add sound: the close question while a loaded sound is not kept yet ------------------------
-// After a load the user has not decided on (keep it, or put the old Bass back), the page sends
-// host.setPendingBass({ id, title, before, way }); null once decided. Closing then asks first, after the
-// busy question (which wins). Both answers leave every file as it is: "Go back to the app" (also
+// After a load the user has not decided on (keep it, or put the old sound of its part back), the page sends
+// host.setPendingBass({ id, title, before, way, part, first }); null once decided. Closing then asks first, after
+// the busy question (which wins). Both answers leave every file as it is: "Go back to the app" (also
 // Enter and Esc) shows the page's Put back button; "Close, and decide next time" closes, and the next
-// start asks again (the sound is still the Bass and was never kept). A reloaded or crashed page sends
+// start asks again (the sound is still its part's sound and was never kept). A reloaded or crashed page sends
 // it again on start, so both clear it. `way` is the way back the page shows now, so the detail names
-// the button that is really on screen (soundstore.PENDING_WAYS; left out: Put <before> back).
+// the button that is really on screen (soundstore.PENDING_WAYS; left out: Put <before> back). `part` names
+// the part (left out: the Bass); `first` adds that it is the first sound of that part from this app.
 let pendingBass = null;
 let askingBass = false;
+const partWord = p => (Object.hasOwn(soundstore.PART_WORDS, p.part ?? '') ? soundstore.PART_WORDS[p.part] : 'Bass');
 const BACK_WAY_DETAIL = Object.freeze({
   putBack: p => `To put ${p.before} back, go back to the app and press Put ${p.before} back.`,
-  stock: () => 'To change it, go back to the app and press Use the stock Bass now.',
+  stock: p => `To change it, go back to the app and press Use the stock ${partWord(p)} now.`,
 });
 const bassQuestion = p => ({
   type: 'warning', title: 'Orba 2 Studio',
-  message: `${p.title} is your Bass sound now. Your Orba may start with it next time.`,
+  message: `${p.title} is your ${partWord(p)} sound now. Your Orba may start with it next time.${p.first ? `\nIt is the first ${partWord(p)} sound from this app on your Orba.` : ''}`,
   detail: (Object.hasOwn(BACK_WAY_DETAIL, p.way) ? BACK_WAY_DETAIL[p.way] : BACK_WAY_DETAIL.putBack)(p),
   buttons: ['Go back to the app', 'Close, and decide next time'], defaultId: 0, cancelId: 0, noLink: true,
 });
@@ -703,7 +705,7 @@ ipcMain.handle('app:busy', mainOnly((_e, v) => {
 // P4b2b (plan 2.13): the page's remove has stopped and its records are written: the close or reload asked during it
 // goes on now. false when no close waits.
 ipcMain.handle('app:closeReady', mainOnly(() => endRemoveClose('ready')));
-// The loaded sound that is not kept yet (the close question above): { id, title, before, way? } or null.
+// The loaded sound that is not kept yet (the close question above): { id, title, before, way?, part?, first? } or null.
 ipcMain.handle('app:pendingBass', mainOnly((_e, obj) => {
   pendingBass = soundstore.cleanPendingBass(obj);
   return pendingBass !== null;
