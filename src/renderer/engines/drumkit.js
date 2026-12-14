@@ -23,7 +23,7 @@ import { BUILTIN, builtinSamples } from '../padsounds.js';
 import { sampleLabel, tapIsDrum, toBase64, fromBase64, newId } from '../padsmodel.js';
 import { SAFETY_LINE, CONNECT_OPEN_WHY } from './addsound.js';
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
-import { screenOf, sourcesFor, FOLDER_KEYS, KIT_NOT_TRIED_SHORT, KIT_LOADED_BEFORE_SHORT, KIT_RESTART_WARNING, KIT_RESTART_WARNING_AFTER, PUT_ON, pickCount } from '../drumkitscreen.js';
+import { screenOf, sourcesFor, FOLDER_KEYS, KIT_NOT_TRIED_SHORT, KIT_LOADED_BEFORE_SHORT, KIT_RESTART_WARNING, KIT_RESTART_WARNING_AFTER, PUT_ON, pickCount, FAILED_WHY, lastTryLine } from '../drumkitscreen.js';
 export { screenOf } from '../drumkitscreen.js';
 
 const NOTE_MS = 450, VELOCITY = 100;
@@ -37,6 +37,8 @@ const toU8 = b => (b instanceof Uint8Array ? b : ArrayBuffer.isView(b) ? new Uin
 const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 8192) s += String.fromCharCode(...u8.subarray(i, i + 8192)); return btoa(s); };
 const unb64 = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
 const norm = s => String(s ?? '').replace(/\s+/g, '').toLowerCase();
+/** A Drum-name read after a load that got no answer is tried once more after this pause. */
+const NAME_RETRY_MS = 400;
 const words = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max);
 
 /**
@@ -140,10 +142,10 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
 
   // ---- the kit that was built (one at a time): memory, and on a real run userData/drumkits/current.json -------
   let kitMem = null;
-  const summary = k => (k ? { title: k.title, presetName: k.presetName, pads: k.pads.map(p => ({ index: p.index, pad: p.index + 1, name: p.name })), totalBytes: k.totalBytes, sentAt: k.sentAt ?? null, recipeKey: k.recipeKey ?? null } : null);
+  const summary = k => (k ? { title: k.title, presetName: k.presetName, pads: k.pads.map(p => ({ index: p.index, pad: p.index + 1, name: p.name })), totalBytes: k.totalBytes, sentAt: k.sentAt ?? null, recipeKey: k.recipeKey ?? null, failedAt: k.failedAt ?? null, failedWhy: k.failedWhy ?? null } : null);
   const saveKit = async kit => {
     if (!canSave) return;
-    const json = { presetName: kit.presetName, title: kit.title, presetBytes: b64(kit.presetBytes), samples: Object.fromEntries([...kit.samples].map(([n, b]) => [n, b64(b)])), pads: kit.pads.map(p => ({ index: p.index, name: p.name })), sentAt: kit.sentAt ?? null, recipeKey: kit.recipeKey ?? null };
+    const json = { presetName: kit.presetName, title: kit.title, presetBytes: b64(kit.presetBytes), samples: Object.fromEntries([...kit.samples].map(([n, b]) => [n, b64(b)])), pads: kit.pads.map(p => ({ index: p.index, name: p.name })), sentAt: kit.sentAt ?? null, recipeKey: kit.recipeKey ?? null, failedAt: kit.failedAt ?? null, failedWhy: kit.failedWhy ?? null };
     try { await host.data.write(AREA, KIT_FILE, JSON.stringify(json)); } catch (e) { log(`kit not saved: ${e.message}`); }
   };
   // A file of this kit on the Orba that is not the one this PC has (other bytes, another file in its folder) or is gone:
@@ -168,7 +170,8 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
       if (t) {
         const j = JSON.parse(t);
         const samples = new Map(Object.entries(j.samples || {}).map(([n, v]) => [n, unb64(v)]));
-        kitMem = { title: j.title, presetName: j.presetName, presetBytes: unb64(j.presetBytes), samples, sentAt: j.sentAt ?? null, recipeKey: j.recipeKey ?? null, pads: (j.pads || []).map(p => ({ ...p, pad: p.index + 1 })) };
+        kitMem = { title: j.title, presetName: j.presetName, presetBytes: unb64(j.presetBytes), samples, sentAt: j.sentAt ?? null, recipeKey: j.recipeKey ?? null,
+          failedAt: typeof j.failedAt === 'string' ? j.failedAt : null, failedWhy: Object.hasOwn(FAILED_WHY, j.failedWhy ?? '') ? j.failedWhy : null, pads: (j.pads || []).map(p => ({ ...p, pad: p.index + 1 })) };
         kitMem.totalBytes = kitMem.presetBytes.length + [...samples.values()].reduce((n, b) => n + b.length, 0);
         setD({ kit: summary(kitMem) });
       }
@@ -516,16 +519,21 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
   /** The ONE question before the run. -> true for yes. */
   async function ask(kit, plan, { needList, needSend, before, back }) {
     const n = kit.pads.length, kb = Math.max(1, Math.round(plan.totalBytes / 1024));
+    // A kit whose last load did not work: said first, and the whole restart warning again (never the short one).
+    const failed = !!kit.failedAt;
+    const warning = marks().firstKitLoadAt ? (warnedThisRun && !failed ? KIT_LOADED_BEFORE_SHORT : KIT_RESTART_WARNING_AFTER) : (warnedThisRun && !failed ? KIT_NOT_TRIED_SHORT : KIT_RESTART_WARNING);
     const lines = [
+      failed ? lastTryLine(kit.title, kit.failedWhy) : '',
       needList ? 'First the app reads what is on your Orba (about 20 seconds). That only reads.' : '',
       needSend ? `${needList ? 'Then it' : 'The app'} sends ${plan.wavs.length + 1} new files to your Orba (${kb} KB): your kit ${kit.title} and the sound${n === 1 ? '' : 's'} of the ${n} pad${n === 1 ? '' : 's'} you changed. Each file is read back to check it. Nothing on your Orba is changed or removed.`
         : `${kit.title} is on your Orba already, so nothing is sent.`,
       `Then ${kit.title} becomes your Drum sound. ${back ? `Your Drum sound now is ${before}: after, you can put it back.` : `Your Drum sound now is ${before || 'not known'}. It cannot be put back from here after: pick a Drum sound on the Sounds screen (F2) then.`}`,
-      marks().firstKitLoadAt ? (warnedThisRun ? KIT_LOADED_BEFORE_SHORT : KIT_RESTART_WARNING_AFTER) : (warnedThisRun ? KIT_NOT_TRIED_SHORT : KIT_RESTART_WARNING),
+      warning,
       warnedThisRun ? '' : SAFETY_LINE,
     ].filter(Boolean);
     const body = ui.h ? lines.map((t, i) => ui.h('span', { style: { display: 'block', marginTop: i ? '10px' : '0' } }, t)) : lines.join(' ');
-    const ok = await ui.confirm({ title: needSend ? 'Put your kit on your Orba?' : `Load ${kit.title} as your Drum sound?`, body, confirmLabel: needSend ? PUT_ON : `Load ${kit.title}`, cancelLabel: 'Not now' });
+    const title = failed ? `Try ${kit.title} again?` : needSend ? 'Put your kit on your Orba?' : `Load ${kit.title} as your Drum sound?`;
+    const ok = await ui.confirm({ title, body, confirmLabel: failed ? `Try ${kit.title} again` : needSend ? PUT_ON : `Load ${kit.title}`, cancelLabel: 'Not now' });
     if (ok) warnedThisRun = true;
     return !!ok;
   }
@@ -609,6 +617,31 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
       setD({ phase: 'idle', progress: '' });
     }
   }
+  /** The kit's record of its last load (kept with the kit on this PC): failedAt and why, or both cleared. */
+  async function recordLoad(kit, why) {
+    kit.failedAt = why ? new Date().toISOString() : null;
+    kit.failedWhy = why || null;
+    if (kitMem === kit) setD({ kit: summary(kit) });
+    await saveKit(kit);
+  }
+  /**
+   * The Orba's own word on its Drum sound, read again from the Orba after the load. A read that gets no answer is
+   * tried once more; then the name is not known (''): a name kept from before is never taken as the answer.
+   */
+  async function drumNameAfter() {
+    if (typeof device.read !== 'function') return String(device.state?.drumName ?? drumNow() ?? '').trim();
+    for (let i = 0; i < 2; i++) {
+      try {
+        const v = await device.read('drumName');
+        return typeof v === 'string' ? v.trim() : '';
+      } catch (e) {
+        log(`drum name after the load (try ${i + 1}): ${e?.message || e}`);
+        if (!i) await new Promise(r => setTimeout(r, NAME_RETRY_MS));
+      }
+    }
+    return '';
+  }
+  const isKitName = (name, kit) => !!name && (norm(name) === norm(kit.title) || norm(name) === norm(String(kit.presetName).replace(/_[0-9a-f]{32}\.artipreset$/i, '')));
   async function doLoad(kit, before) {
     const beforeFile = stockFileFor(before);
     await step('loading', `Loading ${kit.title}. First every file on the Orba is checked.`, `Loading ${kit.title} on the Orba`, 'load', kit.title, async onStep => {
@@ -618,14 +651,30 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
         await transfer().loadKit(kit, { consent: { kind: 'load', presetName: kit.presetName, at: Date.now() }, expectedVersion: expectedVersion(), onStep, onAssignSent: note });
         note();
       } catch (e) {
-        if (e?.details?.assignSent) note();
-        else if (kitFileWrong(e)) {
+        if (e?.details?.assignSent) {
+          note();
+          // The assign went out and the load did not work: kept with the kit, so the next press says so and asks again in full.
+          const noAnswer = ['timeout', 'watchdog'].includes(e?.kind) || /did not answer|no reply|time(d)? ?out/i.test(String(e?.message || ''));
+          await recordLoad(kit, noAnswer ? 'noAnswer' : 'error');
+        } else if (kitFileWrong(e)) {
           log(`load: ${e.message}`);
           await forgetKit();
           throw new Error(`${kit.title} could not be loaded: a file of it is missing on your Orba or is not the one this PC has. Nothing was loaded. Press ${PUT_ON} again: the app sends your kit as a new kit.`);
         }
         throw new Error(said(e, 'The load did not work.'));
       }
+      // Two replies are not enough: the load counts only when the Orba itself names the kit as its Drum sound.
+      const after = await drumNameAfter();
+      if (!isKitName(after, kit)) {
+        log(`load: the Orba names its Drum sound "${after}", not ${kit.title}`);
+        await recordLoad(kit, after ? 'mismatch' : 'noName');
+        throw new Error(!after
+          ? `The Orba did not say its Drum sound after the load, so it is not known whether ${kit.title} loaded. Tap the pads to hear what plays. To change the Drum sound, pick one on the Sounds screen (F2).`
+          : norm(after) === norm(before)
+            ? `${kit.title} did not become your Drum sound: the Orba still names ${after}. Press ${PUT_ON} to try again: the app asks first.`
+            : `${kit.title} did not become your Drum sound: the Orba names its Drum sound ${after}. Tap the pads to hear what plays. To change it, pick a Drum sound on the Sounds screen (F2).`);
+      }
+      if (kit.failedAt) await recordLoad(kit, null);
       setD({ last: { title: kit.title, presetName: kit.presetName, before, beforeFile, decision: null } });
       // Only a load on a real Orba counts: the simulated Orba keeps saying the kits were tried on the simulated Orba only.
       if (!mock) mark({ firstKitLoadAt: marks().firstKitLoadAt || new Date().toISOString() });
@@ -672,6 +721,17 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
   def({ id: 'drumkit.playPad', label: 'Play a pad of the kit', noKey: true, burstMs: 80, run: ({ pad } = {}) => playPad(Number(pad) || 1) });
   // Leaving the screen ends a Hear; the Connect check runs while it shows.
   store.subscribe?.(s => { const on = s.ui?.view === 'drumkit'; if (!on) stopHear(); connectWatch(on); }, ['ui']);
+  // A kit marked 'mismatch' (the Orba named another sound right after the load) that the Orba later names as its Drum
+  // sound, while ready and in control, did load: the mark goes, and on a real Orba it counts. The not-known marks
+  // (noName, noAnswer, error) stay: an Orba that stopped answering on a kit and came back with it is no proof it is fine.
+  store.subscribe?.(s => {
+    const k = kitMem;
+    if (!k?.sentAt || k.failedWhy !== 'mismatch' || D().phase !== 'idle') return;
+    if (s.device?.status !== 'ready' || s.device?.mode !== 'control' || !isKitName(s.device?.state?.drumName, k)) return;
+    log(`${k.title}: the Orba names it as its Drum sound now; its failed mark goes`);
+    recordLoad(k, null).catch(e => log(`record: ${e?.message || e}`));
+    if (!mock) mark({ firstKitLoadAt: marks().firstKitLoadAt || new Date().toISOString() });
+  }, ['device']);
   connectWatch(store.get().ui?.view === 'drumkit');
 
   // ---- simulated Orba only: its factory drum sounds, and the screenshot recipes (--view=drumkit-<step>) ----
@@ -721,7 +781,7 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
     /** The kit last built (bytes), for the view's sizes; null when none. */
     kit: () => kitMem,
     /** The kit summary the screen model needs: { title, sentAt, sameRecipe } or null. */
-    kitState: () => (kitMem ? { title: kitMem.title, sentAt: kitMem.sentAt ?? null, sameRecipe: kitMem.recipeKey === recipeKey(D().picks) } : null),
+    kitState: () => (kitMem ? { title: kitMem.title, sentAt: kitMem.sentAt ?? null, failedAt: kitMem.failedAt ?? null, failedWhy: kitMem.failedWhy ?? null, sameRecipe: kitMem.recipeKey === recipeKey(D().picks) } : null),
     isUserKitFile: (file, opts) => isUserKitFile(file, opts),
     DRUM_PRESETS,
     // for the tests

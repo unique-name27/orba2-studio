@@ -8,14 +8,14 @@ An unofficial app for the **Artiphon Orba 2**, for Windows or in a browser. Plug
 - keep a history of what you played,
 - put **your own Bass sounds** on the Orba.
 
-New in this version, and not tried on a real Orba yet (see [New in this version](#new-in-this-version)):
+New in this version, and mostly not tried on a real Orba yet (see [New in this version](#new-in-this-version)):
 
 - the Orba's drum pads can play sounds on your PC,
 - play the Orba's songs, or save them as MIDI files,
 - practice with a speed trainer, an ear game and simple beats,
 - a set list of scenes, and hands-free gestures,
 - cut a take, save one loop pass, and record the sound,
-- put **your own drum kit** on the Orba (tried on the simulated Orba only).
+- put **your own drum kit** on the Orba (loaded and played on one real Orba 2 so far).
 
 Artiphon closed in 2025, so there is no official app support any more. An Orba owner made this app. Artiphon did not make it and does not support it.
 
@@ -73,7 +73,7 @@ There are thirteen screens. Each one's key is shown next to its name. **Alt+1** 
 | Pads | Alt+0 | The Orba's drum pads play sounds on this PC (new) |
 | Songs | G | The Orba songs on this PC: play them on the Orba, or save them as MIDI files (new) |
 | Practice | E | Speed trainer, ear game, pads on the PC, arpeggiator and simple beats (new) |
-| My drum kit | D | Your own drum kit on the Orba (new, simulated Orba only) |
+| My drum kit | D | Your own drum kit on the Orba (new, tried on one real Orba 2) |
 
 Every screen works from the keyboard, and the buttons are big and stay in fixed places.
 
@@ -89,7 +89,7 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 
 ## New in this version
 
-Everything in this section was tried with the simulated Orba only, except **Play from the PC** on the Practice screen: it sounded very quiet on a real Orba, so it now plays at full strength. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+Everything in this section was tried with the simulated Orba only, with two exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
 
 **Stop all sound** (**X**) stops everything these screens play, with a note-off for every note they started.
 
@@ -143,12 +143,12 @@ The arpeggiator and the beats follow the Orba's tempo, but they do not lock to i
 
 ### My drum kit (D): your own drum kit
 
-**Read this first.** No kit made by this app has been loaded on a real Orba 2 yet. If the Orba does not like it, it may restart, or keep restarting, and no fix is known. It was tried on the simulated Orba only. My drum kit asks for the same checks as My sounds (see below) before it sends anything.
+**Read this first.** A kit made by this app has been loaded on one real Orba 2 so far (firmware 1.1.17, December 2026): all 8 pads changed, the kit sent and loaded, and every pad played its new sound. That is one Orba, not yours. If your Orba does not like a kit, it may restart, or keep restarting, and no fix is known. My drum kit asks for the same checks as My sounds (see below) before it sends anything.
 
 1. Pick a sound for each of the 8 drum pads. Click a pad on the screen, or tap it on the Orba while Drum is the part you play. Pick a sound from a list: **Orba drums** (the Orba's own drum sounds, from Artiphon Connect's library on this PC), **Built-in**, **My sounds**, **Sounds to add**, or your Downloads, Documents, Music or Desktop folder. **Hear** plays the sound the way the pad will play it. **Use this sound** goes on to the next pad. **Keep** leaves the pad as it is. A pad you do not change keeps the Orba 2 Drum sound.
 2. Or press **Use my PC pads' sounds** to take all 8 sounds of the Pads screen in one press.
 3. Press **Put my kit on my Orba**. It asks you once. Then the app reads what is on your Orba (only the first time), sends your kit and loads it as your Drum sound.
-4. Tap the pads. Press **Keep my kit**, or put your old Drum sound back (only for a stock kit).
+4. Tap the pads. Press **Keep my kit**, or put your old Drum sound back (only for a stock kit). The load counts only when the Orba itself names your kit as its Drum sound. If it names another sound, the app says so, and the next press asks again before it tries.
 
 The app keeps your picks, so next time you start from your last kit. Each pad sound is cut to at most 4 seconds. An Orba drum sound is sent as a copy, as your own sound. A new kit always gets a new name (MyKit1, MyKit2 …), so nothing on the Orba is replaced. The Sounds screen does not load your kits. Removing a kit from the Orba is not in the app yet. After a kit loads, **U** (Undo) can also put back the stock Drum kit that was there before, when the app knows which one it was. When your Drum sound is a kit from this app, the beats on the Practice screen and the Pads screen use that kit's pad notes.
 
@@ -162,7 +162,7 @@ The app keeps your picks, so next time you start from your last kit. Each pad so
 
 Do the same before you use **My drum kit**.
 
-**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. On the My drum kit screen it also sends drum kits in the shape Artiphon Connect makes them; that has not been tried on a real Orba. It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
+**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. On the My drum kit screen it also sends drum kits in the shape Artiphon Connect makes them; that was tried on one real Orba 2 only (firmware 1.1.17). It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
 
 ### What the app never does
 

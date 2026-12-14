@@ -58,7 +58,9 @@ use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with 
 ## Your own drum kit: built 2026-12-08, simulator only
 
 Eight of the user's own sounds on the Orba's eight drum pads. It has run on the simulated Orba only; nothing of it was
-tried on a real Orba. Connect already made such kits (SUBS1, SUBS2, SUBS13, 2026-04-10-15-02, in the Artiphon user
+tried on a real Orba. (2026-12-13: the later whole-kit screen, My drum kit, loaded a kit with all 8 pads changed on
+the real Orba, firmware 1.1.17, and every pad played its new sound. Since then a load counts only when the Orba names
+the kit as its Drum sound; a load that does not is kept as failed with the kit, and the next press asks again in full.) Connect already made such kits (SUBS1, SUBS2, SUBS13, 2026-04-10-15-02, in the Artiphon user
 folder), so there is a template: the app's kits are exactly Connect's shape (spec §3.5), and the gate rebuilds every
 kit from the template and refuses any other byte.
 

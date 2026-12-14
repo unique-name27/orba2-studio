@@ -262,7 +262,8 @@ earcons/speech.
   Remote. Its `list` query returns only actions that are not `danger`, not `external: false`
   and not `noKey`.
 
-Feature engines (merged 2026-12-08; all tried on the simulated Orba only). They install after the
+Feature engines (merged 2026-12-08; tried on the simulated Orba only, except My drum kit: one kit loaded and played
+on the real Orba on 2026-12-13). They install after the
 engines they use and before the bridge. None adds a register, and none builds SysEx: notes go
 only through `device.sendToPart`, and files only through `soundtransfer.js`.
 - **setlist** (Scenes screen, set list mode): My scenes and Ready factory scenes in show order, in

@@ -338,7 +338,7 @@ test('My drum kit screens: start, pick, kit, busy and done, one main button each
   assert.ok(st.clickPads, 'a drawn pad opens its pick screen');
   assert.deepEqual(st.side, [], 'Use my PC pads’ sounds only when the Pads screen has 8 sounds');
   assert.match(allText(st), /when all 8 pads on the Pads screen/, 'and the screen says why it is not there');
-  assert.match(st.honest, /simulated Orba only/);
+  assert.match(st.honest, /has loaded on one real Orba 2 \(firmware 1\.1\.17\), not on yours yet/);
   assert.match(screenModel({ ...d, marks: { firstKitLoadAt: '2026-12-11T00:00:00Z' } }, {}).honest, /has loaded on your Orba before/, 'after a first real load the line stays true');
   assert.deepEqual(screenModel(d, { pcPads: true, pcPadsKnown: true }).side.map(a => a.id), ['drumkit.fromPcPads']);
   assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map(k => padSound(d, k).name), ['Kick', 'Snare', 'Closed hi-hat', 'Open hi-hat', 'Low tom', 'Yea (voice)', 'Crash', 'Shaker']);
@@ -421,21 +421,31 @@ test('the Sounds page never loads a user kit: isUserKitFile, and app.js takes us
 // ---- the engine: My drum kit, run with the transfer on the simulated Orba ----------------------------------------
 const FINGER_SNAP = 'orba2_factory_drums_9_snap_0123456789abcdef0123456789abcdef.wav';
 const SIX = (() => { const x = new Float32Array(48000 * 6); for (let i = 4800; i < x.length; i++) x[i] = 0.3 * Math.sin(i / 9) * Math.exp(-(i - 4800) / 90000); return x; })();
-async function kitRig({ mock = true, host = {}, settings = null, addsound = {}, device = {}, state = {}, pads = null, deps = {}, confirm = null } = {}) {
+async function kitRig({ mock = true, host = {}, settings = null, addsound = {}, device = {}, state = {}, pads = null, deps = {}, confirm = null, drumNameAfter = null } = {}) {
   const { createStore } = await import('../src/renderer/store.js');
   const store = createStore({ ui: { view: 'drumkit' }, device: { status: 'ready', mode: 'control', state: { drumName: 'Orba 2 Drum', ...state } } });
   const defs = new Map(), said = [], asked = [], ran = [], played = [];
+  // As the real Orba: once a kit's assign went out (noteDrumLoaded), reading the Drum name gives that kit's name.
+  // drumNameAfter() (when it gives a string) is what the Orba says instead.
+  let named = null;
+  const readName = async id => {
+    const v = id === 'drumName' ? drumNameAfter?.() : undefined;
+    if (typeof v === 'string') return v;
+    return id === 'drumName' && named != null ? named : store.get().device?.state?.[id];
+  };
   const ctx = {
     store, flags: { mock }, host, settings,
     engines: { addsound: { sideBusy: () => null, orba: () => ({ item: { ok: true }, expectedVersion: MOCK_CONTENT_VERSION }), kitRunStarted() {}, kitRunEnded() {}, ...addsound }, ...(pads ? { pads } : {}) },
-    device: { on: () => {}, sendToPart: () => true, noteDrumLoaded() {}, selectPreset: async () => {}, ...device },
+    device: { on: () => {}, sendToPart: () => true, noteDrumLoaded: ({ presetName } = {}) => { named = String(presetName).replace(/_[0-9a-f]{32}\.artipreset$/i, ''); }, selectPreset: async () => {}, read: readName, ...device },
     actions: { define: d => defs.set(d.id, d), run: async (id, args) => { ran.push([id, args]); if (defs.has(id)) return defs.get(id).run(args); return true; } },
     ui: { status: (t, k) => said.push([t, k]), confirm: async o => { asked.push(o); return confirm ? confirm(o) : true; } },
   };
   const api = await installKitEngine(ctx, { decode: async b => ({ mono: wavToMono(b) }), makePreview: () => ({ playSequence: items => played.push(items), stop() {} }), ...deps });
   const D = () => store.get().drumKit;
   const run = (id, args = {}) => defs.get(id).run(args);
-  return { ctx, store, defs, said, asked, ran, played, api, D, run };
+  // Before each load: the Orba has not named a kit yet, so a name read before the load cannot pass.
+  const resetName = () => { named = null; };
+  return { ctx, store, defs, said, asked, ran, played, api, D, run, resetName };
 }
 const factoryHost = () => ({
   pads: {
@@ -448,7 +458,8 @@ test('My drum kit (no SUBS13): pick an Orba drum for pad 3, one question, then t
   const t = orba();
   const x = harness(t, { realClock: true });
   await x.tr.init();
-  const r = await kitRig({ host: factoryHost(), addsound: { transfer: x.tr } });
+  // The Drum name is read from the simulated Orba itself after each load (its register, as the real device reads it).
+  const r = await kitRig({ host: factoryHost(), addsound: { transfer: x.tr }, device: { read: async id => t.regs[id] } });
   assert.equal(r.D().hasOrbaDrums, true);
   assert.deepEqual(r.D().marks, {}, 'nothing was passed before: no SUBS13 step, no mark');
   // pad 1: its own Orba 2 Drum sound is first in Orba drums; Use keeps it (no copy)
@@ -697,14 +708,15 @@ test('the engine: a kit run tells My sounds its kind and kit; a send that stops 
 });
 
 // A real-Orba rig (the gates on) with fakes: the listing, the Connect check and the transfer.
-async function gatedRig({ installKit = async () => ({ ok: true }), loadKit = async () => ({ ok: true }) } = {}) {
+async function gatedRig({ installKit = async () => ({ ok: true }), loadKit = async () => ({ ok: true }), confirm = null, drumNameAfter = null, data = null, device = {} } = {}) {
   const live = { awake: false, orbaOk: false, connectOpen: null, rechecks: 0, seen: [] };
-  const host = { keepAwake: async on => { live.awake = !!on; } };
+  const host = { keepAwake: async on => { live.awake = !!on; }, ...(data ? { data } : {}) };
+  let rig = null;
   const transfer = {
     busy: false, stopped: null,
     planKit: k => ({ preset: { name: k.presetName }, wavs: [...k.samples.keys()], totalBytes: k.totalBytes }),
     installKit: async (kit, o) => { live.seen.push(['install', kit.title, live.awake]); return installKit(kit, o); },
-    loadKit: async (kit, o) => { live.seen.push(['load', kit.title, live.awake]); return loadKit(kit, o); },
+    loadKit: async (kit, o) => { live.seen.push(['load', kit.title, live.awake]); rig?.resetName(); return loadKit(kit, o); },
   };
   const addsound = {
     transfer,
@@ -712,7 +724,8 @@ async function gatedRig({ installKit = async () => ({ ok: true }), loadKit = asy
     recheckConnect: async () => { live.rechecks++; },
     preflight: () => ({ auto: [{ id: 'connect', ok: !live.connectOpen, needsFor: { send: true, load: true }, why: live.connectOpen }], whyNot: () => null }),
   };
-  const r = await kitRig({ mock: false, host, addsound });
+  const r = await kitRig({ mock: false, host, addsound, confirm, drumNameAfter, device });
+  rig = r;
   await r.run('drumkit.pad', { pad: 2 });
   await r.run('drumkit.source', { key: 'builtin' });
   r.run('drumkit.select', { index: r.D().rows.findIndex(x => x.name === 'Clap') });
@@ -788,4 +801,136 @@ test('the engine: a kit whose file on the Orba is not the PC’s (or is gone) is
   failLoad = `refused: /SamplePools/ArtiphonBasic/FactoryDrums/orba2_factory_drums_1_kick_${H('d')}.wav is not on the Orba; nothing loaded`;
   await r.run('drumkit.putOn');
   assert.equal(r.api.kit()?.title, 'MyKit3', 'kept');
+});
+
+test('the engine: a kit load counts only when the Orba names the kit as its Drum sound; otherwise it is marked failed, kept with the kit, and the next press asks again in full', async () => {
+  const files = new Map();
+  const data = { read: async (a, n) => files.get(`${a}/${n}`) ?? null, write: async (a, n, t) => { files.set(`${a}/${n}`, t); return true; }, list: async a => [...files.keys()].filter(k => k.startsWith(`${a}/`)).map(k => k.slice(a.length + 1)), remove: async (a, n) => files.delete(`${a}/${n}`) };
+  let nameAfter = '1981', answer = true;
+  const r = await gatedRig({ drumNameAfter: () => nameAfter, confirm: () => answer, data });
+  r.live.orbaOk = true;
+  r.store.set({ device: { ...r.store.get().device, state: { drumName: '1981' } } });
+  // The Orba still names the kit before: two replies came, but the load did not happen.
+  await r.run('drumkit.putOn');
+  assert.deepEqual(r.live.seen.map(x => x.slice(0, 2)), [['install', 'MyKit1'], ['load', 'MyKit1']]);
+  assert.equal(r.D().error, 'MyKit1 did not become your Drum sound: the Orba still names 1981. Press Put my kit on my Orba to try again: the app asks first.');
+  assert.equal(r.api.screen(), 'kit', 'never the done screen');
+  assert.equal(r.D().last, null, 'no Keep my kit for a kit that did not load');
+  assert.equal(r.D().marks.firstKitLoadAt, undefined, 'a load the Orba does not name is not a first real load');
+  assert.equal(r.api.kit().failedWhy, 'mismatch');
+  assert.ok(r.api.kit().failedAt);
+  assert.equal(r.D().kit.failedWhy, 'mismatch');
+  assert.equal(JSON.parse(files.get('drumkits/current.json')).failedWhy, 'mismatch', 'kept with the kit on this PC');
+  // The app started again: the kit still knows.
+  const again = await kitRig({ mock: false, host: { data } });
+  assert.equal(again.api.kit().failedWhy, 'mismatch');
+  assert.ok(again.api.kitState().failedAt);
+  // The next press: said first, the whole restart warning again (never the short one), and its own button. Not now: nothing loads.
+  answer = false;
+  await r.run('drumkit.putOn');
+  const q = r.asked.at(-1);
+  assert.equal(q.title, 'Try MyKit1 again?');
+  assert.equal(q.confirmLabel, 'Try MyKit1 again');
+  assert.match(q.body, /^Last time MyKit1 did not load as your Drum sound: the Orba named another Drum sound after it\. Loading it again may do the same\./);
+  assert.match(q.body, /no fix for that is known/, 'the whole warning again');
+  assert.match(q.body, /MyKit1 is on your Orba already, so nothing is sent\./);
+  assert.equal(r.live.seen.length, 2, 'Not now: nothing loaded');
+  // The kit screen says it too, once the error line is gone.
+  const m = screenModel({ ...r.D(), error: '' }, { kit: r.api.kitState() });
+  assert.ok(m.lines.includes('MyKit1 did not load as your Drum sound last time. Put my kit on my Orba asks before it tries again.'), m.lines.join(' | '));
+  assert.equal(m.main?.id, 'drumkit.putOn', 'the press stays offered: it asks first');
+  // Another name: said, with the Sounds screen. No name at all: not known.
+  answer = true; nameAfter = 'Electro';
+  await r.run('drumkit.putOn');
+  assert.match(r.D().error, /^MyKit1 did not become your Drum sound: the Orba names its Drum sound Electro\. Tap the pads to hear what plays\. To change it, pick a Drum sound on the Sounds screen \(F2\)\.$/);
+  nameAfter = '';
+  await r.run('drumkit.putOn');
+  assert.match(r.D().error, /^The Orba did not say its Drum sound after the load, so it is not known whether MyKit1 loaded\./);
+  assert.equal(r.api.kit().failedWhy, 'noName');
+  assert.match(r.asked.at(-1).body, /^Last time MyKit1 did not load as your Drum sound: the Orba named another Drum sound after it\./, 'each question names the last try');
+  // The Orba names the kit: the done screen, the first real load, and the mark cleared on the kit and on this PC.
+  nameAfter = null;
+  await r.run('drumkit.putOn');
+  assert.equal(r.api.screen(), 'done');
+  assert.ok(r.D().marks.firstKitLoadAt);
+  assert.equal(r.api.kit().failedAt, null);
+  assert.equal(JSON.parse(files.get('drumkits/current.json')).failedAt, null);
+  assert.equal(r.live.seen.filter(x => x[0] === 'install').length, 1, 'sent once: every later press only loads');
+});
+
+test('the engine: a kit load whose assign went out and then got no answer is marked failed (noAnswer); a refusal before the assign marks nothing', async () => {
+  // The error as soundtransfer.js loadKit builds it (failWith: kind 'timeout', details = its facts + stopped + transcript).
+  const noAnswerError = kit => Object.assign(new Error('the Orba did not answer after the load'), { kind: 'timeout',
+    details: { presetName: kit.presetName, title: kit.title, assignSent: true, loadSent: true, mode: 'observe', stopped: 'the Orba did not answer the reads after the run', transcript: 'app-kitload-x.json' } });
+  let next = 'noAnswer';
+  const r = await gatedRig({ loadKit: async kit => {
+    const n = next; next = null;
+    if (n === 'noAnswer') throw noAnswerError(kit);
+    if (n === 'refuse') throw new Error('refused: Artiphon Connect is open. Close it first.');
+    return { ok: true };
+  } });
+  r.live.orbaOk = true;
+  await r.run('drumkit.putOn');
+  assert.equal(r.D().error, 'The Orba did not answer after the load');
+  assert.equal(r.api.kit().failedWhy, 'noAnswer');
+  assert.equal(r.D().marks.firstKitLoadAt, undefined);
+  // Not known, so never said as "did not load".
+  const m = screenModel({ ...r.D(), error: '' }, { kit: r.api.kitState() });
+  assert.ok(m.lines.includes('It is not known whether MyKit1 loaded as your Drum sound last time. Put my kit on my Orba asks before it tries again.'), m.lines.join(' | '));
+  // An Orba that stopped answering and then names the kit is no proof: the not-known mark stays.
+  r.store.set({ device: { ...r.store.get().device, status: 'ready', mode: 'control', state: { drumName: 'MyKit1' } } });
+  await new Promise(res => setTimeout(res, 0));
+  assert.equal(r.api.kit().failedWhy, 'noAnswer');
+  r.store.set({ device: { ...r.store.get().device, state: { drumName: 'Orba 2 Drum' } } });
+  await r.run('drumkit.putOn');
+  assert.equal(r.asked.at(-1).title, 'Try MyKit1 again?');
+  assert.match(r.asked.at(-1).body, /^Last time it is not known whether MyKit1 loaded as your Drum sound: the Orba did not answer after the load\. Loading it again may do the same\./);
+  assert.equal(r.api.screen(), 'done', 'named this time');
+  assert.equal(r.api.kit().failedAt, null);
+  r.run('drumkit.keep');
+  // Refused before the assign (nothing went out): no mark, and the next question is the usual one.
+  r.store.set({ device: { ...r.store.get().device, state: { drumName: 'Orba 2 Drum' } } });
+  next = 'refuse';
+  await r.run('drumkit.putOn');
+  assert.equal(r.D().error, 'Artiphon Connect is open. Close it first.');
+  assert.equal(r.api.kit().failedAt, null);
+  await r.run('drumkit.putOn');
+  assert.equal(r.asked.at(-1).title, 'Load MyKit1 as your Drum sound?');
+});
+
+test('the engine: the Drum name after a load is read from the Orba, tried once more; a read that never answers is not known, never a name kept from before', async () => {
+  let fails = 1, reads = 0;
+  const device = { state: { drumName: 'MyKit1' }, read: async id => { reads++; if (fails > 0) { fails--; throw new Error('drumName: no reply (timeout)'); } return id === 'drumName' ? 'MyKit1' : undefined; } };
+  const r = await gatedRig({ device });
+  r.live.orbaOk = true;
+  await r.run('drumkit.putOn');
+  assert.equal(reads, 2, 'tried once more');
+  assert.equal(r.api.screen(), 'done', 'the second read named the kit');
+  r.run('drumkit.keep');
+  // Both reads get no answer: not known, even though the device's kept state names the kit.
+  fails = 2; reads = 0;
+  r.store.set({ device: { ...r.store.get().device, state: { drumName: 'Orba 2 Drum' } } });
+  await r.run('drumkit.putOn');
+  assert.equal(reads, 2);
+  assert.match(r.D().error, /^The Orba did not say its Drum sound after the load, so it is not known whether MyKit1 loaded\./);
+  assert.equal(r.api.kit().failedWhy, 'noName');
+  assert.equal(r.D().last?.decision, 'keep', 'no new done screen');
+});
+
+test('the engine: a kit marked mismatch that the Orba later names as its Drum sound (ready, in control) loses its mark and counts as a real load', async () => {
+  let nameAfter = 'Orba 2 Drum';
+  const r = await gatedRig({ drumNameAfter: () => nameAfter });
+  r.live.orbaOk = true;
+  await r.run('drumkit.putOn');
+  assert.equal(r.api.kit().failedWhy, 'mismatch');
+  assert.equal(r.D().marks.firstKitLoadAt, undefined);
+  // Not in control: nothing changes yet.
+  r.store.set({ device: { ...r.store.get().device, status: 'ready', mode: 'observe', state: { drumName: 'MyKit1' } } });
+  await new Promise(res => setTimeout(res, 0));
+  assert.equal(r.api.kit().failedWhy, 'mismatch');
+  r.store.set({ device: { ...r.store.get().device, status: 'ready', mode: 'control', state: { drumName: 'MyKit1' } } });
+  await new Promise(res => setTimeout(res, 0));
+  assert.equal(r.api.kit().failedAt, null);
+  assert.equal(r.api.kit().failedWhy, null);
+  assert.ok(r.D().marks.firstKitLoadAt, 'the Orba named it: a real load');
 });
