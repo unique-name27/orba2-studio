@@ -15,16 +15,29 @@ export const sourcesFor = ({ hasOrbaDrums = false } = {}) => SOURCES.filter(s =>
 
 export const INTRO = `Pick a sound for each of the 8 drum pads, then put the kit on your Orba. Pads you do not change keep the ${ORBA_KIT_NAME} sound.`;
 /** Shown on every screen (the view's fixed honest line), and in short in the question. */
-export const KIT_NOT_TRIED = 'Drum kits were tried on the simulated Orba only. A kit that the Orba does not like may make it restart again and again.';
-export const KIT_NOT_TRIED_SHORT = 'Not tried on a real Orba yet.';
+export const KIT_NOT_TRIED = 'A kit from this app has loaded on one real Orba 2 (firmware 1.1.17), not on yours yet. A kit that your Orba does not like may make it restart again and again.';
+export const KIT_NOT_TRIED_SHORT = 'Not tried on your Orba yet.';
 /** The honest line once a kit from this app has loaded on this Orba (marks.firstKitLoadAt). */
 export const KIT_LOADED_BEFORE = 'A kit from this app has loaded on your Orba before. A new kit the Orba does not like may still make it restart again and again.';
 export const KIT_LOADED_BEFORE_SHORT = 'A new kit can still make the Orba restart.';
 /** The question's restart warning, the first time in each app run. */
-export const KIT_RESTART_WARNING = 'No kit made by this app was ever loaded on a real Orba 2. If your Orba does not like it, it may restart, or keep restarting, and no fix for that is known. Keep it plugged in and charged.';
+export const KIT_RESTART_WARNING = 'A kit made by this app has loaded on one real Orba 2 (firmware 1.1.17), but not on yours yet. If your Orba does not like it, it may restart, or keep restarting, and no fix for that is known. Keep it plugged in and charged.';
 /** The same warning once a kit from this app has loaded on this Orba (marks.firstKitLoadAt): still true for a new kit. */
 export const KIT_RESTART_WARNING_AFTER = 'A kit made by this app has loaded on your Orba before. A new kit the Orba does not like may still make it restart, or keep restarting, and no fix for that is known. Keep it plugged in and charged.';
 export const PUT_ON = 'Put my kit on my Orba';
+/** Why a kit's last load did not work, or is not known (kit.failedWhy). Only set once its assign went out. */
+export const FAILED_WHY = Object.freeze({
+  mismatch: 'the Orba named another Drum sound after it',
+  noName: 'the Orba did not say its Drum sound after it',
+  noAnswer: 'the Orba did not answer after the load',
+  error: 'the load gave an error',
+});
+/** Only 'mismatch' is known not to have loaded: the Orba named another sound. The others are not known. */
+const knownNot = why => why === 'mismatch';
+/** The question's first line for a kit with failedAt. */
+export const lastTryLine = (title, why) => `${knownNot(why) ? `Last time ${title} did not load as your Drum sound` : `Last time it is not known whether ${title} loaded as your Drum sound`}: ${FAILED_WHY[why] || FAILED_WHY.error}. Loading it again may do the same.`;
+/** The kit screen's line for the same (when no error line shows). */
+export const lastTryScreenLine = (title, why) => `${knownNot(why) ? `${title} did not load as your Drum sound last time.` : `It is not known whether ${title} loaded as your Drum sound last time.`} ${PUT_ON} asks before it tries again.`;
 export const DONE_LINE = 'Tap the pads to hear it.';
 
 /** The sound pad k (0-7) will play: the user's pick, or the Orba 2 Drum sound. -> { name, mine }. */
@@ -49,7 +62,7 @@ export function screenOf(d) {
  * why (in the main button's place when main is null), side: [{ id, label, args }], body: 'pads' | 'list' | 'kit' | null,
  * clickPads (the drawn pads open that pad's pick) }.
  * d: store.drumKit. env: { blocker(kind, { except }) -> text | null, drumName, hasOrbaDrums, pcPads (the Pads screen has
- * 8 sounds), pcPadsKnown (the Pads screen runs), kit: { title, sentAt, sameRecipe } | null }.
+ * 8 sounds), pcPadsKnown (the Pads screen runs), kit: { title, sentAt, failedAt, failedWhy, sameRecipe } | null }.
  */
 export function screenModel(d = {}, env = {}) {
   const sc = screenOf(d);
@@ -110,6 +123,7 @@ export function screenModel(d = {}, env = {}) {
     'Click a pad to change it again.');
   if (kit?.sentAt && !isDrum) m.lines.push(`${kit.title} is on your Orba already, so nothing is sent again: it only loads.`);
   if (d.error) m.lines.push(d.error);
+  else if (kit?.failedAt && !isDrum) m.lines.push(lastTryScreenLine(kit.title, kit.failedWhy));
   m.body = 'kit';
   m.clickPads = true;
   const w = env.blocker ? env.blocker(kit?.sentAt ? 'load' : 'send', { except: ['orba'] }) : null;
