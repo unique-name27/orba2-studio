@@ -2121,7 +2121,8 @@ test('final F: Put back that did not take is never DONEKEPT; the engine decides 
   const src = ENGINE_SRC();
   assert.doesNotMatch(src, /if \(done\) decide\('putBack'\);/);
   assert.equal(src.split('if (done) await settleLibraryBack(ll, ').length - 1, 2, 'Put back and Use the stock Bass now');
-  assert.match(src, /if \(!plays\(\)\) \{ decide\('putBack'\); return; \}\n\s+ui\.status\(`The Orba still reports \$\{ll\.title\} as its Bass sound\. \$\{what\} did not work\. Try again, or keep \$\{ll\.title\}\.`, 'error'\);/);
+  // Lead and Chord sounds (R1): the line names the load's own part (Bass for a Bass load, as before).
+  assert.match(src, /if \(!plays\(\)\) \{ decide\('putBack'\); return; \}\n\s+ui\.status\(`The Orba still reports \$\{ll\.title\} as its \$\{wordOf\(partOf\(ll\)\)\} sound\. \$\{what\} did not work\. Try again, or keep \$\{ll\.title\}\.`, 'error'\);/);
 });
 
 test('final F: SOUND re-arms when its row changes; EDIT opens on Done; Help\'s Enter; the empty folder and the arrow keys', () => {
