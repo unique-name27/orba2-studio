@@ -676,7 +676,7 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
       }
       if (kit.failedAt) await recordLoad(kit, null);
       setD({ last: { title: kit.title, presetName: kit.presetName, before, beforeFile, decision: null } });
-      // Only a load on a real Orba counts: the simulated Orba keeps saying the kits were tried on the simulated Orba only.
+      // Only a load on a real Orba counts: the simulated Orba never sets firstKitLoadAt.
       if (!mock) mark({ firstKitLoadAt: marks().firstKitLoadAt || new Date().toISOString() });
       ui.status(`${kit.title} is your Drum sound now. Tap the pads.`);
     });
@@ -780,7 +780,7 @@ export async function installDrumKit(ctx, { decode = decodeToMono48k, makePrevie
     blocker,
     /** The kit last built (bytes), for the view's sizes; null when none. */
     kit: () => kitMem,
-    /** The kit summary the screen model needs: { title, sentAt, sameRecipe } or null. */
+    /** The kit summary the screen model needs: { title, sentAt, failedAt, failedWhy, sameRecipe } or null. */
     kitState: () => (kitMem ? { title: kitMem.title, sentAt: kitMem.sentAt ?? null, failedAt: kitMem.failedAt ?? null, failedWhy: kitMem.failedWhy ?? null, sameRecipe: kitMem.recipeKey === recipeKey(D().picks) } : null),
     isUserKitFile: (file, opts) => isUserKitFile(file, opts),
     DRUM_PRESETS,

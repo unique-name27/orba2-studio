@@ -74,7 +74,7 @@ It never touches firmware, storage, the serial port or undocumented registers.
    is the Songs screen's "Save my Orba's song" (`soundtransfer.js` `readSavedSong`): the look session, its own
    hold (`SONG_HOLD_REASON`), no transfer marker, the file read twice and refused unless both reads match; the
    copy goes to `userData/songs` on the PC. The app never writes a song or a MIDI file onto the Orba.
-   Drum kits (the Drum kit screen, 2026-12-08, simulator only; spec rungs D1-D3, §3.5): the same transfer runs them (`checkKitFactory`
+   Drum kits (the Drum kit screen, 2026-12-08; one kit loaded on the real Orba 2026-12-13, firmware 1.1.17; spec rungs D1-D3, §3.5): the same transfer runs them (`checkKitFactory`
    in the look session, `installKit` in the write session, `loadKit` in the load session), only for kits that pass
    `checkKitAgainstTemplate` (Connect's SUBS13 shape, `src/core/drumkit.js`). Kit files go only to `/Presets/Drum` and
    `/SamplePools/User/UserDrums_<32hex>`, new names only. A kit loads only through `FileSession.loadDrumPreset`

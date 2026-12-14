@@ -89,7 +89,7 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 
 ## New in this version
 
-Everything in this section was tried with the simulated Orba only, with two exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+Everything in this section was tried with the simulated Orba only, with two exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
 
 **Stop all sound** (**X**) stops everything these screens play, with a note-off for every note they started.
 
@@ -148,7 +148,7 @@ The arpeggiator and the beats follow the Orba's tempo, but they do not lock to i
 1. Pick a sound for each of the 8 drum pads. Click a pad on the screen, or tap it on the Orba while Drum is the part you play. Pick a sound from a list: **Orba drums** (the Orba's own drum sounds, from Artiphon Connect's library on this PC), **Built-in**, **My sounds**, **Sounds to add**, or your Downloads, Documents, Music or Desktop folder. **Hear** plays the sound the way the pad will play it. **Use this sound** goes on to the next pad. **Keep** leaves the pad as it is. A pad you do not change keeps the Orba 2 Drum sound.
 2. Or press **Use my PC pads' sounds** to take all 8 sounds of the Pads screen in one press.
 3. Press **Put my kit on my Orba**. It asks you once. Then the app reads what is on your Orba (only the first time), sends your kit and loads it as your Drum sound.
-4. Tap the pads. Press **Keep my kit**, or put your old Drum sound back (only for a stock kit). The load counts only when the Orba itself names your kit as its Drum sound. If it names another sound, the app says so, and the next press asks again before it tries.
+4. Tap the pads. Press **Keep my kit**, or put your old Drum sound back (only for a stock kit). The load counts only when the Orba itself names your kit as its Drum sound. If it names another sound, or does not say, the app says so, and the next press asks "Try MyKit1 again?" before it tries.
 
 The app keeps your picks, so next time you start from your last kit. Each pad sound is cut to at most 4 seconds. An Orba drum sound is sent as a copy, as your own sound. A new kit always gets a new name (MyKit1, MyKit2 …), so nothing on the Orba is replaced. The Sounds screen does not load your kits. Removing a kit from the Orba is not in the app yet. After a kit loads, **U** (Undo) can also put back the stock Drum kit that was there before, when the app knows which one it was. When your Drum sound is a kit from this app, the beats on the Practice screen and the Pads screen use that kit's pad notes.
 
@@ -181,6 +181,7 @@ The app was made and tested on Orba 2 firmware 1.1.17. The last Orba 2 firmware 
 Not tried yet on firmware newer than 1.1.17:
 
 - Sending and removing sounds in My sounds. If the Orba answers in a way the app does not expect, the transfer stops and the app goes read-only.
+- Sending and loading drum kits in My drum kit. One kit was loaded on firmware 1.1.17 only.
 - Key and scale. Firmware 1.3 added its own scale setting for each part (Chromatic, Diatonic or Pentatonic), so the pads may not follow the key and scale the app sets. The app sets scales the way the open [orba-protocol](https://github.com/holofermes/orba-protocol) notes describe: it writes the key and scale and the notes of each part's pads. No one has published how firmware 1.3's own scale setting is changed, so the app does not change it.
 
 The app does not read the Orba's firmware version, and it never changes the firmware.

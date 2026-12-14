@@ -861,7 +861,7 @@ test('the engine: a kit load counts only when the Orba names the kit as its Drum
 test('the engine: a kit load whose assign went out and then got no answer is marked failed (noAnswer); a refusal before the assign marks nothing', async () => {
   // The error as soundtransfer.js loadKit builds it (failWith: kind 'timeout', details = its facts + stopped + transcript).
   const noAnswerError = kit => Object.assign(new Error('the Orba did not answer after the load'), { kind: 'timeout',
-    details: { presetName: kit.presetName, title: kit.title, assignSent: true, loadSent: true, mode: 'observe', stopped: 'the Orba did not answer the reads after the run', transcript: 'app-kitload-x.json' } });
+    details: { presetName: kit.presetName, title: kit.title, assignSent: true, loadSent: true, mode: 'observe', stopped: 'the Orba did not answer after it', transcript: 'app-kitload-x.json' } });
   let next = 'noAnswer';
   const r = await gatedRig({ loadKit: async kit => {
     const n = next; next = null;

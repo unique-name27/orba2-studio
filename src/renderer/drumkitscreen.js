@@ -62,7 +62,7 @@ export function screenOf(d) {
  * why (in the main button's place when main is null), side: [{ id, label, args }], body: 'pads' | 'list' | 'kit' | null,
  * clickPads (the drawn pads open that pad's pick) }.
  * d: store.drumKit. env: { blocker(kind, { except }) -> text | null, drumName, hasOrbaDrums, pcPads (the Pads screen has
- * 8 sounds), pcPadsKnown (the Pads screen runs), kit: { title, sentAt, sameRecipe } | null }.
+ * 8 sounds), pcPadsKnown (the Pads screen runs), kit: { title, sentAt, failedAt, failedWhy, sameRecipe } | null }.
  */
 export function screenModel(d = {}, env = {}) {
   const sc = screenOf(d);
