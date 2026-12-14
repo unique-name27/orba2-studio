@@ -157,7 +157,11 @@ test('planUserPresetInstall: a good set passes; smallest WAV first; paths and CR
 
 test('planUserPresetInstall refuses, before anything is sent: wrong part, names, engine, pools, missing or odd WAVs, expected mismatch', () => {
   const cases = [
-    [{ part: 'chord' }, /only Bass/],
+    // Lead and Chord sounds can be planned too (ownparts.js); the preset's mode must be the part's.
+    [{ part: 'drum' }, /only Bass, Lead or Chord user-sample presets can be installed \(spec §3\.5\); asked for "drum"/],
+    [{ part: '__proto__' }, /only Bass, Lead or Chord/],
+    [{ part: 'lead' }, /mode is "Bass", not "Lead"/],
+    [{ part: 'chord' }, /mode is "Bass", not "Chords"/],
     [{ presetName: 'TEST SND_fedcba9876543210fedcba9876543210.artipreset' }, /preset name/],
     [{ presetBytes: presetXml({ uuid: '0'.repeat(32) }) }, /uuid/],
     [{ presetBytes: presetXml({ mode: 'Lead' }) }, /mode is "Lead"/],

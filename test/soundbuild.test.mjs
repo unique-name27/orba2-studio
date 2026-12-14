@@ -1,8 +1,10 @@
-// The Bass sound builder (src/core/soundbuild.js) and the preset XML reader/writer (src/core/artipreset.js):
+// The sound builder (src/core/soundbuild.js) and the preset XML reader/writer (src/core/artipreset.js):
 // byte-exact golden cases against Artiphon Connect's own files, Connect's pitch detector and octave chain,
-// one refusal per rule of the template gate (K1), and synthetic sounds end to end. No hardware: the one
-// install runs on the simulated Orba. Tests that need the Connect files on this PC (the OneDrive Artiphon
-// folder, read only) are skipped when they are not there.
+// one refusal per rule of the template gate (K1), and synthetic sounds end to end; then the parts
+// (src/core/ownparts.js): the Lead and Chord templates, the gate per part and each part's sample counts.
+// No hardware: the one install runs on the simulated Orba. Tests that need the Connect files on this PC
+// (the OneDrive Artiphon folder) or this app's device backup are skipped when they are not there; both
+// are only read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -13,10 +15,14 @@ import { MockTransport } from '../src/core/mock.js';
 import { planUserPresetInstall, installUserPreset, checkWavCanonical, parseSampleRefs } from '../src/core/install.js';
 import { parseXml, writeXml, presetTextToBytes, presetBytesToText } from '../src/core/artipreset.js';
 import { BASS_TEMPLATE, BASS_TEMPLATE_CRC, BASS_TEMPLATE_SIZE } from '../src/core/vendor/bass-template.js';
+import { LEAD_TEMPLATE, LEAD_TEMPLATE_CRC, LEAD_TEMPLATE_SIZE } from '../src/core/vendor/lead-template.js';
+import { CHORD_TEMPLATE, CHORD_TEMPLATE_CRC, CHORD_TEMPLATE_SIZE } from '../src/core/vendor/chord-template.js';
+import { OWN_PARTS, partOfMode, partOrBass, countFits, partsForCount } from '../src/core/ownparts.js';
+import { REG } from '../src/core/registers.js';
 import {
-  SAMPLE_RATE, MAX_SECONDS, PAD_FRAMES, MIN_SIGNAL_FRAMES, MIN_COUNT, MAX_COUNT, STEM_MAX, STEM_RE,
-  cleanStem, checkStem, newUuid, connectT0, sampleCount, countForF0, f0Range, g6, noteName, connectDescription,
-  detectPitch, analyzeSource, buildBassSound, checkPresetAgainstTemplate, wavBytesToFloat, buildPresetText, halve,
+  SAMPLE_RATE, MAX_SECONDS, PAD_FRAMES, MIN_SIGNAL_FRAMES, MIN_COUNT, MAX_COUNT, STEM_MAX, STEM_RE, TEMPLATES,
+  cleanStem, checkStem, newUuid, connectT0, sampleCount, countForF0, countWindow, f0Range, g6, noteName, connectDescription,
+  detectPitch, analyzeSource, buildSound, buildBassSound, checkPresetAgainstTemplate, wavBytesToFloat, buildPresetText, halve,
 } from '../src/core/soundbuild.js';
 
 const f = Math.fround;
@@ -74,8 +80,8 @@ const variant = fn => { const root = tree(); fn(root); return presetTextToBytes(
 const refusedBy = (bytes, rule, re = /refused: /, opts) => {
   assert.throws(() => checkPresetAgainstTemplate(bytes, opts), e => {
     assert.match(e.message, /^refused: /);
-    // The log prefix names no app (a gate refusal is never read as "Artiphon Connect is open").
-    assert.match(e.message, /^refused: this preset does not match the Bass template: /);
+    // The log prefix names no app (a gate refusal is never read as "Artiphon Connect is open"), only the part.
+    assert.match(e.message, new RegExp(`^refused: this preset does not match the ${OWN_PARTS[opts?.part ?? 'bass'].word} template: `));
     assert.doesNotMatch(e.message, /Artiphon Connect's Bass template/);
     assert.match(e.message, re);
     assert.equal(e.rule, rule, `rule ${e.rule}: ${e.message}`);
@@ -517,18 +523,24 @@ test('a 0.2 s sawtooth at 55 Hz gets a pitch and a 16384-frame sample 0 (Connect
   assert.equal(wavFrames(s.samples.get(s.sampleNames.at(-1))), 16384 >> (s.count - 1));
 });
 
-test('220 Hz and 20 Hz are refused with the range problem; 400 Hz is refused by the builder', () => {
+// Changed with Lead and Chord sounds: 220 Hz (7 files) is refused for Bass only; analysed before the part
+// is chosen (part null) it fits Lead and Chord. The words are neutral ("the notes this app can make ...").
+test('for Bass, 220 Hz and 20 Hz are refused with the range problem; for any part only 20 Hz is; 400 Hz is refused by the Bass builder', () => {
   const r = f0Range();
   for (const [hz, name, count] of [[220, 'A3', 7], [20, 'E0', 11]]) {
-    const a = analyzeSource(saw(hz, 2));
+    const a = analyzeSource(saw(hz, 2), { part: 'bass' });
     assert.equal(a.problems.length, 1);
-    assert.match(a.problems[0], new RegExp(`^This note \\(${name}, \\d+\\.\\d Hz\\) is outside the range this app can make Bass sounds for \\(${r.minName} to ${r.maxName}\\)\\.$`));
-    assert.equal(a.problems[0], `This note (${name}, ${a.f0.toFixed(1)} Hz) is outside the range this app can make Bass sounds for (F#0 to F3).`);
+    assert.match(a.problems[0], new RegExp(`^This note \\(${name}, \\d+\\.\\d Hz\\) is outside the notes this app can make Bass sounds from \\(${r.minName} to ${r.maxName}\\)\\.$`));
+    assert.equal(a.problems[0], `This note (${name}, ${a.f0.toFixed(1)} Hz) is outside the notes this app can make Bass sounds from (F#0 to F3).`);
     assert.equal(a.count, count);
     assert.throws(() => buildBassSound(a, { name: 'Range', now: NOW, uuid: seededUuid(1) }), /refused: .*samples/);
   }
+  const high = analyzeSource(saw(220, 2));
+  assert.deepEqual([high.problems, high.count, high.parts], [[], 7, ['lead', 'chord']]);
+  const low = analyzeSource(saw(20, 2));
+  assert.deepEqual([low.problems, low.count, low.parts], [[`This note (E0, ${low.f0.toFixed(1)} Hz) is outside the notes this app can make sounds from (F#0 to F6).`], 11, []]);
   const ok = analyzeSource(saw(110, 1));
-  assert.throws(() => buildBassSound(ok, { name: 'Hi', f0: 400, now: NOW }), /refused: .*6 samples/);
+  assert.throws(() => buildBassSound(ok, { name: 'Hi', f0: 400, now: NOW }), /refused: .*6 samples; only 8 to 10 are allowed for Bass sounds \(F#0 to F3\)/);
   assert.throws(() => buildBassSound(ok, { name: 'Hi', f0: 0, now: NOW }), /refused: .*no note/);
   assert.throws(() => buildBassSound(ok, { name: 'Hi', f0: NaN, now: NOW }), /refused: .*no note/);
 });
@@ -617,4 +629,225 @@ test('performance: a 20 s sound is analysed and built in well under 2 s each', (
   assert.equal(wavFrames(s.samples.get(s.sampleNames[0])), 20 * SAMPLE_RATE);
   assert.ok(ta < 2000, `analyse took ${ta.toFixed(0)} ms`);
   assert.ok(tb < 2000, `build took ${tb.toFixed(0)} ms`);
+});
+
+// ---- Lead and Chord: the part table, the templates, the gate per part, each part's sample counts ---------
+
+const BACKUP = join(process.env.APPDATA || join(homedir(), 'AppData', 'Roaming'), 'orba2-studio', 'device-backup', '2026-11-29T22-21-09-036Z', 'files', 'Presets');
+const LEAD_SRC = join(BACKUP, 'Lead', 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset');
+const CHORD_SRC = join(BACKUP, 'Chord', 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset');
+const noBackup = !(existsSync(LEAD_SRC) && existsSync(CHORD_SRC)) && 'no device backup of 2026-11-29 on this PC';
+const LEAD_TAGS = ['SeekerList', 'BezierCurvesEntry', 'TuningEntry'];
+const CHORD_TAGS = ['ModifierChain', 'SeekerList', 'BezierCurvesEntry', 'GestureCurveAssignmentsEntry'];
+const INC_IDS = { name: 'INCEPTION', presetUuid: 'f8d425ce77c8407d9c805dbd446ec6ef', poolUuid: 'ec8e4eff10374af990d30cdc01cbcb46', date: new Date(2026, 3, 10, 14, 56), f0: INC_F0 };
+const elOf = (root, tag) => root.children.find(c => c.tag === tag);
+/** Which root attributes and root elements of b differ from a (same element order asserted). */
+function rootDiff(a, b) {
+  const A = parseXml(a), B = parseXml(b);
+  assert.deepEqual(B.children.map(c => c.tag), A.children.map(c => c.tag), 'the same root elements in the same order');
+  assert.deepEqual(B.attrs.map(x => x[0]), A.attrs.map(x => x[0]), 'the same root attributes in the same order');
+  return { attrs: B.attrs.filter((x, i) => x[1] !== A.attrs[i][1]).map(x => x[0]), els: B.children.filter((c, i) => writeXml(c) !== writeXml(A.children[i])).map(c => c.tag) };
+}
+/** A preset text of `count` samples on a part's template (fixed ids), for the gate. */
+const onTemplate = (template, f0) => { const n = countForF0(f0); return presetTextToBytes(buildPresetText({ name: 'Snd', presetUuid: 'e'.repeat(32), poolUuid: 'f'.repeat(32), sampleUuids: Array.from({ length: n }, (_, k) => k.toString(16).repeat(32)), date: NOW, f0, template })); };
+const editTree = (text, fn) => { const r = parseXml(text); fn(r); return presetTextToBytes(writeXml(r)); };
+
+test('ownparts: Bass, Lead and Chord in that order, frozen, with the stock sound and the name register of each, and their sample windows', () => {
+  assert.deepEqual(Object.keys(OWN_PARTS), ['bass', 'lead', 'chord']);
+  assert.ok(Object.isFrozen(OWN_PARTS));
+  const stock = JSON.parse(readFileSync(new URL('../src/core/vendor/stock-library.json', import.meta.url), 'utf8'));
+  for (const [k, p] of Object.entries(OWN_PARTS)) {
+    assert.ok(Object.isFrozen(p) && Object.isFrozen(p.counts), k);
+    assert.deepEqual(Object.keys(p), ['word', 'mode', 'dir', 'nameKey', 'stockFile', 'stockName', 'counts'], k);
+    assert.equal(p.dir, `/Presets/${p.word}`);
+    assert.equal(stock.presets[k].find(s => s.filename === p.stockFile)?.name, p.stockName, `${k}: the stock sound is in the stock list`);
+    assert.equal(REG[p.nameKey]?.domain, 0x03, `${k}: ${p.nameKey} is a register`);
+  }
+  assert.deepEqual(Object.values(OWN_PARTS).map(p => [p.word, p.mode, p.nameKey, p.stockName]),
+    [['Bass', 'Bass', 'bassName', 'Orba 2 Bass'], ['Lead', 'Lead', 'leadName', 'Orba 2 Lead'], ['Chord', 'Chords', 'chordName', 'Orba 2 Chord']]);
+  assert.deepEqual(Object.values(OWN_PARTS).map(p => [...p.counts]), [[8, 10], [5, 10], [5, 10]]);
+  assert.deepEqual(['Bass', 'Lead', 'Chords', 'Chord', 'Drum', 'bass', undefined].map(partOfMode), ['bass', 'lead', 'chord', null, null, null, null]);
+  assert.deepEqual(['bass', 'lead', 'chord', undefined, null, 'drum', '__proto__', 'hasOwnProperty', 7].map(partOrBass), ['bass', 'lead', 'chord', 'bass', 'bass', 'bass', 'bass', 'bass', 'bass']);
+  assert.deepEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, null, 8.5].map(partsForCount),
+    [[], [], ['lead', 'chord'], ['lead', 'chord'], ['lead', 'chord'], ['bass', 'lead', 'chord'], ['bass', 'lead', 'chord'], ['bass', 'lead', 'chord'], [], [], []]);
+  assert.equal(countFits('drum', 9), false);
+  assert.equal(countFits('__proto__', 9), false);
+  assert.deepEqual(Object.keys(TEMPLATES), Object.keys(OWN_PARTS), 'one template per part');
+});
+
+test('countWindow and f0Range per part: Bass 8..10 (F#0 to F3, unchanged), Lead and Chord 5..10 (F#0 to F6), any part the union; other parts throw', () => {
+  assert.deepEqual([countWindow(), countWindow('bass'), countWindow('lead'), countWindow('chord'), countWindow(null)],
+    [{ min: 8, max: 10 }, { min: 8, max: 10 }, { min: 5, max: 10 }, { min: 5, max: 10 }, { min: 5, max: 10 }]);
+  assert.deepEqual([MIN_COUNT, MAX_COUNT], [countWindow().min, countWindow().max]);
+  // f0Range() is still exactly Bass's range.
+  assert.deepEqual(f0Range(), { min: 22.466341018676758, max: 179.73074340820312, minNote: 18, maxNote: 53, minName: 'F#0', maxName: 'F3' });
+  assert.deepEqual(f0Range('bass'), f0Range());
+  const step = (v, d) => { const a = new Float32Array([v]), u = new Uint32Array(a.buffer); u[0] += d; return a[0]; };
+  for (const part of ['lead', 'chord', null]) {
+    const r = f0Range(part);
+    assert.deepEqual([r.minNote, r.maxNote, r.minName, r.maxName], [18, 89, 'F#0', 'F6'], String(part));
+    assert.equal(r.min, f0Range().min);
+    assert.ok(r.max > 1437 && r.max < 1438.5, String(r.max));
+    assert.equal(countForF0(r.max), 5);
+    assert.equal(countForF0(step(r.max, 1)), 4);
+    assert.equal(countForF0(step(r.min, -1)), 11);
+  }
+  const copy = f0Range('lead'); copy.min = 1;
+  assert.notEqual(f0Range('lead').min, 1, 'a copy each call');
+  for (const bad of ['drum', 'Bass', '__proto__', 7]) {
+    assert.throws(() => countWindow(bad), /no own sounds are made for the part/, String(bad));
+    assert.throws(() => f0Range(bad), /no own sounds are made for the part/, String(bad));
+    assert.throws(() => analyzeSource(saw(55, 0.2), { part: bad }), /no own sounds are made for the part/, String(bad));
+  }
+});
+
+test('the Lead template: 9,952 bytes, CRC-16/ARC 16706, canonical, and INCEPTION with only the root mode, SeekerList, BezierCurvesEntry and TuningEntry changed', () => {
+  assert.equal(LEAD_TEMPLATE.length, LEAD_TEMPLATE_SIZE);
+  assert.deepEqual([LEAD_TEMPLATE_SIZE, LEAD_TEMPLATE_CRC], [9952, 16706]);
+  assert.equal(crc16arc(presetTextToBytes(LEAD_TEMPLATE)), LEAD_TEMPLATE_CRC);
+  assert.equal(writeXml(parseXml(LEAD_TEMPLATE)), LEAD_TEMPLATE);
+  assert.deepEqual(rootDiff(BASS_TEMPLATE, LEAD_TEMPLATE), { attrs: ['mode'], els: LEAD_TAGS });
+  const t = parseXml(LEAD_TEMPLATE);
+  assert.equal(attr(t, 'mode'), 'Lead');
+  assert.equal(writeXml(soundOf(t)), writeXml(soundOf(tree())), 'the SoundPreset is INCEPTION\'s');
+  assert.equal(TEMPLATES.lead, LEAD_TEMPLATE);
+  assert.equal(TEMPLATES.bass, BASS_TEMPLATE);
+});
+
+test('the Chord template: 10,106 bytes, CRC-16/ARC 4067, canonical, and INCEPTION with only mode "Chords", ModifierChain, SeekerList, BezierCurvesEntry and GestureCurveAssignmentsEntry changed', () => {
+  assert.equal(CHORD_TEMPLATE.length, CHORD_TEMPLATE_SIZE);
+  assert.deepEqual([CHORD_TEMPLATE_SIZE, CHORD_TEMPLATE_CRC], [10106, 4067]);
+  assert.equal(crc16arc(presetTextToBytes(CHORD_TEMPLATE)), CHORD_TEMPLATE_CRC);
+  assert.equal(writeXml(parseXml(CHORD_TEMPLATE)), CHORD_TEMPLATE);
+  assert.deepEqual(rootDiff(BASS_TEMPLATE, CHORD_TEMPLATE), { attrs: ['mode'], els: CHORD_TAGS });
+  const t = parseXml(CHORD_TEMPLATE);
+  assert.equal(attr(t, 'mode'), 'Chords');
+  assert.equal(writeXml(soundOf(t)), writeXml(soundOf(tree())), 'the SoundPreset is INCEPTION\'s');
+  // The Chord modifier as the Orba holds it (pad 8 of the major list is "0, 4, 12, -5", not the PC copy's).
+  const m = elOf(t, 'ModifierChain');
+  assert.deepEqual(m.children.map(c => c.tag), ['ModifierEntry', 'Compatibility']);
+  assert.equal(attr(m.children[0], 'modifierType'), 'Chord');
+  const params = elOf(m.children[0], 'ChordModifierParams');
+  assert.equal(attr(params, 'majorChordList'), '0, 7, 12, 16; 0, 7, 12, 15; 0, 7, 12, 15; 0, 4, 7, 16; 0, 4, 7, 12; 0, 3, 7, 12; 0, 3, 12, -4; 0, 4, 12, -5; ');
+  assert.equal(attr(params, 'minorChordList'), '0, 3, 7, 0; 0, 3, 8, 0; 0, 4, 7, 0; 0, 3, 7, 0; 0, 3, 7, 0; 0, 4, 7, 0; 0, 4, 7, 0; 0, 3, 7, 0; ');
+  assert.equal(attr(elOf(t, 'SeekerList').children[0], 'eventSource'), 'Modifier 0 0');
+  assert.equal(TEMPLATES.chord, CHORD_TEMPLATE);
+});
+
+test('every changed element of the Lead and Chord templates is the stock preset\'s own, as the device backup holds it', { skip: noBackup }, () => {
+  for (const [src, size, crc, mode, text, tags] of [[LEAD_SRC, 32738, 48428, 'Lead', LEAD_TEMPLATE, LEAD_TAGS], [CHORD_SRC, 13181, 56238, 'Chords', CHORD_TEMPLATE, CHORD_TAGS]]) {
+    const bytes = new Uint8Array(readFileSync(src));
+    assert.deepEqual([bytes.length, crc16arc(bytes)], [size, crc], src);
+    const s = parseXml(presetBytesToText(bytes)), t = parseXml(text);
+    assert.equal(attr(s, 'mode'), mode);
+    for (const tag of tags) assert.equal(writeXml(elOf(t, tag)), writeXml(elOf(s, tag)), `${mode} ${tag}`);
+  }
+});
+
+test('buildPresetText with INCEPTION\'s own values on the Lead or Chord template gives that template byte for byte', () => {
+  for (const template of [LEAD_TEMPLATE, CHORD_TEMPLATE]) assert.equal(buildPresetText({ ...INC_IDS, sampleUuids: sampleIdsOf(BASS_TEMPLATE), template }), template);
+});
+
+test('the gate per part: each template passes its own part and is refused by the others at the root mode (rule 2); a part without a template is rule 2', () => {
+  const T = { bass: BASS_TEMPLATE, lead: LEAD_TEMPLATE, chord: CHORD_TEMPLATE };
+  for (const [own, text] of Object.entries(T)) {
+    const r = checkPresetAgainstTemplate(presetTextToBytes(text), { part: own, presetName: 'INCEPTION_f8d425ce77c8407d9c805dbd446ec6ef.artipreset' });
+    assert.deepEqual({ stem: r.stem, count: r.count, T0: r.T0 }, { stem: 'INCEPTION', count: 9, T0: 41 }, own);
+    for (const other of Object.keys(T).filter(p => p !== own)) refusedBy(presetTextToBytes(text), 2, /PresetEntry mode is "/, { part: other });
+  }
+  // A Lead sound built on the Bass template passes the mode and fails at the SeekerList.
+  refusedBy(editTree(BASS_TEMPLATE, r => attr(r, 'mode', 'Lead')), 2, /SeekerList/, { part: 'lead' });
+  for (const part of ['drum', 'song', null, '__proto__']) {
+    assert.throws(() => checkPresetAgainstTemplate(presetTextToBytes(LEAD_TEMPLATE), { part }), e => e.rule === 2 && /^refused: this preset does not match the ".*" template: there is no template for that part$/.test(e.message), String(part));
+  }
+  // The rules after rule 2 hold on the Lead and Chord templates too.
+  refusedBy(editTree(LEAD_TEMPLATE, r => attr(r, 'description', 'hello')), 4, /description/, { part: 'lead' });
+  refusedBy(editTree(CHORD_TEMPLATE, r => attr(setOf(r).children[0], 'pool', 'Factory')), 6, /Factory/, { part: 'chord' });
+  refusedBy(presetTextToBytes(CHORD_TEMPLATE + 'x'), 1, /refused: /, { part: 'chord' });
+});
+
+test('the Chord gate refuses a preset without the chord modifier, with other chords, or with mode "Chord"', () => {
+  const chord = { part: 'chord' };
+  refusedBy(editTree(CHORD_TEMPLATE, r => { elOf(r, 'ModifierChain').children.shift(); }), 2, /ModifierChain/, chord);
+  // The PC library's copy of the list (pad 8 "0, 4, 7, 12") is refused: the template is the Orba's own.
+  refusedBy(editTree(CHORD_TEMPLATE, r => attr(elOf(elOf(r, 'ModifierChain').children[0], 'ChordModifierParams'), 'majorChordList', '0, 7, 12, 16; 0, 7, 12, 15; 0, 7, 12, 15; 0, 4, 7, 16; 0, 4, 7, 12; 0, 3, 7, 12; 0, 3, 12, -4; 0, 4, 7, 12; ')), 2, /majorChordList/, chord);
+  refusedBy(editTree(CHORD_TEMPLATE, r => { elOf(elOf(r, 'ModifierChain').children[0], 'ChordModifierParams').attrs.pop(); }), 2, /attributes/, chord);
+  refusedBy(editTree(CHORD_TEMPLATE, r => attr(elOf(r, 'ModifierChain').children[0], 'modifierType', 'Arp')), 2, /modifierType/, chord);
+  refusedBy(editTree(CHORD_TEMPLATE, r => attr(r, 'mode', 'Chord')), 2, /mode/, chord);
+  refusedBy(editTree(CHORD_TEMPLATE, r => attr(elOf(r, 'SeekerList').children[0], 'eventSource', 'Default Note Source')), 2, /eventSource/, chord);
+});
+
+test('gate rule 7 per part: the Lead and Chord gates take 5 to 10 samples, the Bass gate still only 8 to 10', () => {
+  // 1760 Hz needs 4, 880 Hz 5, 440 Hz 6, 220 Hz 7, 110 Hz 8, 22.5 Hz 10.
+  assert.deepEqual([1760, 880, 440, 220, 110, 22.5].map(countForF0), [4, 5, 6, 7, 8, 10]);
+  for (const [part, template] of [['lead', LEAD_TEMPLATE], ['chord', CHORD_TEMPLATE]]) {
+    for (const [hz, n] of [[880, 5], [440, 6], [220, 7], [110, 8], [22.5, 10]]) assert.equal(checkPresetAgainstTemplate(onTemplate(template, hz), { part }).count, n, `${part} ${hz} Hz`);
+    refusedBy(onTemplate(template, 1760), 7, /it has 4 samples; only 5 to 10 are allowed/, { part });
+    refusedBy(onTemplate(template, 20), 7, /it has 11 samples; only 5 to 10 are allowed/, { part });
+  }
+  for (const hz of [880, 440, 220]) refusedBy(onTemplate(BASS_TEMPLATE, hz), 7, new RegExp(`it has ${countForF0(hz)} samples; only 8 to 10 are allowed`));
+});
+
+test('a 440 Hz sound analysed before the part is chosen has 6 files and fits Lead and Chord; for Bass it is refused; it builds as a Lead and as a Chord', () => {
+  const src = saw(440, 1);
+  const a = analyzeSource(src);
+  assert.deepEqual([a.problems, a.count, a.parts, a.noteName], [[], 6, ['lead', 'chord'], 'A4']);
+  assert.ok(Math.abs(a.f0 / 440 - 1) < 0.005, String(a.f0));
+  assert.deepEqual(analyzeSource(src, { part: 'lead' }).problems, []);
+  assert.deepEqual(analyzeSource(src, { part: 'chord' }).problems, []);
+  const bass = analyzeSource(src, { part: 'bass' });
+  assert.deepEqual([bass.problems, bass.count, bass.parts], [[`This note (A4, ${a.f0.toFixed(1)} Hz) is outside the notes this app can make Bass sounds from (F#0 to F3).`], 6, ['lead', 'chord']]);
+  assert.throws(() => buildBassSound(a, { name: 'Hi', now: NOW }), /refused: the note A4 \(\d+\.\d Hz\) would need 6 samples; only 8 to 10 are allowed for Bass sounds \(F#0 to F3\)/);
+  for (const [part, seed] of [['lead', 51], ['chord', 52]]) {
+    const s = buildSound(a, { part, name: 'Hi', now: NOW, uuid: seededUuid(seed) });
+    assert.deepEqual([s.part, s.count, s.T0, s.sampleNames.length], [part, 6, 69, 6], part);
+    assert.equal(checkPresetAgainstTemplate(s.presetBytes, { presetName: s.presetName, part }).count, 6);
+    refusedBy(s.presetBytes, 2, /mode/, { part: 'bass' });
+    refusedBy(s.presetBytes, 2, /mode/, { part: part === 'lead' ? 'chord' : 'lead' });
+    const text = presetBytesToText(s.presetBytes), set = setOf(parseXml(text));
+    assert.deepEqual([attr(set, 'noteThresholds'), attr(set, 'velocityThresholds'), attr(set, 'sampleMap')], ['69,81,93,105,117', '[][][][][][]', '[0][1][2][3][4][5]']);
+    assert.deepEqual(set.children.map(c => attr(c, 'pitch')), Array.from({ length: 6 }, (_, k) => g6(s.f0 * 2 ** k)));
+    const plan = planUserPresetInstall({ part, presetName: s.presetName, presetBytes: s.presetBytes, samples: s.samples });
+    assert.equal(plan.presetDir, OWN_PARTS[part].dir);
+    assert.equal(plan.totalBytes, s.totalBytes);
+    assert.equal(wavFrames(s.samples.get(s.sampleNames.at(-1))), wavFrames(s.samples.get(s.sampleNames[0])) >> 5);
+  }
+  // 880 Hz (A5) has 5 files: the fewest a Lead or Chord sound may have.
+  const five = analyzeSource(saw(880, 1));
+  assert.deepEqual([five.problems, five.count, five.parts], [[], 5, ['lead', 'chord']]);
+  assert.equal(buildSound(five, { part: 'chord', name: 'Five', now: NOW, uuid: seededUuid(53) }).count, 5);
+  // 1760 Hz (A6) needs 4 files: no part takes it.
+  const four = analyzeSource(saw(1760, 1));
+  assert.deepEqual([four.problems, four.count, four.parts], [[`This note (A6, ${four.f0.toFixed(1)} Hz) is outside the notes this app can make sounds from (F#0 to F6).`], 4, []]);
+  assert.deepEqual(analyzeSource(saw(1760, 1), { part: 'lead' }).problems, [`This note (A6, ${four.f0.toFixed(1)} Hz) is outside the notes this app can make Lead sounds from (F#0 to F6).`]);
+  assert.throws(() => buildSound(four, { part: 'lead', name: 'Four', now: NOW }), /refused: .*would need 4 samples; only 5 to 10 are allowed for Lead sounds \(F#0 to F6\)/);
+  assert.throws(() => buildSound(a, { part: 'drum', name: 'Hi', now: NOW }), /refused: no own sounds are made for the part "drum"/);
+  assert.throws(() => buildSound(a, { part: null, name: 'Hi', now: NOW }), /refused: no own sounds/);
+});
+
+test('a Bass note builds as a Lead or Chord sound too; the files are the same, only the preset differs', () => {
+  const a = analyzeSource(saw(55, 0.5));
+  assert.deepEqual(a.parts, ['bass', 'lead', 'chord']);
+  const b = buildSound(a, { name: 'Same', now: NOW, uuid: seededUuid(61) });
+  for (const part of ['lead', 'chord']) {
+    const s = buildSound(a, { part, name: 'Same', now: NOW, uuid: seededUuid(61) });
+    assert.deepEqual([...s.samples], [...b.samples], part);
+    assert.equal(s.presetName, b.presetName);
+    assert.notDeepEqual(s.presetBytes, b.presetBytes);
+    assert.equal(attr(parseXml(presetBytesToText(s.presetBytes)), 'mode'), OWN_PARTS[part].mode);
+    checkPresetAgainstTemplate(s.presetBytes, { part, presetName: s.presetName });
+  }
+});
+
+test('buildBassSound is buildSound for the Bass, and its files are byte for byte what the app built before Lead and Chord sounds (pinned)', () => {
+  const a = analyzeSource(saw(55, 0.5));
+  const s = buildBassSound(a, { name: 'Pin', now: NOW, uuid: seededUuid(42) });
+  const t = buildSound(a, { part: 'bass', name: 'Pin', now: NOW, uuid: seededUuid(42) });
+  const u = buildBassSound(a, { part: 'lead', name: 'Pin', now: NOW, uuid: seededUuid(42) });
+  for (const x of [t, u]) { assert.deepEqual(x.presetBytes, s.presetBytes); assert.deepEqual([...x.samples], [...s.samples]); }
+  assert.equal(s.part, 'bass');
+  // Pinned from the builder as it was before this change (commit a3ec9df), same input, ids and time.
+  assert.deepEqual([s.presetBytes.length, crc16arc(s.presetBytes), s.count], [9760, 28036, 9]);
+  assert.deepEqual([...s.samples.values()].map(w => crc16arc(w)), [50895, 30858, 24646, 17935, 62841, 28582, 18013, 61034, 18652]);
+  assert.equal(presetBytesToText(s.presetBytes), buildPresetText({ name: 'Pin', presetUuid: s.presetName.slice(4, 36), poolUuid: s.poolFolder.slice(4), sampleUuids: s.sampleNames.map(n => n.slice(5, 37)), date: NOW, f0: s.f0 }));
 });

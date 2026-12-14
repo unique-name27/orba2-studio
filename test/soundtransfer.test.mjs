@@ -200,7 +200,7 @@ test('confirmation: exactly 2 minutes old still counts; each one is used once, e
 });
 
 // ---- (b) the plan and the template gate --------------------------------------------------------------
-test('plan: a chord part, a missing sample, or a preset the template gate refuses -> refused before any request', async () => {
+test('plan: a part with no own sounds, a Bass sound sent as a Chord, a missing sample, or a preset the template gate refuses -> refused before any request', async () => {
   const x = await harness();
   const good = makeSound();
   const plan = x.tr.planSound(good);
@@ -208,7 +208,8 @@ test('plan: a chord part, a missing sample, or a preset the template gate refuse
   assert.equal(plan.title, 'TESTSND');
   const samples = new Map(good.samples); samples.delete([...samples.keys()][3]);
   const cases = [
-    [{ ...good, part: 'chord' }, /only Bass/],
+    [{ ...good, part: 'drum' }, /only Bass, Lead or Chord/],
+    [{ ...good, part: 'chord' }, /mode is "Bass", not "Chords"/],
     [{ ...good, samples }, /missing on this PC/],
     [null, /no sound/],
     // planUserPresetInstall passes all of these; only checkPresetAgainstTemplate (K1) refuses them

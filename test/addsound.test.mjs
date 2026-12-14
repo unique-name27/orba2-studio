@@ -216,7 +216,7 @@ test('Put it on your Orba: available only when everything is ready; otherwise it
   assert.match(why({ draft: { nameStem: '' } }), /^Type a name/);
   assert.equal(why({}, { takenBy: () => ({ name: 'Epic', stopped: false }) }), 'There is already a Bass sound called Epic. Pick another name.');
   assert.match(why({}, { takenBy: () => ({ name: 'Bass1', stopped: true }) }), /stopped part way.*Finish sending/);
-  assert.match(why({ draft: { analysis: { f0: 300 } } }), /outside the range.*F#0 to F#3/);
+  assert.match(why({ draft: { analysis: { f0: 300 } } }), /^This note is outside the notes this app can make Bass sounds from \(F#0 to F#3\)\.$/);
   assert.equal(why({ addSound: { latchStopped: 'Sending Bass1 stopped early: the Orba stopped answering.' } }), 'An earlier send stopped early. Press Check the Orba first.');
   assert.equal(why({ device: { status: 'searching' } }), 'Connect your Orba with USB first.');
   assert.equal(why({ device: { mode: 'observe', modeReason: 'Waiting for a stable reading.' } }), 'Read-only right now: Waiting for a stable reading.');
@@ -359,7 +359,12 @@ test('plainError: the template gate, a load or send with no answer after it, and
   const gate = E.plainError(err("refused: this preset is not made from Artiphon Connect's Bass template: noteThresholds \"20,32\" are not the ones for note 19", { rule: 7 }));
   assert.equal(gate.text, 'This sound did not pass the app’s safety check. Nothing was sent.');
   assert.equal(gate.next, 'Press Change name or note, then Note lower or Note higher, or choose another file.');
-  for (const m of ['the note would need 30 samples', 'This note is outside the range this app can make Bass sounds for.']) assert.match(E.plainError(err(m)).next, /^Press Change name or note, then Note lower or Note higher/, m);
+  for (const m of ['the note would need 30 samples', 'This note is outside the range this app can make Bass sounds for.', 'This note (A4, 439.9 Hz) is outside the notes this app can make Bass sounds from (F#0 to F3).']) assert.match(E.plainError(err(m)).next, /^Press Change name or note, then Note lower or Note higher/, m);
+  // The analyser's own range words are shown as they are; the builder's refusal names the part when it says it.
+  assert.equal(E.plainError(err('This note (E0, 20.1 Hz) is outside the notes this app can make sounds from (F#0 to F6).')).text, 'This note (E0, 20.1 Hz) is outside the notes this app can make sounds from (F#0 to F6).');
+  assert.equal(E.plainError(err('refused: the note A4 (439.9 Hz) would need 6 samples; only 8 to 10 are allowed for Bass sounds (F#0 to F3)')).text, 'This note is outside the notes this app can make Bass sounds from.');
+  assert.equal(E.plainError(err('refused: the note A6 (1760.1 Hz) would need 4 samples; only 5 to 10 are allowed for Lead sounds (F#0 to F6)')).text, 'This note is outside the notes this app can make Lead sounds from.');
+  assert.equal(E.plainError(err('the note would need 30 samples')).text, 'This note is outside the notes this app can make sounds from.');
   assert.doesNotMatch(`${gate.text} ${gate.next}`, /Artiphon Connect|Close it/);
   // v1 (F7): the gate's own text is "this preset does not match the Bass template"; same plain words.
   const gate1 = E.plainError(err('refused: this preset does not match the Bass template: noteThresholds "20,32" are not the ones for note 19', { rule: 7 }));

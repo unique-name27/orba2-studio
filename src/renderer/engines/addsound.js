@@ -288,8 +288,12 @@ export function plainError(err) {
   if (has(/read-back differs|differs from the PC copy|different bytes|not part of this sound/i)) return { text: 'A file on the Orba did not match the copy on this PC.', next: 'Nothing was loaded. Make the sound again under a new name.' };
   if (has(/is not on the Orba|install it first|install the sound first|missing on the Orba|missing from/i)) return { text: 'This sound is not complete on the Orba.', next: 'Press Finish sending first.' };
   if (has(/read-only|control is paused|control stays off/i)) return { text: 'Control of the Orba is off right now. Nothing was sent.', next: 'Wait until Control is on again, or press Check the Orba.' };
-  if (has(/would need \d+ samples/i)) return { text: 'This note is outside the range this app can make Bass sounds for.', next: 'Press Change name or note, then Note lower or Note higher, or choose another file.' };
-  if (has(/outside the range|is silent|too short|No clear note/i)) return { text: bare, next: 'Press Change name or note, then Note lower or Note higher, or choose another file.' };
+  // The builder's refusal names the part: "... would need 4 samples; only 5 to 10 are allowed for Lead sounds (F#0 to F6)".
+  if (has(/would need \d+ samples/i)) {
+    const part = /would need \d+ samples.* for (Bass|Lead|Chord) sounds/.exec(msg)?.[1];
+    return { text: `This note is outside the notes this app can make ${part ? `${part} ` : ''}sounds from.`, next: 'Press Change name or note, then Note lower or Note higher, or choose another file.' };
+  }
+  if (has(/outside the (?:range|notes)|is silent|too short|No clear note/i)) return { text: bare, next: 'Press Change name or note, then Note lower or Note higher, or choose another file.' };
   if (has(/refused/i) && has(/\b(name|stem|tmp)\b/i)) return { text: 'This name cannot be used.', next: 'Use letters and numbers only, up to 9, and not “tmp”.' };
   if (['device', 'protocol'].includes(kind) || has(/device answered|unexpected reply|OP_FAILED/i)) return { text: 'The Orba did not accept a step of the send.', next: 'Wait 10 seconds, then press Check the Orba.' };
   return { text: 'This could not be finished.', next: 'Try again. If it keeps happening, look at Diagnostics.' };
@@ -880,7 +884,7 @@ export function sendBlocker(s, env = {}) {
   }
   if (env.countFor && d.analysis?.f0) {
     const c = env.countFor(claimedF0(d.analysis.f0, d.shift));
-    if (!(c >= env.minCount && c <= env.maxCount)) return `This note is outside the range this app can make Bass sounds for (${env.rangeText}).`;
+    if (!(c >= env.minCount && c <= env.maxCount)) return `This note is outside the notes this app can make Bass sounds from (${env.rangeText}).`;
   }
   return devicePreflight(s, env) || gateWhy(env, 'send');
 }
@@ -2242,7 +2246,8 @@ export default {
         // Only the start is analysed: at most 20 s after trimming is used, and a long recording would
         // hold the window (and its memory) for seconds.
         const head = ANALYZE_SECONDS * 48000;
-        an = analyzeSource(dec.mono.length > head ? dec.mono.subarray(0, head) : dec.mono);
+        // Bass until the part has its own screen: a note outside Bass's notes is refused here, as before.
+        an = analyzeSource(dec.mono.length > head ? dec.mono.subarray(0, head) : dec.mono, { part: 'bass' });
       } catch (e) {
         if (my !== draftSeq) return;
         log(`read the chosen file: ${e?.message || e}`);   // no file name: the log goes into problem reports

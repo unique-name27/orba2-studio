@@ -1,8 +1,9 @@
 // Installing a sound on the Orba (docs/SOUND-TRANSFER-SPEC.md §3.4): a user-sample preset is its WAVs
 // in one user pool folder plus the preset file. The rules:
-//  - Everything is checked BEFORE anything is sent (planUserPresetInstall): Bass only (§3.5), engine
-//    1.x with samplePlayback (§3.3), every referenced sample present, canonical 44-byte mono 16-bit
-//    48 kHz WAVs (K4), names and path lengths (§3.2), and, when given, the expected sizes and CRCs.
+//  - Everything is checked BEFORE anything is sent (planUserPresetInstall): a part this app makes sounds
+//    for (ownparts.js, §3.5), engine 1.x with samplePlayback (§3.3), every referenced sample present,
+//    canonical 44-byte mono 16-bit 48 kHz WAVs (K4), names and path lengths (§3.2), and, when given, the
+//    expected sizes and CRCs.
 //  - WAVs first, preset last (K2): a preset never sits on the Orba while one of its samples is missing.
 //  - Never an overwrite (D1, F2): a file already on the Orba is read back; identical = kept and
 //    skipped, different = stop. Every written file is read back byte for byte (§0.3).
@@ -13,6 +14,7 @@
 //    nothing at all after a lost reply.
 import { crc16arc, checkFile, checkName, joinPath, removeAllowedByPolicy, DELETE_CHANGED_REASONS } from './files.js';
 import { parseXml } from './artipreset.js';
+import { OWN_PARTS } from './ownparts.js';
 
 export const USER_POOLS = '/SamplePools/User';
 export const RECOVERY_WAIT_MS = 10000;   // §4 universal recovery
@@ -28,11 +30,12 @@ const isPrefix = (back, full) => back.length < full.length && sameBytes(back, fu
 export const POOL_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}$/;
 export const SAMPLE_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.wav$/;
 export const PRESET_RE = /^([A-Za-z0-9]{1,40})_([0-9a-f]{32})\.artipreset$/;
-// §3.5: only Bass user-sample presets can be installed with current knowledge.
-const PART_DIRS = Object.freeze({ bass: '/Presets/Bass' });
+// §3.5: user-sample presets are installed only for the parts this app makes sounds for (ownparts.js).
+const PART_DIRS = Object.freeze(Object.fromEntries(Object.entries(OWN_PARTS).map(([k, p]) => [k, p.dir])));
 /** The Bass presets folder (the listing of what is on the Orba lists it; SPEC 4.3). */
 export const BASS_PRESETS = PART_DIRS.bass;
-const PART_MODES = Object.freeze({ bass: 'Bass' });
+const PART_MODES = Object.freeze(Object.fromEntries(Object.entries(OWN_PARTS).map(([k, p]) => [k, p.mode])));
+const PART_LIST = (w => `${w.slice(0, -1).join(', ')} or ${w.at(-1)}`)(Object.values(OWN_PARTS).map(p => p.word));
 
 const latin1 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return s; };
 const attrsOf = tag => { const o = {}; for (const m of tag.matchAll(/([\w:.-]+)="([^"]*)"/g)) o[m[1]] = m[2]; return o; };
@@ -67,15 +70,15 @@ export function checkWavCanonical(bytes, label = 'WAV') {
 
 /**
  * Check a user-sample preset and its WAVs, before anything is sent, and lay out what goes where.
- * @param part         'bass' (the only part allowed, §3.5)
+ * @param part         'bass', 'lead' or 'chord' (OWN_PARTS; the preset's mode must be the part's, §3.5)
  * @param presetName   e.g. INCEPTION_<32hex>.artipreset
  * @param presetBytes  Uint8Array
  * @param samples      Map or object: fileName -> Uint8Array (the WAVs the preset refers to)
  * @param expected     optional { fileName: { size, crc } } that every file must match (e.g. a record of a known-good set)
  */
 export function planUserPresetInstall({ part, presetName, presetBytes, samples, expected = null }) {
-  const presetDir = PART_DIRS[part];
-  if (!presetDir) throw fail(`only Bass user-sample presets can be installed for now (spec §3.5); asked for "${part}"`);
+  const presetDir = Object.hasOwn(PART_DIRS, part) ? PART_DIRS[part] : null;
+  if (!presetDir) throw fail(`only ${PART_LIST} user-sample presets can be installed (spec §3.5); asked for "${part}"`);
   const m = PRESET_RE.exec(String(presetName ?? ''));
   if (!m) throw fail(`preset name "${presetName}" is not <Stem>_<32hex>.artipreset (spec §3.2)`);
   checkName(presetName);
