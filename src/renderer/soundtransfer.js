@@ -1,8 +1,9 @@
-// The app's own sound transfer (docs/SOUND-TRANSFER-SPEC.md §3.4, §4 R8-R12): put a Bass user-sample
-// sound on the Orba (installAndVerify), load it as the Bass sound (loadAfterVerify, flag F1), check,
-// read-only, that a sound on the Orba is byte-identical to the PC copy (verifyOnOrba), and check the
+// The app's own sound transfer (docs/SOUND-TRANSFER-SPEC.md §3.4, §4 R8-R12): put a Bass, Lead or Chord
+// user-sample sound on the Orba (installAndVerify), load it as its part's sound (loadAfterVerify, flag F1),
+// check, read-only, that a sound on the Orba is byte-identical to the PC copy (verifyOnOrba), and check the
 // Orba after a transfer stopped early (healthCheck). No DOM, so the unit tests run these exact flows
-// against the simulated Orba. The Add sound engine makes one of these per app.
+// against the simulated Orba. The Add sound engine makes one of these per app. A sound's part is its
+// plan's (planUserPresetInstall / planUserPresetRemove: the PresetEntry mode, ownparts.js).
 //
 // This is the only app-side module that makes FileSessions (the CLI rungs in filewrite.js and the
 // read-only self-tests in filetests.js keep their own). The install and load flows are copies of the
@@ -35,7 +36,8 @@
 //    HOLD_REASONS.remove and a remove marker). Every delete and every read-back before one is guarded by the
 //    Connect check (A9). After the run nothing more is sent: no recovery deletes, no last look. The result
 //    is removeOutcomeOf's, with the files named only by removeFileWords. listSoundOnOrba lists one sound.
-import { FileSession, joinPath, crc16arc, GET, SET, AUTOSAVE_SONG } from '../core/files.js';
+import { FileSession, joinPath, crc16arc, GET, SET, GROUP, AUTOSAVE_SONG, PART_LOAD, opName } from '../core/files.js';
+import { OWN_PARTS, partOrBass } from '../core/ownparts.js';
 import { USER_POOLS, BASS_PRESETS, PRESETS_DIR, PRESET_DIRS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState, planUserPresetRemove, removeUserPreset, removeStepGuard, REMOVE_REFUSALS, unXml, SONGS_DIR, STATE_FILE } from '../core/install.js';
 import { checkPresetAgainstTemplate } from '../core/soundbuild.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../core/device.js';
@@ -44,7 +46,7 @@ import { planDrumKitInstall, checkDrumFactoryOnOrba, installDrumKit, drumKitKeep
 import { checkKitAgainstTemplate } from '../core/drumkit.js';
 
 export { RECOVERY_WAIT_MS };
-export const LOAD_SETTLE_MS = 350;        // as files-load-inception: wait before reading the Bass name back
+export const LOAD_SETTLE_MS = 350;        // as files-load-inception: wait before reading the part's name back
 export const CONSENT_MAX_MS = 120000;     // a confirmation is good for 2 minutes, and once
 export const CHECK_WAIT_MS = 10000;       // §4 universal recovery: stop sending and wait 10 s before checking
 export const BYTES_PER_MS = 9.5;          // about 19 KB/s writing, half that with every file read back (§3.4)
@@ -68,6 +70,9 @@ export const VERSION_FILE = Object.freeze({ dir: '/', name: 'temari_factory_cont
 export const VERSION_STEP = 'read the Orba content version';
 /** The listing's CRC for a file the Orba has not checked (§2.9): no CRC to compare. */
 const UNVERIFIED_CRC = 0x4040;
+/** Each part's assign as the session counts it (byOp): AssignBassPreset, AssignLeadPreset, AssignChordPreset. */
+export const ASSIGN_OP = Object.freeze(Object.fromEntries(Object.entries(PART_LOAD).map(([p, [, assign]]) => [p, opName(SET, GROUP.APP, assign)])));
+const hex4 = n => n.toString(16).padStart(4, '0');
 
 const CONSENT_KEYS = Object.freeze({ install: ['kind', 'presetName', 'totalBytes', 'at'], load: ['kind', 'presetName', 'at'], verify: ['kind', 'presetName', 'at'], check: ['kind', 'at'], list: ['kind', 'at'],
   remove: ['kind', 'presetName', 'fileCount', 'at'], removeCheck: ['kind', 'presetName', 'at'], song: ['kind', 'at'] });   // song: --- songs ---
@@ -92,8 +97,11 @@ export const REMOVE_TRANSFER_KEYS = Object.freeze(['onlyDifferent']);
 export const REMOVE_STEP_TEXT = label => {
   const l = String(label ?? '');
   if (l === 'read the factory list and version') return 'Reading your Orba’s list of its own files';
-  if (l.startsWith('read the Bass name')) return 'Reading which sound is your Bass';
-  if (l === `list ${BASS_PRESETS}`) return 'Listing the Bass sounds';
+  // The name of the removed sound's part (install.js: "read the Lead name", "read the Lead name again").
+  const named = Object.values(OWN_PARTS).find(p => l.startsWith(`read the ${p.word} name`));
+  if (named) return `Reading which sound is your ${named.word}`;
+  // The folders that hold the user's own sounds (Bass, Lead, Chord): the sound's own and the others.
+  if (Object.values(OWN_PARTS).some(p => l === `list ${p.dir}`)) return 'Listing your sounds';
   if (l.startsWith(`list ${USER_POOLS}`) && l.endsWith(' (after)')) return 'Listing what is left';
   if (l.startsWith(`list ${USER_POOLS}`)) return 'Listing the sound files';
   if (l.startsWith(`list ${SONGS_DIR}`) || l.startsWith('read song ')) return 'Checking your songs';
@@ -156,7 +164,7 @@ export function removeOutcomeOf({ mode = 'remove', plan = null, title = null, ou
   else if (r.pass && r.checkedOnly !== true) outcome = 'removed';
   else { outcome = 'refused'; key = 'internal'; reason = 'noOutcome'; }
   const mustList = mode !== 'check' && (outcome === 'stopped' || (key === 'internal' && (deleteSent || uncounted.length > 0 || reason === 'noResult' || reason === 'afterRun')));
-  // Advice for bassUnsure: the last Bass name read is not plain, or it is like a name of this sound.
+  // Advice for bassUnsure: the last name of the sound's part read is not plain, or it is like a name of this sound.
   let hint = null;
   if (key === 'bassUnsure') {
     const b = arr(r.bassNames).reverse().find(x => typeof x === 'string' && x) ?? '';
@@ -200,30 +208,32 @@ const connectStopWhy = msg => (/could not check whether/i.test(String(msg ?? '')
 const same = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLowerCase();
 const latin1 = bytes => { let t = ''; for (let i = 0; i < bytes.length; i += 8192) t += String.fromCharCode(...bytes.subarray(i, i + 8192)); return t; };
 /**
- * What a listing looks for of one My sounds row: its settings file and the pool folder and sound files
- * its PC copy names (parseSampleRefs), or { why } when the PC copy cannot be read.
+ * What a listing looks for of one My sounds row: its part (row.part; a row without one is Bass), its settings
+ * file and the pool folder and sound files its PC copy names (parseSampleRefs), or { why } when the PC copy
+ * cannot be read.
  */
 export function listTargetOf(row) {
-  const id = row?.id ?? null, presetName = String(row?.presetName ?? '');
+  const id = row?.id ?? null, presetName = String(row?.presetName ?? ''), part = partOrBass(row?.part);
   const bytes = row?.presetBytes instanceof Uint8Array ? row.presetBytes : row?.presetBytes ? Uint8Array.from(row.presetBytes) : null;
-  if (!PRESET_RE.test(presetName) || !bytes?.length) return { id, presetName, why: 'the PC copy could not be read' };
+  if (!PRESET_RE.test(presetName) || !bytes?.length) return { id, part, presetName, why: 'the PC copy could not be read' };
   const refs = parseSampleRefs(latin1(bytes));
   const folders = [...new Set(refs.map(r => r.subdirectory))];
-  if (!refs.length || folders.length !== 1 || !folders[0]) return { id, presetName, why: 'the PC copy names no single sound folder' };
-  return { id, presetName, poolFolder: folders[0], wavs: refs.map(r => r.fileName), presetCrc: crc16arc(bytes) };
+  if (!refs.length || folders.length !== 1 || !folders[0]) return { id, part, presetName, why: 'the PC copy names no single sound folder' };
+  return { id, part, presetName, poolFolder: folders[0], wavs: refs.map(r => r.fileName), presetCrc: crc16arc(bytes) };
 }
 /**
  * One row's listing result (SPEC 4.3) from the three listings: 'all' (every file there), 'some' (k of
  * n), 'none' (neither the settings file nor any sound file), 'odd' (there, but the settings file's
  * listed CRC differs from the PC copy's, or its folder has files the PC copy does not name). The
  * listing has no sizes, and gives no CRC for a sound file (0x4040), so names and the settings file's
- * CRC are what is compared.
+ * CRC are what is compared. presetList: the listing of the row's own part folder (a Lead sound's
+ * settings file is in /Presets/Lead).
  */
-export function listResultOf(t, bassList, poolList, folderList) {
+export function listResultOf(t, presetList, poolList, folderList) {
   if (t.why) return { id: t.id, presetName: t.presetName, result: null, why: t.why, there: null };
-  // P1 check item 6: the settings file is a file in /Presets/Bass, and the sound folder a folder in
+  // P1 check item 6: the settings file is a file in its part's folder, and the sound folder a folder in
   // /SamplePools/User; an entry of the same name of the other kind is not this sound's.
-  const preset = bassList.find(x => !x.dir && same(x.name, t.presetName));
+  const preset = presetList.find(x => !x.dir && same(x.name, t.presetName));
   const folderThere = poolList.some(x => x.dir && same(x.name, t.poolFolder));
   const names = folderThere ? (folderList ?? []).filter(x => !x.dir).map(x => x.name) : [];
   const found = t.wavs.filter(w => names.some(n => same(n, w))).length + (preset ? 1 : 0);
@@ -248,7 +258,7 @@ const DEVICE_STOPS = new Set([NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED]);
 const NO_ANSWER_AFTER = 'the Orba did not answer after it';
 /** A listing step's words on the run screen (SPEC 4.3): the version read, then the folders it lists. */
 export const LIST_STEP_TEXT = label => (label === VERSION_STEP ? 'Reading your Orba’s version'
-  : String(label) === `list ${BASS_PRESETS}` ? 'Listing the Bass sounds'
+  : String(label) === `list ${BASS_PRESETS}` ? 'Listing your sounds'
     : String(label).startsWith(`list ${USER_POOLS}/`) ? 'Listing the files of your sounds'
       : String(label).startsWith(`list ${POOLS_ROOT}`) ? 'Listing the sound folders'
         : String(label) === `list ${PRESETS_DIR}` ? 'Listing the parts'
@@ -312,9 +322,9 @@ function firstProblemOf(plan, r, error, s) {
  * @param sessionOptions  FileSession options (tests pass a short timeoutMs)
  * @param sleep           ms => Promise (tests pass a fast one)
  * @param now             () => ms (consent ages, the 10 s rule, progress times)
- * @param onAssignSent    presetName => void: a load's assign went out (passed or not). Called while
- *                        the port is still held, so the device journals the new Bass before control
- *                        and U come back (the engine passes p => ctx.device.noteBassLoaded({ presetName: p })).
+ * @param onAssignSent    (presetName, part) => void: a load's assign went out (passed or not). Called while
+ *                        the port is still held, so the device journals the part's new sound before control
+ *                        and U come back (the engine passes (p, part) => ctx.device.noteSoundLoaded(part, { presetName: p })).
  */
 export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions = {}, sleep = ms => new Promise(r => setTimeout(r, ms)), recoveryWaitMs = RECOVERY_WAIT_MS, now = () => Date.now(), onAssignSent = () => {} } = {}) {
   let busy = false;
@@ -370,11 +380,11 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     usedAt.add(c.at);
   }
 
-  /** planUserPresetInstall, then ALWAYS the template gate (K1). Throws 'refused: ...' before anything is sent. */
+  /** planUserPresetInstall, then ALWAYS the template gate (K1) of the plan's part. Throws 'refused: ...' before anything is sent. */
   function planSound(sound) {
     if (!sound || typeof sound !== 'object') throw refuse('there is no sound to send');
     const plan = planUserPresetInstall({ part: sound.part, presetName: sound.presetName, presetBytes: sound.presetBytes, samples: sound.samples });
-    const gate = checkPresetAgainstTemplate(plan.preset.bytes, { presetName: plan.preset.name });
+    const gate = checkPresetAgainstTemplate(plan.preset.bytes, { presetName: plan.preset.name, part: plan.part });
     // Connect names the file after the sound: the stem inside must be the stem of the file name.
     if (gate?.stem !== stemOf(plan)) throw refuse(`the sound inside the preset is "${gate?.stem}", but the file is named for "${stemOf(plan)}"`);
     return plan;
@@ -729,9 +739,10 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
       const src = sound.samples;
       const samples = src instanceof Map ? new Map([...src].map(([k, v]) => [k, own(v)]))
         : src && typeof src === 'object' ? Object.fromEntries(Object.entries(src).map(([k, v]) => [k, own(v)])) : src;
-      plan = planUserPresetRemove(sound.presetName, own(sound.presetBytes), samples);
+      // The sound's part (its record's), when given, must be the settings file's (install.js: notMine otherwise).
+      plan = planUserPresetRemove(sound.presetName, own(sound.presetBytes), samples, { part: sound.part ?? null });
     } catch (e) { return no(REMOVE_REFUSALS.includes(e?.key) ? e.key : 'notMine', 'plan', e?.message ?? String(e)); }
-    try { gate = checkPresetAgainstTemplate(plan.preset.bytes, { presetName: plan.preset.name }); }
+    try { gate = checkPresetAgainstTemplate(plan.preset.bytes, { presetName: plan.preset.name, part: plan.part }); }
     catch (e) { return no('notMine', 'gate', `rule ${e?.rule ?? '?'}: ${e?.message}`); }
     if (gate?.stem !== plan.stem) return no('notMine', 'gate', 'stem');
     return { plan, title: removeTitleOf(plan) };
@@ -913,9 +924,11 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     },
 
     /**
-     * Load a sound that is on the Orba as the Bass sound (§4 R11/R12, F1): every file is read back
-     * first and compared byte for byte; then the assign and the select go out once (FileSession), and
-     * the Bass name is read back. Resolves only when the Orba then names this sound.
+     * Load a sound that is on the Orba as its part's sound (§4 R11/R12, F1): every file is read back
+     * first and compared byte for byte; then the part's assign and the select go out once (FileSession
+     * loadPartPreset), and the part's name is read back (getPartName). Resolves only when the Orba then
+     * names this sound. The result's bassBefore, bassAfter and nameMatches keep their names: they mean
+     * the part's name (the Bass name for a Bass sound).
      */
     async loadAfterVerify(sound, { consent, expectedVersion = null, onStep = () => {} } = {}) {
       begin('load');
@@ -923,9 +936,10 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         const plan = planSound(sound);
         takeConsent(consent, { kind: 'load', presetName: plan.preset.name });
         const stem = stemOf(plan);
+        const part = plan.part, word = OWN_PARTS[part].word;
         const out = await held('load', plan, { onStep }, async (tx, { name, progress, describe }) => {
           const s = loadSession(tx);
-          const r = { sound: plan.title, presetDir: plan.presetDir, presetName: plan.preset.name, poolDir: plan.poolDir, steps: [], loadSent: false };
+          const r = { sound: plan.title, part, presetDir: plan.presetDir, presetName: plan.preset.name, poolDir: plan.poolDir, steps: [], loadSent: false };
           const step = stepper(name, r, { describe, progress });
           let error = null, errorKind = null;
           try {
@@ -933,18 +947,18 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
             r.battery = await checkBattery(s, step);
             await verifyUserPresetOnOrba(s, plan, { step, r });
             log(`${name}: all ${plan.wavs.length} samples and the preset on the Orba are byte-identical to the PC copy`);
-            r.bassBefore = (await step('Bass sound now', () => s.getBassName())).text;
+            r.bassBefore = (await step(`${word} sound now`, () => s.getPartName(part))).text;
             // Otherwise a load that did nothing would still read back the right name.
-            if (same(r.bassBefore, plan.title) || same(r.bassBefore, stem)) throw new Error(`${plan.title} is already your Bass sound.`);
+            if (same(r.bassBefore, plan.title) || same(r.bassBefore, stem)) throw new Error(`${plan.title} is already your ${word} sound.`);
             r.crcsBefore = (await step('loaded-preset CRCs before', () => s.getPresetCrcs())).hex;
-            r.load = await step(`load ${plan.preset.name} (list, read back, assign 03@0027, select 03@0022)`, () => s.loadBassPreset(plan.preset.name, plan.preset.bytes, { allowLoad: true }));
+            r.load = await step(`load ${plan.preset.name} (list, read back, assign 03@${hex4(PART_LOAD[part][1])}, select 03@0022)`, () => s.loadPartPreset(part, plan.preset.name, plan.preset.bytes, { allowLoad: true }));
             r.loadSent = true;
             await sleep(LOAD_SETTLE_MS);
-            r.bassAfter = (await step('Bass sound after', () => s.getBassName())).text;
+            r.bassAfter = (await step(`${word} sound after`, () => s.getPartName(part))).text;
             r.nameMatches = same(r.bassAfter, plan.title) || same(r.bassAfter, stem);
             r.crcsAfter = (await step('loaded-preset CRCs after', () => s.getPresetCrcs())).hex;
             r.batteryAfter = await step('battery after', () => s.getBattery());
-            if (!r.nameMatches) throw new Error(`the Orba reports the Bass sound as "${r.bassAfter}", not "${plan.title}"`);
+            if (!r.nameMatches) throw new Error(`the Orba reports the ${word} sound as "${r.bassAfter}", not "${plan.title}"`);
             r.pass = true;
           } catch (e) {
             error = e.message || String(e);
@@ -952,13 +966,13 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
             r.pass = false;
           }
           // The assign may have taken effect even without an answer: count what went out, not what was answered.
-          r.assignSent = (s.counts.byOp.AssignBassPreset?.out ?? 0) > 0;
-          // The device journals the new Bass now, while the port is still held: once control comes
+          r.assignSent = (s.counts.byOp[ASSIGN_OP[part]]?.out ?? 0) > 0;
+          // The device journals the part's new sound now, while the port is still held: once control comes
           // back, U already knows about it (and never undoes an older change in its place).
           if (r.assignSent) {
-            try { onAssignSent(plan.preset.name); } catch (e) { log(`${name}: onAssignSent: ${e?.message || e}`); }
+            try { onAssignSent(plan.preset.name, part); } catch (e) { log(`${name}: onAssignSent: ${e?.message || e}`); }
           }
-          log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; ${r.assignSent ? `load sent${r.loadSent ? '' : ' (not confirmed)'}; Bass was "${r.bassBefore}", now "${r.bassAfter ?? '(not read)'}"` : 'nothing was loaded'}`);
+          log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; ${r.assignSent ? `load sent${r.loadSent ? '' : ' (not confirmed)'}; ${word} was "${r.bassBefore}", now "${r.bassAfter ?? '(not read)'}"` : 'nothing was loaded'}`);
           const why = errorKind === 'version' ? hardStopWhy(s)
             : stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null) || (r.assignSent && !r.nameMatches ? 'the load got no clear answer' : null);
           return { session: s, result: r, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
@@ -1075,8 +1089,9 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     /**
      * List what is on the Orba (SPEC 4.3), read-only, in the look session under its own hold reason and
      * no marker: the content version (recorded, never refused), /Presets/Bass, /SamplePools/User, then
-     * the pool folder of each row that is there. Names and the listing's CRCs only, never file bytes.
-     * rows: [{ id, presetName, presetBytes }] (the PC copies). Resolves { ok, version, rows: [{ id,
+     * the pool folder of each row that is there, then /Presets and each part folder. Each row is checked
+     * against its own part's folder (row.part; none is Bass). Names and the listing's CRCs only, never file
+     * bytes. rows: [{ id, part, presetName, presetBytes }] (the PC copies). Resolves { ok, version, rows: [{ id,
      * result: 'all'|'some'|'none'|'odd'|null, found, of, ... }], unnamedFolders, complete, mode,
      * presets: { drum, bass, chord, lead } (the sound files in each part folder, complete runs only),
      * transcript }; a listing that stopped latches like a stopped check.
@@ -1105,20 +1120,22 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
               if (t.why || folders.has(t.poolFolder.toLowerCase()) || !pools.some(x => x.dir && same(x.name, t.poolFolder))) continue;
               folders.set(t.poolFolder.toLowerCase(), await step(`list ${joinPath(USER_POOLS, t.poolFolder)}`, () => s.listDirectory(joinPath(USER_POOLS, t.poolFolder))));
             }
-            r.rows = targets.map(t => listResultOf(t, bass, pools, t.poolFolder ? folders.get(t.poolFolder.toLowerCase()) : null));
             const named = new Set(targets.filter(t => t.poolFolder).map(t => t.poolFolder.toLowerCase()));
             r.unnamedFolders = pools.filter(x => x.dir && !named.has(String(x.name).toLowerCase())).length;
             // The sounds on the Orba, per part, so Load offers what is really there (stock sounds can be removed,
             // and the user's own sounds are not on the stock list). /Presets first: a part folder that is not
             // there is not listed. Bass is the listing above. Names only, never file bytes.
             const partDirs = await step(`list ${PRESETS_DIR}`, () => s.listDirectory(PRESETS_DIR));
-            const presets = {};
+            const presets = {}, listed = new Map();
             for (const dir of PRESET_DIRS) {
               const part = dir.slice(PRESETS_DIR.length + 1);
               const entries = dir === BASS_PRESETS ? bass
                 : partDirs.some(x => x.dir && same(x.name, part)) ? await step(`list ${dir}`, () => s.listDirectory(dir)) : [];
+              listed.set(dir, entries);
               presets[part.toLowerCase()] = presetNamesOf(entries);
             }
+            // Each row against its own part's folder: a Lead sound's settings file is in the Lead folder.
+            r.rows = targets.map(t => listResultOf(t, listed.get(OWN_PARTS[t.part].dir) ?? [], pools, t.poolFolder ? folders.get(t.poolFolder.toLowerCase()) : null));
             r.presets = presets;
             r.complete = true;
             r.pass = true;

@@ -16,11 +16,13 @@ import { planUserPresetRemove, REMOVE_REFUSALS } from '../src/core/install.js';
 import { filenameBytes } from '../src/core/vendor/orba-protocol.js';
 import { USER_POOLS, planUserPresetInstall, parseSampleRefs } from '../src/core/install.js';
 import { presetTextToBytes, presetBytesToText, parseXml, writeXml } from '../src/core/artipreset.js';
-import { buildPresetText, buildBassSound, analyzeSource, connectT0, sampleCount } from '../src/core/soundbuild.js';
+import { buildPresetText, buildBassSound, analyzeSource, connectT0, sampleCount, TEMPLATES, checkPresetAgainstTemplate } from '../src/core/soundbuild.js';
+import { OWN_PARTS } from '../src/core/ownparts.js';
 import { testWav } from '../src/renderer/filewrite.js';
 import { createSoundTransfer, listTargetOf, listResultOf, VERSION_FILE, VERSION_STEP, HOLD_REASONS, VERIFY_HOLD_REASON, LEFTOVER_STOP, LEFTOVER_VERIFY, LEFTOVER_LOAD, UNPLUG_FIRST, CHECK_WAIT_MS, CONSENT_MAX_MS, LOAD_SETTLE_MS, PROGRESS_MS, CONNECT_STOP, LIST_STEP_TEXT, presetNamesOf } from '../src/renderer/soundtransfer.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../src/core/device.js';
 import { LEFTOVER_REMOVE, leftoverRemoveText, REMOVE_CANCEL_WHY, REMOVE_OUTCOMES, REMOVE_TRANSFER_KEYS, REMOVE_STEP_TEXT, removeOutcomeOf, removeTitleOf, removeFileWords } from '../src/renderer/soundtransfer.js';
+import { ASSIGN_OP } from '../src/renderer/soundtransfer.js';
 
 const mock = (files = {}) => new MockTransport({ files: { latencyMs: 0, ...files } });
 const isCmd = (p, cmd, group, param) => p[0] === cmd && p[1] === group && ((p[2] << 8) | p[3]) === param;
@@ -48,15 +50,16 @@ const VERSION_PATH = joinPath(VERSION_FILE.dir, VERSION_FILE.name);
 /**
  * A Bass sound from Connect's template (buildPresetText), with tiny WAVs: f0 55 Hz gives 9 samples.
  * Sizes 2400, 2160 ... 480 bytes (sample 8 the smallest). `seed` makes the ids of another sound.
+ * part 'lead' or 'chord': the same sound from that part's template (soundbuild.js TEMPLATES).
  */
-function makeSound({ stem = 'TESTSND', f0 = 55, seed = 1, edit = null, presetName = null } = {}) {
+function makeSound({ stem = 'TESTSND', f0 = 55, seed = 1, edit = null, presetName = null, part = 'bass' } = {}) {
   const id = k => (seed.toString(16) + k.toString(16).padStart(2, '0')).padEnd(32, '0');
   const n = sampleCount(connectT0(Math.fround(f0)));
   const presetUuid = id(0xf0), poolUuid = id(0xe0), sampleUuids = Array.from({ length: n }, (_, k) => id(k + 1));
-  let text = buildPresetText({ name: stem, stem, presetUuid, poolUuid, sampleUuids, date: new Date(2026, 10, 29, 12, 0), f0 });
+  let text = buildPresetText({ name: stem, stem, presetUuid, poolUuid, sampleUuids, date: new Date(2026, 10, 29, 12, 0), f0, template: TEMPLATES[part] });
   if (edit) text = edit(text);
   const samples = new Map(sampleUuids.map((u, k) => [`${stem}${k}_${u}.wav`, testWav(2400 - 240 * k, 300 + k + seed * 16)]));
-  return { part: 'bass', presetName: presetName ?? `${stem}_${presetUuid}.artipreset`, presetBytes: presetTextToBytes(text), samples, title: stem };
+  return { part, presetName: presetName ?? `${stem}_${presetUuid}.artipreset`, presetBytes: presetTextToBytes(text), samples, title: stem };
 }
 /** Change one attribute in the preset tree and write it back the JUCE way (so only the gate can tell). */
 const setAttr = (tag, name, value) => text => {
@@ -1376,13 +1379,16 @@ test('static: soundtransfer.js makes exactly 4 sessions and 1 load call, checks 
   assert.match(src, /new FileSession\(transport, \{ \.\.\.sessionOptions, readOnly: false, enableLoadSound: false, enableGetFileCrc: false \}\)/);
   assert.match(src, /new FileSession\(transport, \{ \.\.\.sessionOptions, readOnly: true, enableLoadSound: true, enableGetFileCrc: false \}\)/);
   assert.match(src, /new FileSession\(transport, \{ \.\.\.sessionOptions, readOnly: true, enableLoadSound: false, enableGetFileCrc: false \}\)/);
-  assert.equal((src.match(/loadBassPreset\(/g) || []).length, 1, 'one load call site');
-  assert.match(src, /s\.loadBassPreset\(plan\.preset\.name, plan\.preset\.bytes, \{ allowLoad: true \}\)/);
+  // Lead and Chord (DESIGN C3): the one load call site loads the plan's part; loadBassPreset is no longer called here.
+  assert.equal((src.match(/loadPartPreset\(/g) || []).length, 1, 'one load call site');
+  assert.equal((src.match(/loadBassPreset\(/g) || []).length, 0, 'the part load only');
+  assert.match(src, /s\.loadPartPreset\(part, plan\.preset\.name, plan\.preset\.bytes, \{ allowLoad: true \}\)/);
+  assert.match(src, /const part = plan\.part, word = OWN_PARTS\[part\]\.word;/, 'the part is the plan\'s (its mode, checked by the plan and the gate)');
   for (const bad of [/\/Presets/, /\/Songs/, /\/Stems/, /\._send\s*\(/, /encodeCommand/, /rollbackPartial/, /selectPreset/, /priority/, /retries\s*:/, /allowDeviceWrite/, /allowSoundLoad/]) {
     assert.doesNotMatch(src, bad, String(bad));
   }
-  // the gate on every plan
-  assert.match(src, /function planSound\(sound\) \{[\s\S]*?planUserPresetInstall\([\s\S]*?checkPresetAgainstTemplate\(plan\.preset\.bytes/);
+  // the gate on every plan, the gate of the plan's part
+  assert.match(src, /function planSound\(sound\) \{[\s\S]*?planUserPresetInstall\([\s\S]*?checkPresetAgainstTemplate\(plan\.preset\.bytes, \{ presetName: plan\.preset\.name, part: plan\.part \}\)/);
   // source order inside each run: plan, then the confirmation, then held() (Connect check, then the hold)
   const body = name => { const i = src.indexOf(`async ${name}(`); assert.ok(i > 0, name); const j = src.indexOf('} finally { busy = false; }', i); return src.slice(i, j); };
   for (const name of ['installAndVerify', 'loadAfterVerify', 'verifyOnOrba', 'healthCheck', 'listOnOrba', 'readSavedSong']) {   // readSavedSong: --- songs ---
@@ -1403,14 +1409,14 @@ test('static: soundtransfer.js makes exactly 4 sessions and 1 load call, checks 
   assert.ok(vAt(/await held\('verify', /) < vAt(/lookSession\(tx\)/), 'the session only inside the hold');
   assert.ok(vAt(/lookSession\(tx\)/) < vAt(/verifyUserPresetOnOrba\(s, plan/), 'the read-only look session');
   assert.ok(vAt(/verifyUserPresetOnOrba\(s, plan/) < vAt(/saveRun\('app-verify', /), 'the transcript after the run (and its release)');
-  for (const bad of [/writableSession/, /loadSession/, /loadBassPreset/, /installUserPreset/, /recover\(/, /lastLook\(/, /getBassName/, /checkBattery/]) assert.doesNotMatch(v, bad, `verifyOnOrba: ${bad}`);
+  for (const bad of [/writableSession/, /loadSession/, /loadBassPreset/, /loadPartPreset/, /installUserPreset/, /recover\(/, /lastLook\(/, /getBassName/, /getPartName/, /checkBattery/]) assert.doesNotMatch(v, bad, `verifyOnOrba: ${bad}`);
   // listOnOrba: the look session only, names only (no readFile but the version's), never a write, load or plan.
   const l = body('listOnOrba');
   assert.match(l, /begin\('list'\)/);
   assert.match(l, /takeConsent\(consent, \{ kind: 'list' \}\)/);
   assert.match(l, /await held\('list', null, /);
   assert.match(l, /readVersion\(s, step, r, null, \{ record: true \}\)/);
-  for (const bad of [/writableSession/, /loadSession/, /loadBassPreset/, /installUserPreset/, /verifyUserPresetOnOrba/, /recover\(/, /readFile\(/, /planSound/, /getBassName/]) assert.doesNotMatch(l, bad, `listOnOrba: ${bad}`);
+  for (const bad of [/writableSession/, /loadSession/, /loadBassPreset/, /loadPartPreset/, /installUserPreset/, /verifyUserPresetOnOrba/, /recover\(/, /readFile\(/, /planSound/, /getBassName/, /getPartName/]) assert.doesNotMatch(l, bad, `listOnOrba: ${bad}`);
   assert.match(src, /if \(RUN_KINDS\.has\(kind\)\) \{\s*try \{ await host\.transferState\.set\(/, 'the marker only for install, load and verify');
   assert.match(src, /const RUN_KINDS = new Set\(\['install', 'load', 'verify', 'remove'\]\);/, 'never check or list');
   const held = src.slice(src.indexOf('async function held('), src.indexOf('const failWith'));
@@ -1426,7 +1432,7 @@ test('static: soundtransfer.js makes exactly 4 sessions and 1 load call, checks 
   assert.match(sg, /const s = lookSession\(tx\);/);
   assert.match(sg, /readVersion\(s, step, r, null, \{ record: true \}\)/);
   assert.deepEqual(sg.match(/readFile\([^)]*\)/g), ['readFile(AUTOSAVE_SONG.dir, AUTOSAVE_SONG.name)', 'readFile(AUTOSAVE_SONG.dir, AUTOSAVE_SONG.name)'], 'the autosave song, twice, nothing else');
-  for (const bad of [/writableSession/, /loadSession/, /removeSession/, /loadBassPreset/, /installUserPreset/, /removeUserPreset/, /deleteCheckedFile/, /writeFile/, /deleteFile/, /mkdir/, /recover\(/, /planSound/, /transferState/]) assert.doesNotMatch(sg, bad, `readSavedSong: ${bad}`);
+  for (const bad of [/writableSession/, /loadSession/, /removeSession/, /loadBassPreset/, /loadPartPreset/, /installUserPreset/, /removeUserPreset/, /deleteCheckedFile/, /writeFile/, /deleteFile/, /mkdir/, /recover\(/, /planSound/, /transferState/]) assert.doesNotMatch(sg, bad, `readSavedSong: ${bad}`);
   assert.ok(!src.match(/const RUN_KINDS = new Set\(\[[^\]]*'song'/), 'the song read leaves no marker');
   assert.equal((src.match(/[^.\w]hold\(/g) || []).length, 1, 'one place takes the hold');
   assert.equal((src.match(/host\.connectCheck\(/g) || []).length, 1, 'Connect is checked through one helper');
@@ -1445,7 +1451,7 @@ test('static: no other renderer file makes a FileSession, writes, or loads a sou
   };
   walk('');
   assert.ok(files.includes('app.js') && files.some(f => f.startsWith('engines/')) && files.some(f => f.startsWith('views/')), files.join(', '));
-  const BAD = [/new FileSession\(/, /readOnly\s*:\s*false/, /allowWrite/, /\.writeFile\s*\(/, /\.mkdir\s*\(/, /\.deleteFile\s*\(/, /loadBassPreset\s*\(/, /enableLoadSound/];
+  const BAD = [/new FileSession\(/, /readOnly\s*:\s*false/, /allowWrite/, /\.writeFile\s*\(/, /\.mkdir\s*\(/, /\.deleteFile\s*\(/, /loadBassPreset\s*\(/, /loadPartPreset\s*\(/, /enableLoadSound/];
   for (const f of files) {
     if (['filewrite.js', 'filetests.js', 'soundtransfer.js'].includes(f)) continue;
     const src = stripComments(readFileSync(new URL(f, root), 'utf8'));
@@ -1487,7 +1493,7 @@ test('P2 listOnOrba: an Orba with no /SamplePools/User folder (no sound of its o
 
 test('P2 LIST_STEP_TEXT (4.3): the listing\'s run says what it reads, in plain words, never "Checking the Orba"', async () => {
   assert.equal(LIST_STEP_TEXT(VERSION_STEP), 'Reading your Orba’s version');
-  assert.equal(LIST_STEP_TEXT('list /Presets/Bass'), 'Listing the Bass sounds');
+  assert.equal(LIST_STEP_TEXT('list /Presets/Bass'), 'Listing your sounds', 'Lead and Chord (DESIGN C3): no longer "Listing the Bass sounds"');
   assert.equal(LIST_STEP_TEXT('list /SamplePools'), 'Listing the sound folders');
   assert.equal(LIST_STEP_TEXT(`list ${USER_POOLS}`), 'Listing the sound folders');
   assert.equal(LIST_STEP_TEXT(`list ${USER_POOLS}/Bass1_${'b'.repeat(32)}`), 'Listing the files of your sounds');
@@ -1502,7 +1508,7 @@ test('P2 LIST_STEP_TEXT (4.3): the listing\'s run says what it reads, in plain w
   const { e } = await x.list([rowOf(a)], { onStep: s => { steps.push(s); x.advance(PROGRESS_MS); } });
   assert.equal(e, undefined, e?.message);
   const labels = [...new Set(steps.map(s => s.label))];
-  assert.deepEqual(labels, ['Reading your Orba’s version', 'Listing the Bass sounds', 'Listing the sound folders', 'Listing the files of your sounds',
+  assert.deepEqual(labels, ['Reading your Orba’s version', 'Listing your sounds', 'Listing the sound folders', 'Listing the files of your sounds',
     'Listing the parts', 'Listing the Drum sounds', 'Listing the Chord sounds', 'Listing the Lead sounds', 'Done']);
   assert.ok(steps.filter(s => s.phase !== 'done').every(s => s.phase === 'check'));
   assert.ok(!steps.some(s => /Checking|preset|sample/i.test(s.label)), steps.map(s => s.label).join(' | '));
@@ -1578,11 +1584,17 @@ test('P4b1-S1 constants: HOLD_REASONS.remove, the leftover and cancel words, the
   assert.ok(!REMOVE_REFUSALS.includes('onlyDifferent'));
   assert.deepEqual([removeFileWords(0, 10), removeFileWords(1, 10), removeFileWords(9, 10), removeFileWords(1, 2)], ['the settings file', 'sound file 1 of 9', 'sound file 9 of 9', 'sound file 1 of 1']);
   const pool = `${USER_POOLS}/Flow1_${'e'.repeat(32)}`;
+  // Lead and Chord (DESIGN C3): the folders of the user's own sounds (Bass, Lead, Chord) are "Listing your sounds" (was
+  // "Listing the Bass sounds" for the Bass folder, "Checking your other sounds" for the Lead and Chord ones); the name read
+  // names the removed sound's part.
   for (const [label, words] of [['read the factory list and version', 'Reading your Orba’s list of its own files'], ['read the Bass name', 'Reading which sound is your Bass'],
-    ['read the Bass name again', 'Reading which sound is your Bass'], ['list /Presets/Bass', 'Listing the Bass sounds'], [`list ${pool} (after)`, 'Listing what is left'],
+    ['read the Bass name again', 'Reading which sound is your Bass'], ['list /Presets/Bass', 'Listing your sounds'], [`list ${pool} (after)`, 'Listing what is left'],
+    ['read the Lead name', 'Reading which sound is your Lead'], ['read the Lead name again', 'Reading which sound is your Lead'],
+    ['read the Chord name', 'Reading which sound is your Chord'], ['read the Chord name again', 'Reading which sound is your Chord'],
     [`list ${USER_POOLS}`, 'Listing the sound files'], [`list ${pool}`, 'Listing the sound files'], ['list /Songs', 'Checking your songs'], [`read song ${MOCK_SONGS.plain}`, 'Checking your songs'],
     ['read /PersistentState.xml', 'Checking your Orba’s saved settings'], ['read /Presets/Lead/Other_x.artipreset (another sound)', 'Checking your other sounds'],
-    ['list /Presets', 'Checking your other sounds'], ['list /Presets/Lead', 'Checking your other sounds'], ['counters before', 'Checking the Orba'], ['counters after', 'Checking the Orba']]) {
+    ['list /Presets', 'Checking your other sounds'], ['list /Presets/Lead', 'Listing your sounds'], ['list /Presets/Chord', 'Listing your sounds'], ['list /Presets/Drum', 'Checking your other sounds'],
+    ['read the Drum name', 'Checking the Orba'], ['counters before', 'Checking the Orba'], ['counters after', 'Checking the Orba']]) {
     assert.equal(REMOVE_STEP_TEXT(label), words, label);
     assert.doesNotMatch(words, /preset|sample|rung|latch|transcript|'/i, words);
   }
@@ -1658,7 +1670,9 @@ test('static: P4b1-S3 the remove runs: one remove-only session made in the remov
   for (const bad of [/recover\(/, /cleanupOwnFiles/, /deleteUnfinishedAfterRecovery/, /lastLook/, /deleteFile/]) assert.doesNotMatch(settleSrc, bad, `settleAfterStop: ${bad}`);
   // the plan's gate on every remove plan; the plan and the gate see copies of the caller's bytes (the checkers' review of
   // P4b1, N1); both runs call planRemove itself, never the returned object's (N2)
-  assert.match(src, /function planRemove\(sound\) \{[\s\S]*?const own = b => \(b instanceof Uint8Array \? Uint8Array\.from\(b\) : b\);[\s\S]*?new Map\(\[\.\.\.src\]\.map\(\(\[k, v\]\) => \[k, own\(v\)\]\)\)[\s\S]*?Object\.fromEntries\(Object\.entries\(src\)\.map\(\(\[k, v\]\) => \[k, own\(v\)\]\)\)[\s\S]*?planUserPresetRemove\(sound\.presetName, own\(sound\.presetBytes\), samples\)[\s\S]*?checkPresetAgainstTemplate\(plan\.preset\.bytes, \{ presetName: plan\.preset\.name \}\)[\s\S]*?if \(gate\?\.stem !== plan\.stem\)/);
+  // Lead and Chord (DESIGN A4, B3): the sound's part goes to the plan (the record and the file check each other), and
+  // the gate is the plan's part's.
+  assert.match(src, /function planRemove\(sound\) \{[\s\S]*?const own = b => \(b instanceof Uint8Array \? Uint8Array\.from\(b\) : b\);[\s\S]*?new Map\(\[\.\.\.src\]\.map\(\(\[k, v\]\) => \[k, own\(v\)\]\)\)[\s\S]*?Object\.fromEntries\(Object\.entries\(src\)\.map\(\(\[k, v\]\) => \[k, own\(v\)\]\)\)[\s\S]*?planUserPresetRemove\(sound\.presetName, own\(sound\.presetBytes\), samples, \{ part: sound\.part \?\? null \}\)[\s\S]*?checkPresetAgainstTemplate\(plan\.preset\.bytes, \{ presetName: plan\.preset\.name, part: plan\.part \}\)[\s\S]*?if \(gate\?\.stem !== plan\.stem\)/);
   assert.equal((src.match(/planUserPresetRemove\(/g) || []).length, 1, 'one place plans a remove');
   for (const [name, b] of [['removeAndVerify', rm], ['checkRemoveOnOrba', ck]]) {
     assert.match(b, /\n {10}p = planRemove\(sound\);\n/, `${name}: the fresh plan from planRemove itself`);
@@ -2618,4 +2632,223 @@ test('P4b1-S31 the remove\'s options: stopAfterPreset and holdIfPresetGone true 
   const res = await settle(x.tr.removeAndVerify(sound, c, { expectedVersion: V, stopAfterPreset: true, holdIfPresetGone: false, isCancelled: () => false }));
   assert.equal(res.e, undefined, res.e?.message);
   assert.deepEqual([res.r.outcome, res.r.deleted], ['partly', [order[0]]]);
+});
+
+// ---- Lead and Chord (DESIGN C3, E1): the sound's part decides the gate, the folders, the name read and the assign -----------
+// The same flows as Bass, on the simulated Orba (it names the Lead on 03@0029 and the Chord on 03@0028, and answers GET 03@0019
+// and 03@001A). Nothing real is touched: no Lead or Chord sound from this app has been loaded on a real Orba.
+const PART_REGS = Object.freeze({ bass: { assign: 0x0027, name: 0x001b }, lead: { assign: 0x0029, name: 0x0019 }, chord: { assign: 0x0028, name: 0x001a } });
+const PARTS2 = ['lead', 'chord'];
+const otherPart = part => (part === 'lead' ? 'chord' : 'lead');
+
+test('Lead and Chord: ASSIGN_OP names each part\'s assign as the session counts it', () => {
+  assert.deepEqual(ASSIGN_OP, { bass: 'AssignBassPreset', lead: 'AssignLeadPreset', chord: 'AssignChordPreset' });
+  assert.ok(Object.isFrozen(ASSIGN_OP));
+});
+
+test('Lead and Chord: planSound runs the gate of the sound\'s part and plans it in the part\'s folder; the part\'s count window; a part the file is not for is refused; nothing is sent', async () => {
+  const x = await harness();
+  for (const part of PARTS2) {
+    const { word, mode, dir } = OWN_PARTS[part];
+    const sound = makeSound({ stem: 'PARTSND', part });
+    const plan = x.tr.planSound(sound);
+    assert.deepEqual([plan.part, plan.presetDir, plan.wavs.length], [part, dir, 9], part);
+    // Only the part's own gate passes it: the Bass gate refuses it (its mode, rule 2).
+    assert.throws(() => checkPresetAgainstTemplate(sound.presetBytes, { presetName: sound.presetName }), /does not match the Bass template/);
+    // Higher notes (ADDENDUM 4): 6 and 5 files plan for the part; Bass refuses them, and the part refuses 4.
+    assert.equal(x.tr.planSound(makeSound({ stem: 'PARTSND', part, f0: 440 })).wavs.length, 6);
+    assert.equal(x.tr.planSound(makeSound({ stem: 'PARTSND', part, f0: 880 })).wavs.length, 5);
+    const cases = [
+      // the install plan passes these (their mode is the part's); only the part's gate refuses them
+      [{ ...makeSound({ stem: 'PARTSND', edit: setAttr('PresetEntry', 'mode', mode) }), part }, new RegExp(`this preset does not match the ${word} template`)],
+      [makeSound({ stem: 'PARTSND', part, edit: setAttr('PresetEntry', 'description', 'my sound') }), new RegExp(`does not match the ${word} template: .*description`)],
+      [makeSound({ stem: 'PARTSND', part, f0: 1760 }), new RegExp(`does not match the ${word} template: it has 4 samples; only 5 to 10 are allowed`)],
+      // the install plan refuses these: the file's mode is not the part's
+      [{ ...sound, part: 'bass' }, new RegExp(`mode is "${mode}", not "Bass"`)],
+      [{ ...sound, part: otherPart(part) }, new RegExp(`mode is "${mode}", not "${OWN_PARTS[otherPart(part)].mode}"`)],
+      [{ ...makeSound({ stem: 'PARTSND' }), part }, new RegExp(`mode is "Bass", not "${mode}"`)],
+    ];
+    for (const [s, re] of cases) {
+      assert.throws(() => x.tr.planSound(s), re);
+      const { e } = await settle(x.tr.installAndVerify(s, { consent: { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes, at: x.clock }, expectedVersion: V }));
+      assert.match(e.message, /^refused: /);
+      assert.match(e.message, re);
+    }
+  }
+  assert.throws(() => x.tr.planSound(makeSound({ stem: 'PARTSND', f0: 440 })), /does not match the Bass template: it has 6 samples; only 8 to 10 are allowed/);
+  assert.equal(x.t.requests.length, 0);
+  assert.equal(x.h.calls.length, 0);
+  assert.equal(x.connectCalls(), 0);
+});
+
+test('Lead and Chord: install then load: the part\'s folder; read back, then exactly the part\'s assign (03@0029 Lead, 03@0028 Chord) and 03@0022, never 03@0027; the part\'s name before and after; its assign counted; onAssignSent gets the part', async () => {
+  for (const part of PARTS2) {
+    const { word, dir, nameKey, stockName } = OWN_PARTS[part], regs = PART_REGS[part];
+    const seen = [], box = {};
+    box.x = await harness({ onAssignSent: (p, pt) => seen.push([p, pt, box.x.h.releases.length]) });
+    const x = box.x;
+    const sound = makeSound({ stem: 'PARTSND', part });
+    const plan = planUserPresetInstall(sound);
+    assert.equal((await x.install(sound)).e, undefined);
+    assert.ok(x.t.fs.get(dir, plan.preset.name), 'the settings file is in the part\'s folder');
+    assert.ok(!x.t.fs.get('/Presets/Bass', plan.preset.name), 'not in the Bass folder');
+    x.t.requests.length = 0;
+    const releasedBefore = x.h.releases.length;   // the install's release
+    const { r, e } = await x.load(sound);
+    assert.equal(e, undefined, e?.message);
+    assert.deepEqual({ ...r, transcript: null, rate: null }, { ok: true, presetName: plan.preset.name, title: 'PARTSND', assignSent: true, loadSent: true, bassBefore: stockName, bassAfter: 'PARTSND', nameMatches: true, contentVersion: V, mode: null, rate: null, transcript: null });
+    assert.deepEqual(fileMutations(x.t), [], 'no write, mkdir, delete or ProcessRx');
+    assert.deepEqual(appSets(x.t), [regs.assign, 0x0022], 'the part\'s assign, then the commit (never 03@0027, 03@0023 or 03@0024)');
+    assert.deepEqual(x.t.requests.find(p => isCmd(p, SET, 0x03, regs.assign)), [SET, 0x03, 0x00, regs.assign, ...filenameBytes(plan.preset.name)]);
+    assert.deepEqual(x.t.requests.find(isSelect), [SET, 0x03, 0x00, 0x22, 0x00]);
+    assert.equal(count(x.t, GET, 0x03, regs.name), 2, 'the part\'s name before and after the load');
+    assert.equal(count(x.t, GET, 0x03, 0x001b), 0, 'never the Bass name');
+    assert.equal(x.t.regs[nameKey], 'PARTSND');
+    assert.equal(x.t.regs.bassName, 'Orba 2 Bass', 'the Bass is untouched');
+    assert.match(x.saved.at(-1).file, /^app-load-/);
+    const saved = JSON.parse(x.saved.at(-1).text);
+    assert.equal(saved.summary.byOp[ASSIGN_OP[part]].out, 1);
+    assert.equal(saved.summary.byOp.AssignBassPreset, undefined);
+    assert.equal(saved.result.part, part);
+    const labels = saved.result.steps.map(s => s.label);
+    for (const l of [`${word} sound now`, `load ${plan.preset.name} (list, read back, assign 03@00${regs.assign.toString(16)}, select 03@0022)`, `${word} sound after`]) assert.ok(labels.includes(l), `${l} | ${labels.join(' | ')}`);
+    assert.ok(!labels.some(l => /Bass/.test(l)), labels.join(' | '));
+    assert.deepEqual(seen, [[plan.preset.name, part, releasedBefore]], 'once, with the part, while the load still holds the port');
+    assert.ok(x.logs.some(l => l.includes(`PASS; load sent; ${word} was "${stockName}", now "PARTSND"`)), x.logs.join('\n'));
+  }
+  // Bass: the same step labels and words as before, and onAssignSent gets 'bass'.
+  const seen = [];
+  const x = await harness({ onAssignSent: (p, pt) => seen.push([p, pt]) });
+  const sound = makeSound();
+  const plan = planUserPresetInstall(sound);
+  assert.equal((await x.install(sound)).e, undefined);
+  x.t.requests.length = 0;
+  assert.equal((await x.load(sound)).e, undefined);
+  assert.deepEqual(appSets(x.t), [0x0027, 0x0022]);
+  assert.deepEqual([count(x.t, GET, 0x03, 0x001b), count(x.t, GET, 0x03, 0x0019), count(x.t, GET, 0x03, 0x001a)], [2, 0, 0]);
+  const saved = JSON.parse(x.saved.at(-1).text);
+  assert.equal(saved.result.part, 'bass');
+  const labels = saved.result.steps.map(s => s.label);
+  for (const l of ['Bass sound now', `load ${plan.preset.name} (list, read back, assign 03@0027, select 03@0022)`, 'Bass sound after']) assert.ok(labels.includes(l), l);
+  assert.deepEqual(seen, [[plan.preset.name, 'bass']]);
+  assert.ok(x.logs.some(l => l.includes('PASS; load sent; Bass was "Orba 2 Bass", now "TESTSND"')));
+});
+
+test('Lead and Chord: the load checks the part\'s own name: already the part\'s sound -> refused, nothing sent; the Bass named like it changes nothing; another name after the load, or a lost reply to the part\'s assign -> latched', async () => {
+  for (const part of PARTS2) {
+    const { word, nameKey, stockName } = OWN_PARTS[part], regs = PART_REGS[part];
+    const sound = makeSound({ stem: 'PARTSND', part });
+    // already the part's sound (in any case): refused, no app SET, not a stop
+    let t = installedMock(sound);
+    t.regs[nameKey] = 'partsnd';
+    let x = await harness({ t });
+    let res = await x.load(sound);
+    assert.match(res.e.message, new RegExp(`^PARTSND is already your ${word} sound\\.$`));
+    assert.deepEqual(appSets(t), []);
+    assert.deepEqual([res.r.assignSent, res.r.loadSent, x.tr.stopped], [false, false, null]);
+    // the Bass and the other part named like it: only the part's own name counts
+    t = installedMock(sound);
+    t.regs.bassName = 'PARTSND';
+    t.regs[OWN_PARTS[otherPart(part)].nameKey] = 'PARTSND';
+    x = await harness({ t });
+    res = await x.load(sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual(appSets(t), [regs.assign, 0x0022]);
+    // the Orba names another sound of the part after the load
+    t = installedMock(sound);
+    const real = t._handle.bind(t);
+    t._handle = p => { const out = real(p); if (isSelect(p)) t.regs[nameKey] = 'Epic'; return out; };
+    x = await harness({ t });
+    res = await x.load(sound);
+    assert.match(res.e.message, new RegExp(`reports the ${word} sound as "Epic", not "PARTSND"`));
+    assert.deepEqual([res.r.assignSent, res.r.loadSent, res.r.nameMatches, res.r.bassBefore, res.r.bassAfter, res.r.stopped], [true, true, false, stockName, 'Epic', 'the load got no clear answer']);
+    assert.equal(x.tr.stopped, 'Loading PARTSND stopped early: the load got no clear answer.');
+    // a lost reply to the part's assign (the simulated Orba's load-noanswer): no select after it, latched
+    t = installedMock(sound);
+    assert.equal(applyMockFault(t, 'load-noanswer'), true);
+    const seen = [], box = {};
+    box.x = await harness({ t, onAssignSent: (p, pt) => seen.push(pt) });
+    res = await box.x.load(sound);
+    assert.match(res.e.message, new RegExp(`${ASSIGN_OP[part]}: no reply`));
+    assert.equal(count(t, SET, 0x03, 0x0022), 0);
+    assert.ok(isCmd(t.requests.at(-1), SET, 0x03, regs.assign), 'the part\'s assign is the last thing sent');
+    assert.deepEqual([res.r.assignSent, res.r.loadSent, res.r.nameMatches], [true, false, false], 'it may have taken effect');
+    assert.deepEqual(seen, [part], 'a lost assign is journaled too');
+    assert.equal(box.x.tr.stopped, 'Loading PARTSND stopped early: the Orba stopped answering.');
+  }
+});
+
+test('Lead and Chord: listOnOrba checks each row against its own part\'s folder (a row without a part, or with one that is not a part, is Bass); the steps and the read-only rules stay', async () => {
+  const b = makeSound({ stem: 'BASSIN', seed: 1 }), l = makeSound({ stem: 'LEADIN', seed: 2, part: 'lead' });
+  const c = makeSound({ stem: 'CHORDIN', seed: 3, part: 'chord' }), lo = makeSound({ stem: 'LEADODD', seed: 4, part: 'lead' });
+  const t = installedMock(b);
+  const add = s => { const p = planUserPresetInstall(s); for (const w of p.wavs) t.fs.addFile(p.poolDir, w.name, w.bytes); t.fs.addFile(p.presetDir, p.preset.name, p.preset.bytes); return p; };
+  const pb = planUserPresetInstall(b), pl = add(l), pc = add(c), po = add(lo);
+  const flipped = Uint8Array.from(po.preset.bytes); flipped[100] ^= 1;
+  t.fs.addFile(po.presetDir, po.preset.name, flipped);
+  const x = await harness({ t, releaseValue: { mode: 'control', modeReason: '' } });
+  const n = pb.wavs.length + 1;
+  const rows = [rowOf(b), { ...rowOf(l), part: 'lead' }, { ...rowOf(c), part: 'chord' }, { ...rowOf(lo), part: 'lead' },
+    rowOf(l, 'leadAsBass'), { ...rowOf(c, 'chordAsLead'), part: 'lead' }, { ...rowOf(b, 'notAPart'), part: 'drum' }];
+  const { r, e } = await x.list(rows);
+  assert.equal(e, undefined, e?.message);
+  assert.equal(r.complete, true);
+  assert.deepEqual(r.rows.map(y => [y.id, y.result, y.found, y.crcDiffers]), [
+    ['BASSIN', 'all', n, false], ['LEADIN', 'all', n, false], ['CHORDIN', 'all', n, false], ['LEADODD', 'odd', n, true],
+    ['leadAsBass', 'some', n - 1, false], ['chordAsLead', 'some', n - 1, false], ['notAPart', 'all', n, false],
+  ], 'a Lead or Chord row is never "some" for want of its settings file in the Bass folder');
+  assert.deepEqual(JSON.parse(x.saved.at(-1).text).result.steps.map(s => s.label), [VERSION_STEP, 'list /Presets/Bass', 'list /SamplePools', `list ${USER_POOLS}`,
+    `list ${pb.poolDir}`, `list ${pl.poolDir}`, `list ${pc.poolDir}`, `list ${po.poolDir}`, 'list /Presets', 'list /Presets/Drum', 'list /Presets/Chord', 'list /Presets/Lead'],
+    'the same steps in the same order: the rows are placed after the part folders are listed');
+  assert.ok(r.presets.lead.includes(pl.preset.name) && r.presets.lead.includes(po.preset.name) && r.presets.chord.includes(pc.preset.name));
+  assert.ok(!r.presets.bass.includes(pl.preset.name) && !r.presets.bass.includes(pc.preset.name));
+  assert.deepEqual(fileMutations(t), []);
+  assert.deepEqual(appSets(t), []);
+  assert.deepEqual(opened(t), [VERSION_PATH], 'names only');
+  // the target's part
+  assert.equal(listTargetOf({ ...rowOf(l), part: 'lead' }).part, 'lead');
+  assert.equal(listTargetOf(rowOf(l)).part, 'bass');
+  assert.equal(listTargetOf({ ...rowOf(c), part: '__proto__' }).part, 'bass');
+  assert.deepEqual(listTargetOf({ id: 7, presetName: 'bad', presetBytes: null, part: 'chord' }), { id: 7, part: 'chord', presetName: 'bad', why: 'the PC copy could not be read' });
+});
+
+test('Lead and Chord: remove: the plan is in the part\'s folder and passes the part\'s gate; a record part that differs is notMine; the remove reads the part\'s name (never the Bass name), says so, and removes the sound', async () => {
+  for (const part of PARTS2) {
+    const { word, mode, dir, nameKey, stockName } = OWN_PARTS[part], regs = PART_REGS[part];
+    const sound = makeSound({ stem: 'Flow1', part });
+    const { x, t, plan, order } = await removeSetup({ sound });
+    assert.deepEqual([plan.part, plan.presetDir, plan.preset.dir], [part, dir, dir]);
+    // the record and the file check each other: a part the file is not for is notMine (plan); no part given is the file's
+    for (const p of ['bass', otherPart(part), 'drum']) {
+      const q = x.tr.planRemove({ ...sound, part: p });
+      assert.deepEqual([q.plan, q.key, q.reason], [undefined, 'notMine', 'plan'], p);
+    }
+    assert.equal(x.tr.planRemove({ ...sound, part: undefined }).plan.part, part);
+    // the part's gate: the Bass template with the part's mode plans (its mode is the part's), and the part's gate refuses it
+    const g = x.tr.planRemove({ ...makeSound({ stem: 'Flow1', edit: setAttr('PresetEntry', 'mode', mode) }), part });
+    assert.deepEqual([g.plan, g.key, g.reason], [undefined, 'notMine', 'gate']);
+    assert.match(g.detail, new RegExp(`^rule 2: refused: this preset does not match the ${word} template`));
+    // the part's own sound named Flow1 holds the remove back; the Bass named Flow1 does not
+    t.regs[nameKey] = 'Flow1';
+    let res = await x.removeCheck(sound);
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.outcome, res.r.key], ['refused', 'bassIsThis']);
+    t.regs[nameKey] = stockName;
+    t.regs.bassName = 'Flow1';
+    const steps = [], before = t.requests.length;
+    res = await x.remove(sound, { onStep: s => { steps.push(s); x.advance(PROGRESS_MS); } });
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.outcome, res.r.deleted], ['removed', order]);
+    assert.equal(order[0], joinPath(dir, plan.preset.name), 'the settings file first, from the part\'s folder');
+    assert.ok(!t.fs.get(dir, plan.preset.name), 'gone from the part\'s folder');
+    const sent = t.requests.slice(before);
+    assert.equal(sent.filter(p => isCmd(p, GET, 0x03, regs.name)).length, 2, 'the part\'s name, then again before the first delete');
+    assert.equal(sent.filter(p => isCmd(p, GET, 0x03, 0x001b)).length, 0, 'never the Bass name');
+    const labels = savedSteps(x).map(s => s.label);
+    assert.ok(labels.includes(`read the ${word} name`) && labels.includes(`read the ${word} name again`), labels.join(' | '));
+    const words = [...new Set(steps.map(s => s.label))];
+    assert.ok(words.includes(`Reading which sound is your ${word}`) && words.includes('Listing your sounds'), words.join(' | '));
+    assert.ok(!words.some(w => /Bass/.test(w)), words.join(' | '));
+    assert.equal(x.tr.stopped, null);
+  }
 });
