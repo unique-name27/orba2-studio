@@ -4208,7 +4208,7 @@ function rmTransfer(box, over = {}) {
       return r;
     },
     listSoundOnOrba: async (t, row, o) => {
-      box.calls.push(['listSound', row.id, o]);
+      box.calls.push(['listSound', row.id, row.part, o]);
       return box.listSound ? box.listSound(t, row, o)
         : { version: o.expectedVersion, versionOk: true, complete: true, mode: 'control', rows: [], row: { id: row.id, result: 'none', found: 0, of: 10 }, there: { preset: false, wavs: [], extra: [] } };
     },
@@ -5137,7 +5137,7 @@ test('P4b2a A9 List what is left of {t}… (SPEC 6.4): every cell of the table; 
         await settle();
         const c = h.confirms.at(-1);
         assert.deepEqual([c.title, c.danger, c.confirmLabel, c.cancelLabel], ['List what is left of Bass1 on your Orba?', false, 'List it', 'Not now'], what);
-        assert.equal(box.calls.find(x => x[0] === 'listSound')[2].expectedVersion, SEEN_VERSION, what);
+        assert.equal(box.calls.find(x => x[0] === 'listSound')[3].expectedVersion, SEEN_VERSION, what);
         const r = rmRow(h), led = (h.store.get().settings.onOrbaBytes || {})[ID];
         if (result === 'odd' || (form === 'else' && result !== 'none')) {
           assert.equal(h.updates.length, u0, `${what}: no record changes`);
@@ -6723,6 +6723,23 @@ test('R3 engine: Send {t} to my Orba… on a Lead sound on this PC only sends it
         assert.deepEqual(box.calls.map(x => x[0]), ['install', 'load'], 'sent, then loaded (one question)');
         assert.equal(h.A().lastLoad.first, undefined);
       }
+    } finally { h.done(); }
+  }
+});
+
+test('Lead and Chord engine: List what is left of {t}… sends the row\'s own part (a Lead row is listed as lead, never as Bass; a row with no part is bass)', async () => {
+  const REMOVING = { ...RM_ON, lastResult: 'removing 2026-12-06T10:00:00.000Z', removeStartedAt: '2026-12-06T10:00:00.000Z' };
+  for (const [row, part] of [[partRow(PL, REMOVING), 'lead'], [partRow(PC, REMOVING), 'chord'], [savedSound(REMOVING), 'bass']]) {
+    const box = {};
+    const h = await rmReal(box, { sounds: [row] });
+    try {
+      assert.equal(h.api.whyNot('addsound.listSound'), null, part);
+      assert.equal(await h.run('addsound.listSound'), true, part);
+      await settle();
+      const calls = box.calls.filter(c => c[0] === 'listSound');
+      assert.deepEqual(calls.map(c => c.slice(0, 3)), [['listSound', row.id, part]], part);
+      assert.equal(calls[0][3].expectedVersion, SEEN_VERSION, part);
+      assert.equal(h.A().lastListSound.id, row.id, part);
     } finally { h.done(); }
   }
 });

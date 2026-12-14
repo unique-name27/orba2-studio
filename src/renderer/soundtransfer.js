@@ -93,15 +93,18 @@ export const removeFileWords = (i, n) => (i === 0 ? 'the settings file' : `sound
 export const REMOVE_OUTCOMES = Object.freeze(['removed', 'partly', 'nothing', 'checked', 'heldBack', 'refused', 'stopped']);
 /** The one refusal key this file adds to install.js's REMOVE_REFUSALS: the only files left are ones that differ. */
 export const REMOVE_TRANSFER_KEYS = Object.freeze(['onlyDifferent']);
-/** A remove step's words on the run screen (both remove runs; never a file name or a path). */
-export const REMOVE_STEP_TEXT = label => {
+/**
+ * A remove step's words on the run screen (both remove runs; never a file name or a path). ownDir: the removed
+ * sound's own part folder (the plan's presetDir; Bass when not given).
+ */
+export const REMOVE_STEP_TEXT = (label, ownDir = BASS_PRESETS) => {
   const l = String(label ?? '');
   if (l === 'read the factory list and version') return 'Reading your Orba’s list of its own files';
   // The name of the removed sound's part (install.js: "read the Lead name", "read the Lead name again").
   const named = Object.values(OWN_PARTS).find(p => l.startsWith(`read the ${p.word} name`));
   if (named) return `Reading which sound is your ${named.word}`;
-  // The folders that hold the user's own sounds (Bass, Lead, Chord): the sound's own and the others.
-  if (Object.values(OWN_PARTS).some(p => l === `list ${p.dir}`)) return 'Listing your sounds';
+  // The Bass folder and the removed sound's own folder (DESIGN C3). The other part folders read as before.
+  if (l === `list ${BASS_PRESETS}` || l === `list ${ownDir}`) return 'Listing your sounds';
   if (l.startsWith(`list ${USER_POOLS}`) && l.endsWith(' (after)')) return 'Listing what is left';
   if (l.startsWith(`list ${USER_POOLS}`)) return 'Listing the sound files';
   if (l.startsWith(`list ${SONGS_DIR}`) || l.startsWith('read song ')) return 'Checking your songs';
@@ -440,9 +443,10 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
    * P4b1 (1.5): both remove runs' step label -> { phase, i, text, guard }. files: the delete order (the settings file,
    * then the sound files smallest first); i is the file's number in it, and 0 for every step not about one file
    * (never null, so no file is named during the song checks). guard: removeStepGuard (every delete and every
-   * read-back before one). mode ('check' | 'remove'): the words are the same in both runs.
+   * read-back before one). mode ('check' | 'remove'): the words are the same in both runs. ownDir: the plan's
+   * presetDir, the removed sound's own part folder (REMOVE_STEP_TEXT).
    */
-  function removeDescriber(files, mode) {
+  function removeDescriber(files, mode, ownDir) {
     const n = files.length;
     return label => {
       const l = String(label);
@@ -452,7 +456,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
       m = /^delete (\S+)$/.exec(l);
       if (m) { const k = files.indexOf(m[1]) + 1; return { phase: 'delete', i: k, text: `Removing file ${k} of ${n}`, guard }; }
       if (l.startsWith('skipped: ')) return { phase: 'delete', i: 0, text: 'The settings file is not on your Orba. Only sound files are removed.', guard };
-      return { phase: 'check', i: 0, text: REMOVE_STEP_TEXT(l), guard };
+      return { phase: 'check', i: 0, text: REMOVE_STEP_TEXT(l, ownDir), guard };
     };
   }
   /**
@@ -579,7 +583,7 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         catch (e) { throw refuse(`the app could not note that a transfer is starting (${e.message}); nothing was sent`); }
       }
       try {
-        res = await work(meter(h.transport, progress, tally), { name, progress, describe: describeAs === 'remove' ? removeDescriber(files, kind === 'remove' ? 'remove' : 'check') : describer(files, kind) });
+        res = await work(meter(h.transport, progress, tally), { name, progress, describe: describeAs === 'remove' ? removeDescriber(files, kind === 'remove' ? 'remove' : 'check', plan.presetDir) : describer(files, kind) });
       } catch (e) {
         // Not expected (work catches its own errors): treat it as the worst case. P4b1 (the checkers' review): the
         // result first and the log quiet, so a log that throws cannot leave the latch unset or the release without its stop.
@@ -861,8 +865,11 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
      * P4b1 (1.11): list one sound (listOnOrba with one row: the same run, its consent { kind: 'list', at }, its hold
      * reason, no marker, its latch): { ...listing, row, there: { preset, wavs, extra } | null, versionOk }. versionOk:
      * the listing read expectedVersion. Names only, never file bytes; nothing is written. Throws as listOnOrba does.
+     * row.part must be 'bass', 'lead' or 'chord' (the sound is looked for in its own part's folder): any other part,
+     * or none, is refused before anything is read, never taken as Bass.
      */
     async listSoundOnOrba(row, { consent, expectedVersion = null, onStep } = {}) {
+      if (typeof row?.part !== 'string' || !Object.hasOwn(OWN_PARTS, row.part)) throw refuse('the sound to list has no known part (bass, lead or chord); nothing was read');
       const res = await api.listOnOrba([row], { consent, onStep });
       const x = res.rows?.[0] ?? null;
       return { ...res, row: x, there: x?.there ?? null, versionOk: typeof expectedVersion === 'string' && !!expectedVersion && res.version === expectedVersion };

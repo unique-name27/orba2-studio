@@ -150,7 +150,7 @@ const decodeUtf8 = b => utf8dec ? utf8dec.decode(b instanceof Uint8Array ? b : U
 // Connect's allowed set (D10, string at 140ADB810): anything else Connect silently skips, so the
 // firmware has never been shown such a name. '/' is only a separator inside folder paths.
 const NAME_RE = /^[0-9A-Za-z!@#$%^&()\-_.]+$/;
-// What loadPartPreset and the assign encoder accept: <name>_<32 hex>.artipreset, as every preset on the Orba is named.
+// What loadBassPreset and the assign encoder accept: <name>_<32 hex>.artipreset, as every preset on the Orba is named.
 const LOADABLE_PRESET_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.artipreset$/;
 export const BASS_PRESETS = '/Presets/Bass';
 export const LEAD_PRESETS = '/Presets/Lead';
@@ -454,7 +454,7 @@ export function removeAllowedByPolicy(dir, name) {
  * in /Presets/Drum, or a pad sound in one /SamplePools/User/UserDrums_<32hex> folder. Never a factory pool,
  * never a folder, never the reserved names. As for Bass, the shape alone also matches factory kits, so the
  * factory list and the flags must refuse those too (drumkit.js kitRemoveBlock). Not wired to a delete yet:
- * deleteCheckedFile keeps refusing /Presets/Drum (removeAllowedByPolicy never allows it).
+ * deleteCheckedFile keeps refusing /Presets/Drum (removeAllowedByPolicy is unchanged).
  */
 export function drumRemoveAllowedByPolicy(dir, name) {
   if (typeof dir !== 'string' || typeof name !== 'string') return false;
@@ -557,7 +557,7 @@ export class FileSession {
     this.maxMessage = opts.maxMessage ?? LIMITS.MESSAGE_MAX;
     if (!Number.isInteger(this.maxMessage) || this.maxMessage < 32 || this.maxMessage > LIMITS.MESSAGE_MAX) throw new Error(`maxMessage must be 32-${LIMITS.MESSAGE_MAX}`);
     this.enableGetFileCrc = opts.enableGetFileCrc === true;
-    this.enableLoadSound = opts.enableLoadSound === true;   // §4 R11 (F1): a part's assign and SelectBassSlot, via loadPartPreset / loadDrumPreset only
+    this.enableLoadSound = opts.enableLoadSound === true;   // §4 R11 (F1): AssignBassPreset / SelectBassSlot, via loadBassPreset only
     // K7b: deleteCheckedFile only, never with a write, load or read-only session. Fixed for the session's life
     // (not writable): a remove-only session cannot be switched back to a normal one (hardening H12).
     Object.defineProperty(this, 'removeOnly', { value: opts.removeOnly === true, enumerable: true, writable: false, configurable: false });

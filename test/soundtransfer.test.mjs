@@ -1584,19 +1584,25 @@ test('P4b1-S1 constants: HOLD_REASONS.remove, the leftover and cancel words, the
   assert.ok(!REMOVE_REFUSALS.includes('onlyDifferent'));
   assert.deepEqual([removeFileWords(0, 10), removeFileWords(1, 10), removeFileWords(9, 10), removeFileWords(1, 2)], ['the settings file', 'sound file 1 of 9', 'sound file 9 of 9', 'sound file 1 of 1']);
   const pool = `${USER_POOLS}/Flow1_${'e'.repeat(32)}`;
-  // Lead and Chord (DESIGN C3): the folders of the user's own sounds (Bass, Lead, Chord) are "Listing your sounds" (was
-  // "Listing the Bass sounds" for the Bass folder, "Checking your other sounds" for the Lead and Chord ones); the name read
-  // names the removed sound's part.
+  // Lead and Chord (DESIGN C3): the Bass folder and the removed sound's own folder are "Listing your sounds" (the Bass one
+  // was "Listing the Bass sounds"); in a Bass remove the Lead and Chord folders keep "Checking your other sounds" as
+  // before. The name read names the removed sound's part.
   for (const [label, words] of [['read the factory list and version', 'Reading your Orba’s list of its own files'], ['read the Bass name', 'Reading which sound is your Bass'],
     ['read the Bass name again', 'Reading which sound is your Bass'], ['list /Presets/Bass', 'Listing your sounds'], [`list ${pool} (after)`, 'Listing what is left'],
     ['read the Lead name', 'Reading which sound is your Lead'], ['read the Lead name again', 'Reading which sound is your Lead'],
     ['read the Chord name', 'Reading which sound is your Chord'], ['read the Chord name again', 'Reading which sound is your Chord'],
     [`list ${USER_POOLS}`, 'Listing the sound files'], [`list ${pool}`, 'Listing the sound files'], ['list /Songs', 'Checking your songs'], [`read song ${MOCK_SONGS.plain}`, 'Checking your songs'],
     ['read /PersistentState.xml', 'Checking your Orba’s saved settings'], ['read /Presets/Lead/Other_x.artipreset (another sound)', 'Checking your other sounds'],
-    ['list /Presets', 'Checking your other sounds'], ['list /Presets/Lead', 'Listing your sounds'], ['list /Presets/Chord', 'Listing your sounds'], ['list /Presets/Drum', 'Checking your other sounds'],
+    ['list /Presets', 'Checking your other sounds'], ['list /Presets/Lead', 'Checking your other sounds'], ['list /Presets/Chord', 'Checking your other sounds'], ['list /Presets/Drum', 'Checking your other sounds'],
     ['read the Drum name', 'Checking the Orba'], ['counters before', 'Checking the Orba'], ['counters after', 'Checking the Orba']]) {
     assert.equal(REMOVE_STEP_TEXT(label), words, label);
+    assert.equal(REMOVE_STEP_TEXT(label, '/Presets/Bass'), words, `${label} (a Bass remove)`);
     assert.doesNotMatch(words, /preset|sample|rung|latch|transcript|'/i, words);
+  }
+  // a Lead or Chord remove: its own folder and the Bass one are "Listing your sounds"; the other part folders are not
+  for (const [own, other] of [['/Presets/Lead', '/Presets/Chord'], ['/Presets/Chord', '/Presets/Lead']]) {
+    assert.deepEqual([`list ${own}`, 'list /Presets/Bass', `list ${other}`, 'list /Presets/Drum', 'list /Presets'].map(l => REMOVE_STEP_TEXT(l, own)),
+      ['Listing your sounds', 'Listing your sounds', 'Checking your other sounds', 'Checking your other sounds', 'Checking your other sounds'], own);
   }
 });
 
@@ -2091,7 +2097,7 @@ test('P4b1-S17 latch words: a stopped pre-check says "Checking Flow1 on the Orba
 
 test('P4b1-S18 listSoundOnOrba: one sound, all / some / none / odd with what is there; versionOk; the listing\'s hold, consent and latch; no marker', async () => {
   const { x, t, sound, plan } = await removeSetup({ install: false });
-  const row = rowOf(sound);
+  const row = { ...rowOf(sound), part: 'bass' };   // as the engine sends it: the row's own part
   const list = (o = {}) => settle(x.tr.listSoundOnOrba(row, { consent: x.consent('list'), ...o }));
   const wavs = plan.wavs.map(w => w.name);
   const marks = x.marks.length;
@@ -2119,7 +2125,7 @@ test('P4b1-S18 listSoundOnOrba: one sound, all / some / none / odd with what is 
   const bad = await settle(x.tr.listSoundOnOrba(row, { consent: x.consent('remove', sound) }));
   assert.match(bad.e.message, /^refused: /);
   // a row the PC copy cannot read: there is null
-  const odd = await settle(x.tr.listSoundOnOrba({ id: 'x', presetName: 'bad', presetBytes: null }, { consent: x.consent('list') }));
+  const odd = await settle(x.tr.listSoundOnOrba({ id: 'x', part: 'bass', presetName: 'bad', presetBytes: null }, { consent: x.consent('list') }));
   assert.deepEqual([odd.r.row.result, odd.r.there], [null, null]);
   // a stop throws as listOnOrba does, and latches as a listing
   let versionDone = false;
@@ -2129,6 +2135,26 @@ test('P4b1-S18 listSoundOnOrba: one sound, all / some / none / odd with what is 
   assert.equal(x.tr.stopped, 'Listing what is on your Orba stopped early: the Orba stopped answering.');
   assert.equal(x.tr.stopInfo.kind, 'list');
   assert.equal(x.marks.length, marks, 'no marker on a stop either');
+});
+
+test('P4b1-S18b listSoundOnOrba: a Lead or Chord sound is looked for in its own part\'s folder (all, its settings file there); a row with no known part is refused before anything is read', async () => {
+  for (const part of ['lead', 'chord']) {
+    const { x, t, sound, plan } = await removeSetup({ install: false, sound: makeSound({ stem: 'Flow1', part }) });
+    assert.equal(plan.presetDir, OWN_PARTS[part].dir, part);
+    const res = await settle(x.tr.listSoundOnOrba({ ...rowOf(sound), part }, { consent: x.consent('list'), expectedVersion: V }));
+    assert.equal(res.e, undefined, res.e?.message);
+    assert.deepEqual([res.r.row.result, res.r.there.preset, [...res.r.there.wavs].sort(), res.r.there.extra, res.r.versionOk],
+      ['all', true, plan.wavs.map(w => w.name).sort(), [], true], part);
+    assert.equal(t.requests.filter(DEL).length, 0);
+    // no part, or one that is not Bass, Lead or Chord: refused, never looked for in /Presets/Bass; no hold, nothing read
+    const at = { requests: t.requests.length, holds: x.h.calls.length };
+    for (const p of [undefined, null, 'drum', '__proto__', 'Lead', 7]) {
+      const bad = await settle(x.tr.listSoundOnOrba({ ...rowOf(sound), part: p }, { consent: x.consent('list') }));
+      assert.match(bad.e?.message ?? '', /^refused: the sound to list has no known part/, String(p));
+    }
+    assert.deepEqual([t.requests.length, x.h.calls.length], [at.requests, at.holds], 'nothing read, no hold');
+    assert.equal(x.tr.stopped, null);
+  }
 });
 
 test('P4b1-S19 a plain throw after the first delete (no kind): the remove still resolves, stopped part way, a listing first, the marker kept', async () => {

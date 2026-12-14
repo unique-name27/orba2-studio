@@ -4283,7 +4283,7 @@ export default {
       ui.status(`Listing what is left of ${t}. It only reads. Nothing is written.`);
       let res = null, err = null;
       try {
-        res = await transfer.listSoundOnOrba({ id: row.id, ...preset }, { consent: { kind: 'list', at: Date.now() }, expectedVersion: expectedVersion(), onStep: stepper() });
+        res = await transfer.listSoundOnOrba({ id: row.id, part: partOf(row), ...preset }, { consent: { kind: 'list', at: Date.now() }, expectedVersion: expectedVersion(), onStep: stepper() });
       } catch (e) {
         log(`list sound ${t}: ${logSafe(e)}`);
         err = e;

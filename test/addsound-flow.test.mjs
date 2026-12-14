@@ -249,7 +249,8 @@ test('flow (P1): a send with no known version, or another one, stops before any 
 
 // ---- P4b1 (2026-12-06): the remove end to end through the real device hold (P4B-PLAN 1.14 E1-E2) ------------------
 const isDelete = p => isCmd(p, SET, 0x09, 0x0003);
-const rowOf = sound => ({ id: sound.title, presetName: sound.presetName, presetBytes: sound.presetBytes });
+// The row as the engine sends it, with its part (listSoundOnOrba refuses a row with no known part).
+const rowOf = sound => ({ id: sound.title, part: sound.part, presetName: sound.presetName, presetBytes: sound.presetBytes });
 /** Every request after this point, as sent. */
 const recordRequests = t => { const out = []; const real = t.request.bind(t); t.request = (p, o) => { out.push([...p]); return real(p, o); }; return out; };
 

@@ -62,8 +62,8 @@ It never touches firmware, storage, the serial port or undocumented registers.
    load-only, look and remove-only) and never sends GetFileCRC. It deletes only one of the user's own sounds,
    only in a `removeOnly` session and only through `deleteCheckedFile` (rule K7b in docs/SOUND-TRANSFER-SPEC.md):
    each file listed and read back byte-identical to the PC copy in that session, not in the factory list read in
-   it, no song, saved slot or other sound using it, the Bass another sound, and the restart rule met. One
-   DeleteFile per file, the settings file first, never resent; DeleteDirectory is never sent. My sounds starts a
+   it, no song, saved slot or other sound using it, and the name of the sound's part (Bass, Lead or Chord) another
+   sound (the restart rule was dropped on 2026-12-07). One DeleteFile per file, the settings file first, never resent; DeleteDirectory is never sent. My sounds starts a
    remove only from a sound's own screen, after a read-only pre-check and a confirm. The five first-time checks (spec R13)
    were removed on 2026-12-03 (Part 1 of My sounds; `mysounds-migrate.js` carried their records over once).
    My sounds makes the user's own sounds for Bass, Lead and Chord, one part per sound, from the part table
