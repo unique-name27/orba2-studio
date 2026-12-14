@@ -217,6 +217,12 @@ test('Put it on your Orba: available only when everything is ready; otherwise it
   assert.equal(why({}, { takenBy: () => ({ name: 'Epic', stopped: false }) }), 'There is already a Bass sound called Epic. Pick another name.');
   assert.match(why({}, { takenBy: () => ({ name: 'Bass1', stopped: true }) }), /stopped part way.*Finish sending/);
   assert.match(why({ draft: { analysis: { f0: 300 } } }), /^This note is outside the notes this app can make Bass sounds from \(F#0 to F#3\)\.$/);
+  // R2: the chosen part's window (env.windowOf); a draft with no part is sent as a Bass sound, so it is Bass's.
+  const win = { windowOf: p => (p === 'bass' ? { min: 8, max: 10, text: 'F#0 to F3' } : { min: 5, max: 10, text: 'F#0 to F6' }) };
+  assert.equal(why({ draft: { analysis: { f0: 300 }, part: 'lead' } }, win), null);
+  assert.equal(why({ draft: { analysis: { f0: 300 }, part: 'chord' } }, win), null);
+  assert.equal(why({ draft: { analysis: { f0: 300 }, part: 'bass' } }, win), 'This note is outside the notes this app can make Bass sounds from (F#0 to F3).');
+  assert.equal(why({ draft: { analysis: { f0: 300 }, part: null } }, win), 'This note is outside the notes this app can make Bass sounds from (F#0 to F3).');
   assert.equal(why({ addSound: { latchStopped: 'Sending Bass1 stopped early: the Orba stopped answering.' } }), 'An earlier send stopped early. Press Check the Orba first.');
   assert.equal(why({ device: { status: 'searching' } }), 'Connect your Orba with USB first.');
   assert.equal(why({ device: { mode: 'observe', modeReason: 'Waiting for a stable reading.' } }), 'Read-only right now: Waiting for a stable reading.');
@@ -273,12 +279,19 @@ test('Use it as your Bass sound / Finish sending / Check the Orba / Recycle Bin:
 });
 
 test('Lower / Higher stop at the sample-count limits and say which limit; Detected only after a move', () => {
-  const draft = (f0, shift = 0) => ({ phase: 'ready', analysis: { f0 }, shift });
+  // R2: the chosen part's window names the part; before a part is chosen the words name none.
+  const draft = (f0, shift = 0, part = 'bass') => ({ phase: 'ready', analysis: { f0 }, shift, part });
   assert.equal(E.shiftBlocker(draft(55), -1, env()), null);
   assert.equal(E.shiftBlocker(draft(55), +1, env()), null);
   assert.equal(E.shiftBlocker(draft(23), -1, env()), 'This is the lowest note this app can make a Bass sound for (F#0 to F#3).');
   assert.equal(E.shiftBlocker(draft(178), +1, env()), 'This is the highest note this app can make a Bass sound for (F#0 to F#3).');
   assert.equal(E.shiftBlocker(draft(178, -3), +1, env()), null, 'the shift counts');
+  assert.equal(E.shiftBlocker(draft(23, 0, null), -1, env()), 'This is the lowest note this app can make a sound for (F#0 to F#3).');
+  // The engine's env gives each part its own window (windowOf): no part yet is any part's (5 to 10 files, F#0 to F6).
+  const win = env({ windowOf: p => (p === 'bass' ? { min: 8, max: 10, text: 'F#0 to F3' } : { min: 5, max: 10, text: 'F#0 to F6' }) });
+  assert.equal(E.shiftBlocker(draft(178, 0, null), +1, win), null, 'no part chosen: the note may go above Bass\'s top');
+  assert.equal(E.shiftBlocker(draft(178, 0, 'lead'), +1, win), null);
+  assert.equal(E.shiftBlocker(draft(178, 0, 'bass'), +1, win), 'This is the highest note this app can make a Bass sound for (F#0 to F3).');
   assert.match(E.shiftBlocker(draft(55), 0, env()), /already the detected/);
   assert.equal(E.shiftBlocker(draft(55, 2), 0, env()), null);
   assert.match(E.shiftBlocker({ phase: 'empty' }, -1, env()), /^Choose a sound first\.$/);
@@ -1160,12 +1173,16 @@ test('v1 where am I: the screen, the step, the sound, the next action; "you can 
   assert.match(loading, /^My sounds\. Loading Wob on the Orba\./);
   assert.doesNotMatch(loading, /stop after/i);
   assert.match(here({ addSound: { job: { phase: 'checking', kind: 'verify', current: { title: 'INCEPTION' } } } }), /Checking INCEPTION on the Orba\. It only reads\./);
-  assert.equal(here({ addSound: { draft: { phase: 'empty' } } }), 'My sounds. New sound 1 of 3, Choose a sound. No file is chosen. Next: Choose a sound.');
-  const ready = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Wob' } } });
-  assert.match(ready, /New sound 2 of 3, Put Wob on your Orba\. Sound Wob, note A1, 9 sound files\. Next: press Put Wob on my Orba\./);
+  assert.equal(here({ addSound: { draft: { phase: 'empty' } } }), 'My sounds. New sound 1 of 4, Choose a sound. No file is chosen. Next: Choose a sound.');
+  // R2: step 2 is PART until a part is chosen (only the parts the note fits are named).
+  assert.match(here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Wob', part: null } } }),
+    /New sound 2 of 4, Which part is Wob for\? Sound Wob, note A1, 9 sound files\. Next: choose which part it is for: Bass, Lead or Chord\.$/);
+  assert.match(here({ addSound: { draft: { phase: 'ready', analysis: { f0: 440, rootNote: 69 }, shift: 0, nameStem: 'Hi', part: null } } }), /Next: choose which part it is for: Lead or Chord\.$/);
+  const ready = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Wob', part: 'bass' } } });
+  assert.match(ready, /New sound 3 of 4, Put Wob on your Orba\. Sound Wob, note A1, 9 sound files\. Next: press Put Wob on my Orba\./);
   // Simple screens (2026-12-07): the four things are asked in the confirm, never a step of their own; never a setup step (P1).
   for (const gated of [true, false]) {
-    const t = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55 }, nameStem: 'Wob' }, checklist: { gated, tick: { ticked: false } } } });
+    const t = here({ addSound: { draft: { phase: 'ready', analysis: { f0: 55 }, nameStem: 'Wob', part: 'bass' }, checklist: { gated, tick: { ticked: false } } } });
     assert.match(t, /Next: press Put Wob on my Orba\.$/, String(gated)); assert.doesNotMatch(t, /Setup|INCEPTION|four things/);
   }
   assert.match(here({ addSound: { job: { phase: 'listing', kind: 'list' } } }), /^My sounds\. Listing what is on your Orba\. It only reads\. Nothing is written\.$/);
@@ -2037,7 +2054,7 @@ test('engine v1 E2-P: "Where am I" gives the true next step after a send, a Keep
   const here = (a, device = {}) => E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, ...state({ device, addSound: { draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Kick' }, ...a } }) });
   const kick = (o = {}) => ({ ...ROW({ title: 'Kick' }), id: `Kick_${'a'.repeat(32)}`, ...o });
   // After a send: the sound is on the Orba.
-  assert.equal(here({ mySounds: [kick({ stateKey: 'onorba' })], selected: kick().id }), 'My sounds. New sound 3 of 3, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
+  assert.equal(here({ mySounds: [kick({ stateKey: 'onorba' })], selected: kick().id }), 'My sounds. New sound 4 of 4, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
   // After Keep (or any decision): it is the Bass.
   const kept = here({ mySounds: [kick({ stateKey: 'bass' })], lastLoad: { title: 'Kick', bassBefore: 'Epic', decision: 'kept' } }, { state: { bassName: 'Kick' } });
   assert.equal(kept, 'My sounds. Kick is your Bass sound. Sound Kick, note A1, 9 sound files. Next: press Add another sound.');
@@ -2046,11 +2063,12 @@ test('engine v1 E2-P: "Where am I" gives the true next step after a send, a Keep
   assert.equal(undecided, 'My sounds. Kick is your Bass now. Next: press Keep Kick, or Put Epic back.');
   assert.match(E.describeState({ ui: { view: 'sounds', soundsMode: 'mine' }, device: { state: { bassName: 'Wob' } }, addSound: { draft: { phase: 'empty' }, lastLoad: { title: 'Wob', bassBefore: 'Epic', decision: null } } }), /^My sounds\. Wob is your Bass now\. Next:/);
   // Stopped part way, and saved but not sent: the shown button in My sounds.
-  assert.match(here({ mySounds: [kick({ stateKey: 'stopped' })] }), /New sound 2 of 3, Finish sending Kick\..*Next: press Finish sending Kick\.$/);
-  assert.match(here({ mySounds: [kick({ stateKey: 'pc' })] }), /New sound 2 of 3, Put Kick on your Orba\..*Next: press Send Kick to my Orba\.$/);
+  assert.match(here({ mySounds: [kick({ stateKey: 'stopped' })] }), /New sound 3 of 4, Finish sending Kick\..*Next: press Finish sending Kick\.$/);
+  assert.match(here({ mySounds: [kick({ stateKey: 'pc' })] }), /New sound 3 of 4, Put Kick on your Orba\..*Next: press Send Kick to my Orba\.$/);
   assert.match(here({ mySounds: [kick({ stateKey: 'partial' })] }), /Next: Type another name\.$/);
-  // A new name: as before.
-  assert.match(here({ mySounds: [] }), /New sound 2 of 3, Put Kick on your Orba\..*Next: press Put Kick on my Orba\.$/);
+  // A new name: its part first (PART), then as before.
+  assert.match(here({ mySounds: [] }), /New sound 2 of 4, Which part is Kick for\?.*Next: choose which part it is for: Bass, Lead or Chord\.$/);
+  assert.match(here({ mySounds: [], draft: { phase: 'ready', analysis: { f0: 55, rootNote: 33 }, shift: 0, nameStem: 'Kick', part: 'bass' } }), /New sound 3 of 4, Put Kick on your Orba\..*Next: press Put Kick on my Orba\.$/);
   for (const t of [kept, undecided]) assert.doesNotMatch(t, TECH);
 });
 
@@ -2507,7 +2525,7 @@ test('engine v1 final P: "Where am I" names the press that is on screen when ano
   // Kick was sent (and chosen); the user then chose Other: step 5's button is "Use Other as my Bass…".
   // The one-step USE screen's button names the draft's own sound and chooses that row itself (E2).
   assert.equal(here({ mySounds: [kick({ stateKey: 'onorba' }), other], selected: other.id }),
-    'My sounds. New sound 3 of 3, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
+    'My sounds. New sound 4 of 4, Use Kick as your Bass. Sound Kick, note A1, 9 sound files. Next: press Use Kick as my Bass.');
   assert.match(here({ mySounds: [kick({ stateKey: 'onorba' }), other], selected: kick().id }), /Next: press Use Kick as my Bass\.$/);
   assert.match(here({ mySounds: [kick({ stateKey: 'onorba' })], selected: null }), /Next: press Use Kick as my Bass\.$/);
   // A sound that did not work on the Orba: said as it is, and the next step is another file.
@@ -2646,6 +2664,10 @@ test('round 7 L2: the first screen after a send is already the next step (never 
   try {
     const wav = sawWav(55, 0.5);
     await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
+    // R2: PART first (step 2), then SEND.
+    assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'part');
+    assert.equal(await h.run('addsound.partPick', { part: 'bass' }), true);
+    assert.equal(h.A().draft.part, 'bass');
     assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'send');
     const n = h.confirms.length;
     assert.equal(await h.run('addsound.send'), true);
@@ -2664,6 +2686,41 @@ test('round 7 L2: the first screen after a send is already the next step (never 
     assert.equal(h.A().lastLoad?.decision, null, 'the Keep question is next');
     assert.equal(h.store.get().device.state.bassName, 'Wob');
   } finally { seen.off(); h.done(); }
+});
+
+test('R2 PART: each new file asks its part again; partPick takes only a part the note fits; the send window is the part\'s', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { actionsExtra: soundLoadFake(loads) });
+  try {
+    const low = sawWav(55, 0.5);
+    await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: low.length, bytes: low }));
+    assert.equal(h.A().draft.phase, 'ready');
+    assert.equal(h.A().draft.part, null, 'no part until PART');
+    assert.deepEqual(h.A().draft.analysis.parts, ['bass', 'lead', 'chord']);
+    assert.deepEqual(E.draftParts(h.A().draft), ['bass', 'lead', 'chord']);
+    assert.equal(h.api.rangeText(), 'F#0 to F6', 'no part yet: any part\'s notes');
+    assert.equal(h.api.rangeText('bass'), 'F#0 to F3');
+    assert.equal(h.api.rangeHz('bass'), 'about 23 to 180 Hz');
+    assert.equal(h.api.rangeHz(null), 'about 23 to 1440 Hz');
+    assert.equal(await h.run('addsound.partPick', { part: 'lead' }), true);
+    assert.equal(h.A().draft.part, 'lead');
+    assert.equal(h.api.rangeText(), 'F#0 to F6', 'the chosen part\'s notes');
+    // A note too high for Bass: PART has Lead and Chord only, and Bass is refused.
+    const high = sawWav(440, 0.5);
+    await withDecoder(() => h.run('addsound.drop', { name: 'High.wav', size: high.length, bytes: high }));
+    assert.equal(h.A().draft.phase, 'ready', 'a note above F3 is no longer refused before the part is chosen');
+    assert.equal(h.A().draft.part, null, 'each new file asks its part again');
+    assert.deepEqual(h.A().draft.analysis.parts, ['lead', 'chord']);
+    assert.match(h.api.whyNot('addsound.partPick', { part: 'bass' }), /^This note is outside the notes this app can make Bass sounds from\.$/);
+    assert.equal(h.api.whyNot('addsound.partPick', { part: 'chord' }), null);
+    await h.run('addsound.partPick', { part: 'bass' });
+    assert.equal(h.A().draft.part, null, 'a part that does not fit is never set');
+    assert.equal(await h.run('addsound.partPick', { part: 'chord' }), true);
+    assert.equal(h.A().draft.part, 'chord');
+    assert.equal(V.screenFor(h.store.get(), { place: 'flow' }, liveEnvOf(h)).key, 'send');
+    assert.equal(h.api.whyNot('addsound.send'), null, 'a Chord sound of 6 files is in Chord\'s window');
+    assert.ok(h.api.tabPart() === null || ['bass', 'lead', 'chord', 'drum'].includes(h.api.tabPart()), 'the Sounds tab\'s part, or none');
+  } finally { h.done(); }
 });
 
 test('simple screens: a new sound whose load cannot start after its send stays on the Orba and says why (no second question)', async () => {

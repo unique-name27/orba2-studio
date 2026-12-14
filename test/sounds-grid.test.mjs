@@ -85,6 +85,24 @@ test('the header line: "Bass now" names one of your sounds when the Orba plays i
   assert.equal(G.bassNowLine(), '0 sounds, 0 on your Orba.');
 });
 
+test('R2 (DESIGN C5): the header line names the tab\'s part now: "Lead now", "Chord now"; never on the Drum tab; a sound of another part is not it', () => {
+  const rows = [{ id: 'a', source: 'app', title: 'Wob', stem: 'Wob', part: 'lead' }, { id: 'b', source: 'app', title: 'Pad', stem: 'Pad', part: 'chord' },
+    { id: 'c', source: 'app', title: 'DeepSubE1', stem: 'DeepSubE1' }];
+  assert.equal(G.partNowLine({ part: 'lead', name: 'Wob', rows, all: 60, onOrba: 41 }), 'Lead now: Wob, one of your sounds. 60 sounds, 41 on your Orba.');
+  assert.equal(G.partNowLine({ part: 'chord', name: 'pad', rows, all: 5, onOrba: 1 }), 'Chord now: Pad, one of your sounds. 5 sounds, 1 on your Orba.');
+  // A row with no part is a Bass sound; partNowLine with no part is the Bass.
+  assert.equal(G.partNowLine({ name: 'DeepSubE1', rows, all: 60, onOrba: 41 }), 'Bass now: DeepSubE1, one of your sounds. 60 sounds, 41 on your Orba.');
+  assert.equal(G.partNowLine({ part: 'bass', name: 'Wob', rows, all: 60, onOrba: 41 }), '60 sounds, 41 on your Orba.', 'a Lead sound is never the Bass now');
+  assert.equal(G.partNowLine({ part: 'lead', name: 'DeepSubE1', rows, all: 60, onOrba: 41 }), '60 sounds, 41 on your Orba.', 'a Bass sound is never the Lead now');
+  assert.equal(G.partNowLine({ part: 'drum', name: 'Wob', rows, all: 9, onOrba: 9 }), '9 sounds, 9 on your Orba.', 'no own Drum sounds');
+  assert.equal(G.partNowLine({ part: 'lead', name: 'Wob', rows, all: 60, onOrba: 41, match: { n: 3, of: 60 } }), '3 of 60 sounds match. Lead now: Wob, one of your sounds.');
+  // bassNowLine is partNowLine of the Bass, word for word.
+  for (const name of ['DeepSubE1', 'Wob', '']) assert.equal(G.bassNowLine({ bassName: name, rows, all: 2, onOrba: 1 }), G.partNowLine({ part: 'bass', name, rows, all: 2, onOrba: 1 }));
+  // views/sounds.js: each tab's line, from that part's name register.
+  const v = src('renderer/views/sounds.js');
+  assert.match(v, /const nowName = Object\.hasOwn\(OWN_PARTS, b\.part\) \? store\.get\(\)\.device\?\.state\?\.\[OWN_PARTS\[b\.part\]\.nameKey\] \|\| '' : '';/);
+});
+
 test('page info, Preview\'s reason, the hidden pager and Clear, and what I says on the grid', () => {
   // P3 fix W: line 1 is the page only (the header has the counts), so it is never cut.
   assert.equal(G.pageLine({ page: 2, pages: 4, total: 41, shown: 12, size: 12 }), 'Page 3 of 4');
@@ -1306,7 +1324,7 @@ test('P3 fixes 2 L3: while a search or a tag is set, the header and I say how ma
   // views/sounds.js: the header and I get the match count while a search or a tag is set.
   const s = stripComments(src('renderer/views/sounds.js'));
   assert.match(s, /const matchOf = b => \(b\.query \|\| b\.tag \? \{ n: b\.total, of: b\.unfiltered \?\? b\.total, onOrba: !!b\.onlyOnOrba, favorites: !!b\.onlyFavorites \} : null\);/);
-  assert.match(s, /bassNowLine\(\{ [^\n]*match: matchOf\(b\)(, checked: !!store\.get\(\)\.addSound\?\.orbaFiles,\s+hidden: b\.onlyOnOrba \? lib\.notChecked\(b\.part, mineRows\(\)\) : 0)? \}\)/);
+  assert.match(s, /partNowLine\(\{ part: b\.part, [^\n]*match: matchOf\(b\)(, checked: !!store\.get\(\)\.addSound\?\.orbaFiles,\s+hidden: b\.onlyOnOrba \? lib\.notChecked\(b\.part, mineRows\(\)\) : 0)? \}\)/);
   assert.match(s, /gridWhere\(\{ [^\n]*match: matchOf\(b\) \}\)/);
   // It fits at every size: the grid hook measures the longest match sentence in the header (head fit), and
   // tools/check-grid.mjs requires "head fit: none" (above).

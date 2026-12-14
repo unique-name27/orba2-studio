@@ -19,9 +19,10 @@
 // Space is the looper key; Home, End, PageUp, PageDown and F6-F12 belong to the user's tools.
 import { prettyKey } from '../input.js';
 import { MAX_FILE_BYTES, TOO_BIG, KEEP_WAIT_MS, busyEscText, focusTargetFor } from '../engines/addsound.js';
+import { artColor } from '../soundsgrid.js';
 import { sawWav, starterWav, MOCK_LISTING, mockBytes, STARTERS } from '../../core/starters.js';
 import {
-  SPOT_NAMES, frameLayout, panelFor, LAYOUT, PAGE_MAX, BADGE, mineList, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
+  SPOT_NAMES, frameLayout, panelFor, LAYOUT, PAGE_MAX, mineList, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
   FILTERS, fileRows, fileKey, ipcMessage, visibleName, showKeepingFocus, focusStays, CONNECT_UNCHECKED_TITLE, CONFIRMED_IDS, OWN_CONFIRM_IDS,
   canRetry, needsRelist, lastingProblem, listedProblem, triedText,
 } from './mysounds-model.js';
@@ -69,7 +70,9 @@ body:has(.as) #statusLine { white-space: normal; display: -webkit-box; -webkit-b
 .as-info.foot { align-items: flex-start; }
 .as-info.foot .l1 { font: 400 14px/24px var(--font); color: var(--text-3); }
 
-/* the cover tiles (the grid's cards: initials on the Bass colour, a badge, the name and one line) */
+/* the cover tiles (the grid's cards: initials on the part's colour, a badge, the name and one line). Lead is a
+   neutral grey here, as on the Sounds page (the global --lead is lavender). */
+.as { --lead-flat: #8f949b; }
 .wz .btn.as-cell { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; border: 2px solid var(--line); background: var(--panel); text-align: left; overflow: hidden; }
 .wz .as-cover { position: relative; flex: 1 1 auto; min-height: 0; display: grid; place-items: center; background: var(--bass); overflow: hidden; }
 .wz .as-art { font: 700 34px var(--font); color: #151618; }
@@ -272,7 +275,8 @@ const LIBRARY_LOADS = new Set(['addsound.stockNow', 'addsound.putBack']);
  */
 export const libraryLoad = (id, ll) => LIBRARY_LOADS.has(id) && (id !== 'addsound.putBack' || ll?.backKind === 'library');
 const UNARMED = new Set(UNARMED_EXTRAS);
-const LIBRARY_BUSY = 'A Bass sound is loading. Wait until it is done.';
+// The way back of a Bass, Lead or Chord load (Put back, the stock sound): words for every part.
+const LIBRARY_BUSY = 'A sound is loading. Wait until it is done.';
 // "Check again" (ORBAWAIT-connect): what the status line says.
 const CHECKING_CONNECT = 'Checking if Artiphon Connect is open…';
 const STILL_CONNECT = 'Artiphon Connect is still open. Close it, then press Check again.';
@@ -403,7 +407,7 @@ export const SHOTS = Object.freeze({
   // A load that did not work (--mock-fault=load-noanswer): Keep is hidden, and the line says why.
   'decide-failed': ['add', 'decide'],
   'help-space': ['help', 'help-space'], 'help-keys': ['help', 'help-keys'],
-  files: ['add', 'files'], send: ['add', 'send'], edit: ['add', 'edit'], 'send-confirm': ['add', 'send', true], 'run-send': ['add', 'run-send'],
+  files: ['add', 'files'], part: ['add', 'part'], send: ['add', 'send'], edit: ['add', 'edit'], 'send-confirm': ['add', 'send', true], 'run-send': ['add', 'run-send'],
   'run-stopping': ['add', 'run-stopping'],
   'run-load': ['add', 'run-load'],
   // K2: the load confirm of a sound made of 10 sound files (Deep sub E1: its extra line), and the longest
@@ -501,8 +505,22 @@ async function runShotHook(el, ctx, want, view) {
     return true;
   };
   const jobErr = () => (A().job?.error ? `${A().job.error.text} ${A().job.error.next}` : 'none');
-  // FILES: press the starter row (made in the app, nothing read from disk).
-  const useStarter = async (name = 'Saw bass A1') => {
+  // PART (step 2): the cell of a part, as a user presses it.
+  const choosePart = async p => {
+    if (!(await screenIs('part', 5000))) return false;
+    await armed();
+    const cells = view.screen()?.list?.cells || [];
+    const i = cells.findIndex(c => c?.args?.part === p);
+    const b = i >= 0 ? el.querySelector(`.wz [data-cell="${i}"]`) : null;
+    if (!b) { log(`part ${p}: not on ${key()}`); return false; }
+    log(`press part ${i} on ${key()}: ${cells[i].label}`);
+    pointAt(b);
+    b.click();
+    return until(() => A().draft?.part === p, 3000);
+  };
+  // FILES: press the starter row (made in the app, nothing read from disk), then (part) its part on PART.
+  // part null stays on PART.
+  const useStarter = async (name = 'Saw bass A1', { part = 'bass' } = {}) => {
     await armed();
     const cells = view.screen()?.list?.cells || [];
     const i = cells.findIndex(c => c?.label === name);
@@ -511,7 +529,8 @@ async function runShotHook(el, ctx, want, view) {
     el.querySelector(`.wz [data-cell="${i}"]`)?.click();
     await until(() => ['ready', 'error'].includes(A().draft?.phase), 8000);
     log('draft:', A().draft?.phase, A().draft?.analysis?.noteName || '-', 'name', A().draft?.nameStem || '-', A().draft?.error || '');
-    return A().draft?.phase === 'ready';
+    if (A().draft?.phase !== 'ready') return false;
+    return part ? choosePart(part) : true;
   };
   // My sounds: a row of the list, as a user presses it.
   const pressCell = async i => {
@@ -586,6 +605,8 @@ async function runShotHook(el, ctx, want, view) {
   async function addWalk(to) {
     if (!(await toFiles())) return;
     if (to === 'files') return;
+    // PART (step 2): the starter's parts, before one is chosen.
+    if (to === 'part') { if (await useStarter('Saw bass A1', { part: null })) await screenIs('part', 5000); return; }
     const tenFiles = to === 'deep-confirm' || to === 'longest-confirm';
     if (!(await useStarter(tenFiles ? 'Deep sub E1' : 'Saw bass A1'))) return;
     if (!(await screenIs('send', 10000))) return;
@@ -1167,7 +1188,7 @@ const mySounds = {
       const t = h('b', {}, ''), sm = h('small', {}, '');
       const b = h('button', { class: 'btn as-cell', type: 'button', 'data-area': `cell${i}`, 'data-cell': String(i), tabindex: '-1' },
         h('span', { class: 'as-cover', 'aria-hidden': 'true' }, art, badge), h('span', { class: 'as-ctext' }, t, sm));
-      b._b = t; b._s = sm; b._art = art; b._badge = badge;
+      b._b = t; b._s = sm; b._art = art; b._badge = badge; b._cover = art.parentNode;
       frame.append(b);
       b.addEventListener('focus', () => onCellFocus(i));
       return b;
@@ -1200,7 +1221,7 @@ const mySounds = {
     panel.append(tools);
     const folderBtn = mkBtn('as-x');
     folderBtn.dataset.area = 'folder'; tools.append(folderBtn);
-    const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new Bass sound', spellcheck: 'false', autocomplete: 'off' });
+    const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new sound', spellcheck: 'false', autocomplete: 'off' });
     const edInput = h('div', { 'data-area': 'edInput' }, input);
     tools.append(edInput);
     const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'helpPrev', 'helpNext'];
@@ -1281,8 +1302,15 @@ const mySounds = {
       isEnabled: id => actions.isEnabled(id),
       selectedRow: () => eng.selectedRow?.() || null,
       claimed: () => eng.claimed?.() || null,
-      takenBy: n => eng.takenBy?.(n) || null,
+      // A name is taken within a part (PART, EDIT: the new sound's part).
+      takenBy: (n, p) => eng.takenBy?.(n, p) || null,
       rangeText: () => (typeof eng.rangeText === 'function' ? eng.rangeText() : eng.rangeText),
+      rangeHz: () => (typeof eng.rangeHz === 'function' ? eng.rangeHz() : ''),
+      // PART: the focus starts on the Sounds screen's tab part when the note fits it.
+      tabPart: () => { try { return eng.tabPart?.() ?? null; } catch { return null; } },
+      // The first-time checks of a part (later): only when the engine has them.
+      ...(typeof eng.firstFor === 'function' ? { firstFor: p => { try { return !!eng.firstFor(p); } catch { return true; } } } : {}),
+      ...(typeof eng.firstFailed === 'function' ? { firstFailed: p => { try { return !!eng.firstFailed(p); } catch { return false; } } } : {}),
       // P5 (plan 4.2): the remove keys, the remove settings and the plan cache entry. A throw is a refusal.
       ...(typeof eng.whyNotKey === 'function' ? {
         whyNotKey: (id, args) => { try { return eng.whyNotKey(id, args) || null; } catch (e) { console.error(e); return { key: 'other', text: 'This cannot run now. See Diagnostics.' }; } },
@@ -1434,11 +1462,11 @@ const mySounds = {
     // its title and the where line keep the whole kicker.
     const kickShown = k => {
       const x = String(k || '').replace(/^My sounds(?: · |$)/, '').replace(/^page \d+ of \d+(?: · |$)/, '').replace(/, page \d+ of \d+/, '')
-        .replace(/^(New sound 1 of 3) · [^·]+?(?= · |$)/, '$1');
+        .replace(/^(New sound 1 of \d) · [^·]+?(?= · |$)/, '$1');
       return x ? x[0].toUpperCase() + x.slice(1) : '';
     };
     // The sound a card is about (its cover and state in the panel): the open sound, else the new sound's name.
-    const FLOW_IDS = new Set(['send', 'edit', 'run', 'decide', 'donekept', 'doneback', 'soundfailed', 'use', 'finish', 'orbawait']);
+    const FLOW_IDS = new Set(['send', 'part', 'edit', 'run', 'decide', 'donekept', 'doneback', 'soundfailed', 'use', 'finish', 'orbawait']);
     function subjectOf(sc) {
       if (!sc || sc.id === 'help' || sc.id === 'nostart') return null;
       if (V.place === 'sound' || V.place === 'remove') {
@@ -1446,8 +1474,9 @@ const mySounds = {
         if (row) return { title: row.title, row };
       }
       if (!FLOW_IDS.has(sc.id)) return null;
-      const t = A().draft?.nameStem || A().lastLoad?.title || '';
-      return t ? { title: t, row: null } : null;
+      const d = A().draft || {}, t = d.nameStem || A().lastLoad?.title || '';
+      // The cover's colour: the new sound's part (none chosen yet: no part colour), else the load's.
+      return t ? { title: t, row: null, part: d.nameStem ? d.part || null : A().lastLoad?.part || 'bass' } : null;
     }
 
     function paintScreen(sc) {
@@ -1466,6 +1495,8 @@ const mySounds = {
       const subj = subjectOf(sc), row = subj?.row || null;
       put(pcoverArt, subj ? initials(subj.title) : '');
       pcover.classList.toggle('none', !subj);
+      const coverPart = row ? row.part || 'bass' : subj?.part || null;
+      pcover.style.background = coverPart ? artColor(coverPart) : '';
       put(tagEl, row?.state || '');
       klass(tagEl, `as-tag${row?.stateKey === 'bass' ? ' lit' : row && WARN_TAG.has(row.stateKey) ? ' warn' : ''}`);
       // The panel's text: the card's text and result (Help: its text box; My sounds: the part line; FILES: the
@@ -1511,7 +1542,10 @@ const mySounds = {
           put(b._s, c.line ?? c.sub ?? '');
           put(b._art, c.wz === 'openToAdd' ? '+' : initials(c.label));
           put(b._badge, c.badge || '');
-          klass(b._badge, `as-badge${c.badge === BADGE.bass ? ' lit' : c.cls === 'warn' ? ' warn' : ''}`);
+          // The light is the row's state (its part's sound now: "Bass now", "Lead now"), never the badge's words.
+          klass(b._badge, `as-badge${c.lit ? ' lit' : c.cls === 'warn' ? ' warn' : ''}`);
+          // A sound's and a part's cover take the part's colour; a file's keeps the default.
+          b._cover.style.background = c.part ? artColor(c.part) : '';
           klass(b, `btn as-cell${c.cls ? ` ${c.cls}` : ''}`);
           attr(b, 'aria-label', c.aria || null);
           // The tile Main uses (FILES "Use X"), the open sound, or the one the keyboard is on (My sounds): one mark.
@@ -1529,17 +1563,20 @@ const mySounds = {
       }
       const pages = tl?.pages || 1, pg = (tl?.page | 0) + 1;
       const shownTiles = (tl?.cells || []).filter(Boolean).length;
-      const n1 = !tl || tl.held ? '' : isFiles ? FILTERS.find(f => f.key === list.filter)?.label || '' : isSounds ? `Page ${pg} of ${pages}` : 'Your sounds';
-      const n2 = !tl || tl.held ? '' : isFiles ? `Page ${pg} of ${pages}` : isSounds ? `${(A().mySounds || []).length === 1 ? '1 sound' : `${(A().mySounds || []).length} sounds`}` : pages > 1 ? `Page ${pg} of ${pages}` : '';
+      // PART: its cells are the parts (no page and no sounds to count).
+      const isPart = sc.id === 'part';
+      const n1 = !tl || tl.held || isPart ? '' : isFiles ? FILTERS.find(f => f.key === list.filter)?.label || '' : isSounds ? `Page ${pg} of ${pages}` : 'Your sounds';
+      const n2 = !tl || tl.held || isPart ? '' : isFiles ? `Page ${pg} of ${pages}` : isSounds ? `${(A().mySounds || []).length === 1 ? '1 sound' : `${(A().mySounds || []).length} sounds`}` : pages > 1 ? `Page ${pg} of ${pages}` : '';
       const atFoot = !(isFiles ? layFiles : lay)?.wide;
       put(info1, atFoot ? [n1, n2].filter(Boolean).join(' · ') : n1);
       put(info2, atFoot ? '' : n2);
-      put(hintEl, !shownTiles || atFoot ? '' : isFiles ? 'Arrow keys move between files. Enter on a file uses it.' : 'Arrow keys move between your sounds. Enter on one opens it.');
+      put(hintEl, !shownTiles || atFoot ? '' : isFiles ? 'Arrow keys move between files. Enter on a file uses it.' : isPart ? 'Arrow keys move between the parts. Enter on one chooses it.'
+        : 'Arrow keys move between your sounds. Enter on one opens it.');
       // The screen's own extras, each in its own slot.
       const ex = Object.fromEntries((sc.extras || []).filter(x => x?.slot).map(x => [x.slot, x]));
       const inp = ex.edInput;
       if (inp && document.activeElement !== input && input.value !== (inp.value ?? '')) input.value = inp.value ?? '';
-      if (inp) attr(input, 'aria-label', inp.aria || 'Name for the new Bass sound');
+      if (inp) attr(input, 'aria-label', inp.aria || 'Name for the new sound');
       show(edInput, !!inp);
       for (const n of EXTRA_SLOTS) {
         const p = ex[n] || null;
@@ -1767,6 +1804,14 @@ const mySounds = {
         // "Add a different sound": the file list, also while the draft of the stopped sound is still there.
         case 'skipFinish': V.skipFinish = a.id || null; V.place = 'files'; break;
         case 'editDone': await editDone(); return;
+        // PART: a part cell or Main ("Make it a Lead sound"): the engine sets the draft's part, then the flow goes on.
+        case 'partPick': {
+          if (!a.part) return;
+          V.partFocus = a.part;
+          await run('addsound.partPick', { part: a.part });
+          if (A().draft?.part === a.part) V.place = 'flow';
+          break;
+        }
         // One sound opens only when the engine chose that row (a row gone from the list opens nothing).
         case 'openSound':
           // A tile beside the file list opens a sound: the file read ends as on any other way off the list.
@@ -1872,6 +1917,8 @@ const mySounds = {
       const d = A().draft || {};
       if (d === before) { paint(); return; }   // the press did not run: nothing was tried
       // The add flow goes on only from the list (or the flow), never from another place opened meanwhile.
+      // A new file asks its part again: PART's focus starts over.
+      if (d.phase === 'ready') V.partFocus = null;
       if (d.phase === 'ready') { if (V.place === 'files' || V.place === 'flow') V.place = 'flow'; setTried(k, null); }
       else {
         // The engine read the bytes and refused them (too long, too short, not audio…): its kind, which a retry never changes.
@@ -1899,6 +1946,8 @@ const mySounds = {
       const c = tiles?.cells?.[i];
       if (!c) return;
       if (cur?.id === 'files') { if (V.focusIdx !== i) { V.focusIdx = i; paint(); } }
+      // PART: Main names the part the keyboard is on.
+      else if (cur?.id === 'part' && c.args?.part && V.partFocus !== c.args.part) { V.partFocus = c.args.part; paint(); }
       else if (cur?.id === 'sounds' && c.args?.id && V.soundFocus !== c.args.id) { V.soundFocus = c.args.id; paint(); }
     }
     frame.addEventListener('keydown', e => {
@@ -1964,6 +2013,7 @@ const mySounds = {
       V.fromList = false;
       await run('addsound.drop', { name: f.name, size: f.size, bytes: new Uint8Array(buf) });
       if (!alive || readSeq !== mySeq) return;
+      if (A().draft?.phase === 'ready' && A().draft !== draftAtPress) V.partFocus = null;
       if (A().draft?.phase === 'ready' && (V.place === 'files' || V.place === 'flow')) V.place = 'flow';
       paint();
     });

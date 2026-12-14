@@ -5,6 +5,7 @@ import { PART_NAMES } from '../core/registers.js';
 import { TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER } from '../core/device.js';
 import { HOLD_REASONS, VERIFY_HOLD_REASON } from './soundtransfer.js';
 import { isBassRow, LIST_ORBA_LABEL } from './engines/addsound.js';
+import { OWN_PARTS, partOrBass } from '../core/ownparts.js';
 import { SPOT_NAMES, frameLayout } from './views/mysounds-model.js';
 
 // ---- the reasons Load is hidden (SPEC 3.4), in the order they are tested ---------------------------------
@@ -90,22 +91,26 @@ export const MATCH_LONGEST = Object.freeze({ n: 1188, of: 1188, onOrba: true, fa
 export const COUNTS_LONGEST = Object.freeze({ all: 1188, onOrba: 1188, checked: false, hidden: 1188 });
 /**
  * The header line (libLine): "Bass now: {name}, one of your sounds. {n} sounds, {m} on your Orba." when the
- * Orba's Bass is a My sounds row, else "{n} sounds, {m} on your Orba." (the tab's counts). Never "presets".
+ * Orba's sound of the tab's part (Bass, Lead or Chord: name, from its name register) is a My sounds row of that part,
+ * else "{n} sounds, {m} on your Orba." (the tab's counts). The Drum tab has no such line. Never "presets".
  * Before a listing (checked false) "{m} on a stock Orba.": the count is the stock list's. hidden: how many sounds the On my
  * Orba filter hides only because no listing checked them yet (NOT_LISTED): "{n} sounds, {m} on a stock Orba, {k} not checked."
  * (kept short: the header is one line beside List what is on my Orba…; the head fit measures it).
  * match ({ n, of }, while a search or a tag is set, L3): the match count instead of the tab's counts, and first,
  * so the one line (it ends in "…" when too long) always shows it in full: "13 of 51 sounds match. Bass now: …".
  */
-export function bassNowLine({ bassName = '', rows = [], all = 0, onOrba = 0, match = null, checked = true, hidden = 0 } = {}) {
-  const mine = bassName ? (rows || []).find(r => isBassRow(r, bassName)) : null;
-  const now = mine ? `Bass now: ${mine.title}, one of your sounds.` : '';
+export function partNowLine({ part = 'bass', name = '', rows = [], all = 0, onOrba = 0, match = null, checked = true, hidden = 0 } = {}) {
+  const own = Object.hasOwn(OWN_PARTS, part) ? part : null;
+  const mine = own && name ? (rows || []).find(r => partOrBass(r?.part) === own && isBassRow(r, name)) : null;
+  const now = mine ? `${OWN_PARTS[own].word} now: ${mine.title}, one of your sounds.` : '';
   if (match) return [matchLine(match), now].filter(Boolean).join(' ');
   // checked: a listing read this Orba's sounds. Until then the count is the stock list's (feedback 2026-12-08).
   const waiting = !checked && hidden > 0 ? `, ${hidden} not checked` : '';
   const counts = `${all} sound${all === 1 ? '' : 's'}, ${onOrba} on ${checked ? 'your' : 'a stock'} Orba${waiting}.`;
   return now ? `${now} ${counts}` : counts;
 }
+/** The Bass tab's line (partNowLine of the Bass, by its name). */
+export const bassNowLine = ({ bassName = '', ...rest } = {}) => partNowLine({ ...rest, part: 'bass', name: bassName });
 export const LIBRARY_READING = 'Reading the sound library on this PC…';
 export const NO_LIBRARY = 'No Artiphon sound library was found on this PC, so the stock Orba 2 sounds show by name only.';
 /** The web version (docs/WEB.md) never reads the computer's folders. */

@@ -9,9 +9,10 @@ import { PART_NAMES } from '../../core/registers.js';
 import { soundsModeOf, soundsSwitch } from '../soundsmode.js';
 import { mountMySounds, unmountMySounds, openInMySounds } from './mysounds.js';
 import { LIST_ORBA_LABEL } from '../engines/addsound.js';
+import { OWN_PARTS } from '../../core/ownparts.js';
 import {
   frameBox, loadVsSpots, artColor, badgeFor, mineRowFor, loadSpotFor, loadReason, previewReason, hiddenControls,
-  bassNowLine, metaLine, pageLine, pageWhy, pageWhyFull, pageTexts, LOADWHY_LINES, focusAfterHide, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY, NO_LIBRARY_WEB,
+  bassNowLine, partNowLine, metaLine, pageLine, pageWhy, pageWhyFull, pageTexts, LOADWHY_LINES, focusAfterHide, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY, NO_LIBRARY_WEB,
   loadTargetChanged, coverChanged, matchLine, MATCH_LONGEST, COUNTS_LONGEST, FIT_NAMES, gridHint,
 } from '../soundsgrid.js';
 
@@ -818,8 +819,10 @@ function mountGrid(el, ctx) {
       if (document.activeElement !== search && search.value !== b.query) search.value = b.query;
       const c = lib.counts(b.part);
       // L3: while a search or a tag is set, the header says how many match (the tab's counts are not that number).
+      // The tab's part now ("Lead now: Wob, one of your sounds."), from that part's name register; none on the Drum tab.
+      const nowName = Object.hasOwn(OWN_PARTS, b.part) ? store.get().device?.state?.[OWN_PARTS[b.part].nameKey] || '' : '';
       libLine.textContent = !lib.libraryLoaded() ? LIBRARY_READING : !lib.libraryCount() ? (ctx.flags?.web ? NO_LIBRARY_WEB : NO_LIBRARY)
-        : bassNowLine({ bassName: store.get().device?.state?.bassName || '', rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b), checked: !!store.get().addSound?.orbaFiles,
+        : partNowLine({ part: b.part, name: nowName, rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b), checked: !!store.get().addSound?.orbaFiles,
           hidden: b.onlyOnOrba ? lib.notChecked(b.part, mineRows()) : 0 });
       libLine.title = libLine.textContent;
       const km = ctx.keymap?.() || {};
@@ -859,7 +862,7 @@ function mountGrid(el, ctx) {
     // Round 3 (N-a): a confirm that closes onto an opener a hide took (or a card emptied) gives the focus by the grid's
     // own rule: the other arrow, the search box for Clear, else the grid itself; never <body>, never a cover.
     offs.push(ui.setFocusFallback?.(opener => gridFallback(opener, { root, search, prev: prevBtn, next: nextBtn })) || (() => {}));
-    // My sounds' rows ("In My sounds", Open in My sounds, the Bass now line) and its job (Load's busy reason).
+    // My sounds' rows ("In My sounds", Open in My sounds, the part now line) and its job (Load's busy reason).
     let mineSeen = [A().mySounds, A().job?.phase];
     offs.push(store.subscribe(s => {
       const k = [s.addSound?.mySounds, s.addSound?.job?.phase];

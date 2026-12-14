@@ -21,8 +21,8 @@ import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
 import { parseSampleRefs, PRESET_RE, bassIsAnother } from '../../core/install.js';
-import { analyzeSource, buildSound, cleanStem, countForF0, f0Range, noteName, MIN_COUNT, MAX_COUNT } from '../../core/soundbuild.js';
-import { OWN_PARTS, partOrBass } from '../../core/ownparts.js';
+import { analyzeSource, buildSound, cleanStem, countForF0, countWindow, f0Range, noteName } from '../../core/soundbuild.js';
+import { OWN_PARTS, partOrBass, partsForCount } from '../../core/ownparts.js';
 import { createSoundTransfer } from '../soundtransfer.js';
 import { MOCK_CONTENT_VERSION } from '../../core/mock.js';
 import { decodeToMono48k, createPreview, wavSeconds, TOO_LONG } from '../audio.js';
@@ -98,6 +98,22 @@ const nameNow = (st, p) => st?.[OWN_PARTS[partOrBass(p)].nameKey];
 const rowNameOf = (row, names) => (names && typeof names === 'object' ? nameNow(names, partOf(row)) : names);
 /** loadedCountsBy's key for a load of n sound files: Bass keeps the plain count; Lead and Chord are "lead:n" and "chord:n". */
 export const countKey = (part, n) => (partOrBass(part) === 'bass' ? String(n) : `${partOrBass(part)}:${n}`);
+/**
+ * The parts a new sound can be made for (the PART screen's cells): those whose window holds the number of sound
+ * files of the note the draft claims now (its detected note, moved by Note lower or higher), in OWN_PARTS order.
+ * A draft with no note yet has the parts its analysis found. [] when none fits.
+ */
+export function draftParts(d = {}) {
+  const f0 = Number(d?.analysis?.f0);
+  if (f0 > 0) { try { return partsForCount(countForF0(claimedF0(f0, d.shift))); } catch { return []; } }
+  return Array.isArray(d?.analysis?.parts) ? Object.keys(OWN_PARTS).filter(p => d.analysis.parts.includes(p)) : [];
+}
+/** The part chosen for the draft on the PART screen, or null while none is chosen. */
+const draftPart = d => (typeof d?.part === 'string' && Object.hasOwn(OWN_PARTS, d.part) ? d.part : null);
+/** The notes a part's sounds are made from ("F#0 to F3"; null: any part's, "F#0 to F6"), or '' when unknown. */
+export function partRangeText(part = null) {
+  try { const r = f0Range(part === null ? null : partOrBass(part)); return r.minName && r.maxName ? `${r.minName} to ${r.maxName}` : ''; } catch { return ''; }
+}
 export const SPACE_LIMIT = 200e6;                          // "limit 200 MB" (MB as mbText counts them)
 export const KEEP_WAIT_MS = 3000;                          // Keep is refused this long after the load result
 export const REMIND_MS = 45 * 60 * 1000;                   // one spoken reminder while undecided and idle
@@ -725,7 +741,7 @@ export const undecidedNow = s => {
 /**
  * "Where am I" (F8): the screen, the step, the sound, its note and sound files, and the next action. Pure.
  * The view's own where line says this while Add sound is shown; this is the fallback, in the same words
- * as the one-step screens: the step ("New sound N of 3") and title follow the sound the draft has made
+ * as the one-step screens: the step ("New sound N of 4") and title follow the sound the draft has made
  * already (P), and each next step names the button that screen shows.
  */
 export function describeState(s = {}) {
@@ -740,9 +756,9 @@ export function describeState(s = {}) {
   const d = a.draft || {};
   const parts = ['My sounds.'];
   if (undecidedNow(s)) parts.push(`${a.lastLoad.title} is your ${wordOf(partOf(a.lastLoad))} now.`);
-  else if (!d.phase || d.phase === 'empty') parts.push('New sound 1 of 3, Choose a sound. No file is chosen.');
-  else if (d.phase === 'reading') parts.push(`New sound 1 of 3, Choose a sound. Reading ${d.source?.name || 'the file'}.`);
-  else if (d.phase === 'error') parts.push(`New sound 1 of 3, Choose a sound. ${dropDot(d.error) || 'This file cannot be used'}.`);
+  else if (!d.phase || d.phase === 'empty') parts.push('New sound 1 of 4, Choose a sound. No file is chosen.');
+  else if (d.phase === 'reading') parts.push(`New sound 1 of 4, Choose a sound. Reading ${d.source?.name || 'the file'}.`);
+  else if (d.phase === 'error') parts.push(`New sound 1 of 4, Choose a sound. ${dropDot(d.error) || 'This file cannot be used'}.`);
   else {
     const f0 = Number(d.analysis?.f0);
     let note = '', count = null;
@@ -754,9 +770,12 @@ export function describeState(s = {}) {
     }
     const row = draftRow(a, d.nameStem);
     const key = row && row.source !== 'connect' ? row.stateKey : null;
-    parts.push(!d.nameStem ? 'New sound 2 of 3, Change name or note.' : key === 'onorba' ? `New sound 3 of 3, Use ${row.title} as your ${wordOf(partOf(row))}.`
-      : key === 'bass' ? `${row.title} is your ${wordOf(partOf(row))} sound.` : key === 'failed' || key === 'failedbass' ? `${row.title} did not work on your Orba.`
-        : key === 'stopped' ? `New sound 2 of 3, Finish sending ${row.title}.` : `New sound 2 of 3, Put ${key === 'pc' ? row.title : d.nameStem} on your Orba.`);
+    // The PART screen (step 2) until a part is chosen; a name that is one of My sounds keeps that sound's own part.
+    const choosing = !draftPart(d) && !row?.source;
+    parts.push(choosing ? `New sound 2 of 4, Which part is ${d.nameStem || 'the new sound'} for?`
+      : !d.nameStem ? 'New sound 3 of 4, Change name or note.' : key === 'onorba' ? `New sound 4 of 4, Use ${row.title} as your ${wordOf(partOf(row))}.`
+        : key === 'bass' ? `${row.title} is your ${wordOf(partOf(row))} sound.` : key === 'failed' || key === 'failedbass' ? `${row.title} did not work on your Orba.`
+          : key === 'stopped' ? `New sound 3 of 4, Finish sending ${row.title}.` : `New sound 3 of 4, Put ${key === 'pc' ? row.title : d.nameStem} on your Orba.`);
     parts.push(`Sound ${d.nameStem || 'not named yet'}${note ? `, note ${note}` : ''}${Number.isFinite(count) ? `, ${plural(count, 'sound file')}` : ''}.`);
   }
   parts.push(`Next: ${nextAction(s)}`);
@@ -793,9 +812,14 @@ function nextAction(s) {
   if (!d.phase || d.phase === 'empty') return 'Choose a sound.';
   if (d.phase === 'reading') return 'Wait until the file is read.';
   if (d.phase === 'error') return 'Choose another file.';
-  if (!d.nameStem) return 'Type a name, then press Done.';
   // P: the draft's name is a My sounds row already (it was sent, or is being finished): its own next step.
   const row = draftRow(a, d.nameStem);
+  // The PART screen: one cell per part the note fits.
+  if (!draftPart(d) && !row?.source) {
+    const ws = draftParts(d).map(wordOf);
+    return ws.length ? `choose which part it is for: ${ws.length > 1 ? `${ws.slice(0, -1).join(', ')} or ${ws[ws.length - 1]}` : ws[0]}.` : 'Choose another file.';
+  }
+  if (!d.nameStem) return 'Type a name, then press Done.';
   if (row?.source === 'connect' || row?.stateKey === 'partial') return 'Type another name.';
   if (['bass', 'failed', 'failedbass'].includes(row?.stateKey)) return 'press Add another sound.';
   // The one-step screens name the draft's own sound on their big button (it chooses that row itself).
@@ -807,7 +831,8 @@ function nextAction(s) {
 
 // ---- enabled / why-not predicates (pure: state + env) -------------------------------------
 // env: { looperPhase, scenesBusy, replaying, portChecking, takenBy(stem) -> { name, stopped, stateKey } | null,
-//        countFor(f0) -> sample count, minCount, maxCount, rangeText,
+//        countFor(f0) -> sample count, windowOf(part) -> { min, max, text } (part null: any part's window; an env
+//        without it gives one window as minCount, maxCount, rangeText),
 //        preflight (preflightItems result, only where the checklist is enforced: realOrba, a real Orba or
 //        --mock-gates), connectOpen, restartForControl (the read-only mode is the one a transfer ended in,
 //        with nothing latched: only a restart of the app brings control back) }
@@ -901,12 +926,18 @@ export function sendBlocker(s, env = {}) {
     if (t.stateKey === 'pc') return `${t.name} is in My sounds. Pick it there and press Send ${t.name} to my Orba, or type another name.`;
     return `There is already a ${wordOf(partOf(d))} sound called ${t.name}. Pick another name.`;
   }
+  // The chosen part's window (a draft with no part is sent as a Bass sound, so it is Bass's).
   if (env.countFor && d.analysis?.f0) {
-    const c = env.countFor(claimedF0(d.analysis.f0, d.shift));
-    if (!(c >= env.minCount && c <= env.maxCount)) return `This note is outside the notes this app can make ${wordOf(partOf(d))} sounds from (${env.rangeText}).`;
+    const c = env.countFor(claimedF0(d.analysis.f0, d.shift)), w = windowIn(env, partOf(d));
+    if (!(c >= w.min && c <= w.max)) return `This note is outside the notes this app can make ${wordOf(partOf(d))} sounds from (${w.text}).`;
   }
   return devicePreflight(s, env) || gateWhy(env, 'send');
 }
+/**
+ * The sample-count window and its notes for a part, as env gives them: env.windowOf(part) -> { min, max, text }
+ * (part null: any part, before the part is chosen). An env without it gives one window (minCount, maxCount, rangeText).
+ */
+const windowIn = (env, part) => (typeof env.windowOf === 'function' ? env.windowOf(part) : { min: env.minCount, max: env.maxCount, text: env.rangeText });
 
 /** The place a row's record says (a row the last listing did not show keeps its record's place, SPEC 4.2). */
 const placeOf = (row, s) => { const st = rowState(row, s?.device?.state); return st.recordKey || st.key; };
@@ -1337,9 +1368,11 @@ export function shiftBlocker(draft, dir, env = {}) {
   if (draft?.phase !== 'ready' || !draft.analysis?.f0) return 'Choose a sound first.';
   const shift = draft.shift | 0;
   if (dir === 0) return shift ? null : 'The note is already the detected one.';
+  // The chosen part's window; before a part is chosen, any part's (F#0 to F6), in words that name no part.
+  const p = draftPart(draft), w = windowIn(env, p);
   const c = env.countFor?.(claimedF0(draft.analysis.f0, shift + dir));
-  if (env.countFor && !(c >= env.minCount && c <= env.maxCount)) {
-    return `${dir < 0 ? 'This is the lowest' : 'This is the highest'} note this app can make a ${wordOf(partOf(draft))} sound for (${env.rangeText}).`;
+  if (env.countFor && !(c >= w.min && c <= w.max)) {
+    return `${dir < 0 ? 'This is the lowest' : 'This is the highest'} note this app can make ${p ? `a ${wordOf(p)} sound` : 'a sound'} for (${w.text}).`;
   }
   return null;
 }
@@ -1852,7 +1885,7 @@ export default {
     // ---- store slice -----------------------------------------------------------------------
     // errorKind: what kind of problem error is (H2: the file list never offers a retry for one that a retry
     // cannot fix): 'empty', 'tooBig', 'tooLong', 'notAudio' or 'sound' (the analysis found no usable note).
-    const blankDraft = () => ({ phase: 'empty', source: null, analysis: null, shift: 0, name: '', nameStem: '', error: null, errorKind: null });
+    const blankDraft = () => ({ phase: 'empty', source: null, analysis: null, part: null, shift: 0, name: '', nameStem: '', error: null, errorKind: null });
     const idleJob = () => ({ phase: 'idle', kind: null, progress: null, current: null, stopRequested: false, error: null });
     store.set({ addSound: {
       draft: blankDraft(), job: idleJob(), mySounds: [], selected: null, page: 0, pageSize,
@@ -1968,14 +2001,32 @@ export default {
       for (const n of libraryOf(part).names) if (n.key === k) return { name: n.name, stopped: false };
       return null;
     };
-    let rangeCache = null;
-    const rangeText = () => {
-      if (rangeCache) return rangeCache;
+    // The notes (and Hz) a part's sounds are made from: the draft's chosen part by default; null (no part chosen
+    // yet, the file list's help) is any part's, F#0 to F6. A part outside the table reads as Bass.
+    const rangeCache = new Map();
+    const rangeKey = part => (part === null ? null : partOrBass(part));
+    const draftPartNow = () => draftPart(store.get().addSound?.draft);
+    const rangeOf = part => {
+      const k = rangeKey(part);
+      if (rangeCache.has(k)) return rangeCache.get(k);
+      let out;
       try {
-        const r = f0Range();
-        rangeCache = r.minName && r.maxName ? `${r.minName} to ${r.maxName}` : `${noteName(Math.ceil(midiOf(r.min)))} to ${noteName(Math.floor(midiOf(r.max)))}`;
-      } catch { rangeCache = 'the low Bass notes'; }
-      return rangeCache;
+        const r = f0Range(k);
+        out = { text: r.minName && r.maxName ? `${r.minName} to ${r.maxName}` : `${noteName(Math.ceil(midiOf(r.min)))} to ${noteName(Math.floor(midiOf(r.max)))}`,
+          hz: `about ${Math.ceil(r.min)} to ${Math.round(r.max / 10) * 10} Hz` };
+      } catch { out = { text: 'the notes this app can make sounds from', hz: '' }; }
+      rangeCache.set(k, out);
+      return out;
+    };
+    const rangeText = (part = draftPartNow()) => rangeOf(part).text;
+    /** "about 23 to 180 Hz" (Bass), "about 23 to 1440 Hz" (Lead, Chord, or any part). */
+    const rangeHz = (part = draftPartNow()) => rangeOf(part).hz;
+    /** A part's window of sound files and its notes ({ min, max, text }; null: any part's). */
+    const windowOf = part => {
+      const k = rangeKey(part);
+      let w;
+      try { w = countWindow(k); } catch { w = { min: OWN_PARTS[partOrBass(k)].counts[0], max: OWN_PARTS[partOrBass(k)].counts[1] }; }
+      return { min: w.min, max: w.max, text: rangeText(k) };
     };
     // The read-only reason a transfer ended in when it finished without control back and nothing was
     // latched (the hold saw an unexpected reply): a replug or a check does not bring control back, a
@@ -1995,7 +2046,7 @@ export default {
       practiceBusy: ctx.engines.practice?.busyWhy?.() || null,
       drumPadSounding: !!ctx.engines.drumkit?.isSounding?.(),
       // --- end merged ---
-      takenBy, countFor: countForF0, minCount: MIN_COUNT, maxCount: MAX_COUNT, rangeText: rangeText(),
+      takenBy, countFor: countForF0, windowOf,
       connectOpen: connectState.open || null,
       restartForControl: noControlReason != null && s.device?.mode !== 'control' && (s.device?.modeReason || '') === noControlReason,
     });
@@ -2295,8 +2346,8 @@ export default {
         // Only the start is analysed: at most 20 s after trimming is used, and a long recording would
         // hold the window (and its memory) for seconds.
         const head = ANALYZE_SECONDS * 48000;
-        // Bass until the part has its own screen: a note outside Bass's notes is refused here, as before.
-        an = analyzeSource(dec.mono.length > head ? dec.mono.subarray(0, head) : dec.mono, { part: 'bass' });
+        // The part is chosen next (the PART screen): any part's notes are taken here (F#0 to F6); an.parts says which fit.
+        an = analyzeSource(dec.mono.length > head ? dec.mono.subarray(0, head) : dec.mono, { part: null });
       } catch (e) {
         if (my !== draftSeq) return;
         log(`read the chosen file: ${e?.message || e}`);   // no file name: the log goes into problem reports
@@ -2306,15 +2357,31 @@ export default {
       if (my !== draftSeq) return;
       analysis = an;
       const problems = Array.isArray(an.problems) ? an.problems.map(String) : [];
-      const nm = pickDefaultName(fileName, n => !!takenBy(n));
+      // The part is not chosen yet: a name in use for any part is not offered.
+      const nm = pickDefaultName(fileName, n => Object.keys(OWN_PARTS).some(p => !!takenBy(n, p)));
+      const parts = Array.isArray(an.parts) ? Object.keys(OWN_PARTS).filter(p => an.parts.includes(p)) : [];
       setDraft({
         phase: problems.length ? 'error' : 'ready',
         source: { name: fileName, size: u8.length, seconds: dec.seconds, channels: dec.channels },
-        analysis: { noteName: an.noteName || '', f0: an.f0 ?? null, rootNote: an.rootNote ?? null, count: an.count ?? null, seconds: an.seconds ?? null, cappedFrom: an.cappedFrom ?? null, problems },
-        shift: 0, name: nm, nameStem: cleanStem(nm), error: problems.length ? problems.join(' ') : null, errorKind: problems.length ? 'sound' : null,
+        analysis: { noteName: an.noteName || '', f0: an.f0 ?? null, rootNote: an.rootNote ?? null, count: an.count ?? null, parts, seconds: an.seconds ?? null, cappedFrom: an.cappedFrom ?? null, problems },
+        // Each new file asks its part again (the PART screen).
+        part: null, shift: 0, name: nm, nameStem: cleanStem(nm), error: problems.length ? problems.join(' ') : null, errorKind: problems.length ? 'sound' : null,
       });
       if (problems.length) ui.status(problems[0], 'warn');
-      else ui.status(`${fileName}: ${(an.seconds ?? dec.seconds).toFixed(1)} s. The note is ${noteText(an)}. Check it, then name it.`);
+      else ui.status(`${fileName}: ${(an.seconds ?? dec.seconds).toFixed(1)} s. The note is ${noteText(an)}. Choose which part it is for.`);
+    }
+
+    /**
+     * The PART screen's choice (addsound.partPick): the draft becomes a sound of that part. Only a part whose window
+     * holds the note the draft claims now (draftParts); the name and the note stay as they are.
+     */
+    function partPick({ part } = {}) {
+      const d = A().draft;
+      if (d.phase !== 'ready') throw own('Choose a sound first.');
+      if (typeof part !== 'string' || !Object.hasOwn(OWN_PARTS, part)) throw own('Choose Bass, Lead or Chord.');
+      if (!draftParts(d).includes(part)) throw own(`This note is outside the notes this app can make ${wordOf(part)} sounds from (${rangeText(part)}). Choose another part.`);
+      if (d.part !== part) setDraft({ part });
+      ui.status(`${d.nameStem || 'The new sound'} will be a ${wordOf(part)} sound.`);
     }
 
     function clearDraft() {
@@ -4309,6 +4376,8 @@ export default {
     def({ id: 'addsound.higher', label: 'New sound: note one step higher', burstMs: 150, enabled: s => !shiftBlocker(draftOf(s), +1, env(s)), run: quiet(() => moveNote(+1)) });
     def({ id: 'addsound.detected', label: 'New sound: back to the detected note', burstMs: 150, enabled: s => !shiftBlocker(draftOf(s), 0, env(s)), run: quiet(() => moveNote(0, true)) });
     def({ id: 'addsound.setName', label: 'New sound: name the new sound', noKey: true, burstMs: 0, run: ({ name, announce } = {}) => setName(name, !!announce) });
+    // The PART screen: which part the new sound is made for. It changes nothing on the Orba or this PC.
+    def({ id: 'addsound.partPick', label: 'New sound: choose its part', noKey: true, burstMs: 0, enabled: s => draftOf(s).phase === 'ready', run: quiet(args => partPick(args)) });
     def({ id: 'addsound.send', label: 'Put the new sound on the Orba', external: false, noKey: true, enabled: s => !sendBlocker(s, env(s)), run: quiet(send) });
     def({ id: 'addsound.stop', label: 'Stop sending after this file', burstMs: 0, enabled: stopEnabled, run: () => { setJob({ stopRequested: true }); ui.status(STOP_TEXT); } });
     def({ id: 'addsound.resume', label: 'Finish sending the chosen sound', external: false, noKey: true, enabled: resumeOk, run: quiet(args => resume(args)) });
@@ -4365,6 +4434,7 @@ export default {
         case 'addsound.higher': return shiftBlocker(d, +1, e);
         case 'addsound.detected': return shiftBlocker(d, 0, e);
         case 'addsound.hear': return d.phase === 'ready' ? null : 'Choose a sound first.';
+        case 'addsound.partPick': return d.phase !== 'ready' ? 'Choose a sound first.' : args?.part && !draftParts(d).includes(args.part) ? `This note is outside the notes this app can make ${wordOf(args.part)} sounds from.` : null;
         case 'addsound.clear': return d.phase === 'empty' ? 'No sound file is chosen.' : null;
         case 'addsound.pageNext': case 'addsound.pagePrev': return pages() > 1 ? null : 'All your sounds fit on this page.';
         case 'addsound.remove': case 'addsound.finishRemove': case 'addsound.listSound': case 'addsound.restarted': return whyNotKey(id, args)?.text ?? null;
@@ -4441,7 +4511,9 @@ export default {
 
     return {
       transfer, PAGE, MAX_FILE_BYTES, TOO_BIG,
-      whyNot, stopPreview, noteText, rangeText, takenBy,
+      whyNot, stopPreview, noteText, rangeText, rangeHz, takenBy,
+      /** The part of the Sounds screen's tab now ('bass', 'lead', 'chord', 'drum'), or null: the PART screen starts on it when it fits. */
+      tabPart: () => { try { return ctx.engines.library?.browse?.()?.part ?? null; } catch { return null; } },
       /** A looper take, scene, replay or port check that is running now (plain text), or null. */
       sideBusy: () => sidePreflight(env()),
       // --- songs --- The Songs screen's one read of the Orba's song (soundtransfer.js readSavedSong): the listing's

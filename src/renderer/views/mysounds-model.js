@@ -11,10 +11,18 @@ import {
   LOAD_NO_ANSWER, RECOVERY_TEXT, STOP_TEXT, PARTIAL_TEXT, busyEscText, mbText, norm, UPDATE_HELP_TEXT, undecidedNow,
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
   sendLabel, sendUsesIt, tryAgainLabel, FOUND_TEXT, FOUND_LATER_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
-  RESTARTED_LABEL, RESTART_DUE_TEXT, RESTART_STATE_TEXT, removeKeyText, timeUnreadText,
+  RESTARTED_LABEL, RESTART_DUE_TEXT, RESTART_STATE_TEXT, removeKeyText, timeUnreadText, draftParts, partRangeText,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
 import { STARTERS } from '../../core/starters.js';
+import { OWN_PARTS, partOrBass } from '../../core/ownparts.js';
+
+// The part of a sound (My sounds makes Bass, Lead and Chord sounds): every screen names the part of what it shows.
+// A row or load record with no part is a Bass one (they were made before Lead and Chord sounds).
+const partOf = x => partOrBass(x?.part);
+const wordOf = p => OWN_PARTS[partOrBass(p)].word;
+/** The name the Orba reports now for that part's sound ('' when none was read). */
+const nameOfPart = (s, p) => String(s?.device?.state?.[OWN_PARTS[partOrBass(p)].nameKey] ?? '').trim();
 
 const dropDot = t => String(t ?? '').trim().replace(/\.+$/, '');
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
@@ -101,15 +109,16 @@ export function outMode(job = {}, recovery = null, { undecided = false } = {}) {
   return 'split';
 }
 /**
- * Step 5's text while a new sound is undecided and the in-app put back cannot run (the stock Bass is
- * shown instead). why is that put back's reason; its own "use the stock Bass" ending is left out,
- * because this text ends with it (J).
+ * Step 5's text while a new sound is undecided and the in-app put back cannot run (the stock sound of its part
+ * is shown instead). why is that put back's reason; its own "use the stock Bass" ending is left out,
+ * because this text ends with it (J). The part is the load's (ll.part; none: Bass).
  */
 export function stockStep5Text(ll = {}, why = '', { lead = true } = {}) {
-  const reason = dropDot(String(why || '').replace(/\s*(Or use|Use) the stock Bass (now|instead)\.$/, ''));
-  const back = !ll.bassBefore ? 'The old Bass is not known.' : reason ? `Putting ${ll.bassBefore} back cannot run now: ${reason}.` : `Putting ${ll.bassBefore} back cannot run now.`;
+  const w = wordOf(ll?.part);
+  const reason = dropDot(String(why || '').replace(/\s*(Or use|Use) the stock (Bass|Lead|Chord) (now|instead)\.$/, ''));
+  const back = !ll.bassBefore ? `The old ${w} is not known.` : reason ? `Putting ${ll.bassBefore} back cannot run now: ${reason}.` : `Putting ${ll.bassBefore} back cannot run now.`;
   // lead: false leaves out the first sentence where the title says it (DECIDE: "X is your Bass now").
-  return `${lead ? `${ll.title} is your Bass sound now. ` : ''}${back} Use the stock Bass, or keep ${ll.title}.`;
+  return `${lead ? `${ll.title} is your ${w} sound now. ` : ''}${back} Use the stock ${w}, or keep ${ll.title}.`;
 }
 /** The My sounds row button for the chosen row: what it runs and says, by the row's state. */
 export function rowAction(row) {
@@ -271,9 +280,14 @@ export const kindOf = id => KIND_OF[id] || null;
 // Help topics (§6.1)
 // =====================================================================================================
 
+// The engine's notes and Hz for the draft's part now (before a part is chosen: any part's, F#0 to F6).
 const rangeOf = env => (typeof env?.rangeText === 'function' ? env.rangeText() : env?.rangeText) || '';
-// "from F#0 to F#3" when the range is known; the engine's stand-in ("the low Bass notes") reads as plain words.
-const rangeLine = env => { const rg = String(rangeOf(env)).trim(); return /\S to \S/.test(rg) ? `The note must be from ${rg} (about 23 to 180 Hz).` : 'The note must be a low Bass note (about 23 to 180 Hz).'; };
+const hzOf = env => (typeof env?.rangeHz === 'function' ? env.rangeHz() : env?.rangeHz) || '';
+// "from F#0 to F6 (about 23 to 1440 Hz)" when the range is known; without it, the windows in plain words.
+const rangeLine = env => {
+  const rg = String(rangeOf(env)).trim(), hz = String(hzOf(env)).trim();
+  return /\S to \S/.test(rg) ? `The note must be from ${rg}${hz ? ` (${hz})` : ''}.` : 'The note must be from about 23 to 1440 Hz. For a Bass sound, up to about 180 Hz.';
+};
 const topic = (key, title, text) => Object.freeze({ key, title, text });
 /**
  * A where line said on Help: its "Press Enter for X." / "Press Enter to Y." become "Press Enter to go back, then
@@ -284,7 +298,7 @@ export const onHelp = line => String(line || '').replace(/\bPress Enter (for|to)
   .replace(/\bPress Esc to stop after this file\./g, 'To stop after this file, press Stop after this file, above the big button.')
   .replace(/\bEsc stops it after the file it is on\./g, 'Stop after this file stops it after the file it is on.');
 /** P5 (SPEC 4.7): Help topic 11, "Removing a sound". */
-export const REMOVE_HELP_TEXT = 'Open one of your sounds in My sounds and press Remove from my Orba…, then Remove. The app checks first that no song, saved slot or other sound uses it, and removes nothing if one does. Your Bass sound cannot be removed: pick another Bass first. The copy on this PC stays in My sounds, so you can send it again later.';
+export const REMOVE_HELP_TEXT = 'Open one of your sounds in My sounds and press Remove from my Orba…, then Remove. The app checks first that no song, saved slot or other sound uses it, and removes nothing if one does. A sound that is your Bass, Lead or Chord now cannot be removed: pick another one for that part first. The copy on this PC stays in My sounds, so you can send it again later.';
 /**
  * The 11 Help topics (10 in part 1; P5 adds 'remove'), in order. text({ s, env, behind }) -> the topic's text; behind is the screen
  * behind Help (the 'now' topic says its where line).
@@ -295,7 +309,8 @@ export const HELP_TOPICS = Object.freeze([
     // Its "Press Enter for X" is said as it is true on Help: Enter here goes back first (G4).
     return behind ? onHelp(where({ ...behind, mock: false }, s, { ...env, flags: { ...(env?.flags || {}), mock: false } })) : '';
   }),
-  topic('pick', 'What sound to pick', ({ env }) => `Pick one low note that rings for 1 to 5 seconds: a bass note, a sub-bass sound, a low synth note or a low hum. Not a song, a drum loop, chords, talking or a high note. ${rangeLine(env)} WAV works best. Silence at the start and end is cut, and at most 20 seconds is used. Not sure? Try a starter sound.`),
+  // Part-neutral (the part is chosen after the file): the range is the chosen part's, or any part's before that.
+  topic('pick', 'What sound to pick', ({ env }) => `Pick one clear note that rings for 1 to 5 seconds: a bass or synth note, a plucked string, a hum or a sung note. Not a song, a drum loop, chords or talking. ${rangeLine(env)} Each sound is made for one part: Bass, Lead or Chord. WAV works best. Silence at the start and end is cut, and at most 20 seconds is used. Not sure? Try a starter sound.`),
   topic('checks', 'Checks before a change', ({ s }) => {
     const cl = s?.addSound?.checklist || {};
     const lines = (cl.auto || []).map(it => `${it.label}: ${it.ok ? 'yes' : 'no'}. ${it.detail || ''}`.trim());
@@ -332,7 +347,7 @@ export function helpTopicFor(screen = {}, s = {}) {
   const k = screen?.key || '', id = screen?.id || '';
   if (k === 'stop-restart' || id === 'soundfailed') return validTopic(s?.addSound?.helpSection) || 'restart';
   if (id === 'stop') return 'stop';
-  if (id === 'files' || id === 'edit' || id === 'send') return 'pick';
+  if (id === 'files' || id === 'part' || id === 'edit' || id === 'send') return 'pick';
   if (k === 'orbawait-space') return 'space';
   // The `orba` item: Help's "After an Orba update" says why the listing comes first.
   if (k === 'orbawait-orba') return 'update';
@@ -343,8 +358,8 @@ export function helpTopicFor(screen = {}, s = {}) {
 }
 /** A topic's text for the state now (the 'now' topic describes the screen behind Help). */
 // The places Help can be opened from. Back and "Back to X" on Help go back there, so Help never closes My
-// sounds, one sound, the file list or the name screen (§1.8); any other place is the flow.
-const HELP_FROM = new Set(['flow', 'files', 'edit', 'sounds', 'sound', 'remove']);
+// sounds, one sound, the file list, the part or the name screen (§1.8); any other place is the flow.
+const HELP_FROM = new Set(['flow', 'files', 'part', 'edit', 'sounds', 'sound', 'remove']);
 /** P5: the screens of the remove place (REMOVE, REMOVED, REFUSED). */
 const REMOVE_IDS = new Set(['remove', 'removed', 'refused']);
 /** The place Help goes back to (V.helpFrom, set by the view when Help opens), else 'flow'. */
@@ -483,10 +498,11 @@ export function pressPlan(b, selected = null) {
 // Kickers and step boxes
 // =====================================================================================================
 
-const NEW_STEPS = ['Pick', 'Send', 'Use'];
+// A new sound in 4 steps: 1 FILES, 2 PART, 3 SEND or EDIT, 4 USE (and DECIDE, the DONE screens).
+const NEW_STEPS = ['Pick', 'Part', 'Send', 'Use'];
 const BOX_WORD = { done: 'done', now: 'now', bad: 'did not work', '': 'not yet' };
 const newKicker = (n, last = 'now') => ({
-  kicker: `New sound ${n} of 3`,
+  kicker: `New sound ${n} of ${NEW_STEPS.length}`,
   steps: NEW_STEPS.map((w, i) => { const cls = i < n - 1 ? 'done' : i === n - 1 ? last : ''; return { cls, sr: `${w}: ${BOX_WORD[cls]}` }; }),
 });
 const plainKicker = kicker => ({ kicker, steps: null });
@@ -507,10 +523,14 @@ export const stepLine = t => String(t ?? '').replace(/^Then (\w)/, (_, ch) => ch
 const nowOf = env => { const n = typeof env?.now === 'function' ? env.now() : env?.now; return Number.isFinite(n) ? n : Date.now(); };
 function ctxOf(s, V, env) {
   const A = s?.addSound || {}, d = A.draft || {};
+  const row = draftRow(A, d.nameStem);
+  // The new sound's part: the one chosen on PART, else (a name that is one of My sounds) that sound's own.
+  const part = typeof d.part === 'string' && Object.hasOwn(OWN_PARTS, d.part) ? d.part : partOf(row);
   return {
     s: s || {}, V: V || {}, env: env || {}, A, j: A.job || {}, d, dev: s?.device || {}, ll: A.lastLoad || null, rec: A.recovery || null,
-    row: draftRow(A, d.nameStem), now: nowOf(env),
-    bass: s?.device?.state?.bassName || 'your Bass sound',
+    row, now: nowOf(env), part,
+    /** The name of that part's sound now, or "your Bass sound" when none was read. */
+    nameNow: p => nameOfPart(s, p) || `your ${wordOf(p)} sound`,
   };
 }
 
@@ -519,7 +539,8 @@ function NOSTART() {
 }
 
 // ---- 4.2 adding a sound ---------------------------------------------------------------------------
-const FILE_HINT = 'Pick one low note that rings for 1 to 5 seconds, like a bass note. Not songs, drums or talking.';
+// Part-neutral: the part is chosen on the next screen (PART).
+const FILE_HINT = 'Pick one clear note that rings for 1 to 5 seconds. Not songs, drums or talking.';
 const READING = 'Reading the file…';
 function FILES(c) {
   const { V, d } = c;
@@ -605,7 +626,7 @@ function FILES(c) {
   const errSay = dropErr ? ` ${sentence(factsLine)}` : '';
   return {
     id: 'files', key: key2, ...newKicker(1),
-    kicker: `New sound 1 of 3 · ${label}, page ${page + 1} of ${pages}${skippedBig > 0 ? ` · ${plural(skippedBig, 'big file')} not shown` : ''}`,
+    kicker: `New sound 1 of ${NEW_STEPS.length} · ${label}, page ${page + 1} of ${pages}${skippedBig > 0 ? ` · ${plural(skippedBig, 'big file')} not shown` : ''}`,
     title: 'Choose a sound',
     list: {
       filters: FILTERS.map((f, i) => wz(f.label, 'filter', { key: f.key }, { slot: `filter${i}`, checked: f.key === key })),
@@ -635,22 +656,23 @@ const hearBtn = c => (c.A.hearing ? act('Stop hearing', 'addsound.hearStop', nul
 function EDIT(c) {
   const d = c.d, stem = d.nameStem || '', typed = d.name || '', row = c.row;
   const connectish = !!row && (row.source === 'connect' || row.stateKey === 'partial');
-  const t = stem ? c.env.takenBy?.(stem) || null : null;
+  // A name is taken within the new sound's part (a Lead sound may share a Bass sound's name).
+  const t = stem ? c.env.takenBy?.(stem, c.part) || null : null;
   const mine = !!t && !!row && !connectish && norm(t.name) === norm(row.title);
   let result = `Saved as: ${stem}.`, cls = 'info';
   if (connectish) { result = 'Type another name.'; cls = 'warn'; }
-  else if (t && !mine) { result = `There is already a Bass sound called ${t.name}. Pick another name.`; cls = 'warn'; }
+  else if (t && !mine) { result = `There is already a sound called ${t.name}. Pick another name.`; cls = 'warn'; }
   else if (t) result = `${t.name} is in My sounds already. Type a new name to make another one.`;
   else if (!stem) { result = 'Use letters or numbers (not “tmp”).'; cls = 'warn'; }
   else if (typed.replace(/[^A-Za-z0-9]/g, '').length > stem.length) result = 'Only the first 9 letters and numbers are kept.';
   else if (typed !== stem) result = 'Spaces and other signs are left out.';
   const cl = c.env.claimed?.() || null;
   return {
-    id: 'edit', key: 'edit', ...newKicker(2), title: 'Change name or note',
+    id: 'edit', key: 'edit', ...newKicker(3), title: 'Change name or note',
     text: `Note ${cl?.text || 'not found'}, ${shiftText(d.shift | 0)}. The Orba shows the name: letters and numbers only, up to 9.`,
     result, resultCls: cls,
     extras: [
-      { slot: 'edInput', kind: 'input', value: typed, aria: 'Name for the new Bass sound', maxlength: 40 },
+      { slot: 'edInput', kind: 'input', value: typed, aria: 'Name for the new sound', maxlength: 40 },
       act('Note lower', 'addsound.lower', null, { slot: 'edLower', icon: 'down' }),
       act('Note higher', 'addsound.higher', null, { slot: 'edHigher', icon: 'up' }),
       act('Detected note', 'addsound.detected', null, { slot: 'edDetected' }),
@@ -663,6 +685,44 @@ function EDIT(c) {
     focus: stem && !(t && !mine) && !connectish ? 'main' : 'input', esc: 'done', help: 'pick',
   };
 }
+// PART (step 2 of 4): which part the new sound is for. One square cell per part whose window holds the note the
+// draft claims now (draftParts): a part that does not fit is not shown, never greyed. Main always names the part.
+const PART_LINE = Object.freeze({ bass: 'Low notes, one at a time', lead: 'The tune, one note at a time', chord: 'Plays your sound as chords' });
+/** A part no sound of this app was loaded as yet (env.firstFor; without it: Lead and Chord, none of which was tried). */
+const firstOf = (env, p) => (typeof env?.firstFor === 'function' ? !!env.firstFor(p) : p !== 'bass');
+function PART(c) {
+  const { d, V, env } = c, stem = d.nameStem || '';
+  const parts = draftParts(d);
+  const fits = p => parts.includes(p);
+  let tab = null;
+  try { tab = typeof env.tabPart === 'function' ? env.tabPart() : null; } catch { tab = null; }
+  // The focus: the part the keyboard was on, else the chosen one, else the Sounds tab's, else the first that fits.
+  const focus = [V.partFocus, d.part, tab].find(p => p && fits(p)) || parts[0] || null;
+  const cells = parts.map(p => {
+    const w = wordOf(p);
+    const failed = typeof env.firstFailed === 'function' && !!env.firstFailed(p);
+    const sub = failed ? 'Did not work on your Orba last time' : firstOf(env, p) ? 'New. Not tried on an Orba yet' : PART_LINE[p];
+    return wz(w, 'partPick', { part: p }, { sub, part: p, aria: `${w}. ${sub}.`, why: null, focused: p === focus, current: p === focus });
+  });
+  const facts = ['A sound is made for one part. For another part, make it again from the same file.'];
+  // The note is too high for Bass (no part's window is above Bass's top: a missing Bass is always a high note).
+  if (parts.length && !fits('bass')) facts.push(`Too high for Bass: Bass sounds are made from ${partRangeText('bass') || 'F#0 to F3'}.`);
+  const w = focus ? wordOf(focus) : '';
+  const name = stem || 'the new sound';
+  return {
+    id: 'part', key: 'part', ...newKicker(2), kicker: `New sound 2 of ${NEW_STEPS.length}${stem ? ` · ${stem}` : ''}`,
+    title: `Which part is ${name} for?`,
+    // The note decides which parts fit: the panel says it.
+    text: parts.length ? `Note ${c.env.claimed?.()?.text || d.analysis?.noteName || 'not found'}.` : 'This note is outside the notes this app can make sounds from. Choose another file.',
+    list: { cells, msg: '', msgSlot: null, prev: null, next: null, page: 0, pages: 1, focusIdx: Math.max(0, parts.indexOf(focus)) },
+    facts: facts.join(' '), factsCls: '',
+    main: focus ? wz(`Make it a ${w} sound`, 'partPick', { part: focus }) : wz('Choose another file', 'place', { place: 'files' }),
+    alt: hearBtn(c),
+    back: backTo('files'), help: 'pick',
+    sayLine: focus ? `Which part is ${name} for? ${w}. Press Enter to make it a ${w} sound.` : `Which part is ${name} for? ${sentence('This note is outside the notes this app can make sounds from')} Press Enter to choose another file.`,
+    enterSay: focus ? `Press Enter to make it a ${w} sound.` : 'Press Enter to choose another file.',
+  };
+}
 function SEND(c) {
   const { d, j, row } = c, stem = d.nameStem, t = row?.title;
   const v = !row ? 'send' : row.stateKey === 'stopped' ? 'send-stopped' : 'send-pc';
@@ -673,40 +733,49 @@ function SEND(c) {
   const busy = !!j.phase && j.phase !== 'idle';
   const jobErr = !busy && j.error && j.current?.title && (j.current.title === stem || j.current.title === t) ? `${j.error.text} ${j.error.next}` : null;
   const title = v === 'send' ? `Put ${stem} on your Orba` : v === 'send-stopped' ? `Finish sending ${t}` : `Put ${t} on your Orba`;
-  const text = v === 'send' ? `Note ${note}${secs ? `, ${secs} of sound` : ''}. The app saves it on this PC, sends every file to the Orba, reads each one back, then uses it as your Bass so you can try it.`
+  // The part's word (the chosen part for a new sound, the row's own for a sound in My sounds). The first sound of a
+  // part the Orba has never loaded from this app loads in its own step (env.firstFor), so nothing is loaded here.
+  const w = wordOf(row ? partOf(row) : c.part);
+  const first = typeof c.env.firstFor === 'function' && !!c.env.firstFor(row ? partOf(row) : c.part);
+  const uses = first ? `Nothing is loaded yet. The first ${w} sound from this app is loaded in its own step.` : `then uses it as your ${w} so you can try it.`;
+  const text = v === 'send' ? `Note ${note}${secs ? `, ${secs} of sound` : ''}. The app saves it on this PC, sends every file to the Orba, reads each one back${first ? `. ${uses}` : `, ${uses}`}`
     : v === 'send-stopped' ? 'Part of it is on your Orba. Finish sending checks the files that are there and sends the rest. Nothing is loaded.'
-      // The engine's rule (sendUsesIt): only a sound on this PC only that worked goes on to load as the Bass.
-      : sendUsesIt(row) ? `${t} is saved on this PC but not on your Orba yet. The app sends every file to the Orba, reads each one back, then uses it as your Bass so you can try it.`
+      // The engine's rule (sendUsesIt): only a sound on this PC only that worked goes on to load as its part's sound.
+      : sendUsesIt(row) ? `${t} is saved on this PC but not on your Orba yet. The app sends every file to the Orba, reads each one back${first ? `. ${uses}` : `, ${uses}`}`
         : `${t} is saved on this PC but not on your Orba yet. The app sends every file and reads each one back. Nothing is loaded.`;
   const main = v === 'send' ? act(`Put ${stem} on my Orba…`, 'addsound.send')
     : v === 'send-stopped' ? act(`Finish sending ${t}…`, 'addsound.resume', { id: row.id }) : act(sendLabel(t), 'addsound.resume', { id: row.id });
   const line = [`Name ${stem}`, `note ${String(note).replace(/\s*\(.*\)\s*$/, '')}`, secs].filter(Boolean).join(' · ') + (d.analysis?.cappedFrom ? ' · only the first 20 s is used' : '');
   return {
-    id: 'send', key: v, ...newKicker(2), title, text,
+    id: 'send', key: v, ...newKicker(3), title, text,
     result: jobErr || line, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
     extras: [wz('Change name or note', 'place', { place: 'edit' }, { slot: 'sendEdit' })],
     alt: hearBtn(c), main,
-    back: backTo('files'), help: 'pick',
+    // A new sound goes back to its part (PART); a sound in My sounds has its part already.
+    back: backTo(v === 'send' ? 'part' : 'files'), help: 'pick',
   };
 }
 function USE(c) {
   const { row, j } = c, t = row.title;
   const busy = !!j.phase && j.phase !== 'idle';
   const jobErr = !busy && j.error && j.kind === 'load' && j.current?.id === row.id ? `${j.error.text} ${j.error.next}` : null;
+  const p = partOf(row), w = wordOf(p);
   return {
-    id: 'use', key: 'use', ...newKicker(3), title: `Use ${t} as your Bass`,
-    text: `${t} is on your Orba. Every file was checked. Next, load it as your Bass sound to try it. You are asked first, with a warning.`,
-    result: jobErr || `Your Bass sound now: ${c.bass}.`, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
-    main: act(`Use ${t} as my Bass…`, 'addsound.load', { id: row.id }), alt: wz('Do it later', 'later', { title: t }),
+    id: 'use', key: 'use', ...newKicker(4), title: `Use ${t} as your ${w}`,
+    text: `${t} is on your Orba. Every file was checked. Next, load it as your ${w} sound to try it. You are asked first, with a warning.`,
+    result: jobErr || `Your ${w} sound now: ${c.nameNow(p)}.`, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
+    main: act(`Use ${t} as my ${w}…`, 'addsound.load', { id: row.id }), alt: wz('Do it later', 'later', { title: t }),
   };
 }
 // DECIDE: keep the new Bass, or put the old one back. Both answers sit in the answer row, the same size
 // and style; Main only says what to do (a held click or Enter never keeps or puts back).
 // While the way back loads through the library (no job, so no RUN screen), V.libLoad holds its
 // press: the screen says so and refuses its own presses until the load is over (F5).
-const LIB_BUSY = Object.freeze({ 'addsound.putBack': ll => `Putting ${ll.bassBefore || 'your old Bass'} back…`, 'addsound.stockNow': () => 'Loading the stock Bass…' });
+const LIB_BUSY = Object.freeze({ 'addsound.putBack': ll => `Putting ${ll.bassBefore || `your old ${wordOf(ll?.part)}`} back…`, 'addsound.stockNow': ll => `Loading the stock ${wordOf(ll?.part)}…` });
 function DECIDE(c) {
   const ll = c.ll, at = Number(ll.at) || 0, j = c.j;
+  // The load's part (ll.part; a load record with none is a Bass load).
+  const w = wordOf(ll.part);
   const waiting = c.now < at + KEEP_WAIT_MS;
   const stock = c.A.backWay === 'stock';
   const canBack = !!(ll.bassBefore && ll.backKind);
@@ -716,7 +785,7 @@ function DECIDE(c) {
   const failedLoad = (c.A.mySounds || []).some(r => r.id === ll.id && (r.stateKey === 'failed' || r.stateKey === 'failedbass'));
   const left = Math.max(1, Math.ceil((at + KEEP_WAIT_MS - c.now) / 1000));
   const waitText = `Try the sound first. Keep shows in ${plural(left, 'second')}.`;
-  const ans0 = stock ? act('Use the stock Bass now…', 'addsound.stockNow') : canBack ? act(`Put ${ll.bassBefore} back…`, 'addsound.putBack') : null;
+  const ans0 = stock ? act(`Use the stock ${w} now…`, 'addsound.stockNow') : canBack ? act(`Put ${ll.bassBefore} back…`, 'addsound.putBack') : null;
   // Keep waits a moment (the 3 s wait, a click burst: KEEP_WAIT_TEXT) or while a Bass sound loads: timed.
   // C1: hidden either way (space kept); the line says why and when it shows (G1).
   const keepWhy = failedLoad ? KEEP_FAILED_TEXT : busyLine || (waiting ? waitText : c.env.whyNot('addsound.keep') || null);
@@ -726,9 +795,9 @@ function DECIDE(c) {
   // DECIDE's title says "X is your Bass now": the stock text leaves out its own first sentence (said once).
   // A3: a load that did not work is not offered to keep, so the text names only the way back.
   const text = stock ? `${stockStep5Text(ll, c.env.whyNot('addsound.putBack'), { lead: false })} Decide before you switch the Orba off.`
-    : failedLoad ? (canBack ? `Put ${ll.bassBefore} back before you switch the Orba off.` : 'Pick another Bass sound on the Sounds screen before you switch the Orba off.')
+    : failedLoad ? (canBack ? `Put ${ll.bassBefore} back before you switch the Orba off.` : `Pick another ${w} sound on the Sounds screen before you switch the Orba off.`)
       : canBack ? `Play a few notes to try it. Then keep it, or put ${ll.bassBefore} back. Decide before you switch the Orba off.`
-        : 'Play a few notes to try it. Then keep it, or pick another Bass sound on the Sounds screen. Decide before you switch the Orba off.';
+        : `Play a few notes to try it. Then keep it, or pick another ${w} sound on the Sounds screen. Decide before you switch the Orba off.`;
   // A put back of this load that failed (its own load job, or reading its copy before the confirm) (F6).
   // The load of the new sound itself may have ended with no clear answer: that is ll.unclear's line.
   const busy = !!j.phase && j.phase !== 'idle';
@@ -752,41 +821,42 @@ function DECIDE(c) {
   const mine = !!ll.id && !!c.row && ll.id === c.row.id;
   return {
     id: 'decide', key: stock ? 'decide-stock' : waiting ? 'decide-wait' : 'decide',
-    ...(mine ? newKicker(3) : plainKicker('Try your new Bass')), title: `${ll.title} is your Bass now`, text, result, resultCls: cls, resultErr: err,
+    ...(mine ? newKicker(4) : plainKicker(`Try your new ${w}`)), title: `${ll.title} is your ${w} now`, text, result, resultCls: cls, resultErr: err,
     ans0, ans1, main: act('Say what to do', 'addsound.say', null, busyLine ? { why: busyLine } : {}),
     // A way back that is gone (G1) is not named: its reason is.
-    esc: 'say', escSay: failedLoad ? `${sentence(KEEP_FAILED_TEXT)} ${ans0 && backWhy && !busyLine ? sentence(backWhy) : `Next: ${ans0 ? vn(ans0.label) : 'pick another Bass sound on the Sounds screen'}.`}`
+    esc: 'say', escSay: failedLoad ? `${sentence(KEEP_FAILED_TEXT)} ${ans0 && backWhy && !busyLine ? sentence(backWhy) : `Next: ${ans0 ? vn(ans0.label) : `pick another ${w} sound on the Sounds screen`}.`}`
       : ans0 && backWhy && !busyLine ? `Choose: keep ${ll.title}. ${sentence(backWhy)}`
-        : `Choose: keep ${ll.title}, or ${ans0 ? vn(ans0.label) : 'pick another Bass sound on the Sounds screen'}.`,
-    soundsWhy: 'Decide first: keep it, or put the old Bass back.', R: true,
+        : `Choose: keep ${ll.title}, or ${ans0 ? vn(ans0.label) : `pick another ${w} sound on the Sounds screen`}.`,
+    soundsWhy: `Decide first: keep it, or put the old ${w} back.`, R: true,
     // The seconds left are said: the screen is painted again when the number changes, and when Keep shows.
     repaintAt: waiting ? at + KEEP_WAIT_MS - (left - 1) * 1000 : null,
   };
 }
 function DONEKEPT(c) {
   const t = c.row.title;
-  // Simple screens: the old Bass of My sounds can be removed from here (the swap's second half).
+  // Simple screens: the old sound of the same part in My sounds can be removed from here (the swap's second half).
   const old = oldBassOffer(c, c.row);
-  return { id: 'donekept', key: 'donekept', ...newKicker(3, 'done'), title: `${t} is your Bass sound`,
+  return { id: 'donekept', key: 'donekept', ...newKicker(4, 'done'), title: `${t} is your ${wordOf(partOf(c.row))} sound`,
     text: old ? `Your Orba starts with it next time too. ${old.title} is still on your Orba.` : 'Your Orba starts with it next time too.',
     main: wz('Back to my sounds', 'mine'), alt: wz('Add another sound', 'another'), ans0: old ? old.press : null };
 }
-// The Bass the Orba reports now ('' when it named none): DONEKEPT and DONEBACK name only that one (F4).
-const reportedBass = c => String(c.dev.state?.bassName || '').trim();
+// The sound of a part the Orba reports now ('' when it named none): DONEKEPT and DONEBACK name only that one (F4).
+const reportedBass = (c, p = 'bass') => nameOfPart(c.s, p);
 function DONEBACK(c) {
-  const t = c.row.title, bn = reportedBass(c), before = c.ll?.bassBefore || '';
-  // The old Bass only when the Orba plays it (the stock Bass, or another sound picked on the Orba, by name).
-  const title = bn && before && norm(bn) === norm(before) ? `${before} is your Bass again` : bn ? `${bn} is your Bass now` : `${t} is not your Bass now`;
+  const p = partOf(c.ll?.part ? c.ll : c.row), w = wordOf(p);
+  const t = c.row.title, bn = reportedBass(c, p), before = c.ll?.bassBefore || '';
+  // The old sound only when the Orba plays it (the stock sound, or another sound picked on the Orba, by name).
+  const title = bn && before && norm(bn) === norm(before) ? `${before} is your ${w} again` : bn ? `${bn} is your ${w} now` : `${t} is not your ${w} now`;
   return {
-    id: 'doneback', key: 'doneback', ...newKicker(3, 'done'), title,
+    id: 'doneback', key: 'doneback', ...newKicker(4, 'done'), title,
     text: `${t} stays on your Orba. You can try it again here or from My sounds.`,
-    main: wz('Back to my sounds', 'mine'), alt: act(`Use ${t} as my Bass…`, 'addsound.load', { id: c.row.id }),
+    main: wz('Back to my sounds', 'mine'), alt: act(`Use ${t} as my ${w}…`, 'addsound.load', { id: c.row.id }),
   };
 }
 function SOUNDFAILED(c) {
   const t = c.row.title;
   return {
-    id: 'soundfailed', key: 'soundfailed', ...newKicker(3, 'bad'), title: `${t} did not work on your Orba`, text: 'Do not load it again. Make a different sound.',
+    id: 'soundfailed', key: 'soundfailed', ...newKicker(4, 'bad'), title: `${t} did not work on your Orba`, text: 'Do not load it again. Make a different sound.',
     main: wz('Add another sound', 'another'), R: true, help: helpTopicFor({ id: 'soundfailed' }, c.s),
   };
 }
@@ -890,8 +960,9 @@ function RUN(c) {
   // the load of the way back, under DECIDE's own kicker, never "My sounds" (the user never opened it).
   const backJob = j.phase === 'loading' && !!j.current?.putBack;
   const mineLl = !!c.ll?.id && !!c.row && c.ll.id === c.row.id;
-  if (backJob) k = mineLl ? newKicker(3) : plainKicker('Try your new Bass');
-  else if (draftJob && j.phase !== 'checking') k = newKicker(j.phase === 'loading' || c.A.loadNext ? 3 : 2);
+  if (backJob) k = mineLl ? newKicker(4) : plainKicker(`Try your new ${wordOf(c.ll?.part)}`);
+  // Saving and sending are step 3 (SEND); the load after it is step 4 (USE).
+  else if (draftJob && j.phase !== 'checking') k = newKicker(j.phase === 'loading' || c.A.loadNext ? 4 : 3);
   else if (j.kind === 'check') k = plainKicker('Stopped early');
   else k = plainKicker('My sounds');
   let key, title, text;
@@ -981,13 +1052,17 @@ function STOP(c) {
 // ---- 4.5 places -----------------------------------------------------------------------------------
 // MINE (SPEC 4.1): the part line names the four sounds the Orba plays now, in the frame's own text colour.
 const PARTS = Object.freeze([['Drum', 'drumName'], ['Bass', 'bassName'], ['Chord', 'chordName'], ['Lead', 'leadName']]);
-/** "On your Orba now: Drum X · Bass Y (yours) · Chord Z · Lead W." Only Bass sounds are made here, so only the Bass can be "(yours)". */
+/**
+ * "On your Orba now: Drum X · Bass Y (yours) · Chord Z · Lead W." Bass, Lead and Chord sounds are made here: a part
+ * is "(yours)" when its name is the title of one of My sounds of that part (titles are unique in My sounds).
+ */
 export function partLine(s = {}) {
   const st = s?.device?.state || {};
-  const mine = new Set((s?.addSound?.mySounds || []).map(r => norm(r.title)));
+  const mine = new Map((s?.addSound?.mySounds || []).map(r => [norm(r.title), partOf(r)]));
+  const own = Object.fromEntries(Object.entries(OWN_PARTS).map(([p, o]) => [o.nameKey, p]));
   const words = PARTS.map(([w, k]) => {
     const n = String(st[k] ?? '').trim();
-    return `${w} ${n ? `${n}${k === 'bassName' && mine.has(norm(n)) ? ' (yours)' : ''}` : 'not read yet'}`;
+    return `${w} ${n ? `${n}${own[k] && mine.get(norm(n)) === own[k] ? ' (yours)' : ''}` : 'not read yet'}`;
   });
   return `On your Orba now: ${words.join(' · ')}.`;
 }
@@ -1004,7 +1079,8 @@ export const BADGE = Object.freeze({
   pc: 'On this PC', onorba: 'On your Orba', bass: 'Bass now', stopped: 'Not finished', partial: 'Not finished', failed: 'Did not work',
   failedbass: 'Did not work', connect: 'From Connect', notfound: 'Not found', removing: 'Partly removed', partlyremoved: 'Partly removed', sending: 'Sending',
 });
-const badgeOf = r => (r.stateKey === 'pc' && r.found ? 'On your Orba' : BADGE[r.stateKey] || '');
+// 'bass' is "is its part's sound now": "Lead now" on a Lead sound (BADGE.bass is the Bass words).
+const badgeOf = r => (r.stateKey === 'pc' && r.found ? 'On your Orba' : r.stateKey === 'bass' ? `${wordOf(partOf(r))} now` : BADGE[r.stateKey] || '');
 /** A cover tile's line under its name: note and size (the state is its badge). */
 const tileLine = r => [r.noteName, r.totalBytes ? mbText(r.totalBytes) : ''].filter(Boolean).join(' · ');
 function SOUNDS(c) {
@@ -1021,7 +1097,8 @@ function SOUNDS(c) {
   const cells = Array.from({ length: size }, (_, i) => {
     const r = on[i];
     if (!r) return null;
-    return { label: r.title, sub: soundSub(r), cls: WARN_KEYS.has(r.stateKey) ? 'warn' : '', badge: badgeOf(r), line: tileLine(r),
+    // part: the cover's colour (the part's own); lit: the badge light, on for the sound its part plays now.
+    return { label: r.title, sub: soundSub(r), cls: WARN_KEYS.has(r.stateKey) ? 'warn' : '', badge: badgeOf(r), line: tileLine(r), part: partOf(r), lit: r.stateKey === 'bass',
       aria: `${r.title}. ${sentence(r.state)}${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
       focused: r === tabRow, current: r === focusRow };
   });
@@ -1067,6 +1144,8 @@ const failedWords = row => FAILED_WHY_TEXT[row?.failedWhy] || FAILED_WHY_TEXT.er
  */
 export function soundPlan(sel, c) {
   const t = sel.title, app = sel.source !== 'connect', id = { id: sel.id };
+  // The sound's own part (a row with none is a Bass sound).
+  const w = wordOf(partOf(sel));
   const place = sel.stateKey === 'notfound' ? sel.recordKey || 'onorba' : sel.stateKey;
   const check = act(verifyLabel(t), 'addsound.verify', id);
   const hear = app ? (c.A.hearing ? act('Stop hearing', 'addsound.hearStop', null, { icon: 'stop' }) : act('Hear it on this PC', 'addsound.hearRow', id, { icon: 'play' })) : null;
@@ -1087,27 +1166,27 @@ export function soundPlan(sel, c) {
     // P2 check D: PARTIAL_TEXT says "Make it again under a new name" already, so the result line does not repeat it.
     case 'partial': text = PARTIAL_TEXT; break;
     // Simple screens (2026-12-07): a sound of this app has Hear it on this PC beside Use; a Connect sound keeps Check.
-    case 'onorba': text = checkedOn ? `Every file was checked ${checkedOn}.` : 'Every file was checked.'; main = act(`Use ${t} as my Bass…`, 'addsound.load', id); alt = hear || check; break;
+    case 'onorba': text = checkedOn ? `Every file was checked ${checkedOn}.` : 'Every file was checked.'; main = act(`Use ${t} as my ${w}…`, 'addsound.load', id); alt = hear || check; break;
     case 'bass': {
-      // After a swap (this sound kept as the Bass), the old Bass of My sounds can be removed from right here.
+      // After a swap (this sound kept as its part's sound), the old one of that part in My sounds can be removed from right here.
       const old = oldBassOffer(c, sel);
-      text = old ? `${t} is your Bass. ${old.title} is still on your Orba.` : `${t} is your Bass.`;
+      text = old ? `${t} is your ${w}. ${old.title} is still on your Orba.` : `${t} is your ${w}.`;
       main = hear || check; alt = null;
       if (old) return { place, text, main, alt, ans0: old.press, result };
       break;
     }
     case 'failed': {
       const on = isoDay(sel.failedAt);
-      text = `It did not work as your Bass${on ? ` on ${on}` : ''}: ${failedWords(sel)}. Do not load it again unless you are at your Orba.`;
+      text = `It did not work as your ${w}${on ? ` on ${on}` : ''}: ${failedWords(sel)}. Do not load it again unless you are at your Orba.`;
       main = check; alt = act(tryAgainLabel(t), 'addsound.tryAgain', id);
       break;
     }
     case 'failedbass': {
-      text = `It did not work as your Bass: ${failedWords(sel)}.`;
-      // B2: Put {before} back… when the last load was this one and it may run; else the stock Bass.
+      text = `It did not work as your ${w}: ${failedWords(sel)}.`;
+      // B2: Put {before} back… when the last load was this one and it may run; else the stock sound of its part.
       const ll = c.ll;
       const pb = ll && ll.id === sel.id && ll.bassBefore ? act(`Put ${ll.bassBefore} back…`, 'addsound.putBack') : null;
-      main = pb && !(typeof c.env.whyNot === 'function' && c.env.whyNot(pb.id)) ? pb : act('Use the stock Bass now…', 'addsound.stockNow');
+      main = pb && !(typeof c.env.whyNot === 'function' && c.env.whyNot(pb.id)) ? pb : act(`Use the stock ${w} now…`, 'addsound.stockNow');
       alt = check;
       break;
     }
@@ -1160,20 +1239,20 @@ const orbaStale = c => (c.A?.checklist?.auto || []).some(x => x.id === 'orba' &&
 /** P5 runs only with the engine's remove keys (env.whyNotKey); without them SOUND is part 1's, as before. */
 const removeOn = env => typeof env?.whyNotKey === 'function';
 /**
- * Simple screens (2026-12-07): after a swap (a load of this sound that was kept), the Bass before it, when it is one
- * of My sounds that can be removed now (its remove key is one of OPEN_KEYS), as { title, press }: Remove {old} from my
- * Orba… opens that sound's REMOVE screen (removeOld). null otherwise.
+ * Simple screens (2026-12-07): after a swap (a load of this sound that was kept), the sound of the same part before it,
+ * when it is one of My sounds that can be removed now (its remove key is one of OPEN_KEYS), as { title, press }: Remove
+ * {old} from my Orba… opens that sound's REMOVE screen (removeOld). null otherwise (also for a sound of another part).
  */
 export function oldBassOffer(c, sel) {
   const ll = c.ll;
   if (!ll || !sel || ll.id !== sel.id || ll.decision !== 'kept' || ll.backKind !== 'mine' || !ll.backRef || ll.backRef === sel.id) return null;
   const old = (c.A.mySounds || []).find(r => r.id === ll.backRef);
-  if (!old || !REMOVE_FROM.has(old.stateKey) || old.stateKey === 'bass' || old.stateKey === 'failedbass' || !removeOn(c.env)) return null;
+  if (!old || partOf(old) !== partOf(sel) || !REMOVE_FROM.has(old.stateKey) || old.stateKey === 'bass' || old.stateKey === 'failedbass' || !removeOn(c.env)) return null;
   const k = keyNow(c.env, 'addsound.remove', { id: old.id });
   if (!OPEN_KEYS.has(k?.key ?? null)) return null;
   return { title: old.title, press: wz(`Remove ${old.title} from my Orba…`, 'removeOld', { id: old.id }, { cls: 'danger' }) };
 }
-/** The places a Remove {t}… is offered from (bass and failedbass hide it: "pick another Bass first"). */
+/** The places a Remove {t}… is offered from (bass and failedbass hide it: "pick another Bass first", or Lead, Chord). */
 const REMOVE_FROM = new Set(['onorba', 'stopped', 'partial', 'failed', 'bass', 'failedbass']);
 /** The remove forms of a row: only the statement may be in ans0 there. */
 const REMOVE_FORMS = new Set(['removing', 'partlyremoved']);
@@ -1218,13 +1297,15 @@ export const heldBackText = t => `${t}’s settings file is already gone. First 
  * REFUSED's text by the refusal's key (SPEC 6.7, plan 4.3 and 4.4). Never a key, an 'internal: …' message or a file
  * name: subject is removeOutcomeOf's plain words. The over-refusals (4.4) say that the app keeps the sound to be safe.
  */
-export function refusedText(lr = {}, t = lr?.title || 'the sound') {
+export function refusedText(lr = {}, t = lr?.title || 'the sound', part = lr?.part) {
   const k = lr?.key ?? null, subject = lr?.subject || null;
+  // The removed sound's part (REFUSED passes the row's): its "pick another" words name that part.
+  const w = wordOf(part);
   if (lr?.outcome === 'heldBack') return heldBackText(t);
   switch (k) {
     case 'notStarted': return [sentence(lr.text) || 'Nothing was sent to your Orba.', sentence(lr.next)].filter(Boolean).join(' ');
-    case 'bassUnsure': return lr.hint === 'bassNotPlain' ? 'The name of your Bass now has letters the app cannot compare, so it cannot tell it apart from this sound. Pick another Bass first.'
-      : `The name of your Bass now starts like ${t}’s, so the app cannot tell them apart. Pick a Bass whose name does not start like ${t}’s.`;
+    case 'bassUnsure': return lr.hint === 'bassNotPlain' ? `The name of your ${w} now has letters the app cannot compare, so it cannot tell it apart from this sound. Pick another ${w} first.`
+      : `The name of your ${w} now starts like ${t}’s, so the app cannot tell them apart. Pick a ${w} whose name does not start like ${t}’s.`;
     case 'otherUnread': return `${removeKeyText(k, t, { subject })} To be safe, ${t} stays.`;
     case 'songUses': return `${subject || 'A song'} uses ${t}, or a sound with the same name. To be safe, ${t} stays.`;
     case 'songUnread': return `${removeKeyText(k, t, { subject })} To be safe, ${t} stays.`;
@@ -1234,7 +1315,7 @@ export function refusedText(lr = {}, t = lr?.title || 'the sound') {
       ? `Before and after the switch off and on, your Orba must play another Bass than ${t}. ${RESTART_DUE_TEXT}` : RESTART_DUE_TEXT;
     case 'restartState': return RESTART_STATE_TEXT;
     case 'internal': return ['The app stopped the remove: something in it was not as expected.', lr.mustList ? `Press List what is left of ${t}… to see what is still there.` : ''].filter(Boolean).join(' ');
-    default: return removeKeyText(k, t, { subject, hint: lr?.hint ?? null });
+    default: return removeKeyText(k, t, { subject, hint: lr?.hint ?? null, part: partOrBass(part) });
   }
 }
 /** The last remove of this row since the REMOVE place was opened (V.removeAfter, ms), or null. */
@@ -1298,7 +1379,7 @@ function REFUSED(c, sel, lr) {
   const t = sel.title;
   return {
     id: 'refused', key: 'refused', armKey: `refused:${sel.id}`, ...plainKicker('My sounds'), title: 'Nothing was removed',
-    text: refusedText(lr, t), main: wz(`Back to ${t}`, 'place', { place: 'sound' }), ans0: null, back: backTo('sound'), help: 'remove',
+    text: refusedText(lr, t, partOf(sel)), main: wz(`Back to ${t}`, 'place', { place: 'sound' }), ans0: null, back: backTo('sound'), help: 'remove',
   };
 }
 /**
@@ -1318,7 +1399,7 @@ function REMOVE_PLACE(c) {
       // REFUSED-AFTER-DELETES).
       if (!(Number(lr.deleted) > 0 || lr.mustList)) return REFUSED(c, sel, lr);
       const g = gated(SOUND(c), c.s, c.env);
-      return g.id === 'sound' && !g.result ? { ...g, result: refusedText(lr, sel.title), resultCls: 'warn' } : g;
+      return g.id === 'sound' && !g.result ? { ...g, result: refusedText(lr, sel.title, partOf(sel)), resultCls: 'warn' } : g;
     }
   }
   if (lr?.outcome === 'stopped' || REMOVE_FORMS.has(sel.recordKey || sel.stateKey)) return gated(SOUND(c), c.s, c.env);
@@ -1407,10 +1488,15 @@ function pick(c) {
   const fin = step4Side(rec);
   if (fin && V.skipFinish !== fin.args.id) return gated(FINISH(c, fin), s, env);
   if (V.place === 'files' || d.phase !== 'ready') return FILES(c);
+  // PART (step 2): until a part is chosen; a name that is one of My sounds has its own part. SEND's Back comes here.
+  if (V.place === 'part' || (!d.part && !(row && row.source))) return PART(c);
   if (V.place === 'edit' || !d.nameStem) return EDIT(c);
-  // Kept, and the Orba still plays it; put back (or another Bass since), and the Orba plays another one.
-  // Otherwise the row's own state says what is true now (a Bass changed later on the Sounds screen).
-  const playing = !!row && !!reportedBass(c) && norm(reportedBass(c)) === norm(row.title);
+  // The name is taken for the chosen part (a stock or library name, or the part's sound now): EDIT says so.
+  if (!row && d.part && typeof env.takenBy === 'function' && env.takenBy(d.nameStem, d.part)) return EDIT(c);
+  // Kept, and the Orba still plays it; put back (or another sound of its part since), and the Orba plays another one.
+  // Otherwise the row's own state says what is true now (its part's sound changed later on the Sounds screen).
+  const nowName = row ? reportedBass(c, partOf(row)) : '';
+  const playing = !!row && !!nowName && norm(nowName) === norm(row.title);
   if (ll && row && ll.id === row.id && ll.decision === 'kept' && playing) return DONEKEPT(c);
   // Put back (or "Use the stock Bass now"): DONEBACK names only the Bass the Orba reports, also when it
   // still reports this sound, so a Keep that was never confirmed is never claimed (DONEKEPT) for it.
@@ -1541,9 +1627,9 @@ function finish(X, c) {
 
 /**
  * The screen to show (§3.2): a pure function of the store, the view's own few choices (V) and env
- * { whyNot, isEnabled, selectedRow, claimed, takenBy, rangeText, flags, now }.
- * V: { place: 'flow'|'files'|'edit'|'sounds'|'sound'|'help', skipFinish, filter, page,
- * focusIdx, tried, listing, reading, fromList, soundFocus, helpTopic }.
+ * { whyNot, isEnabled, selectedRow, claimed, takenBy(stem, part), rangeText, rangeHz, tabPart, flags, now }.
+ * V: { place: 'flow'|'files'|'part'|'edit'|'sounds'|'sound'|'help', skipFinish, filter, page,
+ * focusIdx, tried, listing, reading, fromList, soundFocus, partFocus, helpTopic }.
  */
 export function screenFor(s = {}, V = {}, env = {}) {
   const c = ctxOf(s, V, env);

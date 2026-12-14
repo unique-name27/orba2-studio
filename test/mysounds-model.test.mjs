@@ -27,8 +27,11 @@ const ORBA_NEW = Object.freeze({ ok: false, detail: 'Not listed yet.' });
 // ---- fixtures ---------------------------------------------------------------------------------------
 const row = (o = {}) => ({ id: ID, source: 'app', title: 'Bass1', stateKey: 'onorba', state: 'On your Orba', noteName: 'A1', count: 9, totalBytes: 1_000_000, createdAt: '2026-11-30T10:00:00Z', ...o });
 const connectRow = (o = {}) => ({ id: CONNECT_ID, source: 'connect', title: 'Boomy', fileName: 'Boomy.artipreset', stateKey: 'connect', state: 'Made in Artiphon Connect', noteName: 'E1', count: 10, totalBytes: 800_000, ...o });
-const READY = (o = {}) => ({ phase: 'ready', name: 'Bass1', nameStem: 'Bass1', shift: 0, error: null,
-  analysis: { f0: 55, rootNote: 33, seconds: 2, noteName: 'A1', cappedFrom: null }, source: { name: 'Bass1.wav', size: 192_044, seconds: 2 }, ...o });
+// R2: a ready draft whose part is chosen (Bass); PART_DRAFT is one before its part is chosen (the PART screen).
+const READY = (o = {}) => ({ phase: 'ready', name: 'Bass1', nameStem: 'Bass1', shift: 0, error: null, part: 'bass',
+  analysis: { f0: 55, rootNote: 33, seconds: 2, noteName: 'A1', cappedFrom: null, parts: ['bass', 'lead', 'chord'] }, source: { name: 'Bass1.wav', size: 192_044, seconds: 2 }, ...o });
+/** A ready draft of a note (f0) before its part is chosen. 440 Hz is 6 sound files: too high for Bass (8 to 10). */
+const PART_DRAFT = (f0 = 55, o = {}) => READY({ part: null, name: 'Wob', nameStem: 'Wob', analysis: { f0, rootNote: Math.round(69 + 12 * Math.log2(f0 / 440)), seconds: 2, noteName: f0 === 440 ? 'A4' : 'A1', cappedFrom: null }, ...o });
 
 /**
  * One fixture: { s, V, env }. why: { [action id]: reason } (or a function returning a reason or
@@ -77,7 +80,7 @@ function fx({ device = {}, addSound = {}, V = {}, why = {}, pf = {}, env = {}, r
       const r = rows.find(x => E.norm(x.title) === k);
       return r ? { name: r.title, stopped: r.stateKey === 'stopped', stateKey: r.stateKey } : null;
     },
-    rangeText: 'F#0 to F#3', flags: {}, now: NOW, ...env,
+    rangeText: 'F#0 to F#3', rangeHz: 'about 23 to 180 Hz', flags: {}, now: NOW, ...env,
   };
   return { s, V: { place: 'flow', ...V }, env: out };
 }
@@ -97,9 +100,9 @@ const CASES = [
   // 4.5 gates, on SEND (a send needs every automatic check and the `orba` item). Simple screens (2026-12-07): the four
   // things are never a screen of their own (the first confirm asks them), and there is no Ready line.
   { name: 'send, the four things not asked yet', f: () => SENDING({ pf: { ticked: false } }), want: { key: 'send', main: 'addsound.send|Put Bass1 on my Orba…', back: 'wz:place|Back', report: false },
-    more: sc => { assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.facts || '', ''); } },
+    more: sc => { assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.facts || '', ''); } },
   { name: 'orbawait-usb', f: () => SENDING({ device: { status: 'disconnected' } }), want: { key: 'orbawait-usb', main: null, alt: 'addsound.hear|Hear it on this PC', back: 'wz:place|Back', report: true },
-    more: sc => { assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.title, 'Plug in your Orba'); assert.equal(sc.result, '', 'the text says it already'); assert.equal(sc.focus, 'frame'); assert.equal(sc.enter, 'where'); } },
+    more: sc => { assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.title, 'Plug in your Orba'); assert.equal(sc.result, '', 'the text says it already'); assert.equal(sc.focus, 'frame'); assert.equal(sc.enter, 'where'); } },
   { name: 'orbawait-control', f: () => SENDING({ device: { mode: 'observe', modeReason: 'the Orba is busy' } }), want: { key: 'orbawait-control', main: null, report: true },
     more: sc => { assert.equal(sc.title, 'Waiting for the Orba'); assert.equal(sc.text, 'Read-only right now: the Orba is busy. This screen goes on by itself when control is back.'); assert.equal(sc.result, ''); } },
   { name: 'orbawait-control, restart', f: () => SENDING({ device: { mode: 'observe', modeReason: 'no control' }, pf: { restartForControl: true } }), want: { key: 'orbawait-control', main: null, report: true },
@@ -121,7 +124,7 @@ const CASES = [
   // B1: the Orba was not listed yet (or it changed): the read-only listing is this screen's Main.
   { name: 'orbawait-orba', f: () => SENDING({ pf: { orba: ORBA_NEW } }), want: { key: 'orbawait-orba', main: `addsound.listOrba|${E.LIST_ORBA_LABEL}`, alt: 'addsound.hear|Hear it on this PC', back: 'wz:place|Back', report: true },
     more: sc => { assert.equal(sc.title, 'List what is on your Orba first'); assert.equal(sc.text, E.ORBA_WHY); assert.equal(sc.result, '', 'the text says the reason once');
-      assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.help, 'update'); assert.equal(sc.focus, 'main'); assert.equal(sc.enter, 'main'); assert.equal(sc.main.why, null, 'the listing needs no `orba` item');
+      assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.help, 'update'); assert.equal(sc.focus, 'main'); assert.equal(sc.enter, 'main'); assert.equal(sc.main.why, null, 'the listing needs no `orba` item');
       assert.equal(sc.main.confirm, undefined, 'the engine asks first (its own confirm), not the view'); } },
   { name: 'orbawait-orba, on one sound', f: () => fx({ addSound: { mySounds: [row()], selected: ID }, V: { place: 'sound' }, pf: { orba: { ok: false, detail: 'Changed since 1 Dec 2026.' } } }),
     want: { key: 'orbawait-orba', main: `addsound.listOrba|${E.LIST_ORBA_LABEL}`, back: 'wz:place|Back', report: true },
@@ -131,8 +134,8 @@ const CASES = [
     more: sc => assert.equal(sc.main.why, 'Wait until the current job on the Orba finishes.', 'Main keeps its dimmed look with the reason') },
   // 4.4 adding a sound
   { name: 'files (Starter sounds first)', f: () => fx(), want: { key: 'files', main: 'wz:useRow|Use Saw bass A1', alt: null, ans0: null, ans1: null, back: 'wz:place|Back', report: false },
-    more: sc => { assert.equal(sc.kicker, 'New sound 1 of 3 · Starter sounds, page 1 of 1'); assert.equal(sc.list.filter, 'starter'); assert.equal(sc.list.cells.filter(Boolean).length, 4);
-      assert.equal(sc.facts, 'Pick one low note that rings for 1 to 5 seconds, like a bass note. Not songs, drums or talking.'); assert.equal(sc.help, 'pick');
+    more: sc => { assert.equal(sc.kicker, 'New sound 1 of 4 · Starter sounds, page 1 of 1'); assert.equal(sc.list.filter, 'starter'); assert.equal(sc.list.cells.filter(Boolean).length, 4);
+      assert.equal(sc.facts, 'Pick one clear note that rings for 1 to 5 seconds. Not songs, drums or talking.', 'R2: part-neutral (the part is chosen next)'); assert.equal(sc.help, 'pick');
       assert.equal(sc.list.cells[0].sub, 'Made by the app · note A1 · 2 s'); assert.equal(sc.list.cells[1].sub, 'Made by the app · note E1 · 2 s'); assert.equal(sc.list.cells[2].sub, 'Made by the app · note C2 · 1.5 s');
       // D8 (SPEC 4.4): Back goes to My sounds; no Windows file picker.
       assert.deepEqual(sc.back.args, { place: 'sounds' }); assert.equal(sc.alt, null); } },
@@ -154,22 +157,63 @@ const CASES = [
       assert.match(sc.list.cells[0].sub, /^In Downloads · 1\.5 s · 0\.1 MB · /); assert.match(sc.list.cells[0].aria, /^Bass pluck A1, in Downloads, 1\.5 s, 0\.1 MB, /, 'F16: the place and line 2\'s facts'); } },
   { name: 'files, a dropped file could not be read', f: () => fx({ addSound: { draft: { phase: 'error', source: { name: 'song.mp3' }, error: 'This file could not be read as audio.' } } }),
     want: { key: 'files', report: false }, more: sc => { assert.equal(sc.facts, 'song.mp3: This file could not be read as audio.'); assert.equal(sc.factsCls, 'warn'); } },
+  // R2 (DESIGN C1, ADDENDUM 4): PART, step 2 of 4. One square cell per part the note fits; a part that does not fit is
+  // not there (never greyed); Main names the part; Back goes to the file list.
+  { name: 'part, a low note: Bass, Lead and Chord', f: () => fx({ addSound: { draft: PART_DRAFT(55) } }),
+    want: { key: 'part', main: 'wz:partPick|Make it a Bass sound', alt: 'addsound.hear|Hear it on this PC', ans0: null, ans1: null, back: 'wz:place|Back', report: false },
+    more: sc => { assert.equal(sc.id, 'part'); assert.equal(sc.kicker, 'New sound 2 of 4 · Wob'); assert.equal(sc.title, 'Which part is Wob for?');
+      assert.deepEqual(sc.steps.map(x => x.cls), ['done', 'now', '', '']);
+      assert.deepEqual(sc.list.cells.map(x => x.label), ['Bass', 'Lead', 'Chord']);
+      assert.deepEqual(sc.list.cells.map(x => x.wz), ['partPick', 'partPick', 'partPick']);
+      assert.deepEqual(sc.list.cells.map(x => x.args), [{ part: 'bass' }, { part: 'lead' }, { part: 'chord' }]);
+      assert.deepEqual(sc.list.cells.map(x => x.part), ['bass', 'lead', 'chord'], 'the view colours each cover by its part');
+      // Lead and Chord: no sound of either was ever loaded from this app, so never "tried".
+      assert.deepEqual(sc.list.cells.map(x => x.sub), ['Low notes, one at a time', 'New. Not tried on an Orba yet', 'New. Not tried on an Orba yet']);
+      assert.ok(sc.list.cells.every(x => !x.why && !x.gone), 'nothing greyed or hidden');
+      assert.deepEqual(sc.list.cells.map(x => !!x.focused), [true, false, false]);
+      assert.deepEqual(sc.main.args, { part: 'bass' });
+      assert.deepEqual(sc.back.args, { place: 'files' });
+      assert.equal(sc.facts, 'A sound is made for one part. For another part, make it again from the same file.');
+      assert.equal(sc.help, 'pick'); assert.equal(sc.focus, 'main'); assert.equal(sc.enter, 'main');
+      assert.equal(sc.sayLine, 'Which part is Wob for? Bass. Press Enter to make it a Bass sound.'); } },
+  { name: 'part, a 440 Hz note: only Lead and Chord', f: () => fx({ addSound: { draft: PART_DRAFT(440) } }),
+    want: { key: 'part', main: 'wz:partPick|Make it a Lead sound', back: 'wz:place|Back', report: false },
+    more: sc => { assert.deepEqual(sc.list.cells.map(x => x.label), ['Lead', 'Chord'], 'Bass is absent, not greyed');
+      assert.equal(sc.list.cells.length, 2);
+      assert.equal(sc.facts, 'A sound is made for one part. For another part, make it again from the same file. Too high for Bass: Bass sounds are made from F#0 to F3.'); } },
+  { name: 'part, the Sounds tab is Chord', f: () => fx({ addSound: { draft: PART_DRAFT(55) }, env: { tabPart: () => 'chord' } }),
+    want: { key: 'part', main: 'wz:partPick|Make it a Chord sound', report: false },
+    more: sc => assert.deepEqual(sc.list.cells.map(x => !!x.focused), [false, false, true]) },
+  { name: 'part, the Sounds tab is Bass but the note is too high for it', f: () => fx({ addSound: { draft: PART_DRAFT(440) }, env: { tabPart: () => 'bass' } }),
+    want: { key: 'part', main: 'wz:partPick|Make it a Lead sound', report: false } },
+  { name: 'part, the keyboard is on Chord', f: () => fx({ addSound: { draft: PART_DRAFT(440) }, V: { partFocus: 'chord' } }),
+    want: { key: 'part', main: 'wz:partPick|Make it a Chord sound', report: false } },
+  { name: 'part, back from SEND (a part is chosen)', f: () => fx({ addSound: { draft: READY({ part: 'lead' }) }, V: { place: 'part' } }),
+    want: { key: 'part', main: 'wz:partPick|Make it a Lead sound', back: 'wz:place|Back', report: false },
+    more: sc => assert.equal(sc.kicker, 'New sound 2 of 4 · Bass1') },
+  { name: 'part, the first-time checks say a part was tried, or did not work', f: () => fx({ addSound: { draft: PART_DRAFT(55) }, env: { firstFor: () => false, firstFailed: p => p === 'chord' } }),
+    want: { key: 'part', report: false },
+    more: sc => assert.deepEqual(sc.list.cells.map(x => x.sub), ['Low notes, one at a time', 'The tune, one note at a time', 'Did not work on your Orba last time']) },
   { name: 'edit', f: () => fx({ addSound: { draft: READY() }, V: { place: 'edit' } }), want: { key: 'edit', main: 'wz:editDone|Done', alt: 'addsound.hear|Hear it on this PC', back: null, report: false },
     // A usable name: the automatic focus is Done (I, X and Esc work); the box only when a name must be typed.
-    more: sc => { assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.focus, 'main'); assert.equal(sc.esc, 'done'); assert.equal(sc.result, 'Saved as: Bass1.'); assert.equal(sc.editOk, true);
+    more: sc => { assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.focus, 'main'); assert.equal(sc.esc, 'done'); assert.equal(sc.result, 'Saved as: Bass1.'); assert.equal(sc.editOk, true);
       assert.equal(sc.text, 'Note A1 (55.0 Hz), as detected. The Orba shows the name: letters and numbers only, up to 9.');
       assert.deepEqual(sc.extras.map(x => x.label || x.kind), ['input', 'Note lower', 'Note higher', 'Detected note']); } },
   { name: 'edit, hearing, shifted, a cut name', f: () => fx({ addSound: { draft: READY({ name: 'Bass1 Long Name', nameStem: 'Bass1Long', shift: -2 }), hearing: true }, V: { place: 'edit' } }),
     want: { key: 'edit', main: 'wz:editDone|Done', alt: 'addsound.hearStop|Stop hearing', report: false },
     more: sc => { assert.equal(sc.result, 'Only the first 9 letters and numbers are kept.'); assert.match(sc.text, /^Note A1 \(55\.0 Hz\), 2 semitones lower than detected\./); } },
   { name: 'edit, a name taken by another Bass', f: () => fx({ addSound: { draft: READY({ name: 'Epic', nameStem: 'Epic' }) }, V: { place: 'edit' } }), want: { key: 'edit', report: false },
-    more: sc => { assert.equal(sc.result, 'There is already a Bass sound called Epic. Pick another name.'); assert.equal(sc.resultCls, 'warn'); assert.equal(sc.editOk, false); } },
+    more: sc => { assert.equal(sc.result, 'There is already a sound called Epic. Pick another name.'); assert.equal(sc.resultCls, 'warn'); assert.equal(sc.editOk, false);
+      assert.equal(sc.extras[0].aria, 'Name for the new sound'); } },
+  // R2: after PART, a name taken for the chosen part goes to EDIT (never SEND with a refused Main).
+  { name: 'edit, the name is taken for the chosen part', f: () => fx({ addSound: { draft: READY({ name: 'Epic', nameStem: 'Epic' }) } }), want: { key: 'edit', report: false },
+    more: sc => { assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.result, 'There is already a sound called Epic. Pick another name.'); } },
   { name: 'edit, no stem', f: () => fx({ addSound: { draft: READY({ name: 'tmp', nameStem: '' }) } }), want: { key: 'edit', report: false },
     more: sc => { assert.equal(sc.result, 'Use letters or numbers (not “tmp”).'); assert.equal(sc.editOk, false); assert.equal(sc.focus, 'input', 'a name must be typed'); } },
   { name: 'edit, a Connect sound has that name', f: () => fx({ addSound: { draft: READY({ name: 'Boomy', nameStem: 'Boomy' }), mySounds: [connectRow()] } }), want: { key: 'edit', report: false },
     more: sc => { assert.equal(sc.result, 'Type another name.'); assert.equal(sc.resultCls, 'warn'); assert.equal(sc.editOk, false); } },
   { name: 'send', f: () => fx({ addSound: { draft: READY() } }), want: { key: 'send', main: 'addsound.send|Put Bass1 on my Orba…', alt: 'addsound.hear|Hear it on this PC', ans0: null, ans1: null, back: 'wz:place|Back', report: false },
-    more: sc => { assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.title, 'Put Bass1 on your Orba'); assert.deepEqual(sc.back.args, { place: 'files' });
+    more: sc => { assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.title, 'Put Bass1 on your Orba'); assert.deepEqual(sc.back.args, { place: 'part' }, 'R2: Back goes to PART');
       assert.equal(sc.text, 'Note A1 (55.0 Hz), 2.0 s of sound. The app saves it on this PC, sends every file to the Orba, reads each one back, then uses it as your Bass so you can try it.');
       assert.equal(sc.result, 'Name Bass1 · note A1 · 2.0 s'); assert.equal(sc.extras[0].label, 'Change name or note'); assert.deepEqual(sc.extras[0].args, { place: 'edit' });
       assert.equal(sc.facts || '', ''); assert.equal(sc.help, 'pick'); } },
@@ -189,10 +233,10 @@ const CASES = [
     job: { phase: 'idle', kind: 'install', current: { id: ID, title: 'Bass1' }, error: { text: 'Sending Bass1 stopped early.', next: 'Press Finish sending.' } } } }),
     want: { key: 'send-stopped', report: false }, more: sc => { assert.equal(sc.result, 'Sending Bass1 stopped early. Press Finish sending.'); assert.equal(sc.resultCls, 'bad'); } },
   { name: 'use', f: () => fx({ addSound: { draft: READY(), mySounds: [row()] } }), want: { key: 'use', main: 'addsound.load|Use Bass1 as my Bass…', alt: 'wz:later|Do it later', back: null, report: false },
-    more: sc => { assert.deepEqual(sc.main.args, { id: ID }); assert.equal(sc.kicker, 'New sound 3 of 3'); assert.equal(sc.result, 'Your Bass sound now: Epic.'); assert.equal(sc.facts || '', ''); } },
+    more: sc => { assert.deepEqual(sc.main.args, { id: ID }); assert.equal(sc.kicker, 'New sound 4 of 4'); assert.equal(sc.result, 'Your Bass sound now: Epic.'); assert.equal(sc.facts || '', ''); } },
   { name: 'decide', f: () => fx({ device: { state: { bassName: 'Bass1' } }, addSound: { draft: READY(), mySounds: [row({ stateKey: 'bass', state: 'Your Bass sound now' })], lastLoad: LOAD_LL(), backWay: 'putBack' } }),
     want: { key: 'decide', main: 'addsound.say|Say what to do', ans0: 'addsound.putBack|Put Epic back…', ans1: 'addsound.keep|Keep Bass1…', alt: null, back: null, report: true },
-    more: sc => { assert.equal(sc.kicker, 'New sound 3 of 3'); assert.equal(sc.title, 'Bass1 is your Bass now'); assert.equal(sc.result, 'If you close the app before you decide, it asks first.');
+    more: sc => { assert.equal(sc.kicker, 'New sound 4 of 4'); assert.equal(sc.title, 'Bass1 is your Bass now'); assert.equal(sc.result, 'If you close the app before you decide, it asks first.');
       assert.equal(sc.text, 'Play a few notes to try it. Then keep it, or put Epic back. Decide before you switch the Orba off.'); assert.equal(sc.esc, 'say');
       assert.equal(sc.escSay, 'Choose: keep Bass1, or Put Epic back.'); assert.equal(sc.sounds, null, 'refused: gone, not dimmed (F2)'); assert.equal(sc.spots.sounds, null); } },
   { name: 'decide-wait', f: () => fx({ device: { state: { bassName: 'Bass1' } }, addSound: { mySounds: [row({ stateKey: 'bass' })], lastLoad: LOAD_LL({ at: NOW - 1000 }), backWay: 'putBack' } }),
@@ -232,7 +276,7 @@ const CASES = [
   // 4.4 jobs and stops
   { name: 'run-send', f: () => fx({ addSound: { draft: READY(), mySounds: [STOPPED_ROW()], job: { phase: 'sending', kind: 'install', current: { id: ID, title: 'Bass1' }, progress, stopRequested: false } } }),
     want: { key: 'run-send', main: null, alt: null, ans0: null, ans1: null, back: null, report: false },
-    more: sc => { assert.equal(bt(sc.spots.stop), 'addsound.stop|Stop after this file'); assert.equal(sc.kicker, 'New sound 2 of 3'); assert.equal(sc.title, 'Sending Bass1 to your Orba');
+    more: sc => { assert.equal(bt(sc.spots.stop), 'addsound.stop|Stop after this file'); assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.title, 'Sending Bass1 to your Orba');
       assert.equal(sc.focus, 'frame'); assert.equal(sc.enter, 'where'); assert.equal(sc.spots.sounds, null, 'refused: gone (F2)'); assert.equal(sc.progress.line, '40 %, about 1 minute left');
       assert.equal(M.where(sc, {}, {}), 'Sending Bass1 to your Orba. 40 %, about 1 minute left. Press Esc to stop after this file.'); } },
   { name: 'run-stopping', f: () => fx({ addSound: { job: { phase: 'sending', kind: 'install', current: { id: ID, title: 'Bass1' }, progress, stopRequested: true } } }),
@@ -240,9 +284,9 @@ const CASES = [
     more: sc => { assert.equal(sc.spots.stop, null, 'refused once pressed: gone, never dimmed (the text says it is stopping)'); assert.equal(sc.stop, null);
       assert.equal(M.where(sc, {}, {}), `Sending Bass1 to your Orba. 40 %, about 1 minute left. ${E.STOP_TEXT}`); assert.equal(sc.kicker, 'My sounds'); assert.equal(sc.text, 'Stopping after this file. Keep the Orba plugged in.'); } },
   { name: 'run-save', f: () => fx({ addSound: { draft: READY(), job: { phase: 'saving', kind: 'install', current: { title: 'Bass1' } } } }), want: { key: 'run-save', main: null, report: false },
-    more: sc => { assert.equal(sc.title, 'Saving Bass1 on this PC'); assert.equal(sc.spots.stop, null, 'Stop only while sending'); assert.equal(sc.kicker, 'New sound 2 of 3', 'the draft\'s own job, before its row is listed'); } },
+    more: sc => { assert.equal(sc.title, 'Saving Bass1 on this PC'); assert.equal(sc.spots.stop, null, 'Stop only while sending'); assert.equal(sc.kicker, 'New sound 3 of 4', 'the draft\'s own job, before its row is listed'); } },
   { name: 'run-load', f: () => fx({ addSound: { draft: READY(), mySounds: [row()], job: { phase: 'loading', kind: 'load', current: { id: ID, title: 'Bass1' }, progress } } }), want: { key: 'run-load', main: null, report: false },
-    more: sc => { assert.equal(sc.kicker, 'New sound 3 of 3'); assert.equal(sc.title, 'Loading Bass1 on your Orba'); } },
+    more: sc => { assert.equal(sc.kicker, 'New sound 4 of 4'); assert.equal(sc.title, 'Loading Bass1 on your Orba'); } },
   { name: 'run-check', f: () => fx({ addSound: { job: { phase: 'checking', kind: 'check' } } }), want: { key: 'run-check', main: null, report: false },
     more: sc => { assert.equal(sc.title, 'Checking the Orba'); assert.equal(sc.text, 'It only reads. Nothing is written. If it answers, sending and loading are on again.'); } },
   { name: 'run-list', f: () => fx({ addSound: { job: { phase: 'listing', kind: 'list' } } }), want: { key: 'run-list', main: null, alt: null, ans0: null, ans1: null, back: null, report: false },
@@ -310,7 +354,7 @@ const CASES = [
   { name: 'help', f: () => SENDING({ V: { place: 'help' } }), want: { key: 'help', main: 'wz:place|Back to Put Bass1 on your Orba', alt: null, back: 'wz:place|Back', report: true },
     more: sc => { assert.equal(sc.kicker, 'Help · 1 of 11'); assert.equal(sc.title, 'What to do now'); assert.equal(sc.focus, 'helpbox'); assert.equal(sc.result, '');
       assert.equal(sc.spots.help, null, 'G3: Help on Help is gone'); assert.deepEqual(sc.extras.map(x => x.label), ['Previous topic', 'Next topic'], 'P1: no Start the setup again');
-      assert.deepEqual(sc.extras.map(x => x.args?.key ?? null), ['keys', 'pick']); assert.ok(sc.helpText.startsWith('New sound 2 of 3. Put Bass1 on your Orba.'), sc.helpText); } },
+      assert.deepEqual(sc.extras.map(x => x.args?.key ?? null), ['keys', 'pick']); assert.ok(sc.helpText.startsWith('New sound 3 of 4. Put Bass1 on your Orba.'), sc.helpText); } },
   { name: 'help over a send', f: () => fx({ V: { place: 'help', helpTopic: 'stop' }, addSound: { job: { phase: 'sending', kind: 'install', current: { title: 'Bass1' }, progress } } }),
     want: { key: 'help-stop', main: 'wz:place|Back to Sending Bass1 to your Orba', back: 'wz:place|Back', report: true },
     more: sc => { assert.equal(sc.result, 'Waiting for you: Sending Bass1 to your Orba. My sounds opens when the send ends.'); assert.equal(sc.resultCls, 'warn'); assert.equal(bt(sc.spots.stop), 'addsound.stop|Stop after this file');
@@ -337,7 +381,7 @@ test('model matrix: every screen card of the redesign, with its key, buttons and
   }
   // Every screen id and variant of the cards is in the matrix.
   const keys = new Set(ALL().map(x => x.sc.key));
-  for (const k of ['files', 'files-looking', 'files-empty', 'files-reading', 'edit', 'send', 'send-stopped', 'send-pc', 'use', 'decide', 'decide-wait', 'decide-stock', 'donekept', 'doneback', 'soundfailed', 'finish',
+  for (const k of ['files', 'files-looking', 'files-empty', 'files-reading', 'part', 'edit', 'send', 'send-stopped', 'send-pc', 'use', 'decide', 'decide-wait', 'decide-stock', 'donekept', 'doneback', 'soundfailed', 'finish',
     'orbawait-usb', 'orbawait-control', 'orbawait-battery', 'orbawait-connect', 'orbawait-busy', 'orbawait-backup', 'orbawait-space', 'orbawait-orba',
     'run-send', 'run-save', 'run-load', 'run-check', 'run-list', 'run-stopping', 'stop-wait', 'stop-unplug', 'stop-check', 'stop-restart', 'sounds', 'sounds-empty', 'sound', 'help', 'nostart']) {
     assert.ok(keys.has(k), k);
@@ -347,7 +391,7 @@ test('model matrix: every screen card of the redesign, with its key, buttons and
   // Simple screens (2026-12-07): the four things are never a screen of their own.
   assert.ok(!keys.has('checklist'));
   const ids = new Set(ALL().map(x => x.sc.id));
-  assert.deepEqual([...ids].sort(), ['decide', 'donekept', 'doneback', 'edit', 'files', 'finish', 'help', 'nostart', 'orbawait', 'run', 'send', 'sound', 'sounds', 'soundfailed', 'stop', 'use'].sort());
+  assert.deepEqual([...ids].sort(), ['decide', 'donekept', 'doneback', 'edit', 'files', 'finish', 'help', 'nostart', 'orbawait', 'part', 'run', 'send', 'sound', 'sounds', 'soundfailed', 'stop', 'use'].sort());
 });
 
 // ---- the invariants, on every fixture ------------------------------------------------------------
@@ -463,9 +507,9 @@ test('invariant 8: gated() turns a refused forward step into the screen that say
     assert.ok(failing.includes(id), id);
     const sc = screenOf(f);
     assert.equal(sc.key, `orbawait-${id}`, id);
-    assert.equal(sc.kicker, 'New sound 2 of 3', id);
+    assert.equal(sc.kicker, 'New sound 3 of 4', id);
     // The same through gated() itself, on a card that is not refused.
-    const X = { id: 'send', key: 'send', kicker: 'New sound 2 of 3', title: 'Put Bass1 on your Orba', main: { label: 'Put Bass1 on my Orba…', id: 'addsound.send' } };
+    const X = { id: 'send', key: 'send', kicker: 'New sound 3 of 4', title: 'Put Bass1 on your Orba', main: { label: 'Put Bass1 on my Orba…', id: 'addsound.send' } };
     assert.equal(M.gated(X, f.s, f.env).key, `orbawait-${id}`, id);
   }
   // 4.5: the `orba` item guards send, resume, load and verify; never the listing itself, nor the way back
@@ -485,11 +529,11 @@ test('invariant 8: gated() turns a refused forward step into the screen that say
   assert.equal(SENDING({ device: { state: { battery: 30 } }, pf: { orba: ORBA_NEW } }).env.whyNot('addsound.listOrba'), null, 'battery');
   // A load's battery reason ends in "Or use the stock Bass now.": still the battery screen.
   const low = fx({ device: { state: { battery: 30 } } });
-  const X = { id: 'use', key: 'use', kicker: 'New sound 3 of 3', main: { label: 'Use Bass1 as my Bass…', id: 'addsound.load', args: { id: ID } } };
+  const X = { id: 'use', key: 'use', kicker: 'New sound 4 of 4', main: { label: 'Use Bass1 as my Bass…', id: 'addsound.load', args: { id: ID } } };
   assert.equal(M.gated(X, low.s, { ...low.env, whyNot: () => E.loadBatteryWhy(low.s) }).key, 'orbawait-battery');
   // Simple screens (2026-12-07): the tick alone stops nothing (the confirm asks the four things).
   const tick = fx({ pf: { ticked: false } });
-  const Y = { id: 'send', key: 'send', kicker: 'New sound 2 of 3', steps: [{ cls: 'done' }], back: { label: 'Back', wz: 'place', args: { place: 'files' } }, main: { label: 'Put Bass1 on my Orba…', id: 'addsound.send' } };
+  const Y = { id: 'send', key: 'send', kicker: 'New sound 3 of 4', steps: [{ cls: 'done' }], back: { label: 'Back', wz: 'place', args: { place: 'files' } }, main: { label: 'Put Bass1 on my Orba…', id: 'addsound.send' } };
   assert.equal(M.gated(Y, tick.s, tick.env), Y);
   // Any other reason: the same screen, Main refused, and the reason is the result line.
   const other = M.gated(Y, tick.s, { ...tick.env, whyNot: () => 'This name is used by another Bass sound.' });
@@ -817,11 +861,11 @@ test('after-fix: USE says the Bass the Orba plays now; one button per (id, args)
   assert.equal(failed.main.why, 'Wait a moment.'); assert.equal(failed.main.gone, true);
   // The spoken line of the listing's gate: the reason once, then what Enter does, then Alt.
   const f = CASES.find(c => c.name === 'orbawait-orba').f();
-  assert.equal(M.where(screenOf(f), f.s, f.env), `New sound 2 of 3. List what is on your Orba first. ${E.ORBA_WHY} Press Enter for List what is on my Orba. Or press Hear it on this PC.`);
+  assert.equal(M.where(screenOf(f), f.s, f.env), `New sound 3 of 4. List what is on your Orba first. ${E.ORBA_WHY} Press Enter for List what is on my Orba. Or press Hear it on this PC.`);
   const mock = fx({ addSound: { draft: READY() }, env: { flags: { mock: true } } });
   const msc = screenOf(mock);
   assert.equal(msc.mock, true);
-  assert.ok(M.where(msc, mock.s, mock.env).startsWith('Simulated Orba. New sound 2 of 3. Put Bass1 on your Orba.'));
+  assert.ok(M.where(msc, mock.s, mock.env).startsWith('Simulated Orba. New sound 3 of 4. Put Bass1 on your Orba.'));
   const refused = fx({ addSound: { draft: READY() }, why: { 'addsound.send': 'Choose a sound first.' } });
   // The reason is the result line already: said once.
   assert.match(M.where(screenOf(refused), refused.s, refused.env), / Choose a sound first\. Enter does nothing yet\. Or press Hear it on this PC\.$/);
@@ -1245,10 +1289,10 @@ test('fix: the where line says a file that could not be read (FILES) and never s
   }
 });
 
-test('fix: RUN says "New sound 2 of 3" while the draft is saved, before its row is listed', () => {
+test('fix: RUN says "New sound 3 of 4" while the draft is saved, before its row is listed', () => {
   const sc = screenOf(fx({ addSound: { draft: READY(), job: { phase: 'saving', kind: 'install', current: { id: ID, title: 'Bass1' } } } }));
   assert.equal(sc.key, 'run-save');
-  assert.equal(sc.kicker, 'New sound 2 of 3');
+  assert.equal(sc.kicker, 'New sound 3 of 4');
   // Another sound's send from My sounds stays "My sounds".
   const other = screenOf(fx({ addSound: { draft: READY(), job: { phase: 'saving', kind: 'install', current: { id: ID2, title: 'Deep' } } } }));
   assert.equal(other.kicker, 'My sounds');
@@ -1322,10 +1366,10 @@ test('step 11: FILES offers all six filters as one radio group; a folder shows i
   assert.deepEqual(M.fileRows({ filter: 'music', listing: { music: { files: mixed } } }).rows.map(r => r.name), ['New short', 'Old short', 'Song', 'Mid wav', 'Long']);
   // Big files the main process left out are named in the kicker.
   const big = screenOf(fx({ V: { filter: 'downloads', listing: { downloads: { files: someFiles(2), skippedBig: 2 } } } }));
-  assert.equal(big.kicker, 'New sound 1 of 3 · Downloads, page 1 of 1 · 2 big files not shown');
+  assert.equal(big.kicker, 'New sound 1 of 4 · Downloads, page 1 of 1 · 2 big files not shown');
   // Paging: 4 a page, the pager only where it can be used; Main follows the cell.
   const paged = V => screenOf(fx({ V: { filter: 'downloads', listing: { downloads: { files: someFiles(6) } }, ...V } }));
-  assert.equal(paged({}).kicker, 'New sound 1 of 3 · Downloads, page 1 of 2');
+  assert.equal(paged({}).kicker, 'New sound 1 of 4 · Downloads, page 1 of 2');
   assert.deepEqual(paged({ page: 1 }).list.cells.map(c => c?.label ?? null), ['Low4', 'Low5', null, null]);
   assert.equal(paged({ page: 1, focusIdx: 1 }).main.label, 'Use Low5');
   assert.deepEqual(M.gridMove(3, 'ArrowDown', { count: 4, page: 0, pages: 2 }), { idx: 1, page: 1 }, 'down from the bottom row: the next page');
@@ -1621,6 +1665,13 @@ test('step 12: My sounds (MINE, SPEC 4.1) lists 4 rows a page; Main adds a sound
   const parts = screenOf(fx({ device: { state: { drumName: 'Kit', bassName: 'Bass1', chordName: 'Pad', leadName: 'Saw' } }, addSound: { mySounds: FIVE() }, V: { place: 'sounds' } }));
   assert.equal(parts.list.count, 'On your Orba now: Drum Kit · Bass Bass1 (yours) · Chord Pad · Lead Saw.');
   assert.equal(M.partLine({ device: { state: { bassName: 'Epic' } }, addSound: { mySounds: FIVE() } }), 'On your Orba now: Drum not read yet · Bass Epic · Chord not read yet · Lead not read yet.');
+  // R2: "(yours)" on any part whose sound now is one of My sounds of that part; never on Drum.
+  const leadRow = row({ id: 'Wob_' + 'e'.repeat(32), title: 'Wob', part: 'lead', stateKey: 'bass' });
+  const chordRow = row({ id: 'Pad_' + 'c'.repeat(32), title: 'Pad', part: 'chord', stateKey: 'onorba' });
+  assert.equal(M.partLine({ device: { state: { drumName: 'Wob', bassName: 'Epic', chordName: 'Pad', leadName: 'Wob' } }, addSound: { mySounds: [leadRow, chordRow] } }),
+    'On your Orba now: Drum Wob · Bass Epic · Chord Pad (yours) · Lead Wob (yours).');
+  assert.equal(M.partLine({ device: { state: { bassName: 'Wob' } }, addSound: { mySounds: [leadRow] } }), 'On your Orba now: Drum not read yet · Bass Wob · Chord not read yet · Lead not read yet.',
+    'a Lead sound of that name is not the Bass');
   // The space used: the checklist's count, in the kicker.
   const used = screenOf(fx({ addSound: { mySounds: FIVE() }, V: { place: 'sounds' }, pf: { spaceUsed: 3_000_000 } }));
   assert.equal(used.kicker, 'My sounds · page 1 of 2 · 3.0 MB of 200 MB used on your Orba');
@@ -1727,20 +1778,25 @@ test('step 12: Help has 11 topics that wrap, and goes back to the place it was o
   // On the simulated Orba "Simulated Orba." is said once: by Help's own line, not again by the topic text.
   const mock = SENDING({ V: { place: 'help' }, env: { flags: { mock: true } } });
   const ms = screenOf(mock);
-  assert.ok(ms.helpText.startsWith('New sound 2 of 3. Put Bass1 on your Orba.'), ms.helpText);
+  assert.ok(ms.helpText.startsWith('New sound 3 of 4. Put Bass1 on your Orba.'), ms.helpText);
   assert.equal(M.where(ms, mock.s, mock.env).split('Simulated Orba.').length - 1, 1);
-  assert.ok(M.where(ms, mock.s, mock.env).startsWith('Simulated Orba. Help, 1 of 11: What to do now. New sound 2 of 3.'));
+  assert.ok(M.where(ms, mock.s, mock.env).startsWith('Simulated Orba. Help, 1 of 11: What to do now. New sound 3 of 4.'));
   // P1: Help has only its paging, from anywhere; the engine has no "Start the setup again".
   assert.equal(screenOf(from('sounds')).extras.length, 2);
   assert.equal(ms.extras.length, 2);
   assert.doesNotMatch(ENGINE_SRC(), /function rungReset\(|'addsound\.rungReset'/);
   // What sound to pick: the range in plain words, also when it is not known.
-  const pick = rt => M.helpText('pick', {}, {}, { rangeText: rt });
-  assert.match(pick('F#0 to F#3'), /The note must be from F#0 to F#3 \(about 23 to 180 Hz\)\./);
+  // R2: the engine's notes and Hz for the draft's part (before a part is chosen: any part's, F#0 to F6).
+  const pick = (rt, hz) => M.helpText('pick', {}, {}, { rangeText: rt, rangeHz: hz });
+  assert.match(pick('F#0 to F#3', 'about 23 to 180 Hz'), /The note must be from F#0 to F#3 \(about 23 to 180 Hz\)\./);
+  assert.match(pick(() => 'F#0 to F6', () => 'about 23 to 1440 Hz'), /The note must be from F#0 to F6 \(about 23 to 1440 Hz\)\./);
+  assert.match(pick('F#0 to F6'), /The note must be from F#0 to F6\. /, 'no Hz known: the notes alone');
   for (const rt of ['', 'the low Bass notes', undefined]) {
-    assert.match(pick(rt), /The note must be a low Bass note \(about 23 to 180 Hz\)\./, String(rt));
+    assert.match(pick(rt), /The note must be from about 23 to 1440 Hz\. For a Bass sound, up to about 180 Hz\./, String(rt));
     assert.doesNotMatch(pick(rt), /from the low|between/);
   }
+  assert.match(pick('F#0 to F6'), /Each sound is made for one part: Bass, Lead or Chord\./);
+  assert.doesNotMatch(pick('F#0 to F6'), /low note|like a bass note/, 'part-neutral');
 });
 
 test('step 12 (view): Help remembers where it was opened; a row opens only when chosen; the Recycle Bin goes back to the list; shots', () => {
@@ -2274,7 +2330,7 @@ test('round 3 F1: Enter on the file list picks Saw bass A1 (9 sound files, the t
   assert.equal(sc.list.cells[0].label, 'Saw bass A1');
   assert.equal(sc.list.cells[0].current, true);
   // The shot walks use the same row (useStarter's default).
-  assert.match(VIEW_SRC(), /const useStarter = async \(name = 'Saw bass A1'\) =>/);
+  assert.match(VIEW_SRC(), /const useStarter = async \(name = 'Saw bass A1', \{ part = 'bass' \} = \{\}\) =>/);
 });
 
 test('round 3 F3: "Put X back…" from DECIDE as a load job is shown under the kicker of DECIDE, titled Putting X back', () => {
@@ -2284,9 +2340,9 @@ test('round 3 F3: "Put X back…" from DECIDE as a load job is shown under the k
   const f = fx({ device: { state: { bassName: 'Bass1' } }, addSound: { draft: READY(), mySounds: [row({ stateKey: 'bass', state: 'Your Bass sound now' })], lastLoad: ll, job } });
   const sc = screenOf(f);
   assert.equal(sc.key, 'run-load');
-  assert.equal(sc.kicker, 'New sound 3 of 3');
+  assert.equal(sc.kicker, 'New sound 4 of 4');
   assert.equal(sc.title, 'Putting Boomy back');
-  assert.deepEqual(sc.steps.map(x => x.cls), ['done', 'done', 'now']);
+  assert.deepEqual(sc.steps.map(x => x.cls), ['done', 'done', 'done', 'now']);
   // A load started from My sounds (not this draft's): the kicker DECIDE has for it ("Try your new Bass").
   const other = screenOf(fx({ device: { state: { bassName: 'Bass1' } }, addSound: { mySounds: [row({ stateKey: 'bass' })], lastLoad: ll, job } }));
   assert.equal(other.kicker, 'Try your new Bass');
@@ -2627,9 +2683,9 @@ test('round 4 F11, F12, F15, F16: confirm buttons off the spots\' middles; Where
   assert.doesNotMatch(view, /margin-left: auto; \}/, 'the old row at the window\'s right edge is gone');
   assert.match(view, /overMid\.length && `confirm buttons over a spot's middle: \$\{overMid\.join\(', '\)\}`/);
   // F12: the focus on Where am I? itself, or outside the screen.
-  const line = 'New sound 2 of 3. List what is on your Orba first. Press Enter for List what is on my Orba.';
-  assert.equal(VIEW.whereForFocus(line, '', 'Press Enter for List what is on my Orba.', 'again'), 'New sound 2 of 3. List what is on your Orba first. Enter says this again.');
-  assert.equal(VIEW.whereForFocus(line, 'Sounds', 'Press Enter for List what is on my Orba.', 'outside'), 'New sound 2 of 3. List what is on your Orba first. The focus is not on this screen. Enter presses Sounds.');
+  const line = 'New sound 3 of 4. List what is on your Orba first. Press Enter for List what is on my Orba.';
+  assert.equal(VIEW.whereForFocus(line, '', 'Press Enter for List what is on my Orba.', 'again'), 'New sound 3 of 4. List what is on your Orba first. Enter says this again.');
+  assert.equal(VIEW.whereForFocus(line, 'Sounds', 'Press Enter for List what is on my Orba.', 'outside'), 'New sound 3 of 4. List what is on your Orba first. The focus is not on this screen. Enter presses Sounds.');
   assert.match(view, /if \(ae === spot\.where && !isGone\(ae\)\) return whereForFocus\(line, '', enterSentence\(sc\), 'again', mainSentence\(sc\)\);/);
   // F15: the starter filter and the page buttons say what is shown.
   assert.match(view, /ui\.status\(`Starter sounds: \$\{STARTERS\.length === 1 \? '1 file' : `\$\{STARTERS\.length\} files`\}\.`\);/);
@@ -3487,7 +3543,7 @@ test('P5 Help and words (SPEC 4.7, 6.7 C5): 11 topics, topic remove, the space, 
   // Simple removing: the two presses, what is checked, the Bass, and that the PC copy stays; no off and on.
   assert.match(text, /press Remove from my Orba…, then Remove\./);
   assert.match(text, /no song, saved slot or other sound uses it/);
-  assert.match(text, /Your Bass sound cannot be removed: pick another Bass first\./);
+  assert.match(text, /A sound that is your Bass, Lead or Chord now cannot be removed: pick another one for that part first\./, 'R2: every part');
   assert.doesNotMatch(text, /off and on/);
   assert.match(text, /The copy on this PC stays in My sounds, so you can send it again later\.$/);
   assert.doesNotMatch(text, PLAIN_P2);
@@ -3595,9 +3651,102 @@ test('simple: between a new sound\'s send and its load (loadNext), RUN stays up 
   const sc = screenOf(f);
   assert.equal(sc.key, 'run-load');
   assert.equal(sc.title, 'Loading Bass1 on your Orba');
-  assert.equal(sc.kicker, 'New sound 3 of 3');
+  assert.equal(sc.kicker, 'New sound 4 of 4');
   assert.equal(sc.progress.valueText, 'Starting');
   assert.doesNotMatch(`${sc.progress.line} ${sc.sayLine}`, /Nothing is loaded/);
   // Without loadNext: USE, as before.
   assert.equal(screenOf(fx({ addSound: { draft: READY(), mySounds: [row()] } })).key, 'use');
+});
+
+// ---- R2: the PART screen and the part words (DESIGN C1, C4; ADDENDUM 4) ----------------------------------
+test('R2 part words: SEND, USE, DECIDE, DONE, SOUND and REFUSED name the sound\'s own part; badges read "{Part} now"', () => {
+  const LEAD_ID = 'Wob_' + 'e'.repeat(32);
+  const lead = (o = {}) => row({ id: LEAD_ID, title: 'Wob', part: 'lead', ...o });
+  // SEND of a new Lead sound: the load after it is its Lead (no first-time checks in this env).
+  const send = screenOf(fx({ addSound: { draft: READY({ name: 'Wob', nameStem: 'Wob', part: 'lead' }) } }));
+  assert.equal(send.key, 'send');
+  assert.equal(send.text, 'Note A1 (55.0 Hz), 2.0 s of sound. The app saves it on this PC, sends every file to the Orba, reads each one back, then uses it as your Lead so you can try it.');
+  // With the first-time checks (env.firstFor): nothing is loaded in this step.
+  const first = screenOf(fx({ addSound: { draft: READY({ name: 'Wob', nameStem: 'Wob', part: 'lead' }) }, env: { firstFor: p => p === 'lead' } }));
+  assert.equal(first.text, 'Note A1 (55.0 Hz), 2.0 s of sound. The app saves it on this PC, sends every file to the Orba, reads each one back. Nothing is loaded yet. The first Lead sound from this app is loaded in its own step.');
+  // USE.
+  const use = screenOf(fx({ device: { state: { leadName: 'Saw' } }, addSound: { draft: READY({ name: 'Wob', nameStem: 'Wob', part: 'lead' }), mySounds: [lead()] } }));
+  assert.equal(use.key, 'use');
+  assert.equal(use.title, 'Use Wob as your Lead');
+  assert.equal(bt(use.main), 'addsound.load|Use Wob as my Lead…');
+  assert.equal(use.result, 'Your Lead sound now: Saw.');
+  assert.match(use.text, /load it as your Lead sound to try it/);
+  // DECIDE of a Lead load.
+  const ll = LOAD_LL({ id: LEAD_ID, title: 'Wob', part: 'lead', backKind: null, bassBefore: '' });
+  const dec = screenOf(fx({ device: { state: { leadName: 'Wob' } }, addSound: { draft: READY({ name: 'Wob', nameStem: 'Wob', part: 'lead' }), mySounds: [lead({ stateKey: 'bass', state: 'Your Lead sound now' })], lastLoad: ll } }));
+  assert.equal(dec.id, 'decide');
+  assert.equal(dec.title, 'Wob is your Lead now');
+  assert.match(dec.text, /pick another Lead sound on the Sounds screen/);
+  assert.equal(dec.kicker, 'New sound 4 of 4');
+  const other = screenOf(fx({ device: { state: { leadName: 'Wob' } }, addSound: { mySounds: [lead({ stateKey: 'bass' })], lastLoad: ll } }));
+  assert.equal(other.kicker, 'Try your new Lead');
+  // DONEKEPT of a Lead sound.
+  const kept = screenOf(fx({ device: { state: { leadName: 'Wob' } }, addSound: { draft: READY({ name: 'Wob', nameStem: 'Wob', part: 'lead' }), mySounds: [lead({ stateKey: 'bass' })], lastLoad: { ...ll, decision: 'kept' } } }));
+  assert.equal(kept.key, 'donekept');
+  assert.equal(kept.title, 'Wob is your Lead sound');
+  // DONEBACK names the Lead the Orba reports.
+  const back = screenOf(fx({ device: { state: { leadName: 'Saw' } }, addSound: { draft: READY({ name: 'Wob', nameStem: 'Wob', part: 'lead' }), mySounds: [lead({ stateKey: 'onorba' })], lastLoad: { ...ll, decision: 'putBack', bassBefore: 'Saw' } } }));
+  assert.equal(back.key, 'doneback');
+  assert.equal(back.title, 'Saw is your Lead again');
+  assert.equal(bt(back.alt), 'addsound.load|Use Wob as my Lead…');
+  // SOUND of a Lead sound on the Orba.
+  const plan = M.soundPlan(lead(), { A: {}, env: {}, ll: null, dev: { state: {} } });
+  assert.equal(plan.main.label, 'Use Wob as my Lead…');
+  assert.equal(M.soundPlan(lead({ stateKey: 'bass' }), { A: {}, env: {}, ll: null, dev: { state: {} } }).text, 'Wob is your Lead.');
+  // REFUSED: the remove's "pick another" names the row's part.
+  assert.equal(M.refusedText({ key: 'bassNow' }, 'Wob', 'lead'), 'Pick another Lead first.');
+  assert.equal(M.refusedText({ key: 'bassNow' }, 'Bass1'), 'Pick another Bass first.', 'a row with no part is a Bass one');
+  assert.match(M.refusedText({ key: 'bassUnsure' }, 'Wob', 'chord'), /^The name of your Chord now starts like Wob’s/);
+  // The stock way back of a Chord load.
+  assert.equal(M.stockStep5Text({ title: 'Pad', part: 'chord', bassBefore: '' }), 'Pad is your Chord sound now. The old Chord is not known. Use the stock Chord, or keep Pad.');
+  // Badges: "{Part} now" on the sound its part plays now, lit by that state (never by the words).
+  const bass = row({ stateKey: 'bass', state: 'Your Bass sound now' });
+  const deep = row({ id: ID2, title: 'Deep', stateKey: 'onorba' });
+  const sc = screenOf(fx({ addSound: { mySounds: [bass, lead({ stateKey: 'bass', state: 'Your Lead sound now' }), deep] }, V: { place: 'sounds' } }));
+  const cells = sc.list.cells.filter(Boolean);
+  assert.deepEqual(cells.map(c => c.badge), ['Bass now', 'Lead now', 'On your Orba']);
+  assert.deepEqual(cells.map(c => c.lit), [true, true, false]);
+  assert.deepEqual(cells.map(c => c.part), ['bass', 'lead', 'bass'], 'the cover colour of each part');
+  assert.equal(M.BADGE.bass, 'Bass now');
+});
+
+test('R2 oldBassOffer: the swap\'s old sound is offered for removing only when it is of the same part', () => {
+  const OLD = 'Old_' + 'f'.repeat(32);
+  const removable = { whyNotKey: () => null };
+  const c = (oldPart, selPart) => ({ ll: { id: ID, decision: 'kept', backKind: 'mine', backRef: OLD }, env: removable,
+    A: { mySounds: [row({ id: OLD, title: 'Old', stateKey: 'onorba', part: oldPart }), row({ part: selPart, stateKey: 'bass' })] } });
+  const sel = p => row({ part: p, stateKey: 'bass' });
+  assert.equal(M.oldBassOffer(c('bass', 'bass'), sel('bass'))?.title, 'Old');
+  assert.equal(M.oldBassOffer(c('lead', 'lead'), sel('lead'))?.title, 'Old');
+  assert.equal(M.oldBassOffer(c('bass', 'lead'), sel('lead')), null, 'a Bass is not the old Lead');
+  assert.equal(M.oldBassOffer(c(undefined, 'chord'), sel('chord')), null);
+});
+
+test('R2 PART in the view: square cells from the same grid, the part colour, the badge light by state, no greyed parts', () => {
+  const view = VIEW_SRC();
+  assert.match(view, /case 'partPick': \{/);
+  assert.match(view, /await run\('addsound\.partPick', \{ part: a\.part \}\);/);
+  assert.match(view, /klass\(b\._badge, `as-badge\$\{c\.lit \? ' lit' : c\.cls === 'warn' \? ' warn' : ''\}`\);/);
+  assert.match(view, /b\._cover\.style\.background = c\.part \? artColor\(c\.part\) : '';/);
+  assert.match(view, /\.as \{ --lead-flat: #8f949b; \}/, 'Lead is a neutral grey here too (the global --lead is lavender)');
+  assert.doesNotMatch(view, /BADGE\.bass/);
+  assert.match(view, /const FLOW_IDS = new Set\(\['send', 'part', /);
+  assert.match(view, /'aria-label': 'Name for the new sound'/);
+  assert.match(view, /\.replace\(\/\^\(New sound 1 of \\d\) · /);
+  assert.equal(VIEW.SHOTS.part[1], 'part');
+  // Every PART cell can be pressed (a part that does not fit is not in the list at all).
+  for (const f0 of [30, 55, 110, 200, 440, 1000]) {
+    const sc = screenOf(fx({ addSound: { draft: PART_DRAFT(f0) } }));
+    assert.equal(sc.id, 'part', String(f0));
+    assert.ok(sc.list.cells.length >= 1 && sc.list.cells.every(x => x && !x.why && !x.gone), String(f0));
+    assert.deepEqual(sc.list.cells.map(x => x.args.part), E.draftParts(sc && { analysis: { f0 }, shift: 0 }), String(f0));
+    for (const t of [sc.title, sc.facts, sc.sayLine, ...sc.list.cells.map(x => `${x.label} ${x.sub} ${x.aria}`)]) {
+      assert.doesNotMatch(t, /\btried on (a|your) real Orba\b|\bworks on\b|R13|R15|test tone|\bspec\b/i, t);
+    }
+  }
 });
