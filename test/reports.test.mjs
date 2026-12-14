@@ -496,10 +496,14 @@ test('main.js: backup:latest is null or the newest complete backup; simulated on
     ['mockReadonly', ['--mock', '--mock-readonly'], true], ['mockReadonly', ['--mock-readonly'], false], ['mockReadonly', ['--mock', '--mock-readonly=1'], false],
     ['mockSounds', ['--mock', '--mock-sounds=12'], 12], ['mockSounds', ['--mock', '--mock-sounds=999'], 200], ['mockSounds', ['--mock-sounds=12'], 0],
     ['mockSounds', ['--mock', '--mock-sounds=x'], 0], ['mockSounds', ['--mock', '--mock-sounds=-3'], 0],
+    // Lead and Chord rows for the list shots: only with --mock, and only bass, lead and chord.
+    ['mockSoundParts', ['--mock', '--mock-sound-parts=bass,lead,chord'], ['bass', 'lead', 'chord']], ['mockSoundParts', ['--mock', '--mock-sound-parts=lead'], ['lead']],
+    ['mockSoundParts', ['--mock-sound-parts=lead'], null], ['mockSoundParts', ['--mock', '--mock-sound-parts=drum'], null],
+    ['mockSoundParts', ['--mock', '--mock-sound-parts=lead,'], null], ['mockSoundParts', ['--mock', '--mock-sound-parts'], null],
   ];
   for (const [key, args, want] of FLAG_CASES) {
     const h = await loadMain(args);
-    assert.equal((await h.invoke('app:flags'))[key], want, args.join(' '));
+    assert.deepEqual((await h.invoke('app:flags'))[key], want, args.join(' '));
   }
   // --mock-connect-open (the ORBAWAIT-connect screenshot): the simulated Connect check says it is open;
   // only literally, and only with --mock (a real run always asks the real check).

@@ -15,7 +15,8 @@ New in this version, and mostly not tried on a real Orba yet (see [New in this v
 - practice with a speed trainer, an ear game and simple beats,
 - a set list of scenes, and hands-free gestures,
 - cut a take, save one loop pass, and record the sound,
-- put **your own drum kit** on the Orba (loaded and played on one real Orba 2 so far).
+- put **your own drum kit** on the Orba (loaded and played on one real Orba 2 so far),
+- My sounds now makes your own sounds for **Bass, Lead and Chord** (Lead and Chord sounds have not been loaded on any Orba yet).
 
 Artiphon closed in 2025, so there is no official app support any more. An Orba owner made this app. Artiphon did not make it and does not support it.
 
@@ -81,8 +82,9 @@ Every screen works from the keyboard, and the buttons are big and stay in fixed 
 
 Press **My sounds** on the Sounds screen, or the **A** key.
 
-- Make a Bass sound from your own audio file (WAV, MP3, FLAC, OGG or M4A), and hear it on the PC first.
-- **Put it on your Orba and use it**: one press and one question. The app sends every file, reads each one back to check it, then loads it as your Bass sound.
+- Make your own sound for **Bass, Lead or Chord** from your own audio file (WAV, MP3, FLAC, OGG or M4A), and hear it on the PC first. The app asks which part it is for. Bass needs a low note (F#0 to F3); Lead and Chord also take higher notes (up to F6).
+- **Put it on your Orba and use it**: one press and one question. The app sends every file, reads each one back to check it, then loads it as your Bass, Lead or Chord sound.
+- **Lead and Chord sounds are new and have not been loaded on any Orba yet.** The first Lead sound and the first Chord sound are only sent. Their load is its own step, with its own question, and after it the app asks whether you hear it.
 - Then choose **Keep** it, or **Put back** the sound you had before.
 - Sounds you made in Artiphon Connect are listed too, and you can use them.
 - **Remove** your own sounds from the Orba when you no longer need them.
@@ -92,6 +94,14 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 Everything in this section was tried with the simulated Orba only, with two exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
 
 **Stop all sound** (**X**) stops everything these screens play, with a note-off for every note they started.
+
+### My sounds: your own Lead and Chord sounds
+
+**Read this first.** No Lead or Chord sound made by this app has been loaded on any Orba yet, so nobody knows yet whether they play. If your Orba does not like one, it may restart, or keep restarting, and no fix is known.
+
+- After you pick a file, the app asks **Which part is it for?**: Bass, Lead or Chord. Only the parts that fit the file's note are shown.
+- The first Lead sound and the first Chord sound from this app are only sent. Loading one is its own step: the app says what is new, asks once, loads it, then asks **Do you hear it?**. **No** offers to put your old sound back.
+- A Chord sound uses the chords of the Orba's own Chord sound. The app does not change the chords.
 
 ### Pads (Alt+0)
 
@@ -162,14 +172,14 @@ The app keeps your picks, so next time you start from your last kit. Each pad so
 
 Do the same before you use **My drum kit**.
 
-**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. On the My drum kit screen it also sends drum kits in the shape Artiphon Connect makes them; that was tried on one real Orba 2 only (firmware 1.1.17). It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
+**Use it at your own risk.** Broken sound files have made some Orbas restart again and again, and no fix is known for that. This app only sends Bass, Lead and Chord sounds that it made itself, in Artiphon Connect's format, or that you made in Artiphon Connect on this PC. Its Bass sounds have played on one real Orba 2; its Lead and Chord sounds have not been loaded on any Orba yet. On the My drum kit screen it also sends drum kits in the shape Artiphon Connect makes them; that was tried on one real Orba 2 only (firmware 1.1.17). It reads every file back after sending it. It was tested on one Orba 2 on firmware 1.1.17. Sending sounds has not been tried on any other firmware, older or newer.
 
 ### What the app never does
 
 - It never changes the Orba's firmware or uses its update drives.
 - It never touches the Orba's wireless chip.
 - It never removes factory sounds.
-- It never removes the Bass sound you are using now.
+- It never removes the Bass, Lead or Chord sound you are using now.
 - It never removes a sound that one of your songs uses.
 - My sounds never sends, loads or removes a sound until you press a button and say yes.
 - It never writes a song or a MIDI file onto the Orba.

@@ -62,6 +62,7 @@ const FLAGS = {
   mockConnect: null,                   // 'pc' | 'orba' | 'checked': the stand-in Connect sound MockConn1
   mockReadonly: false,                 // the simulated Orba stays out of control after it connects
   mockSounds: 0,                       // n generated sounds in the in-memory store
+  mockSoundParts: null,                // the part of each generated sound in turn ('bass' past the list's end)
   mockConnectOpen: false,              // set below, simulated runs only (the ORBAWAIT-connect screenshot)
   // --- history ---
   historyShot: null,                   // --history-shot=roll|cut|record|recording: a Note history picture (simulated runs only)
@@ -86,6 +87,9 @@ if (FLAGS.mock && ['pc', 'orba', 'checked'].includes(flag('mock-connect'))) FLAG
 if (FLAGS.mock && argv.includes('--mock-readonly')) FLAGS.mockReadonly = true;
 // --mock-sounds=<n> (simulated runs only): n generated sounds in the in-memory store, for list shots.
 if (FLAGS.mock && /^\d{1,3}$/.test(String(flag('mock-sounds') ?? ''))) FLAGS.mockSounds = Math.min(200, Number(flag('mock-sounds')));
+// --mock-sound-parts=bass,lead,chord (simulated runs only): the part of each generated sound in turn (Bass past the
+// list's end), so the list shots can show Lead and Chord sounds. Only bass, lead and chord, at most 200 of them.
+if (FLAGS.mock && /^(?:bass|lead|chord)(?:,(?:bass|lead|chord)){0,199}$/.test(String(flag('mock-sound-parts') ?? ''))) FLAGS.mockSoundParts = String(flag('mock-sound-parts')).split(',');
 // --mock-connect-open (simulated runs only, literal): the Artiphon Connect check answers that Connect is
 // open, so the screen that asks to close it can be seen. Never on a real Orba (the real check runs there).
 if (FLAGS.mock && argv.includes('--mock-connect-open')) FLAGS.mockConnectOpen = true;

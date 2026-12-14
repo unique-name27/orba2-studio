@@ -286,6 +286,9 @@ export const GRID_SHOTS = Object.freeze({
   // Not in the compared set (feedback 2026-12-08): the simulated Orba listed (no confirm in a shot), then its own Bass
   // sound that this PC does not have (MockUsed1) chosen.
   listed: { part: 'bass', list: true },
+  // The Lead tab's "Lead now" line (DESIGN C5): the simulated Orba reports My sounds' first Lead sound as its Lead, in
+  // this window only (--mock-sounds=3 --mock-sound-parts=bass,lead,chord).
+  'mine-lead': { part: 'lead', minePart: 'lead' },
 });
 /** The rectangles the hook logs, by name (data-g on the grid's own elements; nav = the nav's Stop all sound). */
 export const GRID_RECT_NAMES = Object.freeze(['head', 'row1', 'row2', 'tabs', 'search', 'clear', 'filters', 'tags', 'load', 'pager', 'prev',
@@ -336,6 +339,23 @@ async function runGridHook(el, ctx, want) {
           const dev = store.get().device || {};
           store.set({ device: { ...dev, state: { ...(dev.state || {}), bassName: row.title } } });
           log(`simulated: the Orba reports ${row.title} as its Bass (in this window only)`);
+        }
+      }
+      if (recipe.minePart) {
+        const p = recipe.minePart, w = OWN_PARTS[p].word;
+        const mineOf = () => (A().mySounds || []).find(r => r.source !== 'connect' && (r.part || 'bass') === p);
+        // After the simulated Orba's own first read of the name (which would write over the one set here).
+        await until(() => !!mineOf() && store.get().device?.status === 'ready' && !!store.get().device?.state?.[OWN_PARTS[p].nameKey], 5000);
+        const row = mineOf();
+        if (!row) log(`${want.name}: no ${w} sound of this app in My sounds (--mock-sounds=3 --mock-sound-parts=bass,lead,chord)`);
+        else {
+          // The simulated Orba's own name register and the device's copy of it, so a later state push keeps the name.
+          const k = OWN_PARTS[p].nameKey, t = ctx.device?.t;
+          if (t?.regs) t.regs[k] = row.title;
+          if (ctx.device?.state) ctx.device.state[k] = row.title;
+          const dev = store.get().device || {};
+          store.set({ device: { ...dev, state: { ...(dev.state || {}), [k]: row.title } } });
+          log(`simulated: the Orba reports ${row.title} as its ${w} (in this window only)`);
         }
       }
       if (recipe.press) {

@@ -97,6 +97,8 @@ accessibility (large targets, full keyboard control, hands-free looper via key/p
 
 - Preset select + commit works (stock 1981 Lead loaded, name read back "1981", original LeadPiano_b4fd… restored, read back "Orba 2 Lead"); ~30 ms of protocol time + settle. FX values did NOT reset on this swap (200/0/129/100 kept).
 - Default sounds on this unit: Drum Orba2Drums_2baa8a91…, Bass Orba2Bass_1cc6a7f4…, Chord StringSection_2c6abf62… ("Orba 2 Chord"), Lead LeadPiano_b4fd5439… ("Orba 2 Lead").
+- Part loads the app has sent from the Sounds screen (the device journal, `journal.jsonl`, 2026-11-29 and 2026-12-02): 9 Lead assigns (03@0029 + commit 03@0022), among them the sample-playback factory Leads JapaneseFlute, Sunrise, Noir and Schparkle; 4 Chord assigns (03@0028 + 03@0022: BoomyBooms, Cartridge, Ambeeant, AllOut), all synth-only factory Chords, with the Chord name afterwards not recorded. No sample-playback Chord has been loaded by the app yet (spec rung R16a).
+- SynthPatch `mode` (in the PC library, `C:/Users/Public/Documents/Artiphon/Common/Presets`): every preset there with INCEPTION's 7 newer SynthPatch attributes (13 Lead, 15 Chord, 13 Bass) also has SynthPatch `mode="<its part>"`. INCEPTION, the Bass sound Connect made, has none and still played as Bass, so leaving it out is how Connect writes user sounds. Whether Lead and Chord sounds without it play as expected is not known until spec rungs R15 and R16b; the app's Lead and Chord templates leave it out (spec §3.6).
 
 
 ## Firmware on this unit

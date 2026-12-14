@@ -9,7 +9,7 @@ tested on the simulated Orba only (2026-11-30). None of it has run on the real O
 
 Part 1 replaces the Add sound screen. It has run on the simulated Orba only, not on the real Orba.
 
-- **The setup is gone.** The five first-time checks (v1 item 1 below) and the start-up check are removed. Every send,
+- **The setup is gone.** The five first-time checks (spec R13, v1 item 1 below; removed 2026-12-03) and the start-up check are removed. Every send,
   load and check still reads back every file of that one sound before anything is loaded, and every press that changes
   the Orba still asks first. What the old setup recorded is carried over once, when the app starts: the Connect sound
   its first step checked counts as checked, the port layout it saw is kept, and a test tone that failed is marked
@@ -54,6 +54,30 @@ use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with 
 - **If it stops.** A lost answer leads to the usual stop screens; "List what is left of {t}…" then reads what is
   still there. The copy on this PC always stays (On this PC only, removed on that date), so the sound can be sent
   again. Help has an 11th topic, "Removing a sound". A problem report says how many sounds were removed.
+
+## Your own Lead and Chord sounds: built 2026-12-14, simulator only
+
+My sounds now makes the user's own sounds for Bass, Lead and Chord. It has run on the simulated Orba only. **No Lead
+or Chord sound made by this app has been loaded on any Orba yet**: the first real loads are spec rungs R15 (Lead), then
+R16a (a stock sample-Chord swap) and R16b (Chord), each only with the user at the Orba and their OK.
+
+- **Which part.** Every new sound has one more step, also for Bass: after the file is read, "Which part is {t} for?"
+  shows one big square cell per part that fits, and Main reads "Make it a {Part} sound". A new sound is now "New
+  sound n of 4". A part that does not fit the sound's note is not shown (never greyed).
+- **Higher notes for Lead and Chord** (the user's choice). Bass keeps 8-10 sound files (F#0 to F3). Lead and Chord
+  allow 5-10 (F#0 to F6), so a 440 Hz note can be a Lead or a Chord sound; the screen then says "Too high for Bass".
+  5, 6 and 7 files are a shape no Orba has loaded yet (spec §3.6).
+- **Templates.** No Connect-made Lead or Chord user sound exists, so the app makes its own two templates: INCEPTION
+  (the Bass sound Connect made, which played on this Orba) with the part's own settings taken from the stock Orba 2
+  Lead and Orba 2 Chord in this Orba's backup. Each part has its own gate; anything else is refused.
+- **The first Lead and the first Chord.** The first sound of each part only sends. Its load is its own screen and
+  question ("Load {t}: the first Lead sound from this app"), which says that no such sound has been loaded on any
+  Orba yet and needs a way back (a Lead the Orba has). After the load: "Do you hear {t} on the Lead?", then Keep or
+  put the old one back. It passes only on a real Orba, and only with "Yes, I hear it".
+- **Everywhere else** the words follow the sound's part: badges ("Lead now"), the list's tiles ("Lead · E1"), the
+  Sounds grid's top line ("Lead now: X, one of your sounds"), put back, remove and the close question.
+- **Not yet:** custom chords (the chord lists are the stock ones), Check the Orba for Lead and Chord sounds (it still
+  reads only the Bass name).
 
 ## Your own drum kit: built 2026-12-08, simulator only
 
@@ -133,7 +157,7 @@ Still to do, with the user at the Orba: run the five first-time checks (spec R13
 
 | # | Feature | What you get | Effort / risk |
 |---|---|---|---|
-| 1 | Guided first real send (rung R13) | The first time a new sound goes to the real Orba, the app walks you through five short checks one at a time (check INCEPTION read-only, send a test tone, load INCEPTION so the way back is ready, load the test tone, put INCEPTION back) and stops at the first sign of trouble. Send and Load stay locked on a real Orba until it passes. | M / low |
+| 1 | Guided first real send (rung R13; **removed 2026-12-03** by Part 1 above, kept here as history) | The first time a new sound goes to the real Orba, the app walks you through five short checks one at a time (check INCEPTION read-only, send a test tone, load INCEPTION so the way back is ready, load the test tone, put INCEPTION back) and stops at the first sign of trouble. Send and Load stay locked on a real Orba until it passes. | M / low |
 | 2 | Offline check against the runs that already worked | Before the screen is allowed near the Orba, a PC-only test proves the app sends exactly what already worked on your Orba (same commands, order and sizes as the INCEPTION install and load) and that nothing else talks to the Orba during a send. | S / none |
 | 3 | Pre-flight checklist with a space limit and a backup check | One list above Send: what the app checked itself (battery, Artiphon Connect closed, cable, control) and the few things it cannot see (Bluetooth off, cable straight into the PC). Shows "your sounds use X MB of 200 MB" and requires a current Orba backup. | S / none |
 | 4 | Keep it, or put the old Bass back | After a load, two equal buttons: Keep, or Put the old Bass back. If you have not chosen, the app reminds you before closing, so the Orba is never switched off on an untried sound by accident. | M / low |
@@ -150,7 +174,7 @@ What they said (their memory, not checked on this Orba), and what it means here:
 |---|---|
 | Firmware 1.1.17 was "pretty OK"; 1.1.19 "might have been a tad better". | This Orba runs 1.1.17. The app never changes firmware (a safety rule). Checked 2026-12-08 against Artiphon's firmware listings: there is no 1.1.19. After 1.1.17 came 1.2.2 (2023-11), 1.2.3 (2024-03), 1.3.0 (beta) and 1.3.1 (2024-07-01, the last). |
 | Saving songs is "the biggy" most people need. | Moves up: **Save my songs to the PC** (read the /Songs files, which is the same read-only path as the backup, rungs R5 and R7, already proven). Saving the Orba's own autosave and writing songs back stay in "Not yet". |
-| Custom Chord presets: the chords are defined in the preset, and an app would make them easier than editing by hand. | New idea, but under "Not yet": it edits a preset (edited presets have bricked units), and loading into the Chord part (03@0028) has never been sent by this app. First it needs a Connect-made Chord template and its own test step, as the Bass sound had. |
+| Custom Chord presets: the chords are defined in the preset, and an app would make them easier than editing by hand. | Still "Not yet": it edits a preset (edited presets have bricked units). Correction (2026-12-14): the app has sent the Chord assign (03@0028) 4 times, from the Sounds screen (journal, 2026-11-29 and 2026-12-02), all synth-only factory Chords, with the Chord name afterwards not recorded. The Chord sounds My sounds now makes (below) keep the stock chord lists; the app never offers custom chords. |
 | Other scales, such as modal ones. | Built: all 11 scales, Dorian to Locrian included, through the scale register 03@0013 and the pad tables. No preset is touched. Round 2 (below): on Lead the modes were thinned to 5 notes, so they sounded like pentatonic; Lead can now play all 7. |
 | A preset can be followed by a "portion" preset that changes some of its settings. | "Not yet": unproven, and a load of an unusual preset shape carries the first-load risk (F1). Worth collecting the community's shared files first. |
 | Firmware after the Chorda and the Orba 3 ignores the chords and scales in presets and reads them from the firmware. | Any Chord-preset feature must be checked on this Orba's firmware first, so the user does not edit something the Orba ignores. |
@@ -188,13 +212,13 @@ What they said (their memory, not checked on this Orba), and what it means here:
 
 | Feature | Why not yet |
 |---|---|
-| Load sounds into Drum, Chord or Lead | The per-part select registers (03@0021/0023/0024) have never been sent by this app. Needs a test step with stock presets first. |
+| Load sounds into Drum, Chord or Lead | Corrected 2026-12-14: the app loads stock and factory sounds into every part from the Sounds screen with the per-part assigns 03@0026-0029 (Drum, Chord, Bass, Lead; registers.js SELECT) and the commit 03@0022, not with 03@0021/0023/0024 (never sent). The journal has 9 Lead and 4 Chord assigns (2026-11-29 and 2026-12-02); the Chord ones were synth-only factory Chords, the Chord name afterwards not recorded. A stock sample-Chord swap with the name read back is spec rung R16a, not yet run. Drum: the user's own kit loaded on 2026-12-13 (above). |
 | Install missing factory sounds | The first factory install (R10) has never run, and every first load carries the boot-loop risk (F1). |
 | Install missing factory songs | Song writes and song select are unproven; one song can mean four first loads at once. |
-| Lead and Chord user sounds | No Connect-made template exists for them, so no safety gate can be built (spec §3.5). Drum kits do have one (Connect's SUBS13; see "Your own drum kit" above). |
+| Lead and Chord user sounds | **Built 2026-12-14, simulator only; not yet loaded on any Orba** (see "Your own Lead and Chord sounds" above). No Connect-made template exists, so the app makes its own two from INCEPTION and the stock Lead and Chord on this Orba, each with its own gate (spec §3.6). The first real loads are spec rungs R15 (Lead), then R16a and R16b (Chord), each only with the user at the Orba. |
 | Loop points for held notes | Creates a preset shape no user sound on this unit has had; needs its own test step. |
 | Sound characters (envelope, filter, reverb) | Any change to the synth settings is boot-loop territory; free sliders should never be built. |
-| High notes with 6-7 samples | No unit has loaded a user preset with fewer than 8 samples; use the octave shift instead. |
+| High notes with 6-7 samples | Bass still: no unit has loaded a user preset with fewer than 8 samples; use the octave shift instead. Lead and Chord now allow 5-10 files (F#0 to F6, the user's choice 2026-12-14); 5, 6 and 7 files are a shape no Orba has loaded yet, so the first load of each count is new (spec §3.6). |
 
 ## Also found (pre-existing, offline fix)
 

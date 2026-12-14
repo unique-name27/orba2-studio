@@ -20,6 +20,7 @@
 import { prettyKey } from '../input.js';
 import { MAX_FILE_BYTES, TOO_BIG, KEEP_WAIT_MS, busyEscText, focusTargetFor } from '../engines/addsound.js';
 import { artColor } from '../soundsgrid.js';
+import { OWN_PARTS } from '../../core/ownparts.js';
 import { sawWav, starterWav, MOCK_LISTING, mockBytes, STARTERS } from '../../core/starters.js';
 import {
   SPOT_NAMES, frameLayout, panelFor, LAYOUT, PAGE_MAX, mineList, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
@@ -434,7 +435,15 @@ export const SHOTS = Object.freeze({
   'stop-remove': ['mine', 'stop-wait'],
   // SOUND of the Bass: Remove is hidden, and the result line says why (--mock-sounds=5).
   'sound-removehidden': ['mine', 'sound', false, null, 'bass'],
+  // Lead and Chord (DESIGN L9): PART for a high note (a 440 Hz file dropped on FILES: only Lead and Chord fit), then the
+  // first Lead sound from this app made from it: sent only, FIRST (its confirm left open), then HEARD.
+  'part-high': ['add', 'part'], first: ['add', 'first'], 'first-confirm': ['add', 'first', true],
+  'heard-wait': ['add', 'heard-wait'], heard: ['add', 'heard'],
+  // My sounds with a Bass, a Lead and a Chord sound, each its part's sound now (--mock-sounds=3 --mock-sound-parts=bass,lead,chord).
+  'sounds-parts': ['mine', 'sounds'],
 });
+/** The shots of the first Lead sound from this app (firstWalk). */
+const FIRST_SHOTS = Object.freeze(new Set(['first', 'first-confirm', 'heard-wait', 'heard']));
 // A WAV's first chunk going out: RxBulkTransfer (03 01 00 04) at buffer offset 0, type FILE_TRANSFER
 // (00 0c), file offset 0, data starting with RIFF.
 const isWavStart = p => p[0] === 0x03 && p[1] === 0x01 && p[2] === 0x00 && p[3] === 0x04 && p[4] === 0 && p[5] === 0 && p[6] === 0 && p[7] === 0x0c
@@ -537,6 +546,20 @@ async function runShotHook(el, ctx, want, view) {
     if (A().draft?.phase !== 'ready') return false;
     return part ? choosePart(part) : true;
   };
+  // FILES: a file dropped on the screen, as a user drops one from a folder. The file is a stand-in made here (a
+  // sawtooth of hz), so nothing is read from disk; the drop runs the view's own drop handler.
+  const dropSaw = async (hz, name) => {
+    if (!(await screenIs('files', 5000))) return false;
+    await armed();
+    const dt = new DataTransfer();
+    dt.items.add(new File([sawWav(hz, 2)], name, { type: 'audio/wav' }));
+    log(`drop ${name} (${hz} Hz) on ${key()}`);
+    el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    await until(() => A().draft?.source?.name === name && ['ready', 'error'].includes(A().draft?.phase), 8000);
+    const d = A().draft || {};
+    log('draft:', d.phase || '-', d.analysis?.noteName || '-', 'name', d.nameStem || '-', 'parts', (d.analysis?.parts || []).join(',') || '-', d.error || '');
+    return d.phase === 'ready';
+  };
   // My sounds: a row of the list, as a user presses it.
   const pressCell = async i => {
     await armed();
@@ -612,6 +635,9 @@ async function runShotHook(el, ctx, want, view) {
     if (to === 'files') return;
     // PART (step 2): the starter's parts, before one is chosen.
     if (to === 'part') { if (await useStarter('Saw bass A1', { part: null })) await screenIs('part', 5000); return; }
+    // PART for a high note (A4, 440 Hz): too high for Bass, so only Lead and Chord are shown.
+    if (to === 'part-high') { if (await dropSaw(440, 'Lead A4.wav')) await screenIs('part', 5000); return; }
+    if (FIRST_SHOTS.has(to)) return firstWalk(to);
     const tenFiles = to === 'deep-confirm' || to === 'longest-confirm';
     if (!(await useStarter(tenFiles ? 'Deep sub E1' : 'Saw bass A1'))) return;
     if (!(await screenIs('send', 10000))) return;
@@ -672,6 +698,24 @@ async function runShotHook(el, ctx, want, view) {
     await pressSpot('main');
     if (!(await screenIs('sounds', 5000)) || to === 'sounds') return;
     if (await pressCell(0)) await screenIs('sound', 5000);
+  }
+  // DESIGN D2: the first Lead sound from this app, made from the high note (A4) as a user does: the send only sends,
+  // FIRST loads it in its own step (its confirm), then HEARD asks if it plays. The simulated Orba only. From FILES (addWalk).
+  async function firstWalk(to) {
+    if (!(await dropSaw(440, 'Lead A4.wav')) || !(await choosePart('lead'))) return;
+    if (!(await screenIs('send', 10000))) return;
+    await pressSpot('main');
+    await confirmYes('send');
+    if (!(await screenIs('first', 120000))) { log('send error:', jobErr()); return; }
+    if (to === 'first') return;
+    await pressSpot('main');
+    if (to === 'first-confirm') { await leaveOpen('the first load'); return; }
+    await confirmYes('the first load');
+    if (!(await screenIs(k => k === 'heard-wait' || k === 'heard', 120000))) { log('load error:', jobErr()); return; }
+    log('Lead now:', store.get().device?.state?.leadName || '-');
+    if (to === 'heard-wait') return;
+    // Yes, I hear it shows KEEP_WAIT_MS after the load result.
+    await screenIs('heard', KEEP_WAIT_MS + 2000);
   }
   async function stopWalk(to) {
     if (!(await toFiles())) return;
@@ -768,6 +812,25 @@ async function runShotHook(el, ctx, want, view) {
     }
     // The simulated rows arrive a moment after mount, so wait for them before saying the flag is missing.
     if (to === 'sounds-five') { if (!(await until(() => (A().mySounds || []).length >= 5, 8000))) log('sounds-five needs --mock-sounds=5'); return; }
+    // A sound of each part, each on the Orba (its record in the simulated store, this run only) and its part's sound now
+    // as the simulated Orba reports it (in this window only), so each row shows its own part's badge.
+    if (to === 'sounds-parts') {
+      const firstOf = p => (A().mySounds || []).find(r => r.source === 'app' && (r.part || 'bass') === p);
+      if (!(await until(() => Object.keys(OWN_PARTS).every(firstOf), 8000))) { log('sounds-parts needs --mock-sounds=3 --mock-sound-parts=bass,lead,chord'); return; }
+      const at = new Date().toISOString();
+      for (const p of Object.keys(OWN_PARTS)) await ctx.host?.sounds?.update?.(firstOf(p).id, { installedAt: at, lastResult: 'on the Orba' });
+      const names = Object.fromEntries(Object.keys(OWN_PARTS).map(p => [OWN_PARTS[p].nameKey, firstOf(p).title]));
+      // The simulated Orba's own name registers and the device's copy, so a later state push keeps the names.
+      await until(() => store.get().device?.status === 'ready', 5000);
+      if (ctx.device?.t?.regs) Object.assign(ctx.device.t.regs, names);
+      if (ctx.device?.state) Object.assign(ctx.device.state, names);
+      const dev = store.get().device || {};
+      store.set({ device: { ...dev, state: { ...(dev.state || {}), ...names } } });
+      log('simulated: the Orba reports', JSON.stringify(names), '(in this window only)');
+      await ctx.engines.addsound?.refreshList?.();
+      await screenIs('sounds', 5000);
+      return;
+    }
     if (to === 'sounds-listed') {
       await pressSpot('alt');
       await confirmYes('the listing');
@@ -1482,8 +1545,10 @@ const mySounds = {
       }
       if (!FLOW_IDS.has(sc.id)) return null;
       const d = A().draft || {}, t = d.nameStem || A().lastLoad?.title || '';
-      // The cover's colour: the new sound's part (none chosen yet: no part colour), else the load's.
-      return t ? { title: t, row: null, part: d.nameStem ? d.part || null : A().lastLoad?.part || 'bass' } : null;
+      // The cover's colour: the new sound's part (PART: the part the focus is on; none chosen yet: no part colour), else
+      // the load's.
+      const focusPart = sc.id === 'part' ? (sc.list?.cells || []).find(c => c?.current)?.part || null : null;
+      return t ? { title: t, row: null, part: d.nameStem ? focusPart || d.part || null : A().lastLoad?.part || 'bass' } : null;
     }
 
     function paintScreen(sc) {

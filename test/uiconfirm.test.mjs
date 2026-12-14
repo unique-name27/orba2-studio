@@ -534,7 +534,7 @@ test('P1 (5.1): app.js reads --mock-fault, --mock-connect, --mock-sounds and --m
   for (const l of heads) assert.match(l, /^if \(flags\.mock && flags\.mock(Fault|Connect|Sounds|Readonly)\b/, l);
   const engines = app.indexOf('for (const eng of ENGINES)');
   for (const at of ['await host.mockConnect({ presetName: mc.presetName, presetBytes: mc.presetBytes, samples: Object.fromEntries(mc.samples) });',
-    'for (const s of mockStoreSounds(flags.mockSounds)) await host.sounds.save(s);', "device.observe('Simulated: read-only');"]) {
+    'for (const s of mockStoreSounds(flags.mockSounds, { parts: flags.mockSoundParts || [] })) await host.sounds.save(s);', "device.observe('Simulated: read-only');"]) {
     assert.ok(app.includes(at), at);
     assert.ok(app.indexOf(at) < engines, `before the engines: ${at}`);
   }

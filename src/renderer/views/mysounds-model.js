@@ -713,11 +713,13 @@ function PART(c) {
   if (parts.length && !fits('bass')) facts.push(`Too high for Bass: Bass sounds are made from ${partRangeText('bass') || 'F#0 to F3'}.`);
   const w = focus ? wordOf(focus) : '';
   const name = stem || 'the new sound';
+  // The focused part's line in full (a tile shows only its start, as on FILES).
+  const focusSub = cells.find(x => x.part === focus)?.sub || '';
   return {
     id: 'part', key: 'part', ...newKicker(2), kicker: `New sound 2 of ${NEW_STEPS.length}${stem ? ` · ${stem}` : ''}`,
     title: `Which part is ${name} for?`,
-    // The note decides which parts fit: the panel says it.
-    text: parts.length ? `Note ${c.env.claimed?.()?.text || d.analysis?.noteName || 'not found'}.` : 'This note is outside the notes this app can make sounds from. Choose another file.',
+    // The note decides which parts fit: the panel says it, and what the focused part is.
+    text: parts.length ? `Note ${c.env.claimed?.()?.text || d.analysis?.noteName || 'not found'}. ${w}: ${focusSub}.` : 'This note is outside the notes this app can make sounds from. Choose another file.',
     list: { cells, msg: '', msgSlot: null, prev: null, next: null, page: 0, pages: 1, focusIdx: Math.max(0, parts.indexOf(focus)) },
     facts: facts.join(' '), factsCls: '',
     main: focus ? wz(`Make it a ${w} sound`, 'partPick', { part: focus }) : wz('Choose another file', 'place', { place: 'files' }),
@@ -1140,8 +1142,13 @@ export const BADGE = Object.freeze({
 });
 // 'bass' is "is its part's sound now": "Lead now" on a Lead sound (BADGE.bass is the Bass words).
 const badgeOf = r => (r.stateKey === 'pc' && r.found ? 'On your Orba' : r.stateKey === 'bass' ? `${wordOf(partOf(r))} now` : BADGE[r.stateKey] || '');
-/** A cover tile's line under its name: note and size (the state is its badge). */
-const tileLine = r => [r.noteName, r.totalBytes ? mbText(r.totalBytes) : ''].filter(Boolean).join(' · ');
+/** A Lead or Chord sound's part in words, for its tile and its name to a screen reader (a Bass sound's read as before). */
+const partWords = r => (partOf(r) === 'bass' ? '' : wordOf(partOf(r)));
+/**
+ * A cover tile's line under its name: note and size (the state is its badge). A Lead or Chord sound's says its part and
+ * note instead (the size is on its own screen), so the line fits the tile in full.
+ */
+const tileLine = r => (partWords(r) ? [partWords(r), r.noteName] : [r.noteName, r.totalBytes ? mbText(r.totalBytes) : '']).filter(Boolean).join(' · ');
 function SOUNDS(c) {
   const rows = c.A.mySounds || [];
   const size = clamp(Number(c.A.pageSize) || 4, 1, PAGE_MAX);
@@ -1158,7 +1165,7 @@ function SOUNDS(c) {
     if (!r) return null;
     // part: the cover's colour (the part's own); lit: the badge light, on for the sound its part plays now.
     return { label: r.title, sub: soundSub(r), cls: WARN_KEYS.has(r.stateKey) ? 'warn' : '', badge: badgeOf(r), line: tileLine(r), part: partOf(r), lit: r.stateKey === 'bass',
-      aria: `${r.title}. ${sentence(r.state)}${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
+      aria: `${r.title}.${partWords(r) ? ` ${partWords(r)} sound.` : ''} ${sentence(r.state)}${r.noteName ? ` Note ${r.noteName}.` : ''}`, wz: 'openSound', args: { id: r.id }, why: null,
       focused: r === tabRow, current: r === focusRow };
   });
   const empty = !rows.length;

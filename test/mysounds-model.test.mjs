@@ -183,12 +183,16 @@ const CASES = [
       assert.deepEqual(sc.main.args, { part: 'bass' });
       assert.deepEqual(sc.back.args, { place: 'files' });
       assert.equal(sc.facts, 'A sound is made for one part. For another part, make it again from the same file.');
+      // R4: a tile shows only the start of its line; the panel says the focused part's line in full.
+      assert.match(sc.text, /^Note A1\b.*\. Bass: Low notes, one at a time\.$/);
       assert.equal(sc.help, 'pick'); assert.equal(sc.focus, 'main'); assert.equal(sc.enter, 'main');
       assert.equal(sc.sayLine, 'Which part is Wob for? Bass. Press Enter to make it a Bass sound.'); } },
   { name: 'part, a 440 Hz note: only Lead and Chord', f: () => fx({ addSound: { draft: PART_DRAFT(440) } }),
     want: { key: 'part', main: 'wz:partPick|Make it a Lead sound', back: 'wz:place|Back', report: false },
     more: sc => { assert.deepEqual(sc.list.cells.map(x => x.label), ['Lead', 'Chord'], 'Bass is absent, not greyed');
       assert.equal(sc.list.cells.length, 2);
+      // (The note itself comes from env.claimed, which this fixture keeps at A1.)
+      assert.match(sc.text, /^Note .*\. Lead: New\. Not tried on an Orba yet\.$/, 'the focused part\'s line in full');
       assert.equal(sc.facts, 'A sound is made for one part. For another part, make it again from the same file. Too high for Bass: Bass sounds are made from F#0 to F3.'); } },
   { name: 'part, the Sounds tab is Chord', f: () => fx({ addSound: { draft: PART_DRAFT(55) }, env: { tabPart: () => 'chord' } }),
     want: { key: 'part', main: 'wz:partPick|Make it a Chord sound', report: false },
@@ -202,7 +206,8 @@ const CASES = [
     more: sc => assert.equal(sc.kicker, 'New sound 2 of 4 · Bass1') },
   { name: 'part, the first-time checks say a part was tried, or did not work', f: () => fx({ addSound: { draft: PART_DRAFT(55) }, env: { firstFor: () => false, firstFailed: p => p === 'chord' } }),
     want: { key: 'part', report: false },
-    more: sc => assert.deepEqual(sc.list.cells.map(x => x.sub), ['Low notes, one at a time', 'The tune, one note at a time', 'Did not work on your Orba last time']) },
+    more: sc => { assert.deepEqual(sc.list.cells.map(x => x.sub), ['Low notes, one at a time', 'The tune, one note at a time', 'Did not work on your Orba last time']);
+      assert.match(sc.text, /\. Bass: Low notes, one at a time\.$/); } },
   { name: 'edit', f: () => fx({ addSound: { draft: READY() }, V: { place: 'edit' } }), want: { key: 'edit', main: 'wz:editDone|Done', alt: 'addsound.hear|Hear it on this PC', back: null, report: false },
     // A usable name: the automatic focus is Done (I, X and Esc work); the box only when a name must be typed.
     more: sc => { assert.equal(sc.kicker, 'New sound 3 of 4'); assert.equal(sc.focus, 'main'); assert.equal(sc.esc, 'done'); assert.equal(sc.result, 'Saved as: Bass1.'); assert.equal(sc.editOk, true);
@@ -3745,6 +3750,14 @@ test('R2 part words: SEND, USE, DECIDE, DONE, SOUND and REFUSED name the sound\'
   assert.deepEqual(cells.map(c => c.lit), [true, true, false]);
   assert.deepEqual(cells.map(c => c.part), ['bass', 'lead', 'bass'], 'the cover colour of each part');
   assert.equal(M.BADGE.bass, 'Bass now');
+  // R4: a Lead or Chord tile says its part in words, line and name (a colour alone never says it); a Bass tile's are as before.
+  assert.equal(cells[1].line, 'Lead · A1', 'part and note only: the line fits the tile');
+  assert.equal(cells[0].line, 'A1 · 1.0 MB', 'a Bass tile: note and size, as before');
+  assert.match(cells[1].aria, /^Wob\. Lead sound\. /);
+  assert.doesNotMatch(`${cells[0].line} ${cells[0].aria} ${cells[2].line} ${cells[2].aria}`, /Bass sound\.|\bBass ·/);
+  const chord = screenOf(fx({ addSound: { mySounds: [lead({ part: 'chord', stateKey: 'onorba', state: 'On your Orba' })] }, V: { place: 'sounds' } })).list.cells[0];
+  assert.match(chord.line, /^Chord\b/);
+  assert.match(chord.aria, /^Wob\. Chord sound\. On your Orba\./);
 });
 
 test('R2 oldBassOffer: the swap\'s old sound is offered for removing only when it is of the same part', () => {

@@ -527,7 +527,8 @@ if (flags.mock && flags.mockConnect) {
   } catch (e) { console.error('mock connect', e); }
 }
 if (flags.mock && flags.mockSounds > 0) {
-  try { for (const s of mockStoreSounds(flags.mockSounds)) await host.sounds.save(s); } catch (e) { console.error('mock sounds', e); }
+  // --mock-sound-parts: Lead and Chord sounds among them (each sound's part in turn; Bass when left out).
+  try { for (const s of mockStoreSounds(flags.mockSounds, { parts: flags.mockSoundParts || [] })) await host.sounds.save(s); } catch (e) { console.error('mock sounds', e); }
 }
 // --mock --mock-readonly: once the simulated Orba is ready, it stays out of control (core/device.js observe).
 if (flags.mock && flags.mockReadonly) {
