@@ -494,7 +494,7 @@ function refusedNothingSent(o, key) {
 
 test('P4a planUserPresetRemove: the settings file, its pool folder and every sound file it names with the PC bytes, smallest first; pure', () => {
   const p = rmPlan();
-  assert.deepEqual([p.presetDir, p.preset.name, p.preset.dir, p.poolFolder, p.poolDir, p.title, p.stem], ['/Presets/Bass', PRESET, '/Presets/Bass', POOL, RM_POOL_DIR, 'TESTSND', 'TESTSND']);
+  assert.deepEqual([p.part, p.presetDir, p.preset.name, p.preset.dir, p.poolFolder, p.poolDir, p.title, p.stem], ['bass', '/Presets/Bass', PRESET, '/Presets/Bass', POOL, RM_POOL_DIR, 'TESTSND', 'TESTSND']);
   assert.deepEqual(p.wavs.map(w => w.name), BY_SIZE);
   assert.deepEqual(p.wavs.map(w => w.dir), [RM_POOL_DIR, RM_POOL_DIR, RM_POOL_DIR]);
   assert.deepEqual(p.wavs.map(w => w.bytes), BY_SIZE.map(n => SAMPLES[n]));
@@ -510,7 +510,11 @@ test('P4a planUserPresetRemove: the settings file, its pool folder and every sou
   assert.equal(key(() => rmPlan(ascii(text(presetXml()).replace('factory="0"', 'factory="1"')))), 'factory');
   assert.equal(key(() => rmPlan(ascii(text(presetXml()).replace('readOnly="0"', 'readOnly = \'1\'')))), 'factory');
   for (const [why, fn] of Object.entries({
-    lead: () => rmPlan(presetXml({ mode: 'Lead' })),
+    // Lead and Chord sounds plan in their own folder now (ownparts.js); Drum, "Chord" (the mode is "Chords") and no mode do not
+    drum: () => rmPlan(presetXml({ mode: 'Drum' })),
+    chordNoS: () => rmPlan(presetXml({ mode: 'Chord' })),
+    lowerLead: () => rmPlan(presetXml({ mode: 'lead' })),
+    noMode: () => rmPlan(ascii(text(presetXml()).replace('mode="Bass" ', ''))),
     otherPool: () => rmPlan(presetXml({ pool: 'ArtiphonBasic' })),
     twoFolders: () => rmPlan(presetXml({ sub: i => (i ? POOL : 'OTHER_0123456789abcdef0123456789abcdef') })),
     oddFolder: () => rmPlan(presetXml({ sub: () => 'tmp_0123456789abcdef0123456789abcdef' })),
@@ -2466,7 +2470,7 @@ test('P4a-S6 (hardening round 4, checkers S6-uuid-after-gt and S6-UUID-FROM-DECO
   }
   // a '>' in a value before the mode stays notMine as before (the mode is not read), and a uuid as written must be 32
   // hex digits, also when given as UUID= or with an entity the strict reader would decode
-  assert.match(caught(() => rmPlan(withEntry(`<PresetEntry name="TESTSND" description="sub > kick" tagList="#custom" uuid="${U}" readOnly="0" mode="Bass" artist="Artiphon" factory="0">`))).message, /is for "undefined", not the Bass/);
+  assert.match(caught(() => rmPlan(withEntry(`<PresetEntry name="TESTSND" description="sub > kick" tagList="#custom" uuid="${U}" readOnly="0" mode="Bass" artist="Artiphon" factory="0">`))).message, /is for "undefined", not a part this app makes sounds for/);
   for (const [why, bytes] of [['UUID="xyz"', ascii(base.replace(`uuid="${U}"`, 'UUID="xyz"'))], ['an entity in the uuid', ascii(base.replace(`uuid="${U}"`, `uuid="&#97;${U.slice(1)}"`))], ['UUID= with an entity', ascii(base.replace(`uuid="${U}"`, `UUID="&#x61;${U.slice(1)}"`))]]) {
     const e = caught(() => rmPlan(bytes));
     assert.equal(e?.key, 'notMine', why);
@@ -2863,3 +2867,111 @@ test('drumkit: the Bass plan never takes a drum kit, and the drum plan never tak
   const bassText = new TextDecoder().decode(kit.presetBytes).replace('mode="Drums"', 'mode="Bass"');
   assert.throws(() => planDrumKitInstall({ ...kit, presetBytes: new TextEncoder().encode(bassText) }), /not "Drums"/);
 });
+// --- lead and chord ---------------------------------------------------------------------------------------
+// Own sounds for Lead and Chord (ownparts.js): the install plan lays them out in their part's folder; the remove plan
+// takes the part from the settings file's mode, and the remove reads the part's name (getPartName), never the Bass's.
+const PARTS_LC = [['lead', 'Lead', '/Presets/Lead', 0x0019, 'Lead', 'leadName'], ['chord', 'Chords', '/Presets/Chord', 0x001a, 'Chord', 'chordName']];
+/** A simulated Orba with TESTSND as a user Lead or Chord sound (the Bass folder holds only the seeded files). */
+function partOrba(mode, dir, names = {}) {
+  const t = rmOrba({ preset: null });
+  t.fs.addFile(dir, PRESET, presetXml({ mode }));
+  Object.assign(t.regs, names);
+  return t;
+}
+
+test('lead/chord: planUserPresetInstall lays a Lead sound out in /Presets/Lead and a Chord sound in /Presets/Chord; installUserPreset writes it there, the preset last, nothing assigned', async () => {
+  for (const [part, mode, dir] of PARTS_LC) {
+    const p = planUserPresetInstall({ part, presetName: PRESET, presetBytes: presetXml({ mode }), samples: SAMPLES, expected: { ...EXPECTED, [PRESET]: { size: presetXml({ mode }).length, crc: crc16arc(presetXml({ mode })) } } });
+    assert.deepEqual([p.part, p.presetDir, p.preset.dir, p.poolDir, p.title], [part, dir, dir, `${USER_POOLS}/${POOL}`, 'TESTSND']);
+    assert.deepEqual(p.wavs.map(w => w.size), [800, 1500, 3000]);
+    assert.throws(() => planUserPresetInstall({ part: 'bass', presetName: PRESET, presetBytes: presetXml({ mode }), samples: SAMPLES }), new RegExp(`mode is "${mode}", not "Bass"`));
+    assert.throws(() => planUserPresetInstall({ part, presetName: PRESET, presetBytes: presetXml({ mode: mode === 'Lead' ? 'Chords' : 'Lead' }), samples: SAMPLES }), /PresetEntry mode is/);
+    const t = mock();
+    const r = {};
+    await installUserPreset(new FileSession(t, { timeoutMs: 60 }), p, { r, requireNew: true });
+    assert.deepEqual(mutations(t).at(-1), ['write', joinPath(dir, PRESET)], 'the preset last, in its part\'s folder');
+    assert.deepEqual(mutations(t).filter(([k]) => k === 'write').map(([, f]) => f), [...BY_SIZE.map(n => joinPath(RM_POOL_DIR, n)), joinPath(dir, PRESET)]);
+    assert.equal(mutations(t).filter(([k]) => k === 'APP SET').length, 0, 'nothing assigned or selected');
+    assert.deepEqual(t.fs.get(dir, PRESET).data, presetXml({ mode }));
+    assert.equal(t.fs.get('/Presets/Bass', PRESET), null);
+  }
+});
+
+test('lead/chord: planUserPresetRemove plans a user Lead or Chord sound in its own folder (plan.part from the mode); a part the record names must be the file\'s, else notMine', () => {
+  for (const [part, mode, dir, , word] of PARTS_LC) {
+    const p = rmPlan(presetXml({ mode }));
+    assert.deepEqual([p.part, p.presetDir, p.preset.dir, p.poolDir, p.title, p.stem], [part, dir, dir, RM_POOL_DIR, 'TESTSND', 'TESTSND']);
+    assert.deepEqual(p.wavs.map(w => w.name), BY_SIZE);
+    assert.equal(planUserPresetRemove(PRESET, presetXml({ mode }), SAMPLES, { part }).presetDir, dir);
+    for (const other of ['bass', 'lead', 'chord', 'drum', 'Lead', '__proto__'].filter(x => x !== part)) {
+      const e = errOf(() => planUserPresetRemove(PRESET, presetXml({ mode }), SAMPLES, { part: other }));
+      assert.equal(e?.key, 'notMine', other);
+      assert.match(e.message, new RegExp(`is for the ${word}, not "${other}"`), other);
+    }
+    // its words name the part
+    assert.match(errOf(() => rmPlan(ascii(text(presetXml({ mode })).replace('<PresetEntry name="TESTSND"', '<PresetEntry name=" "')))).message, new RegExp(`cannot tell when it is the ${word}$`));
+  }
+  assert.equal(planUserPresetRemove(PRESET, presetXml(), SAMPLES, { part: 'bass' }).presetDir, '/Presets/Bass');
+  assert.match(errOf(() => planUserPresetRemove(PRESET, presetXml(), SAMPLES, { part: 'lead' })).message, /is for the Bass, not "lead"/);
+  assert.equal(planUserPresetRemove(PRESET, presetXml(), SAMPLES, { part: null }).part, 'bass', 'no part given: the file says');
+});
+
+test('lead/chord: removeUserPreset removes a user Lead or Chord sound from its own folder; it reads the part\'s name (03@0019 / 03@001A) before and just before the first delete, never the Bass name', async () => {
+  for (const [, mode, dir, nameReg, word] of PARTS_LC) {
+    const t = partOrba(mode, dir, { bassName: 'TESTSND' });   // the Bass is "TESTSND": it would refuse if it were read
+    const o = await remove(t, { plan: rmPlan(presetXml({ mode })) });
+    assert.equal(o.error, null, o.error?.message);
+    assert.equal(o.r.pass, true, JSON.stringify(o.r.refusedWhy));
+    assert.deepEqual(o.r.deleted, [joinPath(dir, PRESET), ...BY_SIZE.map(n => joinPath(RM_POOL_DIR, n))]);
+    assert.deepEqual(deletesOf(t), o.r.deleted);
+    assert.deepEqual(o.r.bassNames, [`Orba 2 ${word}`, `Orba 2 ${word}`]);
+    assert.deepEqual([count(t, GET, 0x03, nameReg), count(t, GET, 0x03, 0x001b)], [2, 0]);
+    for (const l of [`read the ${word} name`, `list ${dir}`, `read back before delete ${PRESET}`, `read the ${word} name again`]) assert.ok(o.labels.includes(l), l);
+    assert.ok(!o.labels.some(l => l.startsWith('read the Bass name')));
+    assert.equal(o.labels[o.labels.indexOf(`delete ${PRESET}`) - 1], `read the ${word} name again`, 'the part is read again immediately before the first delete (A7)');
+    assert.ok(t.fs.get('/Presets/Bass', mockUsedSound().presetName), 'another user sound stays');
+    assert.ok(t.fs.get(dir, PARTS_LC[0][2] === dir ? 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset' : 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset'), 'the stock sound of the part stays');
+  }
+});
+
+test('lead/chord: the name checks name the part ("TESTSND is the Lead now. First pick another Lead."); unread, changed and unsure the same; the Bass words are as before', async () => {
+  for (const [, mode, dir, , word, key] of PARTS_LC) {
+    const plan = () => rmPlan(presetXml({ mode }));
+    const is = await remove(partOrba(mode, dir, { [key]: 'TESTSND' }), { plan: plan() });
+    refusedNothingSent(is, 'bassIsThis');
+    assert.equal(is.r.refusedWhy.text, `TESTSND is the ${word} now. First pick another ${word}.`);
+    const un = await remove(partOrba(mode, dir, { [key]: '' }), { plan: plan() });
+    refusedNothingSent(un, 'bassUnread');
+    assert.equal(un.r.refusedWhy.text, `The app could not read which sound is the ${word}, so nothing was removed.`);
+    const su = await remove(partOrba(mode, dir, { [key]: 'TESTSND2' }), { plan: plan() });
+    refusedNothingSent(su, 'bassUnsure');
+    assert.equal(su.r.refusedWhy.text, `The app cannot tell for sure that TESTSND is not the ${word} now, so nothing was removed. First pick another ${word}.`);
+    const t = partOrba(mode, dir);
+    const ch = await remove(t, { plan: plan(), onStep: label => { if (label === `read the ${word} name again`) t.regs[key] = 'TESTSND'; } });
+    refusedNothingSent(ch, 'bassChanged');
+    assert.equal(ch.r.refusedWhy.text, `TESTSND became the ${word} just before the first file was to be removed. Nothing was removed.`);
+    assert.deepEqual([deletesOf(t), ch.labels.at(-1)], [[], `read the ${word} name again`]);
+  }
+  const b = await remove(rmOrba({ bass: 'TESTSND' }));
+  assert.equal(b.r.refusedWhy.text, 'TESTSND is the Bass now. First pick another Bass.');
+  assert.equal((await remove(rmOrba({ bass: '' }))).r.refusedWhy.text, 'The app could not read which sound is the Bass, so nothing was removed.');
+});
+
+test('lead/chord: removeUserPreset makes the plan again with its part (H5): a Lead plan that says Bass or Chord, has no part or the Bass folder, or a Bass plan moved to the Lead folder, refuses notMine before anything is sent', async () => {
+  const lead = rmPlan(presetXml({ mode: 'Lead' })), bass = rmPlan();
+  for (const [why, plan] of [
+    ['part bass', { ...lead, part: 'bass' }],
+    ['part chord', { ...lead, part: 'chord' }],
+    ['no part', { ...lead, part: undefined }],
+    ['the Bass folder', { ...lead, presetDir: '/Presets/Bass', preset: { ...lead.preset, dir: '/Presets/Bass' } }],
+    ['a Bass plan as a Lead one', { ...bass, part: 'lead', presetDir: '/Presets/Lead', preset: { ...bass.preset, dir: '/Presets/Lead' } }],
+  ]) {
+    const t = partOrba('Lead', '/Presets/Lead');
+    const o = await remove(t, { plan });
+    refusedNothingSent(o, 'notMine');
+    assert.deepEqual([o.labels, t.requests.length], [[], 0], why);
+    assert.match(o.r.refusedWhy.detail, /the plan is not what its own files say/, why);
+  }
+  assert.equal((await remove(partOrba('Lead', '/Presets/Lead'), { plan: lead })).r.pass, true, 'the plan as made passes');
+});
+// --- end lead and chord ---

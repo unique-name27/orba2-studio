@@ -201,7 +201,7 @@ test('files-restore-bass: a PC copy with the wrong CRC, or a stock file that dif
 });
 
 // ---- the encoder and the session guard ---------------------------------------------------------
-test('encoder: the load commands are gated, Bass only, and take exactly [name:128][00] and [00]', () => {
+test('encoder: the load commands are gated, the part assigns only (never 03@0023/0024), and take exactly [name:128][00] and [00]', () => {
   const okAssign = [...field(PRESET), 0];
   assert.throws(() => encodeCommand(SET, 0x03, 0x0027, okAssign), /AssignBassPreset is gated \(spec §4 R11, flag F1/);
   assert.throws(() => encodeCommand(SET, 0x03, 0x0022, [0]), /SelectBassSlot is gated/);
@@ -216,13 +216,16 @@ test('encoder: the load commands are gated, Bass only, and take exactly [name:12
   assert.throws(() => encodeCommand(SET, 0x03, 0x0027, spill, ctx), /bytes after its NUL/);
   assert.throws(() => encodeCommand(SET, 0x03, 0x0022, [1], ctx), /takes exactly \[00\]/);
   assert.throws(() => encodeCommand(SET, 0x03, 0x0022, [0, 0], ctx), /takes exactly \[00\]/);
-  for (const param of [0x0021, 0x0023, 0x0024, 0x0025, 0x0028, 0x0029, 0x002a, 0x0001, 0x001b]) {
+  for (const param of [0x0021, 0x0023, 0x0024, 0x0025, 0x002a, 0x0001, 0x0019, 0x001a, 0x001b]) {
     assert.throws(() => encodeCommand(SET, 0x03, param, [0], ctx), /not on the file-transfer whitelist/, `SET 03@${param.toString(16)}`);
   }
   assert.deepEqual(encodeCommand(GET, 0x03, 0x001b, []), [GET, 0x03, 0x00, 0x1b]);
   // drumkit: 03@0026 (the Drum assign) is on the list now, gated the same way, in the assign form only.
   assert.throws(() => encodeCommand(SET, 0x03, 0x0026, [0], ctx), /AssignDrumPreset needs exactly \[name:128\]\[slot\]/);
-  assert.equal(WHITELIST.filter(e => e.gate === 'loadSound').length, 3);
+  // lead and chord: 03@0029 (Lead) and 03@0028 (Chord) too, gated the same way, in the assign form only (loadPartPreset).
+  assert.throws(() => encodeCommand(SET, 0x03, 0x0029, [0], ctx), /AssignLeadPreset needs exactly \[name:128\]\[slot\]/);
+  assert.throws(() => encodeCommand(SET, 0x03, 0x0028, [0], ctx), /AssignChordPreset needs exactly \[name:128\]\[slot\]/);
+  assert.equal(WHITELIST.filter(e => e.gate === 'loadSound').length, 5);
 });
 
 test('loadBassPreset: refuses without both switches, a bad name or no expected bytes; nothing is sent', async () => {

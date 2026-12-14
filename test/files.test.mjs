@@ -121,9 +121,11 @@ test('golden: the write sequence equals B\'s example_write.py byte for byte (siz
 test('whitelist is exactly spec §2.13', () => {
   const keys = WHITELIST.map(e => `${e.cmd}:${e.group.toString(16)}/${e.param.toString(16).padStart(4, '0')}`).sort();
   assert.deepEqual(keys, [
-    '2:1/000a', '2:1/0010', '2:1/0012', '2:1/001e', '2:3/000f', '2:3/0017', '2:3/001b', '2:3/002c', '2:3/002d', '2:3/002e', '2:3/0032', '2:9/0006',
-    '3:1/0004', '3:1/0005', '3:1/0011', '3:3/0022', '3:3/0026', '3:3/0027', '3:9/0000', '3:9/0001', '3:9/0002', '3:9/0003', '3:9/0008',
+    '2:1/000a', '2:1/0010', '2:1/0012', '2:1/001e', '2:3/000f', '2:3/0017', '2:3/0019', '2:3/001a', '2:3/001b', '2:3/002c', '2:3/002d', '2:3/002e', '2:3/0032', '2:9/0006',
+    '3:1/0004', '3:1/0005', '3:1/0011', '3:3/0022', '3:3/0026', '3:3/0027', '3:3/0028', '3:3/0029', '3:9/0000', '3:9/0001', '3:9/0002', '3:9/0003', '3:9/0008',
   ]);
+  // Connect's own Chord and Lead selects (03@0023, 03@0024) are never on it, in any form
+  assert.ok(!WHITELIST.some(e => e.group === 0x03 && (e.param === 0x0023 || e.param === 0x0024)));
   assert.ok(Object.isFrozen(WHITELIST) && WHITELIST.every(Object.isFrozen));
 });
 
@@ -916,20 +918,27 @@ function plantUser(t) {
   return { preset, wav };
 }
 
-test('P4a K7b removeAllowedByPolicy: only a user Bass settings file or a sound file in one User pool folder', () => {
+test('P4a K7b removeAllowedByPolicy: only a user Bass, Lead or Chord settings file or a sound file in one User pool folder', () => {
   assert.equal(removeAllowedByPolicy(BASS, RM_PRESET), true);
   assert.equal(removeAllowedByPolicy(RM_POOL, RM_WAV), true);
   assert.equal(removeAllowedByPolicy(BASS, `${'A'.repeat(40)}_${H('1')}.artipreset`), true, 'a 40-character stem');
-  // A6: the shape alone also matches the factory Bass settings files; the factory list and flags must refuse those
+  // Lead and Chord sounds of the user's (ownparts.js) live in their own part's folder
+  assert.equal(removeAllowedByPolicy('/Presets/Lead', RM_PRESET), true);
+  assert.equal(removeAllowedByPolicy('/Presets/Chord', RM_PRESET), true);
+  // A6: the shape alone also matches the factory settings files; the factory list and flags must refuse those
   assert.equal(removeAllowedByPolicy(BASS, B1981), true);
   assert.equal(removeAllowedByPolicy(BASS, ORBA2BASS), true);
+  assert.equal(removeAllowedByPolicy('/Presets/Lead', 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset'), true);
+  assert.equal(removeAllowedByPolicy('/Presets/Chord', 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset'), true);
   const refused = {
     song: ['/Songs', `MyBass_${H('a')}.artisong`], songPreset: ['/Songs', RM_PRESET],
     stem: ['/Stems', `MyBass_${H('a')}.artistem`], stemPreset: ['/Stems', RM_PRESET],
     otherPool: ['/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav'],
     otherPoolShaped: [`/SamplePools/ArtiphonBasic/MyBass_${H('b')}`, RM_WAV], userRoot: ['/SamplePools/User', RM_WAV],
-    deeper: [`${RM_POOL}/Sub_${H('d')}`, RM_WAV], drum: ['/Presets/Drum', RM_PRESET], chord: ['/Presets/Chord', RM_PRESET],
-    lead: ['/Presets/Lead', RM_PRESET], presetsRoot: ['/Presets', RM_PRESET], wavInBass: [BASS, RM_WAV], presetInPool: [RM_POOL, RM_PRESET],
+    deeper: [`${RM_POOL}/Sub_${H('d')}`, RM_WAV], drum: ['/Presets/Drum', RM_PRESET], chords: ['/Presets/Chords', RM_PRESET],
+    leadCase: ['/presets/lead', RM_PRESET], chordCase: ['/Presets/CHORD', RM_PRESET], leadDeeper: ['/Presets/Lead/Sub', RM_PRESET],
+    wavInLead: ['/Presets/Lead', RM_WAV], tmpLead: ['/Presets/Lead', `tmp_${H('a')}.artipreset`], autosaveChord: ['/Presets/Chord', `DefaultSavedSong_${H('a')}.artipreset`],
+    presetsRoot: ['/Presets', RM_PRESET], wavInBass: [BASS, RM_WAV], presetInPool: [RM_POOL, RM_PRESET],
     folderPool: ['/SamplePools/User', `MyBass_${H('b')}`], folderInPool: [RM_POOL, `Sub_${H('d')}`], folderBass: ['/Presets', 'Bass'], root: ['/', RM_PRESET],
     tmp: [BASS, `tmp_${H('a')}.artipreset`], TMP: [BASS, `TMP_${H('a')}.artipreset`], tmpWav: [RM_POOL, `tmp_${H('c')}.wav`],
     tmpPool: [`/SamplePools/User/tmp_${H('b')}`, RM_WAV], autosave: [BASS, `DefaultSavedSong_${H('a')}.artipreset`],
@@ -1024,7 +1033,7 @@ test('P4a K7b deleteCheckedFile refuses before anything is sent: allowRemove, a 
   // the policy: song, stem, other pool, other part, folder, reserved
   t.fs.addFile('/Songs', `MyBass_${H('a')}.artisong`, [1]);
   for (const [dir, name] of [['/Songs', `MyBass_${H('a')}.artisong`], ['/Stems', `MyBass_${H('a')}.artistem`], ['/SamplePools/ArtiphonBasic/Keys', 'Keys0_fedcba9876543210fedcba9876543210.wav'],
-    ['/Presets/Lead', RM_PRESET], ['/SamplePools/User', `MyBass_${H('b')}`], [BASS, `tmp_${H('a')}.artipreset`], [BASS, `DefaultSavedSong_${H('a')}.artipreset`]]) {
+    ['/Presets/Drum', RM_PRESET], ['/SamplePools/User', `MyBass_${H('b')}`], [BASS, `tmp_${H('a')}.artipreset`], [BASS, `DefaultSavedSong_${H('a')}.artipreset`]]) {
     await assert.rejects(s.deleteCheckedFile(dir, name, preset, { allowRemove: true }), /not a user Bass settings file or a sound file in a User pool/, `${dir}/${name}`);
   }
   // the factory list, also in another case (FAT names are case-insensitive)
@@ -1769,3 +1778,142 @@ test('drumkit: loadDrumPreset refuses without both switches or without its pad f
   await assert.rejects(new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 }).loadDrumPreset(name, bytes, { allowLoad: true }), /refused/);
   assert.equal(t.requests.length, 0);
 });
+// --- lead and chord ---------------------------------------------------------------------------------------
+// Own sounds for Lead and Chord (ownparts.js): the two name reads, the two assigns, loadPartPreset, getPartName and
+// the remove rule for /Presets/Lead and /Presets/Chord. Bass's frames are pinned as they were before.
+import { PART_LOAD, LEAD_PRESETS, CHORD_PRESETS, BASS_PRESETS } from '../src/core/files.js';
+import { OWN_PARTS } from '../src/core/ownparts.js';
+import { SELECT, REG } from '../src/core/registers.js';
+const fieldText = a => { const k = a.indexOf(0); return String.fromCharCode(...a.slice(0, k < 0 ? a.length : k)); };
+
+test('lead/chord: files.js\'s part table agrees with ownparts.js (folders) and registers.js (assign and name registers); the commit is 03@0022 for every part', () => {
+  assert.deepEqual(Object.keys(PART_LOAD), Object.keys(OWN_PARTS));
+  assert.deepEqual([BASS_PRESETS, LEAD_PRESETS, CHORD_PRESETS], ['/Presets/Bass', '/Presets/Lead', '/Presets/Chord']);
+  for (const [part, [dir, assign, nameReg]] of Object.entries(PART_LOAD)) {
+    assert.equal(dir, OWN_PARTS[part].dir, part);
+    assert.equal(assign, SELECT[part], part);
+    assert.deepEqual([REG[OWN_PARTS[part].nameKey].domain, REG[OWN_PARTS[part].nameKey].addr], [0x03, nameReg], part);
+    assert.equal(WHITELIST.find(e => e.cmd === SET && e.group === 0x03 && e.param === assign)?.gate, 'loadSound', part);
+    assert.ok(isWhitelisted(GET, 0x03, nameReg), part);
+  }
+  assert.ok(!Object.hasOwn(PART_LOAD, 'drum'), 'a kit loads only through loadDrumPreset');
+  assert.ok(Object.isFrozen(PART_LOAD) && Object.values(PART_LOAD).every(Object.isFrozen));
+  assert.equal(SELECT_COMMIT.addr, 0x0022);
+  assert.equal(WHITELIST.find(e => e.cmd === SET && e.group === 0x03 && e.param === SELECT_COMMIT.addr)?.name, 'SelectBassSlot', 'the transcript name stays');
+});
+
+test('lead/chord: the encoder gates AssignLeadPreset (03@0029) and AssignChordPreset (03@0028) as the Bass assign; LeadName and ChordName are plain GETs; 03@0023 and 03@0024 never', () => {
+  const okAssign = [...field(RM_PRESET), 0];
+  const ctx = { readOnly: true, gates: { loadSound: true } };
+  for (const [param, label] of [[0x0029, 'AssignLeadPreset'], [0x0028, 'AssignChordPreset']]) {
+    assert.throws(() => encodeCommand(SET, 0x03, param, okAssign), new RegExp(`${label} is gated`));
+    assert.deepEqual(encodeCommand(SET, 0x03, param, okAssign, ctx), [SET, 0x03, 0x00, param, ...okAssign]);
+    assert.throws(() => encodeCommand(SET, 0x03, param, [...field(RM_PRESET), 1], ctx), /slot must be 0/);
+    assert.throws(() => encodeCommand(SET, 0x03, param, [0], ctx), /needs exactly \[name:128\]\[slot\]/);
+    assert.throws(() => encodeCommand(SET, 0x03, param, [...field('LeadPiano.artipreset'), 0], ctx), /not a preset file name/);
+    assert.throws(() => encodeCommand(SET, 0x03, param, okAssign, { ...ctx, removeOnly: true }), new RegExp(`${label} in a remove-only session`));
+    assert.throws(() => encodeCommand(GET, 0x03, param, []), /not on the file-transfer whitelist/);
+  }
+  for (const param of [0x0019, 0x001a]) {
+    assert.deepEqual(encodeCommand(GET, 0x03, param, []), [GET, 0x03, 0x00, param]);
+    assert.throws(() => encodeCommand(GET, 0x03, param, [0]), /takes no data/);
+    assert.throws(() => encodeCommand(SET, 0x03, param, [0], ctx), /not on the file-transfer whitelist/);
+  }
+  for (const param of [0x0023, 0x0024]) for (const cmd of [GET, SET]) assert.throws(() => encodeCommand(cmd, 0x03, param, okAssign, ctx), /not on the file-transfer whitelist/);
+});
+
+test('lead/chord: loadPartPreset lists the part\'s folder, reads the file back, then sends exactly its assign [name:128][00] and SET 03@0022 [00]; getPartName reads the part\'s name register', async () => {
+  for (const [part, dir, assign, nameReg, stock] of [['lead', '/Presets/Lead', 0x0029, 0x0019, 'Orba 2 Lead'], ['chord', '/Presets/Chord', 0x0028, 0x001a, 'Orba 2 Chord']]) {
+    const t = mock();
+    const name = `MyPart_${'a'.repeat(32)}.artipreset`, bytes = pattern(1300);
+    t.fs.addFile(dir, name, bytes);
+    t.requests.length = 0;
+    const s = new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 });
+    assert.equal((await s.getPartName(part)).text, stock);
+    const res = await s.loadPartPreset(part, name, bytes, { allowLoad: true });
+    assert.deepEqual([res.name, res.listingCrc, res.assign, res.select], [name, crc16arc(bytes), 0, 0]);
+    assert.equal((await s.getPartName(part)).text, 'MyPart', 'the simulated Orba names the part after the assign');
+    // the listing and the read are of the part's folder, and come before the assign
+    const lists = t.requests.filter(p => isCmd(p, SET, 0x01, 0x0004) && p.length === 144 && p[7] === 0x0d).map(p => fieldText(p.slice(16)));
+    assert.deepEqual(lists, [dir]);
+    assert.deepEqual(t.requests.filter(p => isCmd(p, SET, 0x09, 0x0000)), [[SET, 0x09, 0x00, 0x00, ...slot(dir), ...slot(name)]]);
+    assert.deepEqual(t.requests.filter(p => p[0] === SET && p[1] === 0x03), [[SET, 0x03, 0x00, assign, ...slot(name), 0x00], [SET, 0x03, 0x00, 0x22, 0x00]]);
+    const at = f => t.requests.findIndex(f);
+    assert.ok(at(p => isCmd(p, SET, 0x09, 0x0002)) < at(p => isCmd(p, SET, 0x03, assign)), 'the read-back is closed before the assign');
+    assert.ok(isCmd(t.requests.at(-2), SET, 0x03, 0x0022) && isCmd(t.requests.at(-1), GET, 0x03, nameReg), 'the commit, then only the name read');
+    assert.deepEqual([count(t, GET, 0x03, nameReg), count(t, GET, 0x03, 0x001b), count(t, SET, 0x03, 0x0027)], [2, 0, 0], 'never the Bass name or the Bass assign');
+    for (const [cmd, g, p] of MUTATING) assert.equal(count(t, cmd, g, p), 0);
+    const byOp = s.counts.byOp;
+    assert.deepEqual([byOp[part === 'lead' ? 'AssignLeadPreset' : 'AssignChordPreset']?.out, byOp.SelectBassSlot?.out, byOp[part === 'lead' ? 'LeadName' : 'ChordName']?.out, byOp.AssignBassPreset, byOp.BassName], [1, 1, 2, undefined, undefined]);
+  }
+});
+
+test('lead/chord: loadPartPreset refuses without both switches, an unknown part, a bad name or no bytes (nothing sent); a file only in another part\'s folder, or with other bytes, is never assigned', async () => {
+  const t = mock();
+  const name = `MyPart_${'b'.repeat(32)}.artipreset`, bytes = pattern(700);
+  t.fs.addFile('/Presets/Bass', name, bytes);                                        // in the Bass folder, not the Lead one
+  t.fs.addFile('/Presets/Chord', name, Uint8Array.from(bytes, (b, i) => (i === 100 ? b ^ 1 : b)));   // one byte differs
+  t.requests.length = 0;
+  for (const [opts, call] of [
+    [{ readOnly: true }, s => s.loadPartPreset('lead', name, bytes, { allowLoad: true })],
+    [{ removeOnly: true }, s => s.loadPartPreset('lead', name, bytes, { allowLoad: true })],
+    [{ readOnly: true, enableLoadSound: true }, s => s.loadPartPreset('lead', name, bytes)],
+    [{ readOnly: true, enableLoadSound: true }, s => s.loadPartPreset('chord', name, bytes, { allowLoad: 'yes' })],
+    ...['drum', 'song', 'Lead', '__proto__', 'toString', '', undefined, null, ['lead']].map(p => [{ readOnly: true, enableLoadSound: true }, s => s.loadPartPreset(p, name, bytes, { allowLoad: true })]),
+    [{ readOnly: true, enableLoadSound: true }, s => s.loadPartPreset('lead', 'LeadPiano.artipreset', bytes, { allowLoad: true })],
+    [{ readOnly: true, enableLoadSound: true }, s => s.loadPartPreset('chord', name, null, { allowLoad: true })],
+    [{ readOnly: true, enableLoadSound: true }, s => s.loadPartPreset('chord', name, Array.from(bytes), { allowLoad: true })],
+    ...['drum', 'Lead', '__proto__', undefined].map(p => [{ readOnly: true }, s => s.getPartName(p)]),
+  ]) await assert.rejects(call(new FileSession(t, { timeoutMs: 60, ...opts })), /refused/, JSON.stringify(opts));
+  assert.equal(t.requests.length, 0, 'nothing was sent');
+  const s = new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 });
+  await assert.rejects(s.loadPartPreset('lead', name, bytes, { allowLoad: true }), /\/Presets\/Lead\/MyPart_b{32}\.artipreset is not on the Orba; nothing loaded/);
+  await assert.rejects(s.loadPartPreset('chord', name, bytes, { allowLoad: true }), /\/Presets\/Chord\/MyPart_b{32}\.artipreset on the Orba is not byte-identical/);
+  assert.equal(t.requests.filter(p => p[0] === SET && p[1] === 0x03).length, 0, 'no assign, no commit');
+  assert.equal(s.stopped, null, 'a refusal is not a device problem');
+});
+
+test('lead/chord: loadBassPreset and getBassName send the same frames as before Lead and Chord, and so do loadPartPreset("bass") and getPartName("bass")', async () => {
+  // Pinned from the files.js of a3ec9df/9de148a (before loadPartPreset): GET 03@001B, the load, GET 03@001B again.
+  const NAME = 'PinBass_0123456789abcdef0123456789abcdef.artipreset';
+  const bytes = Uint8Array.from({ length: 1234 }, (_, i) => 0x20 + ((i * 7 + 3) % 90));
+  for (const [load, read] of [[(s, ...a) => s.loadBassPreset(...a), s => s.getBassName()], [(s, ...a) => s.loadPartPreset('bass', ...a), s => s.getPartName('bass')]]) {
+    const t = mock();
+    t.fs.addFile('/Presets/Bass', NAME, bytes);
+    t.requests.length = 0;
+    const s = new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 });
+    assert.equal((await read(s)).text, 'Orba 2 Bass');
+    const res = await load(s, NAME, bytes, { allowLoad: true });
+    assert.deepEqual([res.name, res.listingCrc, res.assign, res.select], [NAME, 9879, 0, 0]);
+    assert.equal((await read(s)).text, 'PinBass');
+    assert.equal(t.requests.length, 47);
+    assert.equal(t.requests.map(p => p.length).join(','), '4,144,4,4,4,4,4,16,4,4,4,4,4,260,16,4,4,4,4,4,16,4,4,4,4,4,4,4,16,4,4,4,4,4,4,4,16,4,4,4,4,4,4,4,133,5,4');
+    assert.equal(createHash('sha256').update(t.requests.map(p => Buffer.from(p).toString('hex')).join('\n')).digest('hex'), '5f88d1f60158a8d67b2af3c711053d44f94a5314ccd6316913871d3d1e727cd8');
+    assert.deepEqual(Object.fromEntries(Object.entries(s.counts.byOp).map(([k, v]) => [k, v.out])),
+      { BassName: 2, RxBulkTransfer: 6, ProcessTxBulkTransfer: 6, CheckProcessTxStatus: 12, TxBulkTransfer: 17, OpenForRead: 1, Close: 1, AssignBassPreset: 1, SelectBassSlot: 1 });
+  }
+});
+
+test('lead/chord: deleteCheckedFile removes a user Lead or Chord settings file with the Bass checks (K7b); the factory Lead and Chord files are refused by the list', async () => {
+  const leadText = mode => Uint8Array.from(String.fromCharCode(...userPreset()).replace('mode="Bass"', `mode="${mode}"`), c => c.charCodeAt(0));
+  for (const [dir, mode] of [['/Presets/Lead', 'Lead'], ['/Presets/Chord', 'Chords']]) {
+    const t = rmMock();
+    const bytes = t.fs.addFile(dir, RM_PRESET, leadText(mode));
+    const s = await removeSession(t);
+    // the bytes must still be the PC copy's, and the flags "0"
+    await assert.rejects(s.deleteCheckedFile(dir, RM_PRESET, Uint8Array.from(bytes, (b, i) => (i === 50 ? b ^ 1 : b)), { allowRemove: true }), /not byte-identical/);
+    assert.deepEqual(await s.deleteCheckedFile(dir, RM_PRESET, bytes, { allowRemove: true }), { deleted: true });
+    assert.equal(t.fs.get(dir, RM_PRESET), null);
+    assert.deepEqual(deleteFrames(t).map(p => [fieldText(p.slice(4, 132)), fieldText(p.slice(132, 260))]), [[dir, RM_PRESET]]);
+  }
+  const t = rmMock();
+  const s = await removeSession(t);
+  for (const [dir, name] of [['/Presets/Lead', 'LeadPiano_b4fd5439e6104b59986e8d00f8295113.artipreset'], ['/Presets/Lead', '1981_7f571b780e7a4ff582d92f457d15ff0c.artipreset'], ['/Presets/Chord', 'StringSection_2c6abf623de54582aac34e5b7c032989.artipreset']]) {
+    await assert.rejects(s.deleteCheckedFile(dir, name, t.fs.get(dir, name).data, { allowRemove: true }), /factory list; never deleted/, name);
+  }
+  // the Drum folder stays outside the rule
+  t.fs.addFile('/Presets/Drum', RM_PRESET, userPreset());
+  await assert.rejects(s.deleteCheckedFile('/Presets/Drum', RM_PRESET, userPreset(), { allowRemove: true }), /not a user Bass settings file or a sound file in a User pool/);
+  assert.equal(deleteFrames(t).length, 0);
+});
+// --- end lead and chord ---

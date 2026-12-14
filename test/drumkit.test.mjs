@@ -249,8 +249,10 @@ test('the encoder: AssignDrumPreset is gated and takes [name:128][00]; a remove-
   assert.throws(() => encodeCommand(SET, 0x03, 0x0026, [...field(SUBS13), 1], ctx), /slot must be 0/);
   assert.throws(() => encodeCommand(SET, 0x03, 0x0026, okAssign, { ...ctx, removeOnly: true }), /remove-only/);
   assert.throws(() => encodeCommand(SET, 0x03, 0x0021, [0], ctx), /not on the file-transfer whitelist/);
-  assert.equal(WHITELIST.filter(e => e.gate === 'loadSound').length, 3);
+  // the Bass, Lead, Chord and Drum assigns and the commit 03@0022 (own sounds for Lead and Chord: ownparts.js)
+  assert.equal(WHITELIST.filter(e => e.gate === 'loadSound').length, 5);
   assert.ok(!WHITELIST.some(e => e.param === 0x0021));
+  assert.ok(!WHITELIST.some(e => e.group === 0x03 && (e.param === 0x0023 || e.param === 0x0024)), 'never Connect\'s Chord or Lead select');
 });
 
 // ---- the remove rule ---------------------------------------------------------------------------------------------
