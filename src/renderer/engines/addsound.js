@@ -59,8 +59,10 @@ export const sendLabel = title => `Send ${title} to my Orba…`;
  * Simple screens (2026-12-07): Send {t} to my Orba… on a sound of this app that is on this PC only (never sent, or
  * removed) puts it on and uses it as the Bass, like a new sound. Not for a sound that did not work as the Bass (the
  * load would be refused: "Do not load it again"), a send that stopped part way (Finish sending) or a Connect sound.
+ * Nor (first: DESIGN D2) for a sound of a part whose first sound from this app is still to be heard on this Orba: it
+ * is only sent, and loads in its own step (FIRST).
  */
-export const sendUsesIt = row => !!row && row.source === 'app' && row.stateKey === 'pc' && !row.failedAt && !/^load failed/.test(String(row.lastResult || ''));
+export const sendUsesIt = (row, { first = false } = {}) => !first && !!row && row.source === 'app' && row.stateKey === 'pc' && !row.failedAt && !/^load failed/.test(String(row.lastResult || ''));
 /** Try {t} again… (addsound.tryAgain, SPEC 4.2): the load of a sound that did not work. */
 export const tryAgainLabel = title => `Try ${title} again…`;
 /** Its confirm's extra line (SPEC 4.2). */
@@ -739,6 +741,18 @@ export const undecidedNow = s => {
   return !!ll && ll.decision == null && !!ll.title && norm(nameNow(s?.device?.state, partOf(ll))) === norm(ll.title);
 };
 /**
+ * HEARD (DESIGN D2): the first sound of a part from this app loaded and the Orba names it, it is undecided, and the user
+ * has not said yet whether they hear it. A load whose row is marked as not working is never asked about (DECIDE).
+ * Exported for the view model.
+ */
+export const heardPending = s => {
+  if (!undecidedNow(s)) return false;
+  const ll = s.addSound.lastLoad;
+  if (ll.first !== true || ll.heard != null) return false;
+  const r = (s.addSound.mySounds || []).find(x => x.id === ll.id);
+  return !(r && (r.stateKey === 'failed' || r.stateKey === 'failedbass'));
+};
+/**
  * "Where am I" (F8): the screen, the step, the sound, its note and sound files, and the next action. Pure.
  * The view's own where line says this while Add sound is shown; this is the fallback, in the same words
  * as the one-step screens: the step ("New sound N of 4") and title follow the sound the draft has made
@@ -804,6 +818,7 @@ function nextAction(s) {
   const ll = a.lastLoad;
   if (undecidedNow(s)) {
     const w = wordOf(partOf(ll));
+    if (heardPending(s)) return `press Yes, I hear it, or No. Do you hear ${ll.title}?`;
     if (a.backWay === 'stock') return `press Keep ${ll.title}, or Use the stock ${w} now.`;
     return ll.bassBefore && ll.backKind ? `press Keep ${ll.title}, or Put ${ll.bassBefore} back.` : `press Keep ${ll.title}, or pick another ${w} sound on the Sounds screen.`;
   }
@@ -953,7 +968,8 @@ function loadRefusal(s, env, row, st) {
   if (st === 'stopped') return `${row.title} is not complete on the Orba. Press ${finishName(row.title)} first.`;
   if (st === 'partial') return PARTIAL_TEXT;
   if (st === 'bass' || st === 'failedbass') return `${row.title} is already your ${wordOf(partOf(row))} sound.`;
-  return devicePreflight(s, env) || gateWhy(env, 'load');
+  // DESIGN D3: the first sound of a Lead or Chord part from this app loads only with a way back (env.firstWayWhy).
+  return devicePreflight(s, env) || gateWhy(env, 'load') || (env.firstWayWhy?.(row) ?? null);
 }
 export function loadBlocker(s, env = {}, row = null) {
   if (jobBusy(s)) return BUSY_TEXT;
@@ -1473,6 +1489,65 @@ export function loadWording(row, { backText = '', count = null, countLoaded = tr
 /** The first-load line for a sound of this many sound files and this part (Bass keeps the words from before Lead and Chord sounds). */
 export const firstOfSizeLine = (part, n) => `No ${partOrBass(part) === 'bass' ? '' : `${wordOf(part)} `}sound with ${n} sound files has been loaded on this Orba yet.`;
 
+// ---- the first sound of a part from this app (DESIGN D: Lead and Chord) ----------------------------------------
+/**
+ * What the app may say about real Orbas, per part: null while no sound of that part made by this app has loaded on a
+ * real Orba 2; else the firmware it loaded on (e.g. 'firmware 1.1.17'). Set by hand, in a commit of its own, only after
+ * such a load really ran with the user at the Orba. Never set from code.
+ */
+export const PART_TRIED = Object.freeze({ lead: null, chord: null });
+/** The honest line about the first sound of a part (FIRST's text, its confirm). */
+export const notTriedLine = part => {
+  const p = partOrBass(part), w = wordOf(p), fw = PART_TRIED[p] ?? null;
+  return fw ? `A ${w} sound made by this app has loaded on one real Orba 2 (${fw}), but not on yours yet.`
+    : `No ${w} sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.`;
+};
+/** Why the first sound of a part did not work last time (settings.partFirstLoads failedWhy), in plain words. */
+const FIRST_WHY = Object.freeze({
+  mismatch: w => `the Orba named another ${w} sound after the load`,
+  noAnswer: () => 'the Orba did not answer the load',
+  error: () => 'the Orba answered the load with an error',
+  notHeard: () => 'you did not hear it',
+  gone: () => 'the Orba went away while you tried it',
+});
+export const FIRST_WHYS = Object.freeze(Object.keys(FIRST_WHY));
+/** FIRST's result line after a first load of the part that did not work (said as a warning). */
+export const firstFailedLine = (title, why, part) => `Last time ${title} did not work as your ${wordOf(part)}: ${(FIRST_WHY[why] || FIRST_WHY.error)(wordOf(part))}.`;
+/** FIRST's Main without a way back (DESIGN D3): it keeps its place, with this as its reason. */
+export const firstWayText = part => `The app cannot see the stock ${OWN_PARTS[partOrBass(part)].stockName} on your Orba, so it could not put a ${wordOf(part)} back. Press ${LIST_ORBA_LABEL}`;
+/** HEARD's Yes waits a moment after the load, as Keep does (KEEP_WAIT_MS, a click burst). */
+export const HEARD_WAIT_TEXT = 'Play the sound first. Yes is ready in a moment.';
+/**
+ * The send of a sound whose part's first sound from this app is still to be heard on this Orba (DESIGN D2): it is only
+ * sent. The confirm is shaped like resumeWording's; the load is a step of its own, with its own warning (FIRST).
+ */
+export function sendOnlyWording(title, plan, { part = 'bass', bytesPerMs = null } = {}) {
+  return {
+    title: `Put ${title} on your Orba?`,
+    lines: [
+      `This sends ${filesText(plan)} to the Orba and reads every file back to check it (at most about ${plural(minutesFor(plan.totalBytes, bytesPerMs), 'minute')}).`,
+      `Nothing is loaded yet. The first ${wordOf(part)} sound from this app is loaded in its own step, with its own warning.`,
+      'Keep the Orba plugged in and the app open until it finishes.',
+    ],
+    confirmLabel: 'Send it',
+  };
+}
+/** FIRST's confirm (DESIGN D5): the load of the first sound of a part from this app. backText: goBackFor's line. */
+export function firstLoadWording(row, { backText = '', part = partOf(row) } = {}) {
+  const p = partOrBass(part), w = wordOf(p), t = row.title;
+  return {
+    title: `Load ${t} as your ${w}? This is a first.`,
+    lines: [
+      notTriedLine(p),
+      'It can make the Orba crash. If it then keeps restarting, no fix is known, and the backup on this PC cannot repair it.',
+      'First every file on the Orba is checked against the copy on this PC. Do not unplug the Orba or switch it off while it loads.',
+      backText,
+      p === 'chord' ? `After it loads, play the Chord pads and say if you hear chords of ${t}.` : `After it loads, play the ${w} pads, also two at once, and say if you hear ${t}.`,
+    ].filter(Boolean),
+    confirmLabel: `Load it as my ${w}`,
+  };
+}
+
 // ---- the engine -----------------------------------------------------------------------------
 /** A refusal this engine words itself (already plain text). */
 const own = text => Object.assign(new Error(text), { own: true });
@@ -1592,6 +1667,28 @@ export const cleanLoadedCountsBy = v => {
     const counts = {};
     for (const [c, at] of Object.entries(m)) if (/^(?:(?:lead|chord):)?\d{1,3}$/.test(c) && typeof at === 'string' && at) counts[c] = at.slice(0, 40);
     out[ver] = counts;
+  }
+  return out;
+};
+/**
+ * settings.partFirstLoads = { lead: { passedAt, failedAt, failedWhy, title, presetName }, chord: { … } } (DESIGN D1): the
+ * first load of a Lead or Chord sound made by this app on this Orba. passedAt only after "Yes, I hear it" on a real Orba;
+ * failedAt/failedWhy for a first load that did not work (FIRST_WHYS). Bass has no entry (its first loads are history).
+ */
+export const cleanPartFirstLoads = v => {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  const at = x => (typeof x === 'string' && x && x.length <= 40 && !Number.isNaN(Date.parse(x)) ? x : null);
+  for (const p of Object.keys(OWN_PARTS)) {
+    const r = p === 'bass' || !Object.hasOwn(v, p) ? null : v[p];
+    if (!r || typeof r !== 'object' || Array.isArray(r)) continue;
+    const rec = {
+      passedAt: at(r.passedAt), failedAt: at(r.failedAt), failedWhy: null,
+      title: typeof r.title === 'string' && r.title ? r.title.slice(0, 60) : null,
+      presetName: typeof r.presetName === 'string' && PRESET_RE.test(r.presetName) ? r.presetName : null,
+    };
+    if (rec.failedAt) rec.failedWhy = FIRST_WHYS.includes(r.failedWhy) ? r.failedWhy : 'error';
+    if (rec.passedAt || rec.failedAt) out[p] = rec;
   }
   return out;
 };
@@ -1751,6 +1848,29 @@ export default {
       const next = cleanLoadedCountsBy({ ...cur, [version]: { ...(cur[version] || {}), [k]: iso() } });
       if (persist) saveSetting('loadedCountsBy', next); else loadedCountsByMem = next;
     };
+    // DESIGN D1: settings.partFirstLoads (cleanPartFirstLoads), the first load of a Lead or Chord sound of this app. A run
+    // on the simulated Orba keeps it in memory for that run only: only a real Orba counts (as drumkit.js's firstKitLoadAt).
+    let partFirstLoadsMem = {};
+    const partFirstLoads = () => (persist ? cleanPartFirstLoads(settingsNow().partFirstLoads) : partFirstLoadsMem);
+    /** Patch the record of a part (never Bass). */
+    const markFirst = (part, patch) => {
+      const p = partOrBass(part);
+      if (p === 'bass') return;
+      const cur = partFirstLoads();
+      const next = cleanPartFirstLoads({ ...cur, [p]: { ...(cur[p] || {}), ...patch } });
+      if (persist) saveSetting('partFirstLoads', next); else partFirstLoadsMem = next;
+      log(`the first ${wordOf(p)} sound: ${patch.passedAt ? 'heard' : `did not work (${patch.failedWhy})`}${persist ? '' : ' (kept for this app run only)'}`);
+      memVer++;
+    };
+    /** The first-time step applies to a part: Lead or Chord, and no sound of it from this app was heard on this Orba. */
+    const firstFor = part => { const p = partOrBass(part); return p !== 'bass' && !partFirstLoads()[p]?.passedAt; };
+    /** The last first load of that part did not work, and none was heard since: { title, why }, or null. */
+    const firstFailure = part => {
+      const r = partFirstLoads()[partOrBass(part)];
+      return r?.failedAt && !r.passedAt ? { title: r.title || '', why: r.failedWhy || 'error' } : null;
+    };
+    /** The settings file name of an app sound's load record (its id), for the part's record. */
+    const presetOfId = id => (SOUND_ID_RE.test(String(id || '')) ? `${id}.artipreset` : null);
     // D6: settings.connectSounds { [Connect preset file]: record }: what this app knows of each Connect sound
     // on the Orba (Connect's own folder is never written).
     let connectSoundsMem = {};
@@ -2047,6 +2167,8 @@ export default {
       drumPadSounding: !!ctx.engines.drumkit?.isSounding?.(),
       // --- end merged ---
       takenBy, countFor: countForF0, windowOf,
+      // DESIGN D3: the way back the first load of a Lead or Chord sound of this app needs (loadRefusal asks it).
+      firstWayWhy: row => (row?.source === 'app' ? firstWayWhy(partOf(row), s) : null),
       connectOpen: connectState.open || null,
       restartForControl: noControlReason != null && s.device?.mode !== 'control' && (s.device?.modeReason || '') === noControlReason,
     });
@@ -2208,7 +2330,24 @@ export default {
       }
       settleDecision();
       checkStartUndecided();
+      clearMismatch(s);
     }, ['device']);
+    /**
+     * DESIGN D4: a Lead or Chord sound marked 'mismatch' (the Orba named another sound right after its load) that the
+     * Orba later names as its part's sound, while ready, in control and with no job running, did load: its row's mark
+     * goes (as drumkit.js does for kits). Its part's first-time check is not passed by this: only "Yes, I hear it" does.
+     * The marks that say nothing is known (noAnswer, error, notHeard) stay. Bass rows keep their marks, as before.
+     */
+    const clearing = new Set();
+    function clearMismatch(s) {
+      if (s.device?.status !== 'ready' || s.device?.mode !== 'control' || jobBusy(s)) return;
+      for (const r of A().mySounds) {
+        if (r.source !== 'app' || partOf(r) === 'bass' || r.failedWhy !== 'mismatch' || !r.failedAt || clearing.has(r.id) || !isBassRow(r, s.device.state || {})) continue;
+        clearing.add(r.id);
+        log(`${r.title}: the Orba names it as its ${wordOf(partOf(r))} sound now; its failed mark goes`);
+        update(r.id, { failedAt: null, failedWhy: null }).then(() => refreshList()).catch(e => log(`record: ${e?.message || e}`)).finally(() => clearing.delete(r.id));
+      }
+    }
     /**
      * F4 (L): the Bass changed away from an undecided new sound (Sounds screen, the Orba's own buttons,
      * a put back whose answer was unclear): decided. The rule looks at each new Bass name once, when it
@@ -2692,7 +2831,10 @@ export default {
         }
       }
       // Simple screens (2026-12-07): one press puts a new sound on the Orba and uses it as the Bass; one confirm asks both.
-      const ok = await confirmHere({ ...putAndUseWording(built.title, plan, s0, partOf(built)), cancelLabel: 'Not now', safety: true });
+      // DESIGN D2: the first sound of a part from this app is only sent; it loads in its own step (FIRST), with its own warning.
+      const part = partOf(built), first = firstFor(part);
+      const w = first ? sendOnlyWording(built.title, plan, { part, bytesPerMs: savedRate() }) : putAndUseWording(built.title, plan, s0, part);
+      const ok = await confirmHere({ ...w, cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was sent to the Orba.'); return false; }
       const s1 = store.get();
       const why2 = sendBlocker(s1, env(s1));
@@ -2701,7 +2843,9 @@ export default {
       const id = `${built.stem}_${presetUuid}`;
       if (!SOUND_ID_RE.test(id)) throw own('The new sound got a name this app cannot store.');
       const src = s1.addSound.draft.source || {};
-      await installThenUse({ id, title: built.title, sound: soundOf(built), plan, save: saveBuilt(built, id, { name: src.name || '', seconds: Number(src.seconds) || 0 }) });
+      const job = { id, title: built.title, sound: soundOf(built), plan, save: saveBuilt(built, id, { name: src.name || '', seconds: Number(src.seconds) || 0 }) };
+      if (first) await runInstall(job);
+      else await installThenUse(job);
       return true;
     }
     /**
@@ -2794,9 +2938,12 @@ export default {
       if (tooBig) { showErrorFor('install', row, tooBig); return false; }
       // A sound of this app on this PC only (never sent, or removed): Send {t} to my Orba… puts it on and uses it as the
       // Bass, like a new sound (one question). Finish sending and a Connect sound's send load nothing (sendUsesIt).
-      const useAfter = sendUsesIt(row);
+      // DESIGN D2: nor does the send of a sound whose part's first sound from this app is still to be heard (FIRST loads it).
+      const first = row.source === 'app' && firstFor(partOf(row));
+      const useAfter = sendUsesIt(row, { first });
       // A Connect sound's check writes any file that is missing: the confirm says so.
-      const w = useAfter ? putAndUseWording(row.title, plan, s0, partOf(row)) : resumeWording(row, plan, savedRate());
+      const w = useAfter ? putAndUseWording(row.title, plan, s0, partOf(row))
+        : first && sendUsesIt(row) ? sendOnlyWording(row.title, plan, { part: partOf(row), bytesPerMs: savedRate() }) : resumeWording(row, plan, savedRate());
       const ok = await confirmHere({ title: w.title, lines: w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was sent to the Orba.'); return false; }
       const s1 = store.get();
@@ -2835,6 +2982,19 @@ export default {
       if (lib?.canLoad) return goBackLine(before, { library: [{ name: before, ref: lib.ref }], part: p });
       return goBackLine(before, { part: p });
     };
+    /**
+     * DESIGN D3: the first load of a part's sound from this app needs a way back: the part's sound now, to put back by
+     * name (goBackFor), or the stock sound of the part on the Orba's last list ("Use the stock Lead now"). -> null, or
+     * why not: FIRST's Main keeps its place with it. Asked when FIRST is built (loadBlocker) and again after its confirm.
+     */
+    function firstWayWhy(part, s = store.get()) {
+      const p = partOrBass(part);
+      if (!firstFor(p)) return null;
+      if (goBackFor(nameNow(s.device?.state, p) || '', p).kind) return null;
+      const stockFile = OWN_PARTS[p].stockFile.toLowerCase();
+      if ((validOrbaFiles()?.parts?.[p] || []).some(f => f.toLowerCase() === stockFile)) return null;
+      return firstWayText(p);
+    }
 
     /**
      * One load through the transfer (loadAfterVerify) with the job, busy and keep-awake around it.
@@ -2846,6 +3006,9 @@ export default {
       const title = row.title;
       // The part the sound loads as: its words, its first-of-size key, and the load record (Bass records carry no part).
       const part = partOf(row), word = wordOf(part), partField = part === 'bass' ? {} : { part };
+      // DESIGN D2: the first load of a Lead or Chord sound of this app. After a clean load the user says if they hear it
+      // (HEARD: first, heard); a first load that did not work marks its part (FIRST names it next time).
+      const first = mode === 'user' && row.source === 'app' && firstFor(part);
       lastRun = { rowId: row.id, kind: 'load', title };
       const seq0 = goneSeq;   // B3: an unplug during the load makes it unclear, never failed
       // F4: the way back is written down before the load, so a close or crash in between still knows it.
@@ -2881,8 +3044,14 @@ export default {
         const d = err?.details || {};
         const unplugged = goneSeq !== seq0 || /not connected|disconnected|no orba/i.test(err?.message || '');
         const noAnswer = ['timeout', 'watchdog'].includes(err?.kind) || /no reply|did not answer|time(d)? ?out/i.test(err?.message || '');
-        await recordFor(row, loadRecord({ ok: !err, assignSent, nameMatches: res?.nameMatches ?? d.nameMatches, bassAfter: d.bassAfter ?? null,
-          answeredAfter: d.answeredAfter, noAnswer, unplugged, isConnect: row.source === 'connect', at: iso() })).catch(e => log(`record: ${e?.message || e}`));
+        const rec = loadRecord({ ok: !err, assignSent, nameMatches: res?.nameMatches ?? d.nameMatches, bassAfter: d.bassAfter ?? null,
+          answeredAfter: d.answeredAfter, noAnswer, unplugged, isConnect: row.source === 'connect', at: iso() });
+        await recordFor(row, rec).catch(e => log(`record: ${e?.message || e}`));
+        // DESIGN D2.4: the first load of the part's sound went out and did not end clean: its part is marked (no HEARD).
+        if (first && err && assignSent) {
+          markFirst(part, { failedAt: rec.failedAt || rec.unclearAt || iso(), title, presetName: plan.preset.name,
+            failedWhy: rec.failedWhy || (unplugged ? 'gone' : noAnswer || d.answeredAfter === false ? 'noAnswer' : 'error') });
+        }
         if (err?.kind === 'version') noteOrbaChanged();
         // The journal and loaded-file record follow the load through onAssignSent, while the port is
         // still held. Only if the transfer did not report it, it is noted here (late, but not lost).
@@ -2896,7 +3065,7 @@ export default {
         const prevLl = A().lastLoad;
         if (!err) {
           if (mode === 'user') {
-            setA({ lastLoad: { id: row.id, title, ...partField, bassBefore: before || res?.bassBefore || '', backKind: back.kind, backRef: back.ref, decision: null, at: Date.now() } });
+            setA({ lastLoad: { id: row.id, title, ...partField, ...(first ? { first: true, heard: null } : {}), bassBefore: before || res?.bassBefore || '', backKind: back.kind, backRef: back.ref, decision: null, at: Date.now() } });
           } else if (mode === 'putBack' && undecided(prevLl)) {
             // A put back never makes a new decision; it ends the one before.
             setA({ lastLoad: { ...prevLl, decision: 'putBack' } });
@@ -2927,7 +3096,8 @@ export default {
         if (!(typeof doneStatus === 'function' && ds == null)) {
           setJob({ progress: doneProgress(text) });
           if (mode === 'user') {
-            ui.status(ds || `${text} Try it. Then keep it, or ${back.kind ? `press Put ${before} back` : `pick another ${word} sound on the Sounds screen`}.`);
+            ui.status(ds || (first ? `${text} Play the ${word} pads, then say if you hear ${title}.`
+              : `${text} Try it. Then keep it, or ${back.kind ? `press Put ${before} back` : `pick another ${word} sound on the Sounds screen`}.`));
           } else ui.status(ds || text);
           ctx.engines.earcons?.play?.('ok');
         }
@@ -2973,7 +3143,10 @@ export default {
       const before = nameNow(s0.device?.state, part) || '';
       const back = goBackFor(before, part);
       const n = plan.wavs.length;
-      const w = loadWording(row, { backText: back.text, count: n, countLoaded: countLoaded(expectedVersion(), n, part), part });
+      // DESIGN D2: the first sound of a part from this app has its own question (also for Try again). Its way back was
+      // asked by the blocker above (firstWayWhy), and is asked again after the confirm.
+      const w = row.source === 'app' && firstFor(part) ? firstLoadWording(row, { backText: back.text, part })
+        : loadWording(row, { backText: back.text, count: n, countLoaded: countLoaded(expectedVersion(), n, part), part });
       const ok = await confirmHere({ title: w.title, lines: again ? [tryAgainLine(row.title), ...w.lines] : w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
       const s1 = store.get();
@@ -3097,6 +3270,8 @@ export default {
       // A3: a load that did not work is never kept (DECIDE hides Keep and says this).
       const r = ll.id ? (s.addSound?.mySounds || []).find(x => x.id === ll.id) : null;
       if (r && ['failed', 'failedbass'].includes(r.stateKey)) return KEEP_FAILED_TEXT;
+      // HEARD: the first sound of a part is kept only after the user said whether they hear it.
+      if (ll.first === true && ll.heard == null) return `First say if you hear ${ll.title}.`;
       return null;
     }
     const keepWait = ll => inBurst() || Date.now() - (Number(ll?.at) || 0) < KEEP_WAIT_MS;
@@ -3119,6 +3294,65 @@ export default {
       ui.status(`${t} stays your ${w} sound.`);
       await refreshList().catch(() => {});
       return true;
+    }
+
+    // ---- HEARD (DESIGN D2): "Do you hear {t} on the Lead?" after the first load of a part's sound from this app ----
+    /** Why the answer cannot be given now, or null. */
+    function heardBlocker(s) {
+      if (jobBusy(s)) return BUSY_TEXT;
+      const ll = s.addSound?.lastLoad;
+      if (!undecided(ll) || ll.first !== true || ll.heard != null) return 'There is no new sound to answer about.';
+      if (norm(nameNow(s.device?.state, partOf(ll))) !== norm(ll.title)) return `${ll.title} is not your ${wordOf(partOf(ll))} sound now.`;
+      // Its row is marked as not working (heardPending): DECIDE, never the question.
+      if (!heardPending(s)) return KEEP_FAILED_TEXT;
+      return null;
+    }
+    /**
+     * "Yes, I hear it" (not in the first 3 s, nor in a click burst, as Keep): the first-time step of the part has passed.
+     * A real Orba stores it; on the simulated Orba it is kept for this app run only (markFirst). Then DECIDE: keep it,
+     * or put the old sound back, which now only means "do I like it".
+     */
+    async function heardYes() {
+      const why = heardBlocker(store.get());
+      if (why) throw own(why);
+      const ll = A().lastLoad;
+      if (keepWait(ll)) { ui.status(HEARD_WAIT_TEXT, 'warn'); return false; }
+      setA({ lastLoad: { ...ll, heard: 'yes' } });
+      markFirst(partOf(ll), { passedAt: iso(), failedAt: null, failedWhy: null, title: ll.title, presetName: presetOfId(ll.id) });
+      syncPending();
+      ui.status(`You hear ${ll.title}. Now keep it, or put your old ${wordOf(partOf(ll))} back.`);
+      return true;
+    }
+    /**
+     * "No. Put {before} back…": the sound did not work (its row: notHeard) and neither did the first load of its part.
+     * Then the way back on screen, each with its own confirm (putBack or stockNow). Cancelled: DECIDE stays, with Keep
+     * hidden (the row is marked) and the way back offered.
+     */
+    async function heardNo() {
+      const why = heardBlocker(store.get());
+      if (why) throw own(why);
+      const ll = A().lastLoad, at = iso();
+      // The marks first, so the screen after the answer is DECIDE with Keep hidden from the start.
+      markFirst(partOf(ll), { failedAt: at, failedWhy: 'notHeard', title: ll.title, presetName: presetOfId(ll.id) });
+      const row = rowById(ll.id);
+      if (row) await recordFor(row, { failedAt: at, failedWhy: 'notHeard' }).catch(e => log(`record: ${e?.message || e}`));
+      await refreshList().catch(() => {});
+      const cur = A().lastLoad;
+      if (cur && cur.at === ll.at && cur.id === ll.id) setA({ lastLoad: { ...cur, heard: 'no' } });
+      syncPending();
+      const s = store.get();
+      if (!putBackBlocker(s)) return putBack();
+      if (!stockNowBlocker(s)) return stockNow();
+      ui.status(`${ll.title} did not work. ${putBackBlocker(s)}`, 'warn');
+      return false;
+    }
+    /** DESIGN D2.9: the Orba went away while HEARD waited: that first load of the part did not pass (no pass without Yes). */
+    function noteHeardGone() {
+      const ll = A()?.lastLoad;
+      if (!undecided(ll) || ll.first !== true || ll.heard != null) return;
+      setA({ lastLoad: { ...ll, heard: 'gone' } });
+      markFirst(partOf(ll), { failedAt: iso(), failedWhy: 'gone', title: ll.title, presetName: presetOfId(ll.id) });
+      syncPending();
     }
 
     /**
@@ -3301,8 +3535,11 @@ export default {
       }
       const kind = row.bassBefore ? backKindOf(row.backRef) : null;
       const part = partOf(row);
+      // DESIGN D2: the first sound of its part, loaded clean (loadedAt) and not answered about before the close: HEARD
+      // again (a load that was cut off, unclear or marked as not working is never asked about: DECIDE).
+      const heardAgain = row.source === 'app' && !cut && firstFor(part) && !!row.loadedAt && !row.unclearAt && !row.failedAt;
       // cut (F8): DECIDE says the app was closed while it loaded, never that the Orba did not answer.
-      setA({ lastLoad: { id: row.id, title: row.title, ...(part === 'bass' ? {} : { part }), bassBefore: row.bassBefore || '', backKind: kind, backRef: kind ? row.backRef : null, decision: null, at: 0, restored: true, ...(cut ? { unclear: true, cut: true } : {}) } });
+      setA({ lastLoad: { id: row.id, title: row.title, ...(part === 'bass' ? {} : { part }), ...(heardAgain ? { first: true, heard: null } : {}), bassBefore: row.bassBefore || '', backKind: kind, backRef: kind ? row.backRef : null, decision: null, at: 0, restored: true, ...(cut ? { unclear: true, cut: true } : {}) } });
       syncPending();
       log(`start: ${row.title} is the ${wordOf(part)} sound and was not kept${cut ? ' (the app was closed while it loaded)' : ''}; undecided again`);
     }
@@ -4301,6 +4538,7 @@ export default {
         if (!seenReady) return;   // the start of the app, not a disconnect
         gone = true;
         goneSeq += 1;   // B3: a load compares it across its run: an unplug in between makes it unclear, never failed
+        noteHeardGone();
         // D: the tick says the cable stays put; an unplug ends it.
         // Unplugged: the next send, load or remove asks the four things again, in its confirm (SAFETY_LINE).
         if (ticked) { ticked = false; bump(); }
@@ -4387,6 +4625,10 @@ export default {
     def({ id: 'addsound.putBack', label: 'Put the old Bass sound back', external: false, noKey: true, enabled: s => !putBackBlocker(s), run: quiet(putBack) });
     def({ id: 'addsound.keep', label: 'Keep the new sound as the Bass sound', external: false, noKey: true, enabled: s => !keepBlocker(s), run: quiet(keep) });
     def({ id: 'addsound.stockNow', label: 'Use the stock Bass now', external: false, noKey: true, enabled: s => !stockNowBlocker(s), run: quiet(stockNow) });
+    // HEARD (DESIGN D2): the answer about the first sound of a part from this app. No changes the Orba only through the
+    // way back, which asks first (putBack, stockNow).
+    def({ id: 'addsound.heardYes', label: 'Yes, I hear the new sound', external: false, noKey: true, enabled: s => !heardBlocker(s), run: quiet(heardYes) });
+    def({ id: 'addsound.heardNo', label: 'No, I do not hear the new sound', external: false, noKey: true, enabled: s => !heardBlocker(s), run: quiet(heardNo) });
     def({ id: 'addsound.check', label: 'Check the Orba', external: false, noKey: true, enabled: s => !checkBlocker(s, env(s)), run: quiet(check) });
     def({ id: 'addsound.verify', label: 'Check the chosen sound on the Orba (only reads)', external: false, noKey: true, enabled: s => !verifyBlocker(s, env(s), selOf(s)), run: quiet(args => verifyRow(args)) });
     def({ id: 'addsound.select', label: 'My sounds: choose a sound', noKey: true, burstMs: 0, run: ({ id } = {}) => select(id) });
@@ -4426,6 +4668,8 @@ export default {
         case 'addsound.putBack': return putBackBlocker(s, e);
         case 'addsound.keep': return keepBlocker(s) || (keepWait(s.addSound?.lastLoad) ? KEEP_WAIT_TEXT : null);
         case 'addsound.stockNow': return stockNowBlocker(s, e);
+        case 'addsound.heardYes': return heardBlocker(s) || (keepWait(s.addSound?.lastLoad) ? HEARD_WAIT_TEXT : null);
+        case 'addsound.heardNo': return heardBlocker(s);
         case 'addsound.listOrba': return listBlocker(s, e);
         case 'addsound.tryAgain': return tryAgainBlocker(s, e, pick);
         case 'addsound.hearRow': return hearRowBlocker(s, pick);
@@ -4514,6 +4758,8 @@ export default {
       whyNot, stopPreview, noteText, rangeText, rangeHz, takenBy,
       /** The part of the Sounds screen's tab now ('bass', 'lead', 'chord', 'drum'), or null: the PART screen starts on it when it fits. */
       tabPart: () => { try { return ctx.engines.library?.browse?.()?.part ?? null; } catch { return null; } },
+      /** DESIGN D: the first-time step applies to this part (PART, SEND, FIRST); its last first load did not work; that failure. */
+      firstFor, firstFailed: part => !!firstFailure(part), firstFailure,
       /** A looper take, scene, replay or port check that is running now (plain text), or null. */
       sideBusy: () => sidePreflight(env()),
       // --- songs --- The Songs screen's one read of the Orba's song (soundtransfer.js readSavedSong): the listing's

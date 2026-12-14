@@ -5,11 +5,16 @@
 // read-only until Check the Orba passes, and that check gives control back. Simulated Orba only.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
 import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UNDO } from '../src/core/device.js';
 import { MockTransport, MOCK_CONTENT_VERSION, applyMockFault } from '../src/core/mock.js';
 import { SET, joinPath } from '../src/core/files.js';
 import { analyzeSource, buildBassSound } from '../src/core/soundbuild.js';
 import { createSoundTransfer, CHECK_WAIT_MS, UNPLUG_FIRST, HOLD_REASONS } from '../src/renderer/soundtransfer.js';
+import { wavBytesToFloat } from '../src/core/soundbuild.js';
+import { sawWav } from '../src/core/starters.js';
+import { createStore } from '../src/renderer/store.js';
+import { createActions } from '../src/renderer/actions.js';
 
 const wait = (ms = 0) => new Promise(r => setTimeout(r, ms));
 // P1 (B1): every held send, load and check reads the Orba's content version first; this is the one the
@@ -229,8 +234,8 @@ test('flow (P1): a send with no known version, or another one, stops before any 
       assert.ok(err, String(expectedVersion));
       assert.equal(err.kind, 'version', err.message);
       assert.match(err.message, /nothing was written or loaded/);
-      // No OpenForWrite, mkdir or delete went out (group 9), and no Assign or Select (group 3).
-      const changing = out.filter(p => p[0] === SET && ((p[1] === 0x09 && [0x0001, 0x0003, 0x0008].includes((p[2] << 8) | p[3])) || (p[1] === 0x03 && [0x0022, 0x0027].includes((p[2] << 8) | p[3]))));
+      // No OpenForWrite, mkdir or delete went out (group 9), and no Assign of any part (Drum, Bass, Chord, Lead) or Select (group 3).
+      const changing = out.filter(p => p[0] === SET && ((p[1] === 0x09 && [0x0001, 0x0003, 0x0008].includes((p[2] << 8) | p[3])) || (p[1] === 0x03 && [0x0022, 0x0026, 0x0027, 0x0028, 0x0029].includes((p[2] << 8) | p[3]))));
       assert.deepEqual(changing, [], String(expectedVersion));
       assert.equal(x.dev.held, null);
       assert.equal(x.dev.mode, 'control', x.dev.modeReason);
@@ -323,5 +328,216 @@ test('P4b1-E2 flow: the 3rd DeleteFile gets no reply: stopped, read-only, the ma
     assert.equal(dels.length, 3, 'three DeleteFile frames, none sent again');
     assert.equal(new Set(dels.map(p => p.join(','))).size, 3, 'each to a different file');
     assert.equal(x.t.deletes.length, 3);
+  } finally { x.stop(); }
+});
+
+// ---- R3 (DESIGN D2): the first Lead and Chord sound from this app, through the engine, its screens and the real hold ----
+// The engine builds its own transfer over the device's hold (as app.js wires it); here only its waits are the short
+// ones of setup() above (a lost answer waits 200 ms, no recovery wait). Imported after the hook, so the engine gets it.
+const REAL_TRANSFER = new URL('../src/renderer/soundtransfer.js', import.meta.url).href;
+registerHooks({
+  resolve(specifier, context, next) {
+    if (specifier === '../soundtransfer.js' && String(context.parentURL || '').endsWith('/src/renderer/engines/addsound.js')) return { url: 'flow:transfer', shortCircuit: true };
+    return next(specifier, context);
+  },
+  load(url, context, next) {
+    if (url !== 'flow:transfer') return next(url, context);
+    return { format: 'module', shortCircuit: true, source: `
+      import * as real from ${JSON.stringify(REAL_TRANSFER)};
+      export * from ${JSON.stringify(REAL_TRANSFER)};
+      export function createSoundTransfer(opts) {
+        return real.createSoundTransfer({ ...opts, sessionOptions: { timeoutMs: 200 }, sleep: async () => {}, recoveryWaitMs: 0, now: () => Date.now() + (globalThis.__flowClock || 0) });
+      }` };
+  },
+});
+const ENG = await import('../src/renderer/engines/addsound.js');
+const MODEL = await import('../src/renderer/views/mysounds-model.js');
+const ASSIGN_OF = { bass: 0x0027, chord: 0x0028, lead: 0x0029 };
+const WORD = { lead: 'Lead', chord: 'Chord' };
+
+/**
+ * The engine over the real OrbaDevice and the simulated Orba (flags.mock, as `--mock`): the device's state goes to
+ * the store as app.js pushes it; My sounds is kept in memory; the confirms say yes. Every request is recorded.
+ */
+async function engineFlow() {
+  const t = new MockTransport({ files: { latencyMs: 0 } });
+  const dev = new OrbaDevice(t);
+  const on = new Promise(r => { const off = dev.on('mode', m => { if (m === 'control') { off(); r(); } }); });
+  await dev.init();
+  await on;
+  await wait();
+  const store = createStore({ looper: { phase: 'idle' } });
+  const push = () => store.set({ device: { status: dev.status, mode: dev.mode, modeReason: dev.modeReason, state: { ...dev.state } } });
+  for (const ev of ['status', 'mode', 'change', 'synced']) dev.on(ev, push);
+  push();
+  const statuses = [], confirms = [], pending = [];
+  const actions = createActions({ onStatus: x => statuses.push(x), onError: x => statuses.push(x), burstMs: () => 0 });
+  const ui = {
+    status: x => { statuses.push(x); },
+    confirm: async o => { confirms.push(o); return true; },
+    h: (tag, props, ...kids) => ({ tag, props, kids }),
+    pushEscape: () => () => {},
+  };
+  const db = new Map();
+  let mark = null;
+  const host = {
+    connectCheck: async () => null,
+    data: { write: async () => {} },
+    transferState: { get: async () => mark, set: async o => { mark = o; }, clear: async () => { mark = null; } },
+    sounds: {
+      list: async () => [...db.values()].map(x => ({ id: x.id, manifest: structuredClone(x.manifest) })),
+      save: async o => { db.set(o.id, { id: o.id, presetName: `${o.id}.artipreset`, presetBytes: o.presetBytes, poolFolder: o.poolFolder, samples: Object.fromEntries(o.samples.map(x => [x.name, x.bytes])), manifest: structuredClone(o.manifest) }); },
+      read: async id => { const x = db.get(id); return { manifest: structuredClone(x.manifest), presetName: x.presetName, presetBytes: x.presetBytes, poolFolder: x.poolFolder, samples: x.samples }; },
+      update: async (id, patch) => { Object.assign(db.get(id).manifest, patch); },
+      trash: async id => { db.delete(id); },
+      openFolder: async () => {},
+    },
+    setBusy: async () => {}, keepAwake: async () => {},
+    setPendingBass: async o => { pending.push(o); },
+  };
+  const ctx = { store, device: dev, actions, ui, host, engines: {}, flags: { mock: true }, allowedFiles: new Set() };
+  actions.setContext(ctx);
+  const api = await ENG.default.install(ctx);
+  ctx.engines.addsound = api;
+  await wait(5);
+  const A = () => store.get().addSound;
+  // The env the view gives the screens (mysounds.js), with the engine's first-time checks.
+  const env = () => ({ whyNot: (id, a) => api.whyNot(id, a), isEnabled: id => actions.isEnabled(id), selectedRow: () => api.selectedRow?.() || null,
+    claimed: () => null, takenBy: (n, p) => api.takenBy?.(n, p) || null, rangeText: () => api.rangeText(), rangeHz: () => api.rangeHz(), tabPart: () => null,
+    firstFor: p => !!api.firstFor(p), firstFailed: p => !!api.firstFailed(p), firstFailure: p => api.firstFailure(p) || null, flags: { mock: true }, now: Date.now() });
+  const sent = [];
+  const real = t.request.bind(t);
+  t.request = (p, o) => { sent.push([...p.slice(0, 4)]); return real(p, o); };
+  return {
+    t, dev, store, api, A, statuses, confirms, pending,
+    run: (id, args = {}) => actions.run(id, args, { source: 'click' }),
+    screen: (place = 'flow') => MODEL.screenFor(store.get(), { place }, env()),
+    // The group-3 SETs (assign, select) sent from here on, as 4-hex addresses.
+    sets: () => { const n = sent.length; return () => sent.slice(n).filter(p => p[0] === SET && p[1] === 0x03).map(p => (p[2] << 8) | p[3]); },
+    // As the device's poll would read it: the part's name register (03@0019 Lead, 03@001a Chord).
+    readName: part => dev.read(`${part}Name`),
+    // The 3 s wait of the answer is over.
+    waited: () => store.set({ addSound: { ...A(), lastLoad: { ...A().lastLoad, at: Date.now() - 5000 } } }),
+    stop: () => { dev._stopPolling?.(); },
+  };
+}
+/** A WAV dropped through the engine with a stand-in decoder (the real analysis and builder run), then its part picked. */
+async function dropAndPick(x, part, name = 'Wob.wav') {
+  const wav = sawWav(440, 0.5);
+  const had = Object.hasOwn(globalThis, 'OfflineAudioContext'), prev = globalThis.OfflineAudioContext;
+  globalThis.OfflineAudioContext = class { async decodeAudioData(buf) { const f = wavBytesToFloat(new Uint8Array(buf)); return { numberOfChannels: 1, length: f.length, getChannelData: () => f }; } };
+  try { await x.run('addsound.drop', { name, size: wav.length, bytes: wav }); } finally { if (had) globalThis.OfflineAudioContext = prev; else delete globalThis.OfflineAudioContext; }
+  await wait(5);
+  assert.equal(x.screen().key, 'part', 'PART after the file');
+  assert.equal(await x.run('addsound.partPick', { part }), true);
+  assert.equal(x.screen().key, 'send');
+}
+const bodyOf = c => (Array.isArray(c?.body) ? c.body.map(n => n.kids.join('')).join(' ') : String(c?.body ?? ''));
+
+for (const part of ['lead', 'chord']) {
+  const W = WORD[part];
+  test(`flow R3: the first ${W} sound from this app: PART, SEND (send only), FIRST, its own confirm, 03@00${ASSIGN_OF[part].toString(16)} then 03@0022 (never 03@0027), the Orba names it, HEARD, Yes, DECIDE, Keep`, async () => {
+    const x = await engineFlow();
+    try {
+      assert.equal(x.store.get().device.state[`${part}Name`], `Orba 2 ${W}`);
+      assert.equal(x.api.firstFor(part), true, 'nothing of this part has been heard yet');
+      await dropAndPick(x, part);
+      // SEND: one confirm, and it only sends; nothing is assigned or selected.
+      const sets = x.sets();
+      assert.equal(await x.run('addsound.send'), true);
+      await wait(20);
+      const sc = x.confirms.at(-1);
+      assert.deepEqual([sc.title, sc.confirmLabel], ['Put Wob on your Orba?', 'Send it']);
+      assert.ok(bodyOf(sc).includes(`Nothing is loaded yet. The first ${W} sound from this app is loaded in its own step, with its own warning.`), bodyOf(sc));
+      assert.deepEqual(sets(), [], 'the send loads nothing');
+      const row = x.A().mySounds.find(r => r.title === 'Wob');
+      assert.deepEqual([row.part, row.stateKey], [part, 'onorba']);
+      assert.equal(x.A().lastLoad, null);
+      // FIRST: the warning and the way back, then its own confirm.
+      const first = x.screen();
+      assert.deepEqual([first.id, first.key, first.title], ['use', 'first', `Load Wob: the first ${W} sound from this app`]);
+      assert.equal(first.text, `Wob is on your Orba. Every file was checked. ${ENG.notTriedLine(part)} It can make the Orba crash, and if it then keeps restarting, no fix is known.`);
+      assert.equal(first.result, `Your ${W} now: Orba 2 ${W}. After the load, one press puts it back.`);
+      assert.deepEqual([first.main.id, first.main.label, first.main.gone ?? false], ['addsound.load', `Load Wob as my ${W}…`, false]);
+      const loads = x.sets();
+      assert.equal(await x.run('addsound.load', { id: row.id }), true);
+      await wait(20);
+      const lc = x.confirms.at(-1);
+      assert.deepEqual([lc.title, lc.confirmLabel], [`Load Wob as your ${W}? This is a first.`, `Load it as my ${W}`]);
+      assert.ok(bodyOf(lc).includes(`To go back, press Put Orba 2 ${W} back.`), bodyOf(lc));
+      assert.ok(bodyOf(lc).includes(part === 'chord' ? 'After it loads, play the Chord pads and say if you hear chords of Wob.' : 'After it loads, play the Lead pads, also two at once, and say if you hear Wob.'));
+      assert.deepEqual(loads(), [ASSIGN_OF[part], 0x0022], `${W}: the part's assign, then the select; never the Bass assign`);
+      assert.equal(x.t.regs[`${part}Name`], 'Wob');
+      assert.deepEqual({ ...x.A().lastLoad, at: 0 }, { id: row.id, title: 'Wob', part, first: true, heard: null, bassBefore: `Orba 2 ${W}`, backKind: 'library',
+        backRef: x.A().lastLoad.backRef, decision: null, at: 0 });
+      // The Orba names it (its poll reads the part's name): HEARD, Yes hidden for a moment; Keep is refused until the answer.
+      await x.readName(part);
+      await wait(5);
+      assert.equal(x.store.get().device.state[`${part}Name`], 'Wob');
+      assert.equal(x.store.get().device.state.bassName, 'Orba 2 Bass', 'the Bass did not change');
+      const hw = x.screen();
+      assert.deepEqual([hw.id, hw.key, hw.title], ['heard', 'heard-wait', `Do you hear Wob on the ${W}?`]);
+      assert.deepEqual([hw.ans0.id, hw.ans0.label], ['addsound.heardNo', `No. Put Orba 2 ${W} back…`]);
+      assert.equal(hw.ans1.id, 'addsound.heardYes');
+      assert.equal(hw.ans1.timed, true);
+      assert.equal(x.api.whyNot('addsound.heardYes'), ENG.HEARD_WAIT_TEXT);
+      assert.equal(x.api.whyNot('addsound.keep'), 'First say if you hear Wob.');
+      assert.equal(x.pending.at(-1)?.first, true, 'the close question knows it is the first of its part');
+      x.waited();
+      const h = x.screen();
+      assert.deepEqual([h.key, h.ans1.label, h.main.id], ['heard', 'Yes, I hear it', 'addsound.say']);
+      assert.ok(!h.ans1.gone);
+      assert.equal(await x.run('addsound.heardYes'), true);
+      assert.equal(x.A().lastLoad.heard, 'yes');
+      assert.equal(x.api.firstFor(part), false, 'the first-time step of the part has passed (this app run only on the simulated Orba)');
+      // DECIDE: Keep now means only "do I like it".
+      const d = x.screen();
+      assert.equal(d.id, 'decide');
+      assert.equal(d.ans1.id, 'addsound.keep');
+      assert.ok(!d.ans1.gone);
+      assert.equal(await x.run('addsound.keep'), true);
+      assert.equal(x.A().lastLoad.decision, 'kept');
+      assert.equal(x.screen().id, 'donekept');
+      assert.ok(!x.dev.journal.some(j => j.id === 'preset.bass'), 'no Bass change was journalled');
+    } finally { x.stop(); }
+  });
+}
+
+test('flow R3: \'load-noanswer\' on the first Lead load: the row and the Lead are marked as not working, no HEARD, and DECIDE without Keep', async () => {
+  const x = await engineFlow();
+  try {
+    await dropAndPick(x, 'lead');
+    assert.equal(await x.run('addsound.send'), true);
+    await wait(20);
+    const row = x.A().mySounds.find(r => r.title === 'Wob');
+    assert.equal(applyMockFault(x.t, 'load-noanswer'), true);
+    const loads = x.sets();
+    await x.run('addsound.load', { id: row.id });
+    await wait(20);
+    assert.deepEqual(loads(), [0x0029], 'the assign went out (and was acted on), nothing after it');
+    assert.equal(x.t.regs.leadName, 'Wob');
+    const r = x.A().mySounds.find(y => y.id === row.id);
+    assert.equal(r.failedWhy, 'noAnswer');
+    assert.deepEqual(x.api.firstFailure('lead'), { title: 'Wob', why: 'noAnswer' });
+    assert.equal(x.api.firstFor('lead'), true, 'the first-time step stays on');
+    assert.equal(x.A().lastLoad.first, undefined, 'no question about hearing it');
+    // The lost answer stopped the session: Check the Orba first (after its wait), as for a Bass load.
+    assert.equal(x.screen().id, 'stop');
+    globalThis.__flowClock = CHECK_WAIT_MS;
+    try { assert.equal(await x.run('addsound.check'), true); } finally { globalThis.__flowClock = 0; }
+    await wait(20);
+    assert.equal(x.A().latchStopped, null);
+    await x.readName('lead');
+    await wait(5);
+    x.waited();
+    const d = x.screen();
+    assert.equal(d.id, 'decide');
+    assert.equal(d.spots.ans1, null, 'Keep is hidden');
+    assert.equal(d.result, `The Orba did not answer after the load. ${ENG.KEEP_FAILED_TEXT}`);
+    assert.deepEqual([d.spots.ans0?.id, d.spots.ans0?.label], ['addsound.putBack', 'Put Orba 2 Lead back…'], 'the way back stays');
+    assert.equal(x.api.whyNot('addsound.keep'), ENG.KEEP_FAILED_TEXT);
+    assert.equal(x.api.whyNot('addsound.heardYes'), 'There is no new sound to answer about.');
+    // FIRST names the failure the next time a Lead sound of this app is loaded.
+    assert.equal(ENG.firstFailedLine('Wob', 'noAnswer', 'lead'), 'Last time Wob did not work as your Lead: the Orba did not answer the load.');
   } finally { x.stop(); }
 });

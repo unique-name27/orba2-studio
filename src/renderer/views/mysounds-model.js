@@ -12,6 +12,7 @@ import {
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
   sendLabel, sendUsesIt, tryAgainLabel, FOUND_TEXT, FOUND_LATER_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
   RESTARTED_LABEL, RESTART_DUE_TEXT, RESTART_STATE_TEXT, removeKeyText, timeUnreadText, draftParts, partRangeText,
+  notTriedLine, firstFailedLine, heardPending, HEARD_WAIT_TEXT,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
 import { STARTERS } from '../../core/starters.js';
@@ -248,15 +249,18 @@ export const EXTRA_SLOT_NAMES = Object.freeze(['edInput', 'edLower', 'edHigher',
 export const SCREEN_ARM_MS = 700;
 /** Actions whose refusal depends on the button's own row (eng.whyNot(id, args)). */
 export const OWN_ARGS = new Set(['addsound.resume', 'addsound.load', 'addsound.verify', 'addsound.tryAgain', 'addsound.remove', 'addsound.finishRemove', 'addsound.listSound']);
-/** Every action that changes the Orba. Each one opens the engine's own confirm first. */
-export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep', 'addsound.remove', 'addsound.finishRemove']);
+/**
+ * Every action that changes the Orba. Each one opens the engine's own confirm first (HEARD's No: the confirm of the way
+ * back it runs, Put back or the stock sound).
+ */
+export const CONFIRMED_IDS = Object.freeze(['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.tryAgain', 'addsound.putBack', 'addsound.stockNow', 'addsound.keep', 'addsound.remove', 'addsound.finishRemove', 'addsound.heardNo']);
 /**
  * Presses that change nothing on the Orba but still ask first (SPEC 4.3): their run holds the Orba's port. Each one's
  * engine function calls confirmHere( (the same source scan as CONFIRMED_IDS).
  */
 export const OWN_CONFIRM_IDS = Object.freeze(['addsound.listOrba', 'addsound.listSound']);
 /** The screens with the fixed "Save a problem report…" spot (the R cards of §4). */
-export const REPORT_SCREENS = Object.freeze(['decide', 'soundfailed', 'finish', 'orbawait', 'stop', 'help']);
+export const REPORT_SCREENS = Object.freeze(['heard', 'decide', 'soundfailed', 'finish', 'orbawait', 'stop', 'help']);
 const REPORT_ON = new Set(REPORT_SCREENS);
 const BAR = Object.freeze({ back: 'Back', sounds: 'My sounds', help: 'Help', report: 'Save a problem report…', where: 'Where am I?' });
 
@@ -765,6 +769,61 @@ function USE(c) {
     text: `${t} is on your Orba. Every file was checked. Next, load it as your ${w} sound to try it. You are asked first, with a warning.`,
     result: jobErr || `Your ${w} sound now: ${c.nameNow(p)}.`, resultCls: jobErr ? 'bad' : 'info', resultErr: !!jobErr,
     main: act(`Use ${t} as my ${w}…`, 'addsound.load', { id: row.id }), alt: wz('Do it later', 'later', { title: t }),
+  };
+}
+/**
+ * FIRST (step 4 of 4, a USE variant: DESIGN D2, D5): the first sound of a Lead or Chord part from this app, while the
+ * engine says the part's first-time step applies (env.firstFor). It says plainly that no such sound was tried
+ * (notTriedLine, PART_TRIED) and what the Orba may do. The result names the way back, or the last first load of the
+ * part that did not work. Without a way back the engine refuses the load (gated(): Main keeps its place, with the reason).
+ */
+function FIRST(c) {
+  const { row, j, env } = c, t = row.title;
+  const busy = !!j.phase && j.phase !== 'idle';
+  const jobErr = !busy && j.error && j.kind === 'load' && j.current?.id === row.id ? `${j.error.text} ${j.error.next}` : null;
+  const p = partOf(row), w = wordOf(p);
+  let fail = null;
+  try { fail = typeof env.firstFailure === 'function' ? env.firstFailure(p) : null; } catch { fail = null; }
+  const failLine = fail ? firstFailedLine(fail.title || t, fail.why, p) : null;
+  return {
+    id: 'use', key: 'first', ...newKicker(4), title: `Load ${t}: the first ${w} sound from this app`,
+    text: `${t} is on your Orba. Every file was checked. ${notTriedLine(p)} It can make the Orba crash, and if it then keeps restarting, no fix is known.`,
+    result: jobErr || failLine || `Your ${w} now: ${c.nameNow(p)}. After the load, one press puts it back.`,
+    resultCls: jobErr ? 'bad' : failLine ? 'warn' : 'info', resultErr: !!jobErr,
+    main: act(`Load ${t} as my ${w}…`, 'addsound.load', { id: row.id }), alt: wz('Do it later', 'later', { title: t }),
+  };
+}
+/** The first-time step applies to the part (the engine's env.firstFor; an env without it has none, as before it). Never a Bass. */
+const firstNow = (env, p) => p !== 'bass' && typeof env?.firstFor === 'function' && !!env.firstFor(p);
+// HEARD (DESIGN D2, D5): after the first load of a part's sound from this app the Orba named it; does the user hear it?
+// Both answers sit in the answer row; Yes waits a moment as Keep does (it is shown after KEEP_WAIT_MS); No runs the way
+// back on screen, with its own confirm; Main only says what to do. Bass never gets here (it has no first-time step).
+// No words about octaves (ADDENDUM 4): a sound plays at the note pressed.
+const HEARD_TEXT = Object.freeze({
+  lead: () => 'Play a few Lead pads, also two at once. This is the first Lead sound from this app on your Orba, so your answer counts.',
+  chord: t => `Play a few Chord pads. Each pad should play a chord of ${t}.`,
+});
+function HEARD(c) {
+  const ll = c.ll, at = Number(ll.at) || 0, t = ll.title;
+  const p = partOf(ll), w = wordOf(p);
+  const waiting = c.now < at + KEEP_WAIT_MS;
+  const stock = c.A.backWay === 'stock';
+  const canBack = !!(ll.bassBefore && ll.backKind);
+  const left = Math.max(1, Math.ceil((at + KEEP_WAIT_MS - c.now) / 1000));
+  const waitText = `Play it first. Yes shows in ${plural(left, 'second')}.`;
+  const ans0 = act(stock || !canBack ? `No. Use the stock ${w} now…` : `No. Put ${ll.bassBefore} back…`, 'addsound.heardNo');
+  const yesWhy = waiting ? waitText : c.env.whyNot('addsound.heardYes') || null;
+  const ans1 = act('Yes, I hear it', 'addsound.heardYes', null, { why: yesWhy, timed: waiting || yesWhy === HEARD_WAIT_TEXT });
+  const result = waiting ? waitText : ll.restored ? 'The app was closed before you answered.' : 'If you close the app before you answer, it asks first.';
+  const mine = !!ll.id && !!c.row && ll.id === c.row.id;
+  return {
+    id: 'heard', key: waiting ? 'heard-wait' : 'heard',
+    ...(mine ? newKicker(4) : plainKicker(`Try your new ${w}`)), title: `Do you hear ${t} on the ${w}?`,
+    text: (HEARD_TEXT[p] || HEARD_TEXT.lead)(t), result, resultCls: 'info',
+    ans0, ans1, main: act('Say what to do', 'addsound.say'),
+    esc: 'say', escSay: `Do you hear ${t}? Press Yes, I hear it, or No.`,
+    soundsWhy: `Answer first: do you hear ${t}?`, R: true,
+    repaintAt: waiting ? at + KEEP_WAIT_MS - (left - 1) * 1000 : null,
   };
 }
 // DECIDE: keep the new Bass, or put the old one back. Both answers sit in the answer row, the same size
@@ -1422,7 +1481,7 @@ function SOUND(c) {
     back: backTo('sounds'),
   };
 }
-const WAITING_IDS = new Set(['run', 'stop', 'decide', 'orbawait']);
+const WAITING_IDS = new Set(['run', 'stop', 'heard', 'decide', 'orbawait']);
 // K1: what covers every place until it ends (pick: a job, a stop, the Keep question).
 // My sounds pressed on Help would only change the place under it, so the user would land on My sounds, not on
 // what comes after it (USE after a send). While one of these is behind Help, Help has no My sounds, and its
@@ -1431,6 +1490,7 @@ export const JOB_WORD = Object.freeze({ saving: 'send', sending: 'send', loading
 const SOUNDS_LATER = Object.freeze({
   run: c => `My sounds opens when the ${JOB_WORD[c.j.phase] || 'job'} ends.`,
   stop: () => 'My sounds opens when the check has passed.',
+  heard: () => 'My sounds opens when you have answered.',
   decide: () => 'My sounds opens when you have decided.',
 });
 function HELP(c) {
@@ -1480,7 +1540,8 @@ function pick(c) {
   if (V.place === 'help') return HELP(c);                                   // never covered
   if (j.phase && j.phase !== 'idle') return RUN(c);
   if (A.latch || A.latchStopped) return STOP(c);
-  if (undecidedNow(s)) return DECIDE(c);
+  // The first sound of a part from this app that the Orba names: first the question whether it plays (HEARD).
+  if (undecidedNow(s)) return heardPending(s) ? HEARD(c) : DECIDE(c);
   if (A.loadNext) return RUN(c);                                           // a new sound's load starts after its send
   if (V.place === 'sounds') return SOUNDS(c);
   if (V.place === 'sound') return gated(SOUND(c), s, env);
@@ -1503,7 +1564,8 @@ function pick(c) {
   if (ll && row && ll.id === row.id && ll.decision === 'putBack') return DONEBACK(c);
   if (row?.stateKey === 'bass') return DONEKEPT(c);
   if (row?.stateKey === 'failed' || row?.stateKey === 'failedbass') return SOUNDFAILED(c);
-  if (row?.source === 'app' && row.stateKey === 'onorba') return gated(USE(c), s, env);
+  // The first sound of its part from this app loads in its own step (FIRST, DESIGN D2).
+  if (row?.source === 'app' && row.stateKey === 'onorba') return gated(firstNow(env, partOf(row)) ? FIRST(c) : USE(c), s, env);
   // A name that belongs to a Connect sound (or an unfinished one) is never this app's to send: "Type another name."
   if (row && (row.source === 'connect' || row.stateKey === 'partial')) return EDIT(c);
   return gated(SEND(c), s, env);                                            // no row, or a stopped / pc row

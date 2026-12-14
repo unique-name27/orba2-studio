@@ -274,6 +274,11 @@ const LIBRARY_LOADS = new Set(['addsound.stockNow', 'addsound.putBack']);
  * "Putting X back…" before the confirm, and the screen after it (DONEBACK) is never held as a library load.
  */
 export const libraryLoad = (id, ll) => LIBRARY_LOADS.has(id) && (id !== 'addsound.putBack' || ll?.backKind === 'library');
+/**
+ * The way back a press loads: HEARD's "No. Put X back…" (addsound.heardNo) runs the way back that is on screen (the
+ * engine's backWay: the stock sound, else Put back), so the view treats its load as that press's own. Any other press: itself.
+ */
+export const loadPressOf = (id, backWay = null) => (id === 'addsound.heardNo' ? (backWay === 'stock' ? 'addsound.stockNow' : 'addsound.putBack') : id);
 const UNARMED = new Set(UNARMED_EXTRAS);
 // The way back of a Bass, Lead or Chord load (Put back, the stock sound): words for every part.
 const LIBRARY_BUSY = 'A sound is loading. Wait until it is done.';
@@ -1311,6 +1316,8 @@ const mySounds = {
       // The first-time checks of a part (later): only when the engine has them.
       ...(typeof eng.firstFor === 'function' ? { firstFor: p => { try { return !!eng.firstFor(p); } catch { return true; } } } : {}),
       ...(typeof eng.firstFailed === 'function' ? { firstFailed: p => { try { return !!eng.firstFailed(p); } catch { return false; } } } : {}),
+      // FIRST's result line: the last first load of the part that did not work ({ title, why }), or null.
+      ...(typeof eng.firstFailure === 'function' ? { firstFailure: p => { try { return eng.firstFailure(p) || null; } catch { return null; } } } : {}),
       // P5 (plan 4.2): the remove keys, the remove settings and the plan cache entry. A throw is a refusal.
       ...(typeof eng.whyNotKey === 'function' ? {
         whyNotKey: (id, args) => { try { return eng.whyNotKey(id, args) || null; } catch (e) { console.error(e); return { key: 'other', text: 'This cannot run now. See Diagnostics.' }; } },
@@ -1466,7 +1473,7 @@ const mySounds = {
       return x ? x[0].toUpperCase() + x.slice(1) : '';
     };
     // The sound a card is about (its cover and state in the panel): the open sound, else the new sound's name.
-    const FLOW_IDS = new Set(['send', 'part', 'edit', 'run', 'decide', 'donekept', 'doneback', 'soundfailed', 'use', 'finish', 'orbawait']);
+    const FLOW_IDS = new Set(['send', 'part', 'edit', 'run', 'heard', 'decide', 'donekept', 'doneback', 'soundfailed', 'use', 'finish', 'orbawait']);
     function subjectOf(sc) {
       if (!sc || sc.id === 'help' || sc.id === 'nostart') return null;
       if (V.place === 'sound' || V.place === 'remove') {
@@ -1683,13 +1690,15 @@ const mySounds = {
       if (!p?.id) return;
       if (p.id === 'addsound.say') { sayWhere(); return; }
       const trashed = p.id === 'addsound.trash' ? A().selected ?? null : null;
-      const lib = libraryLoad(p.id, A().lastLoad);
+      // HEARD's No runs the way back on screen: its load is held and shown as that press's (loadPressOf).
+      const lp = loadPressOf(p.id, A().backWay);
+      const lib = libraryLoad(lp, A().lastLoad);
       // G5: a way back through the library that fails leaves only a status line: kept for DECIDE's result.
-      const backLl = p.id === 'addsound.putBack' || p.id === 'addsound.stockNow' ? A().lastLoad : null;
+      const backLl = lp === 'addsound.putBack' || lp === 'addsound.stockNow' ? A().lastLoad : null;
       const st0 = store.get().status;
       if (backLl) V.libError = null;
       if (lib) {
-        libraryBusy = true; V.libLoad = p.id;
+        libraryBusy = true; V.libLoad = lp;
         // The busy line and the waiting spots show once the press's own confirm is closed (F5).
         let open = !!ui.confirmOpen?.();
         clearInterval(libPoll);

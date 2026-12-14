@@ -2931,8 +2931,10 @@ const { planUserPresetInstall } = await import('../src/core/install.js');
 const { SET: FILE_SET } = await import('../src/core/files.js');
 const frameIs = (group, param) => p => p[0] === FILE_SET && p[1] === group && ((p[2] << 8) | p[3]) === param;
 const OPEN_WRITE = frameIs(0x09, 0x0001), DELETE_FILE = frameIs(0x09, 0x0003), MKDIR = frameIs(0x09, 0x0008), ASSIGN = frameIs(0x03, 0x0027), SELECT = frameIs(0x03, 0x0022);
-/** The frames that change something on the Orba: OpenForWrite, delete, new folder, Assign, Select. */
-const changing = frames => frames.filter(p => OPEN_WRITE(p) || DELETE_FILE(p) || MKDIR(p) || ASSIGN(p) || SELECT(p));
+/** The Lead and Chord assigns (03@0029, 03@0028): an own Lead or Chord sound loads through these, never the Bass's. */
+const ASSIGN_LEAD = frameIs(0x03, 0x0029), ASSIGN_CHORD = frameIs(0x03, 0x0028);
+/** The frames that change something on the Orba: OpenForWrite, delete, new folder, an Assign (Bass, Lead, Chord), Select. */
+const changing = frames => frames.filter(p => OPEN_WRITE(p) || DELETE_FILE(p) || MKDIR(p) || ASSIGN(p) || ASSIGN_LEAD(p) || ASSIGN_CHORD(p) || SELECT(p));
 /** One generated sound (Mock1, real bytes) as host.sounds keeps it, and its sound files. */
 const [MS] = mockStoreSounds(1);
 const MS_PRESET = `${MS.id}.artipreset`;
@@ -6300,7 +6302,7 @@ test('Lead and Chord (R1), pure: the row state, the name check, the load words a
 });
 
 test('Lead and Chord (R1), simulated Orba: a Lead row loads through 03@0029 and a Chord row through 03@0028, then 03@0022, never 03@0027; the listing looks for each in its own folder', async () => {
-  const LEAD_ASSIGN = frameIs(0x03, 0x0029), CHORD_ASSIGN = frameIs(0x03, 0x0028);
+  const LEAD_ASSIGN = ASSIGN_LEAD, CHORD_ASSIGN = ASSIGN_CHORD;
   const t = new MockTransport({ layout: 'single', files: { latencyMs: 0 } });
   for (const ms of [PL, PC]) {
     const plan = planUserPresetInstall({ part: ms.manifest.part, presetName: `${ms.id}.artipreset`, presetBytes: ms.presetBytes, samples: new Map(ms.samples.map(x => [x.name, x.bytes])) });
@@ -6321,9 +6323,10 @@ test('Lead and Chord (R1), simulated Orba: a Lead row loads through 03@0029 and 
       assert.equal(await h.run('addsound.load', { id: ms.id }), true, word);
       await settle();
       const c = h.confirms.at(-1);
-      assert.equal(c.title, `Use ${ms.manifest.title} as your ${word} sound?`);
+      // R3: the first sound of its part from this app (simulated Orba: nothing passed yet): its own question.
+      assert.equal(c.title, `Load ${ms.manifest.title} as your ${word}? This is a first.`);
       assert.match(bodyText(c), new RegExp(`To go back, press Put Orba 2 ${word} back\\.`), 'the stock sound of the part is the way back');
-      assert.match(bodyText(c), new RegExp(`No ${word} sound with ${ms.samples.length} sound files has been loaded on this Orba yet\\.`));
+      assert.ok(bodyText(c).includes(E.notTriedLine(ms.manifest.part)), bodyText(c));
       assert.equal(h.A().job.error, null, JSON.stringify(h.A().job.error));
       const sent = t.requests.slice(n0);
       const apps = sent.filter(p => p[0] === FILE_SET && p[1] === 0x03).map(p => (p[2] << 8) | p[3]);
@@ -6331,9 +6334,9 @@ test('Lead and Chord (R1), simulated Orba: a Lead row loads through 03@0029 and 
       assert.equal(sent.filter(assign).length, 1);
       assert.equal(sent.filter(ASSIGN).length, 0, `${word}: never the Bass assign`);
       assert.deepEqual(h.dev.soundLoaded.at(-1), { part: ms.manifest.part, presetName: `${ms.id}.artipreset` }, `${word}: journalled as its part`);
-      assert.deepEqual({ ...h.A().lastLoad, at: 0 }, { id: ms.id, title: ms.manifest.title, part: ms.manifest.part, bassBefore: `Orba 2 ${word}`, backKind: 'library',
+      assert.deepEqual({ ...h.A().lastLoad, at: 0 }, { id: ms.id, title: ms.manifest.title, part: ms.manifest.part, first: true, heard: null, bassBefore: `Orba 2 ${word}`, backKind: 'library',
         backRef: OWN_PARTS[ms.manifest.part].stockFile, decision: null, at: 0 });
-      assert.ok(h.statuses.includes(`${ms.manifest.title} is your ${word} sound now. Try it. Then keep it, or press Put Orba 2 ${word} back.`), h.statuses.slice(-3).join(' | '));
+      assert.ok(h.statuses.includes(`${ms.manifest.title} is your ${word} sound now. Play the ${word} pads, then say if you hear ${ms.manifest.title}.`), h.statuses.slice(-3).join(' | '));
       // The Orba's own name for the part (the device's poll) makes the row its part's sound; the Bass name stays.
       // Until it comes, the part's name from before the load is not taken as a new one (the load stays undecided).
       assert.equal(h.A().lastLoad.decision, null);
@@ -6343,7 +6346,7 @@ test('Lead and Chord (R1), simulated Orba: a Lead row loads through 03@0029 and 
       assert.equal(h.store.get().device.state.bassName, 'Epic');
       assert.equal(h.A().lastLoad.decision, null);
       // The close question's record names the part (main's cleaner keeps it for Lead and Chord only).
-      assert.deepEqual(h.pending.at(-1), { id: ms.id, title: ms.manifest.title, before: `Orba 2 ${word}`, way: 'putBack', part: ms.manifest.part });
+      assert.deepEqual(h.pending.at(-1), { id: ms.id, title: ms.manifest.title, before: `Orba 2 ${word}`, way: 'putBack', part: ms.manifest.part, first: true });
     }
     assert.equal(h.dev.bassLoaded.length, 0, 'no Bass load was journalled');
     // The listing: each row in its own part's folder (soundtransfer listOnOrba), both found whole.
@@ -6354,7 +6357,10 @@ test('Lead and Chord (R1), simulated Orba: a Lead row loads through 03@0029 and 
 
 test('Lead and Chord (R1), engine: the first-of-size key per part, put back by the Lead library, the stock Chord for a Chord that did not work, names taken per part', async () => {
   const box = { calls: [] }, loads = [];
-  const h = await unlocked(box, { bass: 'Old', transfer: partLadder(box), actionsExtra: partLoadFake(loads),
+  // R3: the first Lead and Chord sounds from this app have passed on this Orba (settings.partFirstLoads), so these
+  // loads use the plain words (the first-time step is tested on its own below).
+  const passed = { passedAt: '2026-12-01T10:30:00.000Z', title: 'Earlier', presetName: `Earlier_${'e'.repeat(32)}.artipreset` };
+  const h = await unlocked(box, { bass: 'Old', transfer: partLadder(box), actionsExtra: partLoadFake(loads), settings: { partFirstLoads: { lead: passed, chord: passed } },
     sounds: [savedSound(ON), OLD, partRow(PL, ON), partRow(PC, { ...ON, failedAt: '2026-12-01T11:00:00.000Z', failedWhy: 'notHeard' })] });
   try {
     setPartName(h.store, 'lead', 'Orba 2 Lead');
@@ -6418,4 +6424,305 @@ test('Lead and Chord (R1), engine: the first-of-size key per part, put back by t
     assert.equal(h.api.whyNot('addsound.stockNow'), 'There is no new Bass sound to replace.');
     assert.equal(h.dev.soundLoaded.filter(x => x.part === 'lead').length, 1);
   } finally { h.done(); }
+});
+
+// ---- R3 (DESIGN D): the first Lead or Chord sound from this app on an Orba ------------------------------------------
+test('R3 pure: PART_TRIED is pinned (no Lead or Chord sound of this app was tried on a real Orba); the first-time words; the cleaner; the HEARD question', () => {
+  // ADDENDUM: nothing was tried yet, so nothing may claim it.
+  assert.deepEqual({ ...E.PART_TRIED }, { lead: null, chord: null });
+  assert.ok(Object.isFrozen(E.PART_TRIED));
+  assert.equal(E.notTriedLine('lead'), 'No Lead sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.');
+  assert.equal(E.notTriedLine('chord'), 'No Chord sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.');
+  assert.deepEqual([...E.FIRST_WHYS], ['mismatch', 'noAnswer', 'error', 'notHeard', 'gone']);
+  assert.deepEqual(E.FIRST_WHYS.map(w => E.firstFailedLine('Wob', w, 'lead')), [
+    'Last time Wob did not work as your Lead: the Orba named another Lead sound after the load.',
+    'Last time Wob did not work as your Lead: the Orba did not answer the load.',
+    'Last time Wob did not work as your Lead: the Orba answered the load with an error.',
+    'Last time Wob did not work as your Lead: you did not hear it.',
+    'Last time Wob did not work as your Lead: the Orba went away while you tried it.']);
+  assert.equal(E.firstFailedLine('Wob', 'mismatch', 'chord'), 'Last time Wob did not work as your Chord: the Orba named another Chord sound after the load.');
+  assert.equal(E.firstWayText('lead'), 'The app cannot see the stock Orba 2 Lead on your Orba, so it could not put a Lead back. Press List what is on my Orba…');
+  assert.equal(E.firstWayText('chord'), 'The app cannot see the stock Orba 2 Chord on your Orba, so it could not put a Chord back. Press List what is on my Orba…');
+  // The send only sends (DESIGN D2.1), shaped like resumeWording.
+  const plan = { wavs: Array.from({ length: 6 }, () => ({})), totalBytes: 100e3 };
+  const so = E.sendOnlyWording('Wob', plan, { part: 'lead' });
+  assert.deepEqual([so.title, so.confirmLabel], ['Put Wob on your Orba?', 'Send it']);
+  assert.match(so.lines[0], /^This sends 6 sound files and its settings file \(.+\) to the Orba and reads every file back to check it \(at most about 1 minute\)\.$/);
+  assert.deepEqual(so.lines.slice(1), ['Nothing is loaded yet. The first Lead sound from this app is loaded in its own step, with its own warning.', 'Keep the Orba plugged in and the app open until it finishes.']);
+  assert.equal(E.sendOnlyWording('Wob', plan, { part: 'chord' }).lines[1], 'Nothing is loaded yet. The first Chord sound from this app is loaded in its own step, with its own warning.');
+  // The load's own question (D5).
+  const lw = E.firstLoadWording({ title: 'Wob', part: 'lead' }, { backText: 'To go back, press Put Orba 2 Lead back.' });
+  assert.deepEqual(lw, { title: 'Load Wob as your Lead? This is a first.', confirmLabel: 'Load it as my Lead', lines: [
+    'No Lead sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.',
+    'It can make the Orba crash. If it then keeps restarting, no fix is known, and the backup on this PC cannot repair it.',
+    'First every file on the Orba is checked against the copy on this PC. Do not unplug the Orba or switch it off while it loads.',
+    'To go back, press Put Orba 2 Lead back.',
+    'After it loads, play the Lead pads, also two at once, and say if you hear Wob.'] });
+  const cw = E.firstLoadWording({ title: 'Wob', part: 'chord' }, { backText: 'B.' });
+  assert.deepEqual([cw.title, cw.confirmLabel, cw.lines.at(-1)], ['Load Wob as your Chord? This is a first.', 'Load it as my Chord', 'After it loads, play the Chord pads and say if you hear chords of Wob.']);
+  for (const t of [...lw.lines, ...cw.lines, ...so.lines, lw.title]) assert.doesNotMatch(t, /octave|higher|R1[356]|test tone|first-time/i, t);
+  // sendUsesIt: a first-time part's send only sends.
+  const pcLead = { source: 'app', part: 'lead', stateKey: 'pc', title: 'Wob' };
+  assert.equal(E.sendUsesIt(pcLead), true);
+  assert.equal(E.sendUsesIt(pcLead, { first: true }), false);
+  // settings.partFirstLoads: Lead and Chord only; dates that parse; a why only with a failure; a record only with a date.
+  const P = `Wob_${'c'.repeat(32)}.artipreset`, at = '2026-12-14T10:00:00.000Z';
+  assert.deepEqual(E.cleanPartFirstLoads({
+    bass: { passedAt: at }, drum: { passedAt: at },
+    lead: { passedAt: at, failedAt: 'no date', failedWhy: 'gone', title: 'W'.repeat(80), presetName: P },
+    chord: { failedAt: at, failedWhy: 'odd', presetName: 'nope.artipreset' },
+  }), { lead: { passedAt: at, failedAt: null, failedWhy: null, title: 'W'.repeat(60), presetName: P }, chord: { passedAt: null, failedAt: at, failedWhy: 'error', title: null, presetName: null } });
+  for (const v of [null, 'x', [], { lead: {} }, { lead: { title: 'Wob' } }, { chord: [] }]) assert.deepEqual(E.cleanPartFirstLoads(v), {}, JSON.stringify(v));
+  // HEARD is asked only for a first load the Orba names, not answered yet, whose row is not marked as not working.
+  const ll = { id: 'x', title: 'Wob', part: 'lead', first: true, heard: null, decision: null };
+  const st = (o = {}, rows = []) => ({ device: { state: { leadName: 'Wob' } }, addSound: { lastLoad: { ...ll, ...o }, mySounds: rows } });
+  assert.equal(E.heardPending(st()), true);
+  assert.equal(E.heardPending(st({ heard: 'yes' })), false);
+  assert.equal(E.heardPending(st({ heard: 'gone' })), false);
+  assert.equal(E.heardPending(st({ first: undefined })), false);
+  assert.equal(E.heardPending(st({ decision: 'kept' })), false);
+  assert.equal(E.heardPending(st({}, [{ id: 'x', stateKey: 'failedbass' }])), false);
+  assert.equal(E.heardPending({ ...st(), device: { state: { leadName: 'Other' } } }), false);
+  const dec = { ui: { view: 'sounds', soundsMode: 'mine' }, ...st({ bassBefore: 'Orba 2 Lead', backKind: 'library' }), addSound: { ...st({ bassBefore: 'Orba 2 Lead', backKind: 'library' }).addSound, draft: {}, job: {} } };
+  assert.equal(E.describeState(dec), 'My sounds. Wob is your Lead now. Next: press Yes, I hear it, or No. Do you hear Wob?');
+});
+
+/** A transfer like the real one for every part: the send passes, a load makes the sound its part's sound. */
+const firstLadder = (box, over = {}) => ladderTransfer(box, {
+  loadAfterVerify: async (t, sound) => {
+    box.calls.push(['load', sound.presetName, sound.part]);
+    t.opts.onAssignSent(sound.presetName, sound.part);
+    setPartName(box.h.store, sound.part, sound.title);
+    return { ok: true, bassBefore: 'x', bassAfter: sound.title, nameMatches: true, assignSent: true, mode: 'control' };
+  },
+  ...over,
+});
+/** The env the view gives the screens, with the engine's first-time checks (mysounds.js). */
+const firstEnvOf = h => ({ ...liveEnvOf(h), firstFor: p => !!h.api.firstFor(p), firstFailed: p => !!h.api.firstFailed(p), firstFailure: p => h.api.firstFailure(p) || null });
+const flowScreen = h => V.screenFor(h.store.get(), { place: 'flow' }, firstEnvOf(h));
+const answered = h => h.store.set({ addSound: { ...h.A(), lastLoad: { ...h.A().lastLoad, at: Date.now() - 5000 } } });
+
+test('R3 engine (a real Orba): a first Lead sound is only sent; FIRST loads it after its own question; Yes stores the pass, so the next Lead load is plain', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { transfer: firstLadder(box), actionsExtra: partLoadFake(loads), sounds: [partRow(PL, ON)] });
+  try {
+    setPartName(h.store, 'lead', 'Orba 2 Lead');
+    await settle();
+    assert.equal(h.api.firstFor('lead'), true);
+    assert.equal(h.api.firstFor('chord'), true);
+    assert.equal(h.api.firstFor('bass'), false, 'a Bass has no first-time step');
+    const wav = sawWav(440, 0.5);
+    await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
+    assert.equal(await h.run('addsound.partPick', { part: 'lead' }), true);
+    assert.equal(await h.run('addsound.send'), true);
+    await settle();
+    assert.deepEqual([h.confirms.at(-1).title, h.confirms.at(-1).confirmLabel], ['Put Wob on your Orba?', 'Send it']);
+    assert.deepEqual(box.calls.map(c => c[0]), ['install'], 'the send loads nothing');
+    assert.equal(h.A().lastLoad, null);
+    const row = h.A().mySounds.find(r => r.title === 'Wob');
+    assert.deepEqual([row.part, row.stateKey], ['lead', 'onorba']);
+    assert.equal(flowScreen(h).key, 'first');
+    assert.equal(h.api.whyNot('addsound.load', { id: row.id }), null, 'the stock Lead is a way back by name');
+    // FIRST's confirm, then the load; the pending record says it is the first of its part.
+    assert.equal(await h.run('addsound.load', { id: row.id }), true);
+    const c = h.confirms.at(-1);
+    assert.deepEqual([c.title, c.confirmLabel, c.cancelLabel], ['Load Wob as your Lead? This is a first.', 'Load it as my Lead', 'Not now']);
+    assert.ok(bodyText(c).includes('To go back, press Put Orba 2 Lead back.'), bodyText(c));
+    assert.ok(bodyText(c).includes('After it loads, play the Lead pads, also two at once, and say if you hear Wob.'));
+    assert.deepEqual(box.calls.at(-1), ['load', `${row.id}.artipreset`, 'lead']);
+    assert.deepEqual([h.A().lastLoad.first, h.A().lastLoad.heard], [true, null]);
+    assert.equal(h.pending.at(-1).first, true);
+    assert.ok(h.statuses.includes('Wob is your Lead sound now. Play the Lead pads, then say if you hear Wob.'), h.statuses.slice(-3).join(' | '));
+    assert.equal(flowScreen(h).key, 'heard-wait');
+    // Yes waits a moment, as Keep does; Keep waits for the answer.
+    assert.equal(h.api.whyNot('addsound.keep'), 'First say if you hear Wob.');
+    assert.equal(h.api.whyNot('addsound.heardYes'), E.HEARD_WAIT_TEXT);
+    await h.run('addsound.heardYes');
+    assert.equal(h.statusLog.at(-1).t, E.HEARD_WAIT_TEXT);
+    assert.equal(h.A().lastLoad.heard, null);
+    answered(h);
+    assert.equal(flowScreen(h).key, 'heard');
+    assert.equal(await h.run('addsound.heardYes'), true);
+    assert.equal(h.A().lastLoad.heard, 'yes');
+    // A real Orba: the pass is stored (settings.partFirstLoads), with the sound it was.
+    const rec = h.store.get().settings.partFirstLoads.lead;
+    assert.match(rec.passedAt, /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual([rec.title, rec.presetName, rec.failedAt], ['Wob', `${row.id}.artipreset`, null]);
+    assert.equal(h.store.get().settings.partFirstLoads.chord, undefined, 'the Chord still has its first time');
+    assert.equal(h.api.firstFor('lead'), false);
+    assert.equal(flowScreen(h).id, 'decide');
+    assert.equal(h.api.whyNot('addsound.keep'), null);
+    assert.equal(await h.run('addsound.keep'), true);
+    assert.equal(h.A().lastLoad.decision, 'kept');
+    // The next Lead sound loads with the plain words.
+    await h.run('addsound.select', { id: PL.id });
+    assert.equal(await h.run('addsound.load', { id: PL.id }), true);
+    assert.equal(h.confirms.at(-1).title, 'Use Mock2 as your Lead sound?');
+    assert.equal(h.A().lastLoad.first, undefined);
+    assert.equal(h.pending.at(-1).first, undefined);
+  } finally { h.done(); }
+});
+
+test('R3 engine: No marks the row and the Lead, then puts the old Lead back after its own question; without a way back FIRST keeps Main with the reason', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { transfer: firstLadder(box), actionsExtra: partLoadFake(loads), sounds: [partRow(PL, ON), partRow(PC, ON)] });
+  try {
+    setPartName(h.store, 'lead', 'Orba 2 Lead');
+    setPartName(h.store, 'chord', 'Mystery');
+    await settle();
+    // The Chord now is a sound this app does not know, and there is no listing with the stock Chord: no way back.
+    // FIRST keeps Main in its place with the reason (never greyed); My sounds' Use does too.
+    const wav = sawWav(440, 0.5);
+    await withDecoder(() => h.run('addsound.drop', { name: 'Wob.wav', size: wav.length, bytes: wav }));
+    assert.equal(await h.run('addsound.partPick', { part: 'chord' }), true);
+    assert.equal(await h.run('addsound.send'), true);
+    await settle();
+    const wob = h.A().mySounds.find(r => r.title === 'Wob');
+    assert.equal(h.api.whyNot('addsound.load', { id: wob.id }), E.firstWayText('chord'));
+    const f = flowScreen(h);
+    assert.deepEqual([f.key, f.spots.main.id, f.spots.main.label, f.spots.main.why], ['first', 'addsound.load', 'Load Wob as my Chord…', E.firstWayText('chord')]);
+    assert.equal(f.result, E.firstWayText('chord'));
+    assert.equal(h.api.whyNot('addsound.load', { id: PC.id }), E.firstWayText('chord'));
+    const n = h.confirms.length;
+    await h.run('addsound.load', { id: PC.id });
+    assert.equal(h.confirms.length, n, 'refused before any question');
+    assert.equal(box.calls.filter(x => x[0] === 'load').length, 0);
+    // A listing that shows the stock Chord on the Orba is a way back ("Use the stock Chord now").
+    h.store.set({ settings: { ...h.store.get().settings, orbaFiles: { version: SEEN_VERSION, at: '2026-12-14T10:00:00.000Z', parts: { drum: [], bass: [], lead: [], chord: [OWN_PARTS.chord.stockFile] } } } });
+    await settle();
+    assert.equal(h.api.whyNot('addsound.load', { id: PC.id }), null);
+    // The Lead: loaded, then No.
+    await h.run('addsound.select', { id: PL.id });
+    assert.equal(await h.run('addsound.load', { id: PL.id }), true);
+    assert.equal(flowScreen(h).key, 'heard-wait');
+    const hw = flowScreen(h);
+    assert.deepEqual([hw.spots.ans0.id, hw.spots.ans0.label], ['addsound.heardNo', 'No. Put Orba 2 Lead back…']);
+    assert.equal(h.api.whyNot('addsound.heardNo'), null, 'No needs no wait');
+    const k = loads.length;
+    assert.equal(await h.run('addsound.heardNo'), true);
+    await settle(20);
+    assert.equal(h.confirms.at(-1).title, 'Put Orba 2 Lead back as your Lead sound?');
+    assert.deepEqual(loads.slice(k), [{ part: 'lead', fileName: OWN_PARTS.lead.stockFile }]);
+    assert.equal(h.A().lastLoad.heard, 'no');
+    assert.equal(h.A().lastLoad.decision, 'putBack');
+    assert.deepEqual([h.row(PL.id).failedWhy, h.row(PL.id).stateKey], ['notHeard', 'failed']);
+    const rec = h.store.get().settings.partFirstLoads.lead;
+    assert.deepEqual([rec.failedWhy, rec.title, rec.presetName, rec.passedAt], ['notHeard', 'Mock2', `${PL.id}.artipreset`, null]);
+    assert.deepEqual(h.api.firstFailure('lead'), { title: 'Mock2', why: 'notHeard' });
+    assert.equal(h.api.firstFor('lead'), true, 'the first-time step stays on (no hard lock)');
+  } finally { h.done(); }
+});
+
+test('R3 engine: No with its put back cancelled leaves DECIDE without Keep; the Orba going away while HEARD waits is no pass (simulated Orba: kept in memory)', async () => {
+  const box = { calls: [] }, loads = [];
+  let yes = true;
+  const h = box.h = await engineHarness({ sounds: [partRow(PL, ON), partRow(PC, ON)], transfer: firstLadder(box), actionsExtra: partLoadFake(loads), settings: {}, confirm: () => yes });
+  try {
+    setPartName(h.store, 'lead', 'Orba 2 Lead');
+    setPartName(h.store, 'chord', 'Orba 2 Chord');
+    await settle();
+    await h.run('addsound.select', { id: PL.id });
+    assert.equal(await h.run('addsound.load', { id: PL.id }), true);
+    yes = false;
+    await h.run('addsound.heardNo');
+    await settle(20);
+    yes = true;
+    assert.equal(h.confirms.at(-1).title, 'Put Orba 2 Lead back as your Lead sound?');
+    assert.equal(h.A().lastLoad.heard, 'no');
+    assert.equal(h.A().lastLoad.decision, null);
+    const d = flowScreen(h);
+    assert.equal(d.id, 'decide');
+    assert.equal(d.spots.ans1, null, 'Keep is hidden: the row did not work');
+    assert.equal(d.spots.ans0.id, 'addsound.putBack');
+    assert.equal(h.api.whyNot('addsound.heardNo'), 'There is no new sound to answer about.');
+    assert.equal(h.store.get().settings.partFirstLoads, undefined, 'a simulated Orba stores nothing');
+    assert.deepEqual(h.api.firstFailure('lead'), { title: 'Mock2', why: 'notHeard' }, 'it is kept for this app run');
+    // The Chord: loaded, then the Orba goes away before an answer.
+    await h.run('addsound.select', { id: PC.id });
+    assert.equal(await h.run('addsound.load', { id: PC.id }), true);
+    assert.equal(flowScreen(h).id, 'heard');
+    assert.equal(flowScreen(h).text, 'Play a few Chord pads. Each pad should play a chord of Mock3.');
+    h.dev.emit('status', 'searching');
+    await settle();
+    assert.equal(h.A().lastLoad.heard, 'gone');
+    assert.deepEqual(h.api.firstFailure('chord'), { title: 'Mock3', why: 'gone' });
+    assert.equal(h.api.firstFor('chord'), true);
+    assert.equal(flowScreen(h).id, 'decide', 'no question about a load the Orba went away from');
+    assert.equal(h.api.whyNot('addsound.heardYes'), 'There is no new sound to answer about.');
+  } finally { h.done(); }
+});
+
+test('R3 engine: Yes on the simulated Orba passes the part for this app run only; a restart asks HEARD again; a mismatch the Orba later names loses its mark but never passes', async () => {
+  const box = { calls: [] };
+  const h = box.h = await engineHarness({ sounds: [partRow(PL, ON)], transfer: firstLadder(box), settings: {} });
+  try {
+    setPartName(h.store, 'lead', 'Orba 2 Lead');
+    await settle();
+    await h.run('addsound.select', { id: PL.id });
+    assert.equal(await h.run('addsound.load', { id: PL.id }), true);
+    answered(h);
+    assert.equal(await h.run('addsound.heardYes'), true);
+    assert.equal(h.api.firstFor('lead'), false);
+    assert.equal(h.store.get().settings.partFirstLoads, undefined, 'never stored for a simulated Orba');
+  } finally { h.done(); }
+  // A start with the Lead the app loaded and nobody answered about: HEARD again ("The app was closed before you answered.").
+  const LOADED = { ...ON, loadedAt: '2026-12-14T09:00:00.000Z', bassBefore: 'Orba 2 Lead', backRef: OWN_PARTS.lead.stockFile };
+  const r = await engineHarness({ sounds: [partRow(PL, LOADED)], flags: {}, settings: {}, actionsExtra: (_a, store) => setPartName(store, 'lead', 'Mock2') });
+  try {
+    await settle(20);
+    assert.deepEqual([r.A().lastLoad?.id, r.A().lastLoad?.first, r.A().lastLoad?.heard, r.A().lastLoad?.restored], [PL.id, true, null, true]);
+    const sc = flowScreen(r);
+    assert.deepEqual([sc.id, sc.result], ['heard', 'The app was closed before you answered.']);
+  } finally { r.done(); }
+  // One that did not work, or a part that passed: DECIDE, never the question.
+  for (const [o, settings] of [[{ failedAt: '2026-12-14T09:01:00.000Z', failedWhy: 'error' }, {}], [{}, { partFirstLoads: { lead: { passedAt: '2026-12-01T10:00:00.000Z' } } }]]) {
+    const q = await engineHarness({ sounds: [partRow(PL, { ...LOADED, ...o })], flags: {}, settings, actionsExtra: (_a, store) => setPartName(store, 'lead', 'Mock2') });
+    try {
+      await settle(20);
+      assert.equal(q.A().lastLoad?.first, undefined, JSON.stringify(o));
+      assert.equal(flowScreen(q).id, 'decide');
+    } finally { q.done(); }
+  }
+  // A Lead marked 'mismatch' that the Orba now names: the row's mark goes, the part is not passed. A Bass row keeps its mark.
+  const MISMATCH = { failedAt: '2026-12-14T09:02:00.000Z', failedWhy: 'mismatch' };
+  const m = await engineHarness({ sounds: [partRow(PL, { ...ON, ...MISMATCH }), savedSound({ ...ON, ...MISMATCH })], flags: {}, settings: {} });
+  try {
+    setPartName(m.store, 'lead', 'Orba 2 Lead');
+    await settle();
+    assert.equal(m.row(PL.id).stateKey, 'failed');
+    setPartName(m.store, 'lead', 'Mock2');
+    setPartName(m.store, 'bass', 'Bass1');
+    await settle(20);
+    assert.deepEqual([m.row(PL.id).failedAt, m.row(PL.id).failedWhy, m.row(PL.id).stateKey], [null, null, 'bass']);
+    assert.equal(m.row(ID).failedWhy, 'mismatch', 'Bass behaves as before');
+    assert.equal(m.store.get().settings.partFirstLoads, undefined, 'never a pass');
+    assert.equal(m.api.firstFor('lead'), true);
+  } finally { m.done(); }
+});
+
+test('R3 engine: Send {t} to my Orba… on a Lead sound on this PC only sends it only while the Lead has its first time; after a pass it goes on to the load', async () => {
+  for (const passed of [false, true]) {
+    const box = { calls: [] };
+    const settings = passed ? { partFirstLoads: { lead: { passedAt: '2026-12-01T10:00:00.000Z' } } } : {};
+    const h = await unlocked(box, { transfer: firstLadder(box), settings, sounds: [partRow(PL, { installedAt: null, lastResult: null })] });
+    try {
+      setPartName(h.store, 'lead', 'Orba 2 Lead');
+      await settle();
+      await h.run('addsound.select', { id: PL.id });
+      assert.equal(h.row(PL.id).stateKey, 'pc');
+      assert.equal(await h.run('addsound.resume', { id: PL.id }), true);
+      await settle();
+      const c = h.confirms.at(-1);
+      if (!passed) {
+        assert.deepEqual([c.title, c.confirmLabel], ['Put Mock2 on your Orba?', 'Send it']);
+        assert.deepEqual(box.calls.map(x => x[0]), ['install'], 'sent only');
+        assert.equal(h.A().lastLoad, null);
+        assert.equal(h.row(PL.id).stateKey, 'onorba');
+      } else {
+        assert.equal(c.title, 'Put Mock2 on your Orba and use it as your Lead?');
+        assert.deepEqual(box.calls.map(x => x[0]), ['install', 'load'], 'sent, then loaded (one question)');
+        assert.equal(h.A().lastLoad.first, undefined);
+      }
+    } finally { h.done(); }
+  }
 });
