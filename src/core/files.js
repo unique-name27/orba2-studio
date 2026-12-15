@@ -89,6 +89,9 @@ export const WHITELIST = Object.freeze([
   // first reads the preset back and compares it byte for byte. Never any other part or slot.
   { cmd: SET, group: GROUP.APP, param: 0x0027, name: 'AssignBassPreset', data: 'assign', gate: 'loadSound' },
   { cmd: SET, group: GROUP.APP, param: 0x0022, name: 'SelectBassSlot', data: 'slot0', gate: 'loadSound' },
+  // --- drumkit --- Loading one of the user's own drum kits (rungs D2/D3, flag F1): the Drum assign the app's
+  // selectPreset sends (registers.js SELECT.drum), then the same commit 03@0022. Gated, only through loadDrumPreset.
+  { cmd: SET, group: GROUP.APP, param: 0x0026, name: 'AssignDrumPreset', data: 'assign', gate: 'loadSound' },
 ].map(e => Object.freeze(e)));
 
 const findEntry = (cmd, group, param) => WHITELIST.find(e => e.cmd === cmd && e.group === group && e.param === param) || null;
@@ -145,6 +148,7 @@ const NAME_RE = /^[0-9A-Za-z!@#$%^&()\-_.]+$/;
 // What loadBassPreset and the assign encoder accept: <name>_<32 hex>.artipreset, as every preset on the Orba is named.
 const LOADABLE_PRESET_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.artipreset$/;
 export const BASS_PRESETS = '/Presets/Bass';
+export const DRUM_PRESETS = '/Presets/Drum';   // --- drumkit ---
 // Reserved prefixes (§3.2, N5): macOS '._' sidecars, the firmware's own 'tmp_' write files
 // (the simulator writes to tmp_<name> and commits on Close) and the firmware's autosave song.
 const RESERVED = [[/^\._/, "'._'"], [/^tmp_/i, "'tmp_'"], [/^DefaultSavedSong/i, "'DefaultSavedSong'"]];
@@ -416,6 +420,21 @@ export function removeAllowedByPolicy(dir, name) {
   if (dir === BASS_PRESETS && REMOVE_PRESET_RE.test(name)) return true;
   if (REMOVE_POOL_RE.test(dir) && REMOVE_SAMPLE_RE.test(name)) return true;
   return false;
+}
+
+// --- drumkit ---
+/**
+ * K7b for the user's own drum kits: the only two shapes a kit remove may ever delete: a user kit settings file
+ * in /Presets/Drum, or a pad sound in one /SamplePools/User/UserDrums_<32hex> folder. Never a factory pool,
+ * never a folder, never the reserved names. As for Bass, the shape alone also matches factory kits, so the
+ * factory list and the flags must refuse those too (drumkit.js kitRemoveBlock). Not wired to a delete yet:
+ * deleteCheckedFile keeps refusing /Presets/Drum (removeAllowedByPolicy is unchanged).
+ */
+export function drumRemoveAllowedByPolicy(dir, name) {
+  if (typeof dir !== 'string' || typeof name !== 'string') return false;
+  if (RESERVED.some(([re]) => re.test(name) || dir.split('/').some(seg => re.test(seg)))) return false;
+  if (dir === DRUM_PRESETS && REMOVE_PRESET_RE.test(name)) return true;
+  return /^\/SamplePools\/User\/UserDrums_[0-9a-f]{32}$/.test(dir) && REMOVE_SAMPLE_RE.test(name);
 }
 
 /**
@@ -1086,6 +1105,49 @@ export class FileSession {
       return { name, listingCrc: e.crc ?? null, assign: 0, select: 0, ms: Math.round(this.now() - t0) };
     });
   }
+
+  // --- drumkit ---
+  /**
+   * Load one of the user's own drum kits that is on the Orba (rungs D2/D3, flag F1). As loadBassPreset: only with
+   * enableLoadSound and allowLoad === true, and only after, in this same call, every file of the kit was listed
+   * and read back: the kit in /Presets/Drum byte-identical to `expectedBytes`, each pad sound in `files`
+   * ([{ dir, name, bytes }], 1-8, each in /SamplePools/User/UserDrums_<32hex>) byte-identical to its bytes, and
+   * each factory sound in `present` ([{ dir, name }], no PC copy) listed. Then SET 03@0026 [name][slot 0] (the
+   * Drum assign) and SET 03@0022 [00]; never 03@0021. -> { name, listingCrc, files, present, assign: 0, select: 0, ms }.
+   */
+  loadDrumPreset(name, expectedBytes, { files = [], present = [], allowLoad = false } = {}) {
+    if (!this.enableLoadSound || allowLoad !== true) return Promise.reject(refuse('loading a sound needs enableLoadSound and allowLoad (spec §4 R11, flag F1)'));
+    if (typeof name !== 'string' || !LOADABLE_PRESET_RE.test(name)) return Promise.reject(refuse(`${JSON.stringify(name)} is not a preset file name`));
+    const want = expectedBytes instanceof Uint8Array ? expectedBytes : null;
+    if (!want || !want.length) return Promise.reject(refuse('loadDrumPreset needs the expected kit bytes'));
+    const pads = Array.isArray(files) ? files : [], refs = Array.isArray(present) ? present : [];
+    if (!pads.length || pads.length > 8) return Promise.reject(refuse('loadDrumPreset needs the 1 to 8 pad sounds of the kit'));
+    for (const f of pads) {
+      if (!/^\/SamplePools\/User\/UserDrums_[0-9a-f]{32}$/.test(String(f?.dir)) || !(f?.bytes instanceof Uint8Array) || !f.bytes.length) return Promise.reject(refuse('a pad sound of the kit is not a UserDrums_<32hex> file with its bytes'));
+    }
+    try { checkFile(DRUM_PRESETS, name); for (const f of [...pads, ...refs]) checkFile(f.dir, f.name); } catch (e) { return Promise.reject(e); }
+    return this._exclusive(async () => {
+      const entries = await this._list(DRUM_PRESETS);
+      const e = entries.find(x => x.name === name && !x.dir);
+      if (!e) throw refuse(`${joinPath(DRUM_PRESETS, name)} is not on the Orba; nothing loaded`);
+      const back = await this._read(DRUM_PRESETS, name);
+      if (!sameBytes(back, want)) throw refuse(`${joinPath(DRUM_PRESETS, name)} on the Orba is not byte-identical to the expected file (${back.length} of ${want.length} bytes read); nothing loaded`);
+      const listed = new Map();
+      for (const f of [...pads, ...refs]) {
+        if (!listed.has(f.dir)) listed.set(f.dir, await this._list(f.dir));
+        if (!listed.get(f.dir).some(x => x.name === f.name && !x.dir)) throw refuse(`${joinPath(f.dir, f.name)} is not on the Orba; nothing loaded`);
+      }
+      for (const f of pads) {
+        const b = await this._read(f.dir, f.name);
+        if (!sameBytes(b, f.bytes)) throw refuse(`${joinPath(f.dir, f.name)} on the Orba is not byte-identical to the PC copy; nothing loaded`);
+      }
+      const t0 = this.now();
+      await this._setOk(GROUP.APP, 0x0026, [...field(name), 0x00]);
+      await this._setOk(GROUP.APP, 0x0022, [0x00]);
+      return { name, listingCrc: e.crc ?? null, files: pads.length, present: refs.length, assign: 0, select: 0, ms: Math.round(this.now() - t0) };
+    });
+  }
+  // --- end drumkit ---
 
   /** GET 09/0006 GetFileCRC: gated (enableGetFileCrc) until rung R6 (§2.13). */
   getFileCrc(dir, name) {

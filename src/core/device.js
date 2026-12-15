@@ -365,6 +365,16 @@ export class OrbaDevice extends Emitter {
     this._journal('preset.bass', before, presetName, 'Bass sound (new)', { newSound: true });
   }
 
+  // --- drumkit ---
+  /** The same for one of the user's own drum kits, loaded through a FileSession (files.js loadDrumPreset). */
+  noteDrumLoaded({ presetName } = {}) {
+    if (typeof presetName !== 'string' || !presetName) throw new Error('internal: noteDrumLoaded needs the kit file name');
+    const prev = this.loadedFiles?.drum;
+    const before = this._loadable('drum', prev) ? prev : null;
+    this.loadedFiles = { ...(this.loadedFiles || {}), drum: null };
+    this._journal('preset.drum', before, presetName, 'Drum kit (yours)', { newSound: true });
+  }
+
   /**
    * The Add sound latch says a sound transfer stopped early and was not checked yet (also after a
    * restart that found a transfer still marked as running, when a file may be open on the Orba):

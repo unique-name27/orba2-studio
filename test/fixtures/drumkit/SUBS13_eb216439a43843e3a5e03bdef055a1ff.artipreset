@@ -1,0 +1,228 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<PresetEntry name="SUBS13" description="User sound created on Fri 10 Apr 2026 15-03"
+             tagList="#custom" uuid="eb216439a43843e3a5e03bdef055a1ff" readOnly="0"
+             mode="Drums" artist="user" factory="0">
+  <SoundPreset name="SUBS13">
+    <KitPatch>
+      <DrumPatch index="0" drumMode="0" ampVelocity="255" snapLevel="48" snapColor="1"
+                 bendDepth="40" bendTime="142" modulationRatio="12" modulationDetune="32"
+                 modulationDepth="69" modulationVelocityDepth="255" decayRelease="4"
+                 decayHold="53" ensnare="0" grit="255" flamCount="0" flamRate="0"
+                 fuzz="2" level="0" pan="0" tailLevel="173" tailDelay="0" tailDecay="7"
+                 fx="0" note="31" midiNote="36" priority="13"/>
+      <DrumPatch index="1" drumMode="0" ampVelocity="255" snapLevel="177" snapColor="2"
+                 bendDepth="121" bendTime="255" modulationRatio="1" modulationDetune="52"
+                 modulationDepth="12" modulationVelocityDepth="96" decayRelease="53"
+                 decayHold="24" ensnare="222" grit="255" flamCount="0" flamRate="89"
+                 fuzz="49" level="0" pan="0" tailLevel="117" tailDelay="0" tailDecay="10"
+                 fx="127" note="42" midiNote="38" priority="14"/>
+      <DrumPatch index="2" drumMode="1" ampVelocity="139" snapLevel="255" snapColor="4"
+                 bendDepth="18" bendTime="156" modulationRatio="1" modulationDetune="129"
+                 modulationDepth="0" modulationVelocityDepth="208" decayRelease="36"
+                 decayHold="46" ensnare="137" grit="0" flamCount="9" flamRate="99"
+                 fuzz="109" level="0" pan="242" tailLevel="102" tailDelay="83"
+                 tailDecay="107" fx="133" note="62" midiNote="39" priority="15"/>
+      <DrumPatch index="3" drumMode="0" ampVelocity="208" snapLevel="47" snapColor="3"
+                 bendDepth="27" bendTime="29" modulationRatio="6" modulationDetune="245"
+                 modulationDepth="4" modulationVelocityDepth="25" decayRelease="72"
+                 decayHold="44" ensnare="0" grit="0" flamCount="0" flamRate="97"
+                 fuzz="0" level="0" pan="31" tailLevel="0" tailDelay="5" tailDecay="9"
+                 fx="108" note="43" midiNote="43" priority="16"/>
+      <DrumPatch index="4" drumMode="0" ampVelocity="128" snapLevel="44" snapColor="3"
+                 bendDepth="20" bendTime="28" modulationRatio="6" modulationDetune="246"
+                 modulationDepth="0" modulationVelocityDepth="0" decayRelease="60"
+                 decayHold="35" ensnare="0" grit="0" flamCount="0" flamRate="0"
+                 fuzz="0" level="0" pan="12" tailLevel="0" tailDelay="0" tailDecay="37"
+                 fx="105" note="50" midiNote="45" priority="17"/>
+      <CymbalPatch index="0" cymbalMode="0" ampVelocity="255" pitch="174" color="102"
+                   filterCutoff="164" filterVelocity="238" filterDecay="110" decayRelease="44"
+                   decayHold="12" flamCount="3" flamRate="99" level="0" pan="243"
+                   fx="132" midiNote="42" priority="18"/>
+      <CymbalPatch index="1" cymbalMode="0" ampVelocity="225" pitch="171" color="93"
+                   filterCutoff="122" filterVelocity="244" filterDecay="68" decayRelease="71"
+                   decayHold="27" flamCount="0" flamRate="0" level="0" pan="219"
+                   fx="138" midiNote="49" priority="19"/>
+      <CymbalPatch index="2" cymbalMode="0" ampVelocity="255" pitch="120" color="100"
+                   filterCutoff="10" filterVelocity="190" filterDecay="41" decayRelease="90"
+                   decayHold="41" flamCount="0" flamRate="99" level="0" pan="28"
+                   fx="104" midiNote="51" priority="20"/>
+      <ShakerPatch index="0" shakerMode="0" velocityResponse="205" shakeResponse="91"
+                   pitch="120" resonance="103" density="52" decay="0" level="0"
+                   pan="0" fx="67" midiNote="70" priority="21"/>
+      <SampleDrumPatch index="0" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="196" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="48" priority="0"/>
+      <SampleDrumPatch index="1" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="200" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="50" priority="1"/>
+      <SampleDrumPatch index="2" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="94" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="52" priority="2"/>
+      <SampleDrumPatch index="3" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="124" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="53" priority="3"/>
+      <SampleDrumPatch index="4" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="206" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="55" priority="4"/>
+      <SampleDrumPatch index="5" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="122" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="57" priority="5"/>
+      <SampleDrumPatch index="6" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="80" decayHold="40" flamCount="0" flamRate="0" level="140"
+                       pan="0" tailLevel="0" tailDelay="0" tailDecay="0" fx="0" note="48"
+                       midiNote="59" priority="6"/>
+      <SampleDrumPatch index="7" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="145" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="60" priority="7"/>
+      <SampleDrumPatch index="8" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="234" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="62" priority="8"/>
+      <SampleDrumPatch index="9" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="200" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="64" priority="9"/>
+      <SampleDrumPatch index="10" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="255" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="65" priority="10"/>
+      <SampleDrumPatch index="11" drumMode="0" ampVelocity="200" snapVelocity="0" snapLevel="0"
+                       snapColor="0" bendVelocity="0" bendDepth="0" bendTime="0" gainRampStart="0"
+                       gainRampEnd="0" gainRampTime="0" clipRampStart="0" clipRampEnd="0"
+                       clipRampTime="0" fwRampStart="0" fwRampEnd="0" fwRampTime="0"
+                       decayRelease="30" decayHold="255" flamCount="0" flamRate="0"
+                       level="200" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="0" note="48" midiNote="67" priority="11"/>
+      <SampleDrumPatch index="12" drumMode="0" ampVelocity="200" snapVelocity="91" snapLevel="91"
+                       snapColor="2" bendVelocity="0" bendDepth="245" bendTime="78"
+                       gainRampStart="0" gainRampEnd="0" gainRampTime="0" clipRampStart="0"
+                       clipRampEnd="0" clipRampTime="0" fwRampStart="0" fwRampEnd="0"
+                       fwRampTime="0" decayRelease="30" decayHold="255" flamCount="0"
+                       flamRate="0" level="99" pan="0" tailLevel="0" tailDelay="0" tailDecay="0"
+                       fx="71" note="44" midiNote="39" priority="12"/>
+      <Compatibility audioEngineMajor="1" audioEngineMinor="10" samplePlayback="1"
+                     numDrums="5" numCymbals="3" numShakers="1" numSampleDrums="13"/>
+    </KitPatch>
+    <SampleSet name="User Drums" noteThresholds="9,18,27,36,45,54,63,72,81,90,99,108"
+               velocityThresholds="[][][][][][][][][][][][][]" sampleMap="[0][1][2][3][4][5][6][7][8][9][10][11][12]">
+      <SampledSound sampleIndex="12" name="bump clap" loopStart="0" loopEnd="0" pitch="-1"
+                    fileName="clap_14_f81dd1b256ef4b399a_1123a1decc0447a0b44677955d84e3e4.wav"
+                    subdirectory="FactoryDrums" pool="ArtiphonBasic"/>
+      <SampledSound sampleIndex="0" pitch="-1" loopStart="0" loopEnd="0" name="kick"
+                    fileName="orba2_factory_drums_1_kick_6b2ed644a57e4c7cbabdf0fdfb66476a.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="2" pitch="-1" loopStart="0" loopEnd="0" name="closed hat"
+                    fileName="drums_factory_hat_mon_bba7_9681e45720fd49d5a4cc059bb1077bf3.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="3" pitch="-1" loopStart="0" loopEnd="0" name="open hat"
+                    fileName="drums_factory_hatopen_mon__51c9f53944c04269b3cf9d848b31b9cc.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="4" pitch="-1" loopStart="0" loopEnd="0" name="low tom"
+                    fileName="orba2_factory_drums_14_tom_0f97553df67c4beeb7322d7fcedd2367.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="5" pitch="-1" loopStart="0" loopEnd="0" name="yea"
+                    fileName="yea_3_0a512b49bc8f4f55b50b_52c2744b9b634f088c3ca556b142295d.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="6" pitch="-1" loopStart="0" loopEnd="0" name="cymbal"
+                    fileName="BROTHERSK_cymbal_crash_bip_c7722b3697474375a70257d6f2047ff9.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="7" pitch="-1" loopStart="0" loopEnd="0" name="shake"
+                    fileName="orba2_factory_drums_8_shak_aabecbfdf3e4476b8aa8f61c5079c3e8.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="8" pitch="-1" loopStart="0" loopEnd="0" name="alt kick"
+                    fileName="orba2_factory_drums_10_kic_4d240fb120ab4d56a1592e0e02534547.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="9" pitch="-1" loopStart="0" loopEnd="0" name="alt snare"
+                    fileName="orba2_factory_drums_11_sna_415dd149b6c544b6ad8388562427f5ba.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="10" pitch="-1" loopStart="0" loopEnd="0" name="alt hat"
+                    fileName="orba2_factory_drums_12_hat_cc15390381ef4bd19fc364046f475554.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="11" pitch="-1" loopStart="0" loopEnd="0" name="wood block"
+                    fileName="orba2_factory_drums_17_woo_b276013f5a38457aa00e849c4636c027.wav"
+                    pool="ArtiphonBasic" subdirectory="FactoryDrums"/>
+      <SampledSound sampleIndex="1" pitch="-1.08844" loopStart="0" loopEnd="0" name="SUBS13"
+                    fileName="SUBS13_11f2502008a24ea3970fa6f3c1dbf6b2.wav" pool="User"
+                    subdirectory="UserDrums_03ce7515bdfc43c5a77aed256c9d32f3"/>
+    </SampleSet>
+  </SoundPreset>
+  <ModifierChain chainIndex="0">
+    <Compatibility majorVersion="1" minorVersion="0"/>
+  </ModifierChain>
+  <SeekerList>
+    <SeekerEntry inputLength="Default" inMin="0" inMax="1" outMin="0" outMax="127"
+                 seekerType="Note" eventSource="Default Note Source" noteOffset="0"/>
+    <SeekerEntry inputLength="1" inMin="0" inMax="1" outMin="0" outMax="127" seekerType="Note"
+                 eventSource="Secondary Note Source" noteOffset="0"/>
+    <SeekerEntry inputLength="1" inMin="0" inMax="1" outMin="0" outMax="127" seekerType="Note"
+                 eventSource="Shake" noteOffset="0"/>
+    <SeekerEntry inputLength="1" inMin="0" inMax="1" outMin="0" outMax="127" seekerType="Controller"
+                 controller="2" triggerSource="None" triggerRule="Always" metricSensor="Default Motion Source"
+                 metricSelection="Shake" maxRate="30"/>
+    <Compatibility majorVersion="1" minorVersion="0"/>
+  </SeekerList>
+  <BezierCurvesEntry name="Default BezierCurves" bezierCurvesData="AAAAAAAAAABx9ChGcfQoRnH0qEZx9KhGAP7/RgD+/0YAAAAAAAAAAHH0qEaOj21EUt/6Ru1F4UUA/v9GAP7/RgAAAAAAAAAAZ5gZRsLVo0N7UDhGUt/6RgD+/0YA/v9GAAAAAAAAAABx9ChGcfQoRnH0qEZx9KhGAP7/RgD+/0YAAAAAAAAAAHH0KEZx9ChGcfSoRnH0qEYA/v9GAP7/RgAAAAAAAAAAcfQoRnH0KEZx9KhGcfSoRgD+/0YA/v9GAAAAAAAAAABx9ChGcfQoRnH0qEZx9KhGAP7/RgD+/0YAAAAAAAAAAHH0KEZx9ChGcfSoRnH0qEYA/v9GAP7/Rg=="/>
+  <GestureCurveAssignmentsEntry name="Default GestureCurveAssignments" curveAssignmentsData="AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEEAQEBAQE="/>
+  <EventCurveAssignmentsEntry name="Default EventCurveAssignments" curveAssignmentsData="AQEBAQEBAQEBAQQBAQE="/>
+  <PatternList>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+    <PatternEntry name="" patternData="" patternDuration="0"/>
+  </PatternList>
+  <TuningEntry key="C" name="Major" intervals="P1, M2, M3, P4, P5, M6, M7, P8"
+               midiOctave="3" transpositionType="RetainNotes" type="percussion"
+               tuning="48,50,52,53,55,57,59,60"/>
+  <Visuals>
+    <CoverArt coverImageRef="User_16b5545b4f1b42379c14815d73209225.png" artist="Artiphon"/>
+  </Visuals>
+</PresetEntry>

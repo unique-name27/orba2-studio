@@ -121,7 +121,7 @@ test('whitelist is exactly spec §2.13', () => {
   const keys = WHITELIST.map(e => `${e.cmd}:${e.group.toString(16)}/${e.param.toString(16).padStart(4, '0')}`).sort();
   assert.deepEqual(keys, [
     '2:1/000a', '2:1/0010', '2:1/0012', '2:1/001e', '2:3/000f', '2:3/0017', '2:3/001b', '2:3/002c', '2:3/002d', '2:3/002e', '2:3/0032', '2:9/0006',
-    '3:1/0004', '3:1/0005', '3:1/0011', '3:3/0022', '3:3/0027', '3:9/0000', '3:9/0001', '3:9/0002', '3:9/0003', '3:9/0008',
+    '3:1/0004', '3:1/0005', '3:1/0011', '3:3/0022', '3:3/0026', '3:3/0027', '3:9/0000', '3:9/0001', '3:9/0002', '3:9/0003', '3:9/0008',
   ]);
   assert.ok(Object.isFrozen(WHITELIST) && WHITELIST.every(Object.isFrozen));
 });
@@ -1664,4 +1664,26 @@ test('P4b1-F3 applyMockFault touches the transport only: no FileSession, removeO
   for (const bad of ['FileSession', 'removeOnly', 'readOnly', '.s.']) assert.ok(!body.includes(bad), bad);
   assert.deepEqual([...new Set(body.match(/\bt\.\w+/g))], ['t.fault'], 'only t.fault(...) on the transport');
   assert.deepEqual([...REMOVE_MOCK_FAULTS], ['song-unreadable', 'delete-noanswer']);
+});
+
+// --- drumkit ---------------------------------------------------------------------------------------------
+import { drumRemoveAllowedByPolicy, DRUM_PRESETS } from '../src/core/files.js';
+test('drumkit: the drum remove rule is its own (K7b form); the Bass rule still refuses every drum path', () => {
+  const H = c => c.repeat(32);
+  assert.equal(DRUM_PRESETS, '/Presets/Drum');
+  assert.equal(drumRemoveAllowedByPolicy('/Presets/Drum', `MyKit1_${H('a')}.artipreset`), true);
+  assert.equal(drumRemoveAllowedByPolicy(`/SamplePools/User/UserDrums_${H('b')}`, `Kick_${H('c')}.wav`), true);
+  assert.equal(drumRemoveAllowedByPolicy('/Presets/Drum', 'Orba2Drums_2baa8a91a56d4b97aba80e3167b21e2f.artipreset'), true, 'the name rule alone; the factory list is checked at remove time');
+  assert.equal(drumRemoveAllowedByPolicy('/SamplePools/ArtiphonBasic/FactoryDrums', `Kick_${H('c')}.wav`), false);
+  assert.equal(drumRemoveAllowedByPolicy('/Presets/Bass', `MyKit1_${H('a')}.artipreset`), false);
+  for (const [d, n] of [['/Presets/Drum', `MyKit1_${H('a')}.artipreset`], [`/SamplePools/User/UserDrums_${H('b')}`, `Kick_${H('c')}.wav`]]) assert.equal(removeAllowedByPolicy(d, n), d.startsWith('/SamplePools/User/'), `${d}: the Bass rule as before`);
+});
+test('drumkit: loadDrumPreset refuses without both switches or without its pad files; nothing is sent', async () => {
+  const t = new MockTransport({ files: { latencyMs: 0 } });
+  const name = `MyKit1_${'a'.repeat(32)}.artipreset`, bytes = new Uint8Array([0x3c, 0x61, 0x2f, 0x3e]);
+  const files = [{ dir: `/SamplePools/User/UserDrums_${'b'.repeat(32)}`, name: `Kick_${'c'.repeat(32)}.wav`, bytes: new Uint8Array(4) }];
+  await assert.rejects(new FileSession(t, { readOnly: true, timeoutMs: 60 }).loadDrumPreset(name, bytes, { files, allowLoad: true }), /refused/);
+  await assert.rejects(new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 }).loadDrumPreset(name, bytes, { files }), /refused/);
+  await assert.rejects(new FileSession(t, { readOnly: true, enableLoadSound: true, timeoutMs: 60 }).loadDrumPreset(name, bytes, { allowLoad: true }), /refused/);
+  assert.equal(t.requests.length, 0);
 });

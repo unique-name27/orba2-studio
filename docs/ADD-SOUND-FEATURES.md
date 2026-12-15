@@ -55,6 +55,29 @@ use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with 
   still there. The copy on this PC always stays (On this PC only, removed on that date), so the sound can be sent
   again. Help has an 11th topic, "Removing a sound". A problem report says how many sounds were removed.
 
+## Your own drum kit: built 2026-12-08, simulator only
+
+Eight of the user's own sounds on the Orba's eight drum pads. It has run on the simulated Orba only; nothing of it was
+tried on a real Orba. Connect already made such kits (SUBS1, SUBS2, SUBS13, 2026-04-10-15-02, in the Artiphon user
+folder), so there is a template: the app's kits are exactly Connect's shape (spec §3.5), and the gate rebuilds every
+kit from the template and refuses any other byte.
+
+- **Its own screen, Drum kit (key D).** One step per screen, the main button always bottom right, the other presses
+  in one row bottom left; a press that cannot run is hidden and the line in its place says why.
+- **Steps 1-4 first (spec rungs D1, D2).** 1: Check the Orba (read-only: the 12 factory drum sounds SUBS13 plays are
+  there; any missing one is named and nothing is sent). 2: Send SUBS13 unchanged, read only from the Artiphon folder.
+  3: Load SUBS13, with its own question in plain words (the restart risk, the Drum sound now, the way back).
+  4: Play pad 2, then "It played: keep SUBS13" (a mark kept in settings: D2 passed) or "Put <the stock kit> back".
+- **Then the kit maker (spec rung D3).** Tap a pad on the Orba (on a real Orba only) or on the drawing, pick one of
+  your sounds from the in-app list (the same five folders as Add sound, never the Windows file picker), Use this
+  sound. 1-8 pads; the other pads keep the Orba's own drum sounds. Make the kit (MyKit1, MyKit2 ...), Send it, Load
+  it (the first app-made kit has its own question), Play, Keep or Put back. A pad sound is cut to at most 4 s, its
+  silence before the sound cut, brought to full scale, 48 kHz 16-bit mono.
+- **The Sounds screen never loads a user kit.** Only the kit screen's own gate does (`FileSession.loadDrumPreset`:
+  every kit file listed and read back first, then the assign 03@0026 and the commit 03@0022; never 03@0021).
+- **Not yet:** removing a kit from the Orba (the rule is written, `drumRemoveAllowedByPolicy` and `kitRemoveBlock`,
+  but no remove flow uses it), kits in the 200 MB count of My sounds, more than one saved kit at a time.
+
 ## Simpler My sounds screens: built 2026-12-07, simulator only
 
 The user found My sounds hard to find, with too many steps and unclear words. Nothing here changes what is checked
@@ -166,7 +189,7 @@ What they said (their memory, not checked on this Orba), and what it means here:
 | Load sounds into Drum, Chord or Lead | The per-part select registers (03@0021/0023/0024) have never been sent by this app. Needs a test step with stock presets first. |
 | Install missing factory sounds | The first factory install (R10) has never run, and every first load carries the boot-loop risk (F1). |
 | Install missing factory songs | Song writes and song select are unproven; one song can mean four first loads at once. |
-| Lead, Chord and drum-kit user sounds | No Connect-made template exists for them, so no safety gate can be built (spec §3.5). |
+| Lead and Chord user sounds | No Connect-made template exists for them, so no safety gate can be built (spec §3.5). Drum kits do have one (Connect's SUBS13; see "Your own drum kit" above). |
 | Loop points for held notes | Creates a preset shape no user sound on this unit has had; needs its own test step. |
 | Sound characters (envelope, filter, reverb) | Any change to the synth settings is boot-loop territory; free sliders should never be built. |
 | High notes with 6-7 samples | No unit has loaded a user preset with fewer than 8 samples; use the octave shift instead. |

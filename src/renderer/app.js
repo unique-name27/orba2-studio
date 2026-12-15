@@ -17,6 +17,7 @@ import { startUi, withSoundsMode } from './soundsmode.js';
 import { migrateUi } from '../core/mysounds-migrate.js';
 import { listFromSounds } from './views/mysounds.js';
 import { LIST_ORBA_LABEL, listedSounds, mineKeyOf } from './engines/addsound.js';
+import { isUserKitFile } from '../core/drumkit.js';   // --- drumkit ---
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
@@ -84,6 +85,15 @@ function syncAllowed(s = store.get()) {
     allowedFiles.add(file);
     const part = (typeof c === 'object' && c?.part) || (/\.artisong$/i.test(file) ? 'song' : libPart.get(file));
     if (allowedByPart[part]) allowedByPart[part].add(file);
+  }
+  // --- drumkit --- The generic Load never loads one of the user's own drum kits: those load only through the
+  // drum kit screen's gate (files.js loadDrumPreset). A drum file not on the stock list and not a factory kit of
+  // this PC's library is taken out of the allowed sets and the listed sounds.
+  for (const f of [...allowedByPart.drum]) {
+    if (!isUserKitFile(f, { stockDrum: stockByPart.drum, library: s.library?.presets || [] })) continue;
+    allowedByPart.drum.delete(f);
+    if (!ALLOW_TARGETS.some(t => t !== 'drum' && allowedByPart[t].has(f))) allowedFiles.delete(f);
+    if (orbaListed?.get(f) === 'drum') orbaListed.delete(f);
   }
   allowVersion++;
 }
@@ -264,6 +274,7 @@ const panicNow = () => {
   try { const cap = ctx.engines.capture; if (cap?.isReplaying?.()) cap.stopReplay(); } catch (e) { console.error('panic replay', e); }
   try { ctx.engines.library?.stopAudition?.(); } catch (e) { console.error('panic audition', e); }
   try { ctx.engines.addsound?.stopPreview?.(); } catch (e) { console.error('panic add-sound preview', e); }
+  try { ctx.engines.drumkit?.stopNotes?.(); } catch (e) { console.error('panic drum kit pads', e); }   // --- drumkit ---
   if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic();
 };
 // While a sound transfer holds the Orba, the device keeps the all-notes-off and sends it when the hold ends.
@@ -283,6 +294,7 @@ const unloadPhase = as => (as?.removeStarting === true ? 'removing' : as?.job?.p
 window.addEventListener('beforeunload', e => {
   const jp = unloadPhase(store.get().addSound);
   if (UNLOAD_GUARDED.has(jp)) { e.preventDefault(); e.returnValue = ''; }
+  else if (['checking', 'sending', 'loading'].includes(store.get().drumKit?.phase)) { e.preventDefault(); e.returnValue = ''; }   // --- drumkit ---
   try { device.panic(); } catch { /* no ports */ }
   if (saveTimer) {
     clearTimeout(saveTimer); saveTimer = null;

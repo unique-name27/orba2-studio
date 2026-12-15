@@ -2772,7 +2772,7 @@ test('round 6 K2 (2026-12-08): a confirm over My sounds sits over the tile colum
   };
   const styles = readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
   const sheets = SHEETS();
-  assert.equal(sheets.length, 2, 'styles.css and look.css');
+  assert.equal(sheets.length, 3, 'styles.css, look.css and (drumkit) drumkit.css, which styles only #main .dk');
   assert.equal(cssDecls(sheets, '*')['box-sizing'], 'border-box');
   const back = cssDecls(sheets, '.modal-back');
   assert.deepEqual([back.position, back.inset], ['fixed', '0']);

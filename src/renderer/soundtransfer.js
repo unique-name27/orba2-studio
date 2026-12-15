@@ -39,6 +39,9 @@ import { FileSession, joinPath, crc16arc, GET, SET } from '../core/files.js';
 import { USER_POOLS, BASS_PRESETS, PRESETS_DIR, PRESET_DIRS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState, planUserPresetRemove, removeUserPreset, removeStepGuard, REMOVE_REFUSALS, unXml, SONGS_DIR, STATE_FILE } from '../core/install.js';
 import { checkPresetAgainstTemplate } from '../core/soundbuild.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../core/device.js';
+// --- drumkit ---
+import { planDrumKitInstall, checkDrumFactoryOnOrba, installDrumKit, drumKitKeepList } from '../core/install.js';
+import { checkKitAgainstTemplate } from '../core/drumkit.js';
 
 export { RECOVERY_WAIT_MS };
 export const LOAD_SETTLE_MS = 350;        // as files-load-inception: wait before reading the Bass name back
@@ -727,6 +730,15 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     return { plan, title: removeTitleOf(plan) };
   }
 
+  // --- drumkit --- planDrumKitInstall, then ALWAYS the kit gate. Throws 'refused: ...' before anything is sent.
+  function planKit(kit) {
+    if (!kit || typeof kit !== 'object') throw refuse('there is no kit to send');
+    const plan = planDrumKitInstall({ presetName: kit.presetName, presetBytes: kit.presetBytes, samples: kit.samples, expected: kit.expected ?? null });
+    const gate = checkKitAgainstTemplate(plan.preset.bytes, { presetName: plan.preset.name });
+    if (gate.pads.length !== plan.wavs.length) throw refuse('the kit check and the install plan see a different number of pads');
+    return plan;
+  }
+
   const api = {
     planSound,
 
@@ -1123,6 +1135,112 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         return { ok: true, ...facts, transcript: r.transcript };
       } finally { busy = false; }
     },
+
+    // --- drumkit ---
+    // The user's own drum kits (spec §3.5, rungs D1-D3), on the same latch, consent, Connect check, hold and markers
+    // as a Bass sound. kit: { presetName, presetBytes, samples: Map(fileName -> bytes), expected? }. Every run plans
+    // the kit again (planDrumKitInstall) and ALWAYS passes the kit gate (drumkit.js checkKitAgainstTemplate).
+    planKit,
+
+    /**
+     * D1, read only (the look session, under VERIFY_HOLD_REASON and a verify marker): every factory sound the kit
+     * plays is listed on the Orba and named in its factory list. consent { kind: 'verify', presetName, at }.
+     * Resolves { ok, checked, factoryDirs }; rejects (kind 'refused') with details.missing naming each missing file.
+     */
+    async checkKitFactory(kit, { consent, expectedVersion = null, onStep = () => {} } = {}) {
+      begin('verify');
+      try {
+        const plan = planKit(kit);
+        takeConsent(consent, { kind: 'verify', presetName: plan.preset.name });
+        const out = await held('verify', plan, { onStep, runName: 'app-kitcheck' }, async (tx, { name, progress, describe }) => {
+          const s = lookSession(tx);
+          const r = { sound: plan.title, presetName: plan.preset.name, steps: [] };
+          const step = stepper(name, r, { describe, progress });
+          let error = null, errorKind = null, missingList = null;
+          try {
+            await readVersion(s, step, r, expectedVersion);
+            await checkDrumFactoryOnOrba(s, plan, { step, r });
+            r.pass = true;
+          } catch (e) { error = e.message || String(e); errorKind = e.kind ?? null; missingList = e.missing ?? null; r.pass = false; }
+          log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; ${r.factoryChecked ?? 0} factory drum sounds checked${missingList?.length ? `; missing: ${missingList.join(', ')}` : ''}`);
+          const why = errorKind === 'version' ? hardStopWhy(s) : stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null);
+          return { session: s, result: { ...r, missing: missingList || [] }, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
+        });
+        const r = await saveRun('app-kitcheck', out.session, out.result, out.error);
+        if (out.error || out.why) throw failWith(out.error || 'the Orba did not answer after the check', out.errorKind || (out.error ? null : 'timeout'), { missing: out.result.missing, stopped: out.why, transcript: r.transcript });
+        return { ok: true, checked: out.result.factoryChecked, factoryDirs: out.result.factoryDirs, contentVersion: out.result.contentVersion ?? null };
+      } finally { busy = false; }
+    },
+
+    /** Put the kit on the Orba: each pad's sound in its own folder, the kit last, every file read back. Never loads. */
+    async installKit(kit, { consent, resume = false, expectedVersion = null, isCancelled = () => false, onStep = () => {} } = {}) {
+      begin('install');
+      try {
+        const plan = planKit(kit);
+        takeConsent(consent, { kind: 'install', presetName: plan.preset.name, totalBytes: plan.totalBytes });
+        const out = await held('install', plan, { onStep, runName: 'app-kitinstall' }, async (tx, { name, progress, describe }) => {
+          const s = writableSession(tx);
+          const r = { sound: plan.title, presetDir: plan.presetDir, presetName: plan.preset.name, totalBytes: plan.totalBytes, resume: !!resume, steps: [] };
+          const step = stepper(name, r, { describe, progress, isCancelled });
+          let error = null, errorKind = null;
+          try {
+            await readVersion(s, step, r, expectedVersion);
+            await checkDrumFactoryOnOrba(s, plan, { step, r });           // D1 again, in this session, before any write
+            await installDrumKit(s, plan, { step, r, requireNew: !resume });
+          } catch (e) { error = e.message || String(e); errorKind = e.kind ?? null; r.pass = false; }
+          if (error && errorKind !== 'version') {
+            progress.at('recover', null, 'Tidying up');
+            r.cleanup = await recover(s, { sleep, recoveryWaitMs, log, label: name, keep: drumKitKeepList(plan, r) });
+          }
+          log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}`);
+          const why = errorKind === 'version' ? hardStopWhy(s) : stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null);
+          return { session: s, result: r, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
+        });
+        const r = await saveRun('app-kitinstall', out.session, out.result, out.error);
+        if (out.error || out.why) throw failWith(out.error || 'the Orba did not answer after the files were sent', out.errorKind || (out.error ? null : 'timeout'), { ...r, stopped: out.why, mode: modeOf(out.released) });
+        return { ok: true, r, mode: modeOf(out.released), contentVersion: out.result.contentVersion };
+      } finally { busy = false; }
+    },
+
+    /**
+     * Load a kit that is on the Orba as the Drum sound (D2/D3, F1): files.js loadDrumPreset lists and reads back every
+     * file of the kit first; then 03@0026 and 03@0022 go out once. drumBefore: the Drum name the Orba showed before
+     * (the device reads the name again when the hold ends). consent { kind: 'load', presetName, at }.
+     */
+    async loadKit(kit, { consent, expectedVersion = null, onStep = () => {}, onAssignSent: kitAssignSent = () => {} } = {}) {
+      begin('load');
+      try {
+        const plan = planKit(kit);
+        takeConsent(consent, { kind: 'load', presetName: plan.preset.name });
+        const out = await held('load', plan, { onStep, runName: 'app-kitload' }, async (tx, { name, progress, describe }) => {
+          const s = loadSession(tx);
+          const r = { sound: plan.title, presetName: plan.preset.name, steps: [], loadSent: false };
+          const step = stepper(name, r, { describe, progress });
+          let error = null, errorKind = null;
+          try {
+            await readVersion(s, step, r, expectedVersion);
+            r.battery = await checkBattery(s, step);
+            r.load = await step(`load ${plan.preset.name} (list, read back every file, assign 03@0026, select 03@0022)`, () => s.loadDrumPreset(plan.preset.name, plan.preset.bytes,
+              { files: plan.wavs.map(w => ({ dir: w.dir, name: w.name, bytes: w.bytes })), present: plan.factoryRefs.map(f => ({ dir: f.dir, name: f.name })), allowLoad: true }));
+            r.loadSent = true;
+            await sleep(LOAD_SETTLE_MS);
+            r.pass = true;
+          } catch (e) { error = e.message || String(e); errorKind = e.kind ?? null; r.pass = false; }
+          r.assignSent = (s.counts.byOp.AssignDrumPreset?.out ?? 0) > 0;
+          // The device journals the new kit while the port is still held (as onAssignSent does for a Bass load).
+          if (r.assignSent) { try { kitAssignSent(plan.preset.name); } catch (e) { log(`${name}: onAssignSent: ${e?.message || e}`); } }
+          log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; ${r.assignSent ? `load sent${r.loadSent ? '' : ' (not confirmed)'}` : 'nothing was loaded'}`);
+          const why = errorKind === 'version' ? hardStopWhy(s) : stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null) || (r.assignSent && !r.loadSent ? 'the load got no clear answer' : null);
+          return { session: s, result: r, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
+        });
+        const res = out.result;
+        const r = await saveRun('app-kitload', out.session, res, out.error);
+        const facts = { presetName: plan.preset.name, title: plan.title, assignSent: res.assignSent, loadSent: res.loadSent, mode: modeOf(out.released) };
+        if (out.error || out.why || !res.loadSent) throw failWith(out.error || (out.answeredAfter === false ? 'the Orba did not answer after the load' : 'the load could not be confirmed'), out.errorKind || (out.error ? null : 'timeout'), { ...facts, stopped: out.why, transcript: r.transcript });
+        return { ok: true, ...facts, transcript: r.transcript };
+      } finally { busy = false; }
+    },
+    // --- end drumkit ---
 
     /** The engine: the device went disconnected, then ready again (after a stop that may have left a file open). */
     noteReconnected() {

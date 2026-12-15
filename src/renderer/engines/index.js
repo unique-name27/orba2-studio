@@ -7,8 +7,10 @@ import captureEngine from './capture.js';
 import scenesEngine from './scenes.js';
 import addsoundEngine from './addsound.js';
 import bridgeEngine from './bridge.js';
+// --- drumkit ---
+import drumkitEngine from './drumkit.js';
 
 // Engines: non-UI features. Each default-exports { id, install(ctx) } and may define actions.
 // install() returns the engine's public API, available as ctx.engines[id]. Installed in this order.
-export const ENGINES = [earconsEngine, notesEngine, libraryEngine, mixEngine, looperEngine, captureEngine, scenesEngine, addsoundEngine, bridgeEngine];
+export const ENGINES = [earconsEngine, notesEngine, libraryEngine, mixEngine, looperEngine, captureEngine, scenesEngine, addsoundEngine, /* --- drumkit --- */ drumkitEngine, bridgeEngine];
 

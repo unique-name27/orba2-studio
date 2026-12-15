@@ -2845,3 +2845,17 @@ test('P4b1-I9 unXml is exported: the references XML readers decode', () => {
   assert.equal(unXml('&lt;x&gt; &#65;&#x42;'), '<x> AB');
   assert.equal(unXml(null), '');
 });
+
+// --- drumkit ---------------------------------------------------------------------------------------------
+import { planDrumKitInstall, DRUM_PRESETS as DRUM_DIR } from '../src/core/install.js';
+test('drumkit: the Bass plan never takes a drum kit, and the drum plan never takes a Bass sound', () => {
+  const kitName = 'SUBS13_eb216439a43843e3a5e03bdef055a1ff.artipreset', wavName = 'SUBS13_11f2502008a24ea3970fa6f3c1dbf6b2.wav';
+  const fx = n => new Uint8Array(readFileSync(new URL(`./fixtures/drumkit/${n}`, import.meta.url)));
+  const kit = { presetName: kitName, presetBytes: fx(kitName), samples: new Map([[wavName, fx(wavName)]]) };
+  assert.throws(() => planUserPresetInstall({ part: 'bass', ...kit }));
+  const p = planDrumKitInstall(kit);
+  assert.equal(p.presetDir, DRUM_DIR);
+  assert.deepEqual(p.wavs.map(w => w.name), [wavName], 'the sound first, the kit (preset) last');
+  const bassText = new TextDecoder().decode(kit.presetBytes).replace('mode="Drums"', 'mode="Bass"');
+  assert.throws(() => planDrumKitInstall({ ...kit, presetBytes: new TextEncoder().encode(bassText) }), /not "Drums"/);
+});

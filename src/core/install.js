@@ -1300,3 +1300,183 @@ async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expect
   r.pass = true;
   return r;
 }
+
+// --- drumkit ---
+// The user's own drum kits (spec §3.5, rungs D1-D3): Connect's user-kit shape (src/core/drumkit.js builds and
+// checks it). A kit is one preset in /Presets/Drum plus, for each pad with a sound of the user's, one WAV in its
+// own folder /SamplePools/User/UserDrums_<32hex>/; every other pad plays a factory sound that must already be
+// on the Orba (D1). The same rules as a Bass sound: everything checked before anything is sent, WAVs first and
+// the preset last (K2), never an overwrite (D1, F2), every written file read back, nothing selected or loaded.
+export const DRUM_PRESETS = '/Presets/Drum';
+const DRUM_FOLDER_RE = /^UserDrums_[0-9a-f]{32}$/;
+const FACTORY_POOL = 'ArtiphonBasic';
+
+/**
+ * Check a kit and its WAVs before anything is sent. presetName <Name>_<32hex>.artipreset, presetBytes, samples
+ * (Map or object fileName -> bytes), expected (optional { fileName: { size, crc } }, every file must match).
+ * -> { part: 'drum', presetDir, preset, wavs: [{ name, dir, folder, bytes, size, crc, sampleIndex }], folders,
+ *      factoryRefs: [{ dir, name, sampleIndex }], totalBytes, title }.
+ */
+export function planDrumKitInstall({ presetName, presetBytes, samples, expected = null }) {
+  const m = PRESET_RE.exec(String(presetName ?? ''));
+  if (!m) throw fail(`kit name "${presetName}" is not <Name>_<32hex>.artipreset (spec §3.2)`);
+  checkName(presetName);
+  const pb = presetBytes instanceof Uint8Array ? presetBytes : Uint8Array.from(presetBytes ?? []);
+  if (!pb.length || pb.length > 256 * 1024) throw fail(`kit is ${pb.length} bytes`);
+  const xml = latin1(pb);
+  if (!xml.startsWith('<?xml')) throw fail('the kit does not start with an XML declaration');
+  const entry = /<PresetEntry\b([^>]*)>/.exec(xml);
+  if (!entry) throw fail('the kit has no PresetEntry');
+  const ea = attrsOf(entry[1]);
+  if (ea.uuid !== m[2]) throw fail(`PresetEntry uuid "${ea.uuid}" does not match the file name (spec §3.2)`);
+  if (ea.mode !== 'Drums') throw fail(`PresetEntry mode is "${ea.mode}", not "Drums"`);
+  if (ea.factory !== '0' || ea.readOnly !== '0') throw fail('the kit is marked as a factory or read-only kit');
+  const compat = /<Compatibility\b([^>]*)>/.exec(xml);
+  const ca = compat ? attrsOf(compat[1]) : {};
+  if (ca.audioEngineMajor !== '1') throw fail(`the kit needs audio engine ${ca.audioEngineMajor ?? '?'}.x; only engine 1.x is allowed (spec §3.3)`);
+  if (ca.samplePlayback !== '1') throw fail('the kit is not a sample-playback kit (Compatibility samplePlayback="1")');
+  const refs = parseSampleRefs(xml);
+  const user = refs.filter(r => r.pool === 'User'), factory = refs.filter(r => r.pool !== 'User');
+  if (!user.length || user.length > 8) throw fail(`the kit has ${user.length} sounds of yours; 1 to 8 are allowed`);
+  const bad = factory.find(r => r.pool !== FACTORY_POOL || !/^[A-Za-z0-9]{1,40}$/.test(r.subdirectory ?? ''));
+  if (bad) throw fail(`the kit refers to ${bad.pool}/${bad.subdirectory}; only Orba factory drum sounds (${FACTORY_POOL}) and your own (User)`);
+  const factoryRefs = factory.map(r => {
+    const dir = `/SamplePools/${FACTORY_POOL}/${r.subdirectory}`;
+    checkFile(dir, r.fileName);
+    return { dir, name: r.fileName, sampleIndex: r.sampleIndex };
+  });
+  const get = name => (samples instanceof Map ? samples.get(name) : samples?.[name]);
+  const folders = user.map(r => r.subdirectory);
+  if (new Set(folders.map(f => f?.toLowerCase())).size !== folders.length) throw fail('two pads of the kit share one folder; each has its own (UserDrums_<32hex>)');
+  if (new Set(user.map(r => r.fileName?.toLowerCase())).size !== user.length) throw fail('the kit refers to the same sound twice');
+  const wavs = user.map(r => {
+    if (!DRUM_FOLDER_RE.test(r.subdirectory ?? '')) throw fail(`pad folder "${r.subdirectory}" is not UserDrums_<32hex>`);
+    if (!SAMPLE_RE.test(r.fileName ?? '')) throw fail(`sound name "${r.fileName}" is not <Name>_<32hex>.wav (spec §3.2)`);
+    const dir = `${USER_POOLS}/${r.subdirectory}`;
+    checkFile(dir, r.fileName);                                    // names and the 108-character path limit
+    const raw = get(r.fileName);
+    if (!raw) throw fail(`the sound ${r.fileName} is missing on this PC (spec K3: every referenced file must be there)`);
+    const bytes = raw instanceof Uint8Array ? raw : Uint8Array.from(raw);
+    checkWavCanonical(bytes, r.fileName);
+    return { name: r.fileName, dir, folder: r.subdirectory, bytes, size: bytes.length, crc: crc16arc(bytes), sampleIndex: r.sampleIndex };
+  }).sort((a, b) => a.sampleIndex - b.sampleIndex);
+  checkFile(DRUM_PRESETS, presetName);
+  const preset = { name: presetName, dir: DRUM_PRESETS, bytes: pb, size: pb.length, crc: crc16arc(pb) };
+  if (expected) {
+    for (const f of [...wavs, preset]) {
+      const want = expected[f.name];
+      if (!want) throw fail(`${f.name} is not in the expected set`);
+      if (want.size !== f.size || want.crc !== f.crc) throw fail(`${f.name} is ${f.size} B, CRC ${f.crc}; expected ${want.size} B, CRC ${want.crc}`);
+    }
+    if (Object.keys(expected).length !== wavs.length + 1) throw fail('the expected set has files the kit does not refer to');
+  }
+  return { part: 'drum', presetDir: DRUM_PRESETS, preset, wavs, folders: wavs.map(w => w.folder), factoryRefs,
+    totalBytes: wavs.reduce((n, w) => n + w.size, 0) + preset.size, title: ea.name ?? m[1] };
+}
+
+/**
+ * D1 (read only): every factory sound the kit refers to is on this Orba. Lists each factory folder once and
+ * reads the Orba's factory list in this session (loadRemoveGuards); each file must be listed and named in
+ * that list. Refuses with e.missing = ['dir/name', ...] naming every file that is not there.
+ */
+export async function checkDrumFactoryOnOrba(s, plan, { step = (label, fn) => fn(), r = {} } = {}) {
+  r.factoryDirs = [];
+  const listings = new Map();
+  for (const dir of [...new Set(plan.factoryRefs.map(f => f.dir))]) {
+    const parent = dir.slice(0, dir.lastIndexOf('/')), leaf = dir.slice(dir.lastIndexOf('/') + 1);
+    const up = await step(`list ${parent}`, () => s.listDirectory(parent));
+    listings.set(dir, up.some(e => e.name === leaf && e.dir) ? await step(`list ${dir}`, () => s.listDirectory(dir)) : []);
+    r.factoryDirs.push(dir);
+  }
+  await step('read the factory list and version', () => s.loadRemoveGuards());
+  const missing = plan.factoryRefs.filter(f => !(listings.get(f.dir) || []).some(e => e.name === f.name && !e.dir) || !s.isFactoryFile(f.dir, f.name));
+  r.factoryChecked = plan.factoryRefs.length;
+  r.missing = missing.map(f => joinPath(f.dir, f.name));
+  if (missing.length) {
+    const e = fail(`${missing.length} factory drum sound${missing.length === 1 ? ' this kit plays is' : 's this kit plays are'} not on this Orba: ${missing.map(f => f.name).join(', ')}; nothing was sent`);
+    e.missing = r.missing;
+    throw e;
+  }
+  return r;
+}
+
+/** Install a checked kit plan with a writable FileSession: the preset folder first, each pad folder and WAV, the preset last. */
+export async function installDrumKit(s, plan, { step = (label, fn) => fn(), r = {}, requireNew = false } = {}) {
+  Object.assign(r, { foldersCreated: [], wavs: [], preset: null });
+  r.countersBefore = await step('counters before', () => s.getCounters());
+  r.battery = await checkBattery(s, step);
+  const presetsEarly = await step(`list ${plan.presetDir}`, () => s.listDirectory(plan.presetDir));
+  const presetThere = presetsEarly.some(e => e.name.toLowerCase() === plan.preset.name.toLowerCase());
+  if (presetThere) {
+    r.presetSeenOnOrba = true;
+    if (requireNew) throw fail(`${joinPath(plan.presetDir, plan.preset.name)} is already on the Orba, but this is a new kit whose names must be new (spec §3.2); nothing was written`);
+    const back = await step(`read back ${plan.preset.name} (already there)`, () => s.readFile(plan.presetDir, plan.preset.name));
+    if (!sameBytes(back, plan.preset.bytes)) throw new Error(`${joinPath(plan.presetDir, plan.preset.name)} is on the Orba with different bytes; files are never overwritten (spec D1, F2)`);
+  }
+  const pools = await step(`list ${USER_POOLS}`, () => s.listDirectory(USER_POOLS));
+  const user = await step(`mkdir ${USER_POOLS} (expect FileExists)`, () => s.mkdir(USER_POOLS, { allowWrite: true, existsOk: true }));
+  if (user !== 'exists') throw new Error(`${USER_POOLS} answered "created", but the listing showed it; stopping`);
+  const taken = plan.wavs.find(w => pools.some(e => e.name.toLowerCase() === w.folder.toLowerCase()));
+  if (taken && requireNew) throw fail(`${taken.dir} is already on the Orba, but this is a new kit whose names must be new (spec §3.2); nothing was written`);
+  for (const w of plan.wavs) {
+    const there = pools.find(e => e.name.toLowerCase() === w.folder.toLowerCase());
+    if (there && !there.dir) throw new Error(`${w.dir} exists as a FILE; stopping`);
+    if (there) {
+      const entries = await step(`list ${w.dir} (already there)`, () => s.listDirectory(w.dir));
+      if (entries.some(e => e.name.toLowerCase() !== w.name.toLowerCase())) throw new Error(`${w.dir} holds a file that is not this pad's sound; stopping`);
+      if (entries.length) {
+        const back = await step(`read back ${w.name} (already there)`, () => s.readFile(w.dir, w.name));
+        if (!sameBytes(back, w.bytes)) throw new Error(`${joinPath(w.dir, w.name)} is on the Orba with different bytes; files are never overwritten (spec D1, F2)`);
+        r.wavs.push({ name: w.name, dir: w.dir, size: w.size, crc: w.crc, status: 'already there' });
+        continue;
+      }
+    } else {
+      await step(`mkdir ${w.dir}`, () => s.mkdir(w.dir, { allowWrite: true }));
+      r.foldersCreated.push(w.dir);
+    }
+    const res = await step(`write ${w.name} (${w.size} B), list, read back`, () => s.writeFile(w.dir, w.name, w.bytes, { allowWrite: true }));
+    r.wavs.push({ name: w.name, dir: w.dir, size: w.size, crc: w.crc, status: 'written', listed: res.listed, readBackEqual: res.readBackEqual });
+    if (res.listed !== true) throw new Error(`${w.name} is not in the folder listing after Close`);
+    if (!res.readBackEqual) throw new Error(`${w.name}: the read-back differs from what was written`);
+  }
+  // The preset, last (K2): only once every pad's sound is on the Orba and verified.
+  const presets = await step(`list ${plan.presetDir}`, () => s.listDirectory(plan.presetDir));
+  if (presets.some(e => e.name.toLowerCase() === plan.preset.name.toLowerCase())) {
+    const back = await step(`read back ${plan.preset.name} (already there)`, () => s.readFile(plan.presetDir, plan.preset.name));
+    if (!sameBytes(back, plan.preset.bytes)) throw new Error(`${joinPath(plan.presetDir, plan.preset.name)} is on the Orba with different bytes; files are never overwritten (spec D1, F2)`);
+    r.preset = { name: plan.preset.name, size: plan.preset.size, crc: plan.preset.crc, status: 'already there' };
+  } else {
+    const res = await step(`write ${plan.preset.name} (${plan.preset.size} B), list, read back`, () => s.writeFile(plan.presetDir, plan.preset.name, plan.preset.bytes, { allowWrite: true }));
+    r.preset = { name: plan.preset.name, size: plan.preset.size, crc: plan.preset.crc, status: 'written', listed: res.listed, readBackEqual: res.readBackEqual };
+    if (res.listed !== true) throw new Error(`${plan.preset.name} is not in the ${plan.presetDir} listing after Close`);
+    if (!res.readBackEqual) throw new Error(`${plan.preset.name}: the read-back differs from what was written`);
+  }
+  r.countersAfter = await step('counters after', () => s.getCounters());
+  r.pass = true;
+  return r;
+}
+
+/** Read only: the kit's preset and every pad sound are on the Orba, each byte-identical to the PC copy. */
+export async function verifyDrumKitOnOrba(s, plan, { step = (label, fn) => fn(), r = {} } = {}) {
+  r.verified = [];
+  const presets = await step(`list ${plan.presetDir}`, () => s.listDirectory(plan.presetDir));
+  if (!presets.some(e => e.name === plan.preset.name && !e.dir)) throw new Error(`${joinPath(plan.presetDir, plan.preset.name)} is not on the Orba; send it first`);
+  const pBack = await step(`read back ${plan.preset.name}`, () => s.readFile(plan.presetDir, plan.preset.name));
+  if (!sameBytes(pBack, plan.preset.bytes)) throw new Error(`${joinPath(plan.presetDir, plan.preset.name)} on the Orba differs from the PC copy; never load it`);
+  r.verified.push(joinPath(plan.presetDir, plan.preset.name));
+  for (const w of plan.wavs) {
+    const list = await step(`list ${w.dir}`, () => s.listDirectory(w.dir));
+    if (!list.some(e => e.name === w.name && !e.dir)) throw new Error(`${joinPath(w.dir, w.name)} is missing on the Orba; never load this kit without all its sounds`);
+    const back = await step(`read back ${w.name}`, () => s.readFile(w.dir, w.name));
+    if (!sameBytes(back, w.bytes)) throw new Error(`${joinPath(w.dir, w.name)} on the Orba differs from the PC copy; never load this kit`);
+    r.verified.push(joinPath(w.dir, w.name));
+  }
+  return r;
+}
+
+/** After a failed kit install: the full paths recover() must keep (every file this run wrote and verified). */
+export function drumKitKeepList(plan, r) {
+  return [...(r.wavs || []).filter(w => w.status === 'written' && w.readBackEqual).map(w => joinPath(w.dir, w.name)),
+    ...(r.preset?.status === 'written' && r.preset.readBackEqual ? [joinPath(plan.presetDir, plan.preset.name)] : [])];
+}
+// --- end drumkit ---

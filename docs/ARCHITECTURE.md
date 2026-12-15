@@ -62,6 +62,13 @@ It never touches firmware, storage, the serial port or undocumented registers.
    remove only from a sound's own screen, after a read-only pre-check and a confirm. On a real Orba, Add sound sends and
    loads the user's own sounds only after the five first-time checks (spec R13) passed, with the
    checklist ticked in this app session.
+   Drum kits (2026-12-08, simulator only; spec rungs D1-D3, §3.5): the same transfer runs them (`checkKitFactory`
+   in the look session, `installKit` in the write session, `loadKit` in the load session), only for kits that pass
+   `checkKitAgainstTemplate` (Connect's SUBS13 shape, `src/core/drumkit.js`). Kit files go only to `/Presets/Drum` and
+   `/SamplePools/User/UserDrums_<32hex>`, new names only. A kit loads only through `FileSession.loadDrumPreset`
+   (every kit file and factory drum sound listed, every kit file read back, then 03@0026 + 03@0022; 03@0021 is never
+   sent). The drum remove rule `drumRemoveAllowedByPolicy` is separate from the Bass one and not used by any
+   delete yet. The Sounds screen's Load never loads a user kit (app.js takes them out of the allowed sets).
 
 ## Process model
 - **Main process** `src/main/`: window + permissions, read-only library & vault, settings,
