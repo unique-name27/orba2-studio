@@ -82,6 +82,11 @@ if (FLAGS.mock && /^\d{1,3}$/.test(String(flag('mock-sounds') ?? ''))) FLAGS.moc
 // --mock-connect-open (simulated runs only, literal): the Artiphon Connect check answers that Connect is
 // open, so the screen that asks to close it can be seen. Never on a real Orba (the real check runs there).
 if (FLAGS.mock && argv.includes('--mock-connect-open')) FLAGS.mockConnectOpen = true;
+// --- practice --- --practice=<step>[-run] (simulated runs only): the Practice screen opens on that step (and starts it) for
+// screenshots; --practice=padnames scrolls the Play screen to its "What the pads play" table.
+FLAGS.practice = null;
+if (FLAGS.mock && /^(menu|speed|ear|pads|arp|beats|padnames)(-run)?$/.test(String(flag('practice') ?? ''))) FLAGS.practice = flag('practice');
+// --- end practice ---
 const APP_STARTED_AT = new Date().toISOString();
 
 // Simulated-Orba runs (UI work, screenshots, parallel test runs) get a throwaway userData folder,

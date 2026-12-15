@@ -264,6 +264,9 @@ const panicNow = () => {
   try { const cap = ctx.engines.capture; if (cap?.isReplaying?.()) cap.stopReplay(); } catch (e) { console.error('panic replay', e); }
   try { ctx.engines.library?.stopAudition?.(); } catch (e) { console.error('panic audition', e); }
   try { ctx.engines.addsound?.stopPreview?.(); } catch (e) { console.error('panic add-sound preview', e); }
+  // --- practice --- (PC pads, arpeggiator, beats and the ear game's tone)
+  try { ctx.engines.practice?.stopAll?.(); } catch (e) { console.error('panic practice', e); }
+  // --- end practice ---
   if (ctx.engines.notes?.allOff) ctx.engines.notes.allOff(); else device.panic();
 };
 // While a sound transfer holds the Orba, the device keeps the all-notes-off and sends it when the hold ends.

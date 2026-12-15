@@ -14,6 +14,9 @@ export const DEFAULT_KEYS = {
   'capture.saveLast2': 'KeyN', 'undo': 'KeyU', 'panic': 'KeyX',
   // My sounds (the Sounds screen in mode 'mine', SPEC 3.1).
   'sounds.mine': 'KeyA',
+  // --- practice --- the 10th screen has no Alt+number (Alt+1..9 reach the first nine); its pads' keys are in engines/practice.js
+  'view.practice': 'Alt+Digit0',
+  // --- end practice ---
 };
 
 export function chordOf(e) {

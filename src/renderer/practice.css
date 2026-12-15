@@ -1,0 +1,77 @@
+/* Practice screen (views/practice.js) and "What the pads play" on the Play screen (padnames.js).
+   Loaded after look.css: square, flat, hairlines, the app's one font; 64 px targets. Everything is under #main. */
+
+/* ---- the frame: head / one step / foot (Back, why, Main), filling the content area ---------- */
+#main .pr-view { height: 100%; }
+#main .pr { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 12px; height: 100%; min-height: 420px; }
+#main .pr [hidden] { display: none !important; }
+#main .pr-head .h1 { margin: 0 0 4px; }
+#main .pr-sub { margin: 0; }
+#main .pr-note { margin: 6px 0 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--warn); color: var(--text-2); font-size: 15px; }
+#main .pr-body { min-height: 0; overflow: auto; padding: 2px 4px 4px 2px; }
+#main .pr-foot { display: grid; grid-template-columns: minmax(120px, auto) minmax(0, 1fr) minmax(220px, auto); gap: 16px; align-items: center;
+  padding-top: 12px; border-top: 1px solid var(--line); }
+#main .pr-back { min-height: var(--target); }
+#main .pr-why { margin: 0; color: var(--text-2); font-size: 15px; line-height: 1.35; }
+#main .pr-main { min-width: 220px; min-height: 84px; font-size: 20px; }
+#main .pr-main .kb:empty { display: none; }
+#main .pr-gone { visibility: hidden !important; }
+
+#main .pr-col { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+#main .pr-row { display: flex; flex-wrap: wrap; gap: 14px 24px; align-items: flex-end; min-width: 0; }
+#main .pr-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+#main .pr-label { font-size: 15px; color: var(--text-3); }
+#main .pr-info { margin: 0; color: var(--text-2); font-size: 15px; max-width: 80ch; }
+#main .pr-result { margin: 0; font-size: 21px; font-weight: 600; line-height: 1.35; min-height: 30px; }
+#main .pr-result[data-right="true"] { color: var(--ok); }
+#main .pr-result[data-right="false"] { color: var(--warn); }
+#main .pr-big { font-size: 44px; font-weight: 600; line-height: 1.1; }
+#main .pr-meter { height: 8px; max-width: 520px; }
+#main .pr-every { display: flex; }
+
+/* ---- step 1: the five choices ----------------------------------------------------------------- */
+#main .pr-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+#main .pr-tile { min-height: 96px; flex-direction: column; align-items: flex-start; justify-content: flex-start; gap: 4px; padding: 12px 14px; text-align: left; }
+#main .pr-tile b { font-size: 18px; }
+#main .pr-tile small { font-size: 15px; font-weight: 400; color: var(--text-2); line-height: 1.3; }
+#main .pr-tile .pr-state { font-size: 14px; color: var(--accent); }
+#main .pr-tile .pr-state:empty { display: none; }
+#main .pr-tile.on { border-color: var(--accent); }
+
+/* ---- Play from the PC: 8 pads ------------------------------------------------------------------- */
+#main .pr-fill { height: 100%; }
+#main .pr-pads { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(72px, 1fr)); gap: 12px; flex: 1 1 auto; max-height: 300px; }
+#main .pr-pad { position: relative; min-height: 72px; flex-direction: column; gap: 2px; border-left: 4px solid var(--part, var(--edge)); }
+#main .pr-pad .pr-padnum { font-size: 15px; color: var(--text-3); }
+#main .pr-pad .pr-padname { font-size: 24px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#main .pr-pad .kb { position: absolute; top: 8px; right: 10px; }
+#main .pr-pad.hit { background: var(--lit); color: var(--lit-ink); }
+#main .pr-pad.hit .pr-padnum { color: var(--lit-ink); }
+@media (max-width: 560px) { #main .pr-pads { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(4, minmax(72px, 1fr)); max-height: none; } #main .pr-fill { height: auto; } }
+
+/* ---- beats: the 8 steps ---------------------------------------------------------------------------- */
+#main .pr-beat { display: grid; grid-template-columns: 64px repeat(8, minmax(0, 40px)); gap: 3px; align-items: center; max-width: 440px; }
+#main .pr-beat .pr-bh { font-size: 13px; color: var(--text-3); text-align: center; }
+#main .pr-beat .pr-bl { font-size: 14px; color: var(--text-2); }
+#main .pr-beat .pr-bc { height: 22px; border: 1px solid var(--line); background: var(--bg-2); }
+#main .pr-beat .pr-bc.on { background: var(--text-3); border-color: var(--text-3); }
+#main .pr-beat .pr-bc.now { border: 2px solid var(--accent); }
+#main .pr-beat .pr-bc.on.now { background: var(--accent); }
+
+@media (max-width: 600px) {
+  #main .pr-foot { grid-template-columns: auto minmax(0, 1fr); }
+  #main .pr-why { grid-column: 1 / -1; grid-row: 2; }
+  #main .pr-main { min-width: 0; }
+}
+
+/* ---- Play screen: what the pads play -------------------------------------------------------------- */
+#main .pn { margin: 16px 0 0; }
+#main .pn-title { font-size: 15px; color: var(--text-3); margin: 0 0 6px; }
+#main .pn-table { width: 100%; max-width: 760px; table-layout: fixed; border-collapse: collapse; font-size: 16px; }
+#main .pn-table th, #main .pn-table td { height: 34px; padding: 0 4px; text-align: center; border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .pn-table thead th { height: 24px; font-size: 13px; font-weight: 400; color: var(--text-3); }
+#main .pn-table td { font-weight: 600; }
+#main .pn-table .pn-part { width: 76px; text-align: left; font-weight: 600; color: var(--text-2); }
+#main .pn-table tbody .pn-part::before { content: ""; display: inline-block; width: var(--led); height: var(--led); margin-right: 8px; background: var(--part, var(--text-3)); }
+#main .pn-note { margin: 6px 0 0; color: var(--text-3); font-size: 14px; max-width: 80ch; }
+@media (max-width: 520px) { #main .pn-table { font-size: 14px; } #main .pn-table .pn-part { width: 58px; } #main .pn-table tbody .pn-part::before { display: none; } }
