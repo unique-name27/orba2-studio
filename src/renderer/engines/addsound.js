@@ -4351,6 +4351,22 @@ export default {
       whyNot, stopPreview, noteText, rangeText, takenBy,
       /** A looper take, scene, replay or port check that is running now (plain text), or null. */
       sideBusy: () => sidePreflight(env()),
+      // --- songs --- The Songs screen's one read of the Orba's song (soundtransfer.js readSavedSong): the listing's
+      // own gates and busy note, then the latch synced, so a read that stopped shows here as every stop does.
+      songBlocker: () => { const s = store.get(); return listBlocker(s, env(s)); },
+      async readOrbaSong({ onStep } = {}) {
+        const s0 = store.get();
+        const why = listBlocker(s0, env(s0));
+        if (why) throw own(why);
+        ctx.engines.library?.stopAudition?.();
+        stopPreview();
+        lastRun = { rowId: null, kind: 'song', title: null };
+        setBusy('Reading the song on the Orba');
+        keepAwake(true);
+        try { return await transfer.readSavedSong({ consent: { kind: 'song', at: Date.now() }, onStep }); }
+        finally { setBusy(null); keepAwake(false); syncLatch(); }
+      },
+      // --- songs ---
       rowById, selectedRow: () => selOf(store.get()), pages,
       /** Read the Connect-made sounds (the first time the screen opens; again when the library changes). */
       ensureConnectScan() { connectWanted = true; scanConnect().catch(e => log(`connect scan: ${e?.message || e}`)); },

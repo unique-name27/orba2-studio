@@ -173,10 +173,17 @@ export function checkDir(dir) {
 
 export const joinPath = (dir, name) => (dir === '/' ? `/${name}` : `${dir}/${name}`);
 
-/** Folder + name, with the full-path limit (§3.2: full path at most 108 characters). */
-export function checkFile(dir, name) {
+// --- songs --- The one reserved name a session may open: the Orba's autosave song, for READING only, in a plain
+// read-only session (never a load or remove-only one). Write, delete, mkdir and GetFileCRC still refuse it, and every
+// other reserved name ('._', 'tmp_', any other 'DefaultSavedSong…') is refused everywhere as before.
+export const AUTOSAVE_SONG = Object.freeze({ dir: '/Songs', name: 'DefaultSavedSong.artisong' });
+const isAutosaveSong = (dir, name) => dir === AUTOSAVE_SONG.dir && name === AUTOSAVE_SONG.name;
+// --- songs ---
+
+/** Folder + name, with the full-path limit (§3.2: full path at most 108 characters). autosaveRead: see AUTOSAVE_SONG. */
+export function checkFile(dir, name, { autosaveRead = false } = {}) {
   checkDir(dir);
-  checkName(name);
+  if (!(autosaveRead === true && isAutosaveSong(dir, name))) checkName(name);
   const full = joinPath(dir, name);
   if (full.length > LIMITS.PATH_MAX) throw refuse(`path "${full}" is longer than ${LIMITS.PATH_MAX} characters (spec §3.2)`);
   return full;
@@ -193,7 +200,7 @@ export function field(text) {
   return b;
 }
 /** [dir:128][name:128] for Open/Delete/GetFileCRC, all rules checked. */
-export const fileFields = (dir, name) => { checkFile(dir, name); return [...field(dir), ...field(name)]; };
+export const fileFields = (dir, name, opts) => { checkFile(dir, name, opts); return [...field(dir), ...field(name)]; };
 /** [path:128] for CreateDirectory and the listing request. */
 export const pathField = (dir) => field(checkDir(dir));
 
@@ -273,7 +280,9 @@ export function encodeCommand(cmd, group, param, data = [], ctx = {}) {
       break;
     case 'fields2': {
       if (bytes.length !== 2 * LIMITS.FIELD) throw refuse(`${entry.name} needs exactly [dir:128][name:128]`);
-      checkFile(slotString(bytes.slice(0, LIMITS.FIELD)), slotString(bytes.slice(LIMITS.FIELD)));
+      // --- songs --- only an OpenForRead in a plain read-only session may name the autosave song
+      const autosaveRead = readOnly === true && !removeOnly && gates.loadSound !== true && entry.name === 'OpenForRead';
+      checkFile(slotString(bytes.slice(0, LIMITS.FIELD)), slotString(bytes.slice(LIMITS.FIELD)), { autosaveRead });
       break;
     }
     case 'field1':
@@ -798,7 +807,8 @@ export class FileSession {
   /** OpenForRead, windowed pull, Close (must be 00) -> Uint8Array (§2.7). */
   readFile(dir, name) { return this._exclusive(() => this._read(dir, name)); }
   async _read(dir, name) {
-    const fields = fileFields(dir, name);                       // guards before anything is sent
+    // guards before anything is sent (--- songs --- a plain read-only session may read the autosave song)
+    const fields = fileFields(dir, name, { autosaveRead: this.readOnly === true && !this.removeOnly && !this.enableLoadSound });
     await this._open('read', dir, name, fields);
     let data;
     try {

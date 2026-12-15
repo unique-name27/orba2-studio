@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+
+<SongEntry name="1981" tempo="112" tagList="#classic" description="If we had a time machine (that only traveled to the 80s) these are the sounds we'd bring back."
+           uuid="c97ef3cee4104a5795dd2f54f939da82" readOnly="1" artist="Artiphon"
+           factory="1">
+  <TuningEntry key="D" name="Natural Minor" intervals="P1, M2, m3, P4, P5, m6, m7, P8"
+               midiOctave="3" scaleWeights="1, 0, 1, 1, 0, 1, 0, 1, 1, 0, 1, 0"/>
+  <Mode name="Drums" quantizationMode="1">
+    <LoopData writeIndex="0" recordStartTime="0" recordStopTime="0" lastEventTime="0"
+              nBars="0" eventData="" eventDataCrc="ffffffff"/>
+    <PresetRef fileName="1981_2cb39746ce774deaa35e855b007cc884.artipreset" name="1981"
+               fileHash="62614"/>
+  </Mode>
+  <Mode name="Bass" quantizationMode="1">
+    <LoopData writeIndex="0" recordStartTime="0" recordStopTime="0" lastEventTime="0"
+              nBars="0" eventData="" eventDataCrc="ffffffff"/>
+    <PresetRef fileName="1981_2e7c0249d3f44ff5b098ddb16506e3ec.artipreset" name="1981"
+               fileHash="5631"/>
+  </Mode>
+  <Mode name="Chords" quantizationMode="0">
+    <LoopData writeIndex="0" recordStartTime="0" recordStopTime="0" lastEventTime="0"
+              nBars="0" eventData="" eventDataCrc="ffffffff"/>
+    <PresetRef fileName="1981_ca0f71882db74f11a2ac6a25c418b841.artipreset" name="1981"
+               fileHash="21421"/>
+  </Mode>
+  <Mode name="Lead" quantizationMode="0">
+    <LoopData writeIndex="0" recordStartTime="0" recordStopTime="0" lastEventTime="0"
+              nBars="0" eventData="" eventDataCrc="ffffffff"/>
+    <PresetRef fileName="1981_7f571b780e7a4ff582d92f457d15ff0c.artipreset" name="1981"
+               fileHash="24848"/>
+  </Mode>
+  <Visuals>
+    <CoverArt coverImageRef="1981_1630edde45584291a0c866f5f63bf5e7.png" artist="Artiphon"/>
+  </Visuals>
+</SongEntry>

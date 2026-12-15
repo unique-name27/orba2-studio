@@ -58,6 +58,16 @@ contextBridge.exposeInMainWorld('host', {
     trash: (id) => ipcRenderer.invoke('sounds:trash', id),
     openFolder: () => ipcRenderer.invoke('sounds:openFolder'),
   },
+  // --- songs --- The Songs screen (src/main/songlib.js): the songs on this PC as { songs: [{ kind, label, file, text,
+  // size, mtimeMs, backupId }], truncated } (read-only, never a path); a NEW dated copy of the Orba's song (base64 bytes)
+  // in userData/songs; the MIDI files of one folder (music, documents, downloads, desktop) as tokens, and one by token.
+  songs: {
+    scan: () => ipcRenderer.invoke('songs:scan'),
+    saveOrbaCopy: (data) => ipcRenderer.invoke('songs:saveOrbaCopy', { data }),
+    listMidi: (key) => ipcRenderer.invoke('songs:listMidi', key),
+    openMidi: (token) => ipcRenderer.invoke('songs:openMidi', token),
+  },
+  // --- songs ---
   // null, or a plain reason not to talk to the Orba (Artiphon Connect is open, or the check failed).
   connectCheck: () => ipcRenderer.invoke('orba:connectCheck'),
   // The unfinished-transfer marker (userData/transfer-state.json).

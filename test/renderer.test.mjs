@@ -203,7 +203,8 @@ test('P2 3.1: key A is My sounds (sounds.mine); All sounds (sounds.all) has no k
   assert.match(app, /def\(\{ id: 'sounds\.all', label: 'All sounds', group: 'Screens', burstMs: 150, noKey: true, run: \(\) => showSounds\('all'\) \}\);/);
   const index = src('views/index.js');
   assert.doesNotMatch(index, /addsound/);
-  assert.match(index, /export const VIEWS = \[nowView, soundsView, mixView, looperView, captureView, scenesView, liveView, settingsView, diagnosticsView\];/);
+  // --- songs --- the Songs screen is the 10th view (after Diagnostics); My sounds is still no screen of its own.
+  assert.match(index, /export const VIEWS = \[nowView, soundsView, mixView, looperView, captureView, scenesView, liveView, settingsView, diagnosticsView,\s*songsView\];/);
   const listeners = [];
   const had = Object.hasOwn(globalThis, 'window'), prev = globalThis.window;
   globalThis.window = { addEventListener: (_t, fn) => listeners.push(fn), removeEventListener() {} };

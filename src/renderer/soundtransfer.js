@@ -35,7 +35,7 @@
 //    HOLD_REASONS.remove and a remove marker). Every delete and every read-back before one is guarded by the
 //    Connect check (A9). After the run nothing more is sent: no recovery deletes, no last look. The result
 //    is removeOutcomeOf's, with the files named only by removeFileWords. listSoundOnOrba lists one sound.
-import { FileSession, joinPath, crc16arc, GET, SET } from '../core/files.js';
+import { FileSession, joinPath, crc16arc, GET, SET, AUTOSAVE_SONG } from '../core/files.js';
 import { USER_POOLS, BASS_PRESETS, PRESETS_DIR, PRESET_DIRS, RECOVERY_WAIT_MS, PRESET_RE, parseSampleRefs, planUserPresetInstall, installUserPreset, verifyUserPresetOnOrba, recover, checkBattery, installKeepList, installState, planUserPresetRemove, removeUserPreset, removeStepGuard, REMOVE_REFUSALS, unXml, SONGS_DIR, STATE_FILE } from '../core/install.js';
 import { checkPresetAgainstTemplate } from '../core/soundbuild.js';
 import { NO_ANSWER_AFTER_TRANSFER, TRANSFER_STOPPED } from '../core/device.js';
@@ -48,6 +48,10 @@ export const BYTES_PER_MS = 9.5;          // about 19 KB/s writing, half that wi
 export const PROGRESS_MS = 1000;          // progress at most once a second (plus every phase or file change)
 export const HOLD_REASONS = Object.freeze({ install: 'Sending a sound to the Orba', load: 'Loading a sound on the Orba', check: 'Checking the Orba', list: 'Listing what is on the Orba', remove: 'Removing a sound' });
 export const VERIFY_HOLD_REASON = 'Checking a sound on the Orba';   // verifyOnOrba (kept out of HOLD_REASONS on purpose)
+// --- songs --- readSavedSong's hold (kept out of HOLD_REASONS too, like the check of a sound)
+export const SONG_HOLD_REASON = 'Reading the Orba’s song';
+export const SONG_STEP = 'read the Orba’s song';
+// --- songs ---
 export const LEFTOVER_STOP = 'The app was closed or reloaded while a sound was being sent.';
 export const LEFTOVER_VERIFY = 'The app was closed while a sound was being checked on the Orba.';
 export const LEFTOVER_LOAD = 'The app was closed while a sound was being loaded on the Orba.';
@@ -63,9 +67,9 @@ export const VERSION_STEP = 'read the Orba content version';
 const UNVERIFIED_CRC = 0x4040;
 
 const CONSENT_KEYS = Object.freeze({ install: ['kind', 'presetName', 'totalBytes', 'at'], load: ['kind', 'presetName', 'at'], verify: ['kind', 'presetName', 'at'], check: ['kind', 'at'], list: ['kind', 'at'],
-  remove: ['kind', 'presetName', 'fileCount', 'at'], removeCheck: ['kind', 'presetName', 'at'] });
+  remove: ['kind', 'presetName', 'fileCount', 'at'], removeCheck: ['kind', 'presetName', 'at'], song: ['kind', 'at'] });   // song: --- songs ---
 const CONSENT_FOR = Object.freeze({ install: 'put this sound on the Orba', load: 'load this sound', verify: 'check this sound on the Orba', check: 'check the Orba', list: 'list what is on the Orba',
-  remove: 'remove this sound from the Orba', removeCheck: 'check this sound before it is removed' });
+  remove: 'remove this sound from the Orba', removeCheck: 'check this sound before it is removed', song: 'save the Orba’s song' });   // song: --- songs ---
 const RUN_KINDS = new Set(['install', 'load', 'verify', 'remove']);   // the runs that leave a marker on the PC (never check or list)
 
 // ---- P4b1: the remove's words and its result -------------------------------------------------------------------------
@@ -405,6 +409,8 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
     const n = files.length;
     // The listing's own steps (P1 check: its run said "Checking the Orba"): what it reads, in plain words.
     if (kind === 'list') return label => ({ phase: 'check', i: null, guard: false, text: LIST_STEP_TEXT(label) });
+    // --- songs --- the song read's two steps, in plain words (reads only, like the listing)
+    if (kind === 'song') return label => ({ phase: 'check', i: null, guard: false, text: label === VERSION_STEP ? 'Reading your Orba’s version' : 'Reading your song' });
     // Plain words: the last file is the sound's settings (never "preset" in what the user reads or hears).
     const what = k => (k === n - 1 ? 'the settings file' : `sound file ${k + 1} of ${n - 1}`);
     return label => {
@@ -542,10 +548,11 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
       : kind === 'remove' ? `Removing ${t} stopped early: ${why}.`
       : kind === 'install' ? `Sending ${t} stopped early: ${why}.`
       : kind === 'load' ? `Loading ${t} stopped early: ${why}.`
+      : kind === 'song' ? `Reading the song on your Orba stopped early: ${why}.`   // --- songs ---
       : `The run on your Orba stopped early: ${why}.`);
     const blocked = await connectBlocked();
     if (blocked != null) throw refuse(`${blocked} Nothing was sent.`);
-    const h = await hold(kind === 'verify' ? VERIFY_HOLD_REASON : HOLD_REASONS[kind], holdOptions);
+    const h = await hold(kind === 'verify' ? VERIFY_HOLD_REASON : kind === 'song' ? SONG_HOLD_REASON : HOLD_REASONS[kind], holdOptions);   // song: --- songs ---
     // P4b1: the remove runs number the files in delete order (the settings file first), and only their read-backs move the bar.
     const files = describeAs === 'remove' ? [plan.preset.name, ...plan.wavs.map(w => w.name)] : plan ? [...plan.wavs.map(w => w.name), plan.preset.name] : [];
     const total = kind === 'remove' ? 2 * plan.totalBytes : kind === 'install' ? 2 * plan.totalBytes : kind === 'load' ? plan.totalBytes + plan.preset.size : kind === 'verify' ? plan.totalBytes : 0;
@@ -1123,6 +1130,56 @@ export function createSoundTransfer({ hold, host, log = () => {}, sessionOptions
         return { ok: true, ...facts, transcript: r.transcript };
       } finally { busy = false; }
     },
+
+    // --- songs ---
+    /**
+     * Save the Orba's current song (the Songs screen): read /Songs/DefaultSavedSong.artisong, the Orba's own autosave
+     * of the song it plays, TWICE in the look session (read-only; files.js lets a plain read-only session open exactly
+     * that one reserved name, for reading only), under SONG_HOLD_REASON and no marker, as the listing (it only reads).
+     * The content version is read first and only recorded. The two reads must be byte for byte the same, or it
+     * refuses (kind 'differs': the Orba may have been saving the song just then). Nothing is written, deleted,
+     * assigned or selected. Resolves { ok, bytes, size, crc16, contentVersion, mode, transcript }; rejects with
+     * .details { stopped, contentVersion, mode, transcript }. A read that stopped latches like a stopped listing.
+     */
+    async readSavedSong({ consent, onStep = () => {} } = {}) {
+      begin('song');
+      try {
+        takeConsent(consent, { kind: 'song' });
+        const out = await held('song', null, { onStep }, async (tx, { name, progress, describe }) => {
+          const s = lookSession(tx);
+          const r = { steps: [], contentVersion: null, size: null, same: null, crc16: null };
+          const step = stepper(name, r, { describe, progress });
+          let error = null, errorKind = null, bytes = null;
+          try {
+            await readVersion(s, step, r, null, { record: true });
+            const a = await step(`${SONG_STEP} (1 of 2)`, () => s.readFile(AUTOSAVE_SONG.dir, AUTOSAVE_SONG.name));
+            const b = await step(`${SONG_STEP} (2 of 2)`, () => s.readFile(AUTOSAVE_SONG.dir, AUTOSAVE_SONG.name));
+            r.size = a.length;
+            r.same = a.length === b.length && a.every((x, i) => x === b[i]);
+            if (!r.same) { const e = new Error('refused: the two reads of the song were not the same (the Orba may have been saving it); nothing was kept'); e.kind = 'differs'; throw e; }
+            r.crc16 = crc16arc(a);
+            bytes = a;
+            r.pass = true;
+          } catch (e) {
+            error = e.message || String(e);
+            errorKind = e.kind ?? null;
+            r.pass = false;
+          }
+          log(`${name}: ${r.pass ? 'PASS' : 'FAILED'}; version ${r.contentVersion ?? '(not read)'}; ${r.size ?? '-'} bytes${r.same === false ? ', the two reads differ' : ''}`);
+          const why = stopWhy(s) || (errorKind === 'connect' ? connectStopWhy(error) : null);
+          return { session: s, result: r, bytes, error, errorKind, why, fileMayBeOpen: !!s.openFile, settleMs: s.stopKind === 'timeout' || s.openFile ? recoveryWaitMs : 0 };
+        });
+        const res = out.result;
+        const r = await saveRun('app-song', out.session, res, out.error);
+        const mode = modeOf(out.released);
+        if (out.error || out.why) {
+          throw failWith(out.error || 'the Orba did not answer after the song was read', out.errorKind || (out.error ? null : 'timeout'),
+            { stopped: out.why, contentVersion: res.contentVersion ?? null, mode, transcript: r.transcript });
+        }
+        return { ok: true, bytes: out.bytes, size: res.size, crc16: res.crc16, contentVersion: res.contentVersion ?? null, mode, transcript: r.transcript };
+      } finally { busy = false; }
+    },
+    // --- songs ---
 
     /** The engine: the device went disconnected, then ready again (after a stop that may have left a file open). */
     noteReconnected() {

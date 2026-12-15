@@ -2772,7 +2772,10 @@ test('round 6 K2 (2026-12-08): a confirm over My sounds sits over the tile colum
   };
   const styles = readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
   const sheets = SHEETS();
-  assert.equal(sheets.length, 2, 'styles.css and look.css');
+  // --- songs --- index.html links songs.css (the Songs screen's own sheet) after these two; it styles only .sg, never a dialog.
+  const names = [...readFileSync(new URL('../src/renderer/index.html', import.meta.url), 'utf8').matchAll(/<link rel="stylesheet" href="\.\/([\w.-]+\.css)">/g)].map(m => m[1]);
+  assert.deepEqual(names, ['styles.css', 'look.css', 'songs.css'], 'styles.css and look.css, then the Songs screen\'s sheet');
+  assert.doesNotMatch(sheets[2], /(^|[\s,}])(\*|\.modal[\w-]*)\s*[{,]/m, 'songs.css never styles a dialog');
   assert.equal(cssDecls(sheets, '*')['box-sizing'], 'border-box');
   const back = cssDecls(sheets, '.modal-back');
   assert.deepEqual([back.position, back.inset], ['fixed', '0']);

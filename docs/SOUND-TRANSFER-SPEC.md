@@ -341,7 +341,7 @@ The encoder must refuse anything outside this table. Group 1 also holds EnterBoo
 | Stem: `[A-Za-z0-9]` only. Connect removes spaces ("SUBS 1" → SUBS1_…). Avoid `-` and `_` inside the stem; `_` is the UUID separator. | CE + judge | confirmed / judge | local report; D10 |
 | Each field ≤ 127 bytes, and the **full path ≤ 108 characters** (the longest proven). For a melodic set the full path is 90 + 2·len(stem), so **stem ≤ 9 characters**. The display name in the XML can be longer and contain spaces. | CE (108 proven) / U (the firmware's real limit) | confirmed / guess | J1 |
 | Never reuse an existing name. Generate fresh UUIDs, then check against a fresh listing. | CE | confirmed | D1 |
-| Never use names starting `._`, `tmp_`, or `DefaultSavedSong`. | judge | — | N5; simulator tmp_ |
+| Never use names starting `._`, `tmp_`, or `DefaultSavedSong`. One exception, for reading only: a plain read-only session may open exactly `/Songs/DefaultSavedSong.artisong` with OpenForRead (§6.7). | judge | — | N5; simulator tmp_ |
 
 ### 3.3 (a) A PC-library preset that is not on the device
 
@@ -618,6 +618,15 @@ With the user at the Orba, pressing on their own, in the simple flow (fbfe69c). 
 - TestTone1 now shows as On this PC only and no longer counts toward the 200 MB. R14c (sending it again) was not run.
 
 Transcripts: `%APPDATA%orba2-studioile-transcriptsapp-removecheck-2026-12-07T23-22-03-384Z.json` and `app-remove-2026-12-07T23-22-22-665Z.json`.
+
+### 6.7 Reading the Orba's saved song (the Songs screen; simulated Orba only so far)
+
+The Songs screen's **Save my Orba's song** keeps a copy of `/Songs/DefaultSavedSong.artisong`, the file the Orba keeps for the song it plays now (Connect's scanner skips it, N5; the backup skips it by the same name rule). It only reads.
+
+- **files.js:** `AUTOSAVE_SONG` names the file. `checkFile(dir, name, { autosaveRead: true })` lets exactly that folder and name (same case) past the reserved-name rule; every other caller passes no flag. The encoder sets the flag only for an OpenForRead in a session that is `readOnly`, not `removeOnly` and without the `loadSound` gate; `FileSession._read` sets it the same way. OpenForWrite, DeleteFile, GetFileCRC and CreateDirectory never get it (and a read-only session cannot encode the mutating ones at all). Tests: `test/files.test.mjs` (the four `songs:` tests).
+- **soundtransfer.js `readSavedSong({ consent, onStep })`:** a fresh confirmation `{ kind: 'song', at }`, the device hold with `SONG_HOLD_REASON` ("Reading the Orba's song", kept out of `HOLD_REASONS`), the read-only look session, the content version read and only recorded, then the file read **twice**; the two reads must be byte for byte the same or it refuses (`kind: 'differs'`: the Orba may have been saving the song just then) and nothing is kept. No transfer marker (it is not in `RUN_KINDS`); the transcript is saved as `app-song-*.json`. A read that stops (a lost reply, a file left open) latches like a stopped listing. Nothing is written, deleted, assigned or selected.
+- **Not tried on the real Orba yet.** The simulated Orba's autosave song is a stand-in with no loops. Expect on 1.1.17: about 2-10 kB, read twice at ~107 kB/s (§6.1 Q11), well under a second.
+- The app never writes a song or a MIDI file onto the Orba. Playing a song or a MIDI file from the PC sends notes only (`device.sendToPart`), and changes sounds only through `device.selectPreset` (never the song-select register 03@002A).
 
 ## 7. Judge evidence files
 

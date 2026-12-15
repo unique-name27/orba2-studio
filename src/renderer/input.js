@@ -14,6 +14,7 @@ export const DEFAULT_KEYS = {
   'capture.saveLast2': 'KeyN', 'undo': 'KeyU', 'panic': 'KeyX',
   // My sounds (the Sounds screen in mode 'mine', SPEC 3.1).
   'sounds.mine': 'KeyA',
+  'view.songs': 'KeyG',   // --- songs ---
 };
 
 export function chordOf(e) {

@@ -82,6 +82,10 @@ if (FLAGS.mock && /^\d{1,3}$/.test(String(flag('mock-sounds') ?? ''))) FLAGS.moc
 // --mock-connect-open (simulated runs only, literal): the Artiphon Connect check answers that Connect is
 // open, so the screen that asks to close it can be seen. Never on a real Orba (the real check runs there).
 if (FLAGS.mock && argv.includes('--mock-connect-open')) FLAGS.mockConnectOpen = true;
+// --- songs --- --mock-songs=list|song|midi|routes[-zoom] (simulated runs only): the Songs screen opens on that step,
+// -zoom at UI scale 2 (screenshots of the narrow layout).
+if (FLAGS.mock && /^(?:list|song|midi|routes)(?:-zoom)?$/.test(String(flag('mock-songs') ?? ''))) FLAGS.mockSongs = flag('mock-songs');
+// --- songs ---
 const APP_STARTED_AT = new Date().toISOString();
 
 // Simulated-Orba runs (UI work, screenshots, parallel test runs) get a throwaway userData folder,
@@ -582,6 +586,41 @@ ipcMain.handle('audio:openListed', mainOnly(async (_e, token) => {
     return { refused: { code, text: !text || /\\|[A-Za-z]:\/|['"`]\//.test(text) ? 'This file could not be opened.' : text.slice(0, 200) } };
   }
 }));
+// --- songs --- The Songs screen (src/main/songlib.js; the screen is src/renderer/views/songs.js). Read-only but for
+// one write: a NEW dated copy of the Orba's song in userData\songs. The song folders are fixed (the Artiphon factory and
+// user Songs folders, the app's device backups, userData\songs); a simulated run reads the factory songs and its own
+// throwaway userData only. MIDI files come from the file list inside the app (tokens, as audio:list; never a path).
+const songlib = require('./songlib');
+const songsSaved = () => path.join(app.getPath('userData'), 'songs');
+ipcMain.handle('songs:scan', mainOnly(async () => {
+  const artiphonRoots = library.ROOTS.filter(r => !FLAGS.mock || r.kind === 'factory');
+  const roots = await songlib.songRoots({ artiphonRoots, backupRoot: backupRoot(), savedRoot: songsSaved() });
+  return songlib.scanSongs(roots);
+}));
+ipcMain.handle('songs:saveOrbaCopy', mainOnly(async (_e, { data } = {}) => songlib.saveOrbaCopy(songsSaved(), Buffer.from(String(data ?? ''), 'base64'))));
+const MIDI_ROOTS = Object.freeze({ music: AUDIO_ROOTS.music, documents: AUDIO_ROOTS.documents, downloads: AUDIO_ROOTS.downloads, desktop: AUDIO_ROOTS.desktop });
+let midiListed = new Map();   // token -> full path; newest listing only; never logged
+ipcMain.handle('songs:listMidi', mainOnly(async (_e, key) => {
+  if (typeof key !== 'string' || !Object.hasOwn(MIDI_ROOTS, key)) throw new Error('That folder is not offered here.');
+  midiListed = new Map();
+  const none = { key, files: [], truncated: false };
+  if (FLAGS.mock) return none;   // a simulated run never lists a real folder (the page shows stand-in files)
+  let dir;
+  try { dir = MIDI_ROOTS[key][1](); } catch { return none; }
+  let res;
+  try { res = await songlib.listMidi({ dir, label: MIDI_ROOTS[key][0] }); } catch { throw new Error('This folder could not be read.'); }
+  const tokens = new Map();
+  const files = res.files.map(f => { const token = crypto.randomBytes(8).toString('hex'); tokens.set(token, f.full); return { token, name: f.name, where: f.where, size: f.size, mtimeMs: f.mtimeMs }; });
+  midiListed = tokens;
+  return { key, truncated: res.truncated, files };
+}));
+ipcMain.handle('songs:openMidi', mainOnly(async (_e, token) => {
+  const full = typeof token === 'string' ? midiListed.get(token) : null;
+  if (!full) return { refused: 'This file is no longer in the list. Press its folder again.' };
+  try { const r = await songlib.readMidi(full); return { name: r.name, bytes: new Uint8Array(r.bytes) }; }
+  catch (e) { const t = String(e?.message || ''); return { refused: !t || /\\|[A-Za-z]:\//.test(t) ? 'This file could not be opened.' : t.slice(0, 200) }; }
+}));
+// --- songs ---
 // Made sounds live in userData (not the OneDrive Documents folder: online-only files and sync locks
 // would break a re-check before a send); a simulated run's userData is already a throwaway folder.
 const soundsRoot = () => path.join(app.getPath('userData'), 'sounds');

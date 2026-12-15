@@ -45,7 +45,8 @@ It never touches firmware, storage, the serial port or undocumented registers.
 9. File transfer (`src/core/files.js`, spec `SOUND-TRANSFER-SPEC.md`) is the only other path that
    builds device payloads, and only for group-9 file ops and group-1 bulk registers. One encoder
    (`encodeCommand`) refuses anything outside the spec §2.13 whitelist and re-checks every field
-   slot (≤ 127 bytes, full path ≤ 108, allowed characters, no reserved names). Never overwrite a
+   slot (≤ 127 bytes, full path ≤ 108, allowed characters, no reserved names; the one exception is
+   reading `/Songs/DefaultSavedSong.artisong`, below). Never overwrite a
    name a fresh listing shows; verify every write by read-back; resend only RxBulkTransfer blocks;
    delete only files the same `FileSession` wrote and whose Close answered 00 (never while a file
    may be open, never after a Close that got no answer or 0x12; only inside Connect's delete
@@ -62,6 +63,13 @@ It never touches firmware, storage, the serial port or undocumented registers.
    remove only from a sound's own screen, after a read-only pre-check and a confirm. On a real Orba, Add sound sends and
    loads the user's own sounds only after the five first-time checks (spec R13) passed, with the
    checklist ticked in this app session.
+   The one reserved name that may be named at all: `/Songs/DefaultSavedSong.artisong` (the Orba's own saved
+   song, `files.js` `AUTOSAVE_SONG`), for **reading only**, and only in a plain `readOnly` session (not
+   remove-only, not load-sound). Only OpenForRead may carry it; OpenForWrite, DeleteFile and GetFileCRC still
+   refuse it, as does every other caller of `checkFile` / `fileFields` (the backup still skips it). Its one user
+   is the Songs screen's "Save my Orba's song" (`soundtransfer.js` `readSavedSong`): the look session, its own
+   hold (`SONG_HOLD_REASON`), no transfer marker, the file read twice and refused unless both reads match; the
+   copy goes to `userData/songs` on the PC. The app never writes a song or a MIDI file onto the Orba.
 
 ## Process model
 - **Main process** `src/main/`: window + permissions, read-only library & vault, settings,
