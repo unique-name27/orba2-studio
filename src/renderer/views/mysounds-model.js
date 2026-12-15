@@ -12,7 +12,7 @@ import {
   draftRow, connectUnchecked, MAX_WAV_SECONDS, NO_ANSWER_PLUGGED, LIST_ORBA_LABEL, LISTING_TITLE, LISTING_TEXT,
   sendLabel, sendUsesIt, tryAgainLabel, FOUND_TEXT, FOUND_LATER_TEXT, NOT_FOUND_TEXT, MINE_NOTICE, FAILED_WHY_TEXT, KEEP_FAILED_TEXT, spaceUsed, TRASH_ON_ORBA_WHY,
   RESTARTED_LABEL, RESTART_DUE_TEXT, RESTART_STATE_TEXT, removeKeyText, timeUnreadText, draftParts, partRangeText,
-  notTriedLine, firstFailedLine, heardPending, HEARD_WAIT_TEXT,
+  notTriedLine, firstFailedLine, heardPending, HEARD_WAIT_TEXT, firstGoneText, firstNoKeepText,
 } from '../engines/addsound.js';
 import { TOO_LONG } from '../audio.js';
 import { STARTERS } from '../../core/starters.js';
@@ -114,12 +114,13 @@ export function outMode(job = {}, recovery = null, { undecided = false } = {}) {
  * is shown instead). why is that put back's reason; its own "use the stock Bass" ending is left out,
  * because this text ends with it (J). The part is the load's (ll.part; none: Bass).
  */
-export function stockStep5Text(ll = {}, why = '', { lead = true } = {}) {
+export function stockStep5Text(ll = {}, why = '', { lead = true, keep = true } = {}) {
   const w = wordOf(ll?.part);
   const reason = dropDot(String(why || '').replace(/\s*(Or use|Use) the stock (Bass|Lead|Chord) (now|instead)\.$/, ''));
   const back = !ll.bassBefore ? `The old ${w} is not known.` : reason ? `Putting ${ll.bassBefore} back cannot run now: ${reason}.` : `Putting ${ll.bassBefore} back cannot run now.`;
-  // lead: false leaves out the first sentence where the title says it (DECIDE: "X is your Bass now").
-  return `${lead ? `${ll.title} is your ${w} sound now. ` : ''}${back} Use the stock ${w}, or keep ${ll.title}.`;
+  // lead: false leaves out the first sentence where the title says it (DECIDE: "X is your Bass now"). keep: false, a
+  // first sound of a part that was not answered Yes (never kept): only the stock sound is named.
+  return `${lead ? `${ll.title} is your ${w} sound now. ` : ''}${back} ${keep ? `Use the stock ${w}, or keep ${ll.title}.` : `Use the stock ${w} now.`}`;
 }
 /** The My sounds row button for the chosen row: what it runs and says, by the row's state. */
 export function rowAction(row) {
@@ -787,10 +788,18 @@ function FIRST(c) {
   let fail = null;
   try { fail = typeof env.firstFailure === 'function' ? env.firstFailure(p) : null; } catch { fail = null; }
   const failLine = fail ? firstFailedLine(fail.title || t, fail.why, p) : null;
+  // F2: "one press puts it back" only with a way back by name; with only the stock sound of the part, that press loads
+  // the stock sound (HEARD's "No. Use the stock Lead now…"). Without a way back the engine refuses the load (Main's why).
+  let backKind = null;
+  try { backKind = typeof env.firstBackKind === 'function' ? env.firstBackKind(p) || null : null; } catch { backKind = null; }
+  const nowLine = `Your ${w} now: ${c.nameNow(p)}.`;
+  const backLine = backKind === 'mine' || backKind === 'library' ? `${nowLine} After the load, one press puts it back.`
+    : backKind === 'stock' ? `${nowLine} The app cannot put it back by name. After the load, one press loads the stock ${OWN_PARTS[partOrBass(p)].stockName}.`
+      : nowLine;
   return {
     id: 'use', key: 'first', ...newKicker(4), title: `Load ${t}: the first ${w} sound from this app`,
     text: `${t} is on your Orba. Every file was checked. ${notTriedLine(p)} It can make the Orba crash, and if it then keeps restarting, no fix is known.`,
-    result: jobErr || failLine || `Your ${w} now: ${c.nameNow(p)}. After the load, one press puts it back.`,
+    result: jobErr || failLine || backLine,
     resultCls: jobErr ? 'bad' : failLine ? 'warn' : 'info', resultErr: !!jobErr,
     main: act(`Load ${t} as my ${w}…`, 'addsound.load', { id: row.id }), alt: wz('Do it later', 'later', { title: t }),
   };
@@ -843,19 +852,28 @@ function DECIDE(c) {
   // C1: the buttons are hidden while the way back loads through the library: the line says when they come back.
   const busyLine = LIB_BUSY[c.V.libLoad] ? `${LIB_BUSY[c.V.libLoad](ll)} The buttons come back when it is done.` : null;
   // A3: a load that did not work is never kept: Keep is hidden, and the line says why.
-  const failedLoad = (c.A.mySounds || []).some(r => r.id === ll.id && (r.stateKey === 'failed' || r.stateKey === 'failedbass'));
+  const failedRow = (c.A.mySounds || []).some(r => r.id === ll.id && (r.stateKey === 'failed' || r.stateKey === 'failedbass'));
+  // The first sound of a part from this app that was not answered Yes, I hear it (the Orba went away while HEARD waited,
+  // the load did not end clean, the app was closed): never kept either (the engine's keepBlocker), also after a restart.
+  const firstNoYes = ll.first === true && ll.heard != null && ll.heard !== 'yes';
+  const gone = ll.first === true && ll.heard === 'gone';
+  // Its text names only the way back (DECIDE shows a first sound of a part with no Yes only when Keep is refused).
+  const noKeepFirst = ll.first === true && ll.heard !== 'yes';
+  const failedLoad = failedRow || firstNoYes;
   const left = Math.max(1, Math.ceil((at + KEEP_WAIT_MS - c.now) / 1000));
   const waitText = `Try the sound first. Keep shows in ${plural(left, 'second')}.`;
   const ans0 = stock ? act(`Use the stock ${w} now…`, 'addsound.stockNow') : canBack ? act(`Put ${ll.bassBefore} back…`, 'addsound.putBack') : null;
   // Keep waits a moment (the 3 s wait, a click burst: KEEP_WAIT_TEXT) or while a Bass sound loads: timed.
   // C1: hidden either way (space kept); the line says why and when it shows (G1).
-  const keepWhy = failedLoad ? KEEP_FAILED_TEXT : busyLine || (waiting ? waitText : c.env.whyNot('addsound.keep') || null);
+  const failedWhy = failedRow ? KEEP_FAILED_TEXT : firstNoKeepText(ll.title);
+  const keepWhy = failedLoad ? failedWhy : busyLine || (waiting ? waitText : c.env.whyNot('addsound.keep') || null);
   const ans1 = act(`Keep ${ll.title}…`, 'addsound.keep', null, { why: keepWhy, timed: !failedLoad && (!!busyLine || waiting || keepWhy === KEEP_WAIT_TEXT) });
   const backWhy = ans0 ? c.env.whyNot(ans0.id) || null : null;
   if (ans0 && busyLine) Object.assign(ans0, { why: busyLine, timed: true });
   // DECIDE's title says "X is your Bass now": the stock text leaves out its own first sentence (said once).
   // A3: a load that did not work is not offered to keep, so the text names only the way back.
-  const text = stock ? `${stockStep5Text(ll, c.env.whyNot('addsound.putBack'), { lead: false })} Decide before you switch the Orba off.`
+  const text = stock ? (noKeepFirst ? `${stockStep5Text(ll, c.env.whyNot('addsound.putBack'), { lead: false, keep: false })} Do it before you switch the Orba off.`
+    : `${stockStep5Text(ll, c.env.whyNot('addsound.putBack'), { lead: false })} Decide before you switch the Orba off.`)
     : failedLoad ? (canBack ? `Put ${ll.bassBefore} back before you switch the Orba off.` : `Pick another ${w} sound on the Sounds screen before you switch the Orba off.`)
       : canBack ? `Play a few notes to try it. Then keep it, or put ${ll.bassBefore} back. Decide before you switch the Orba off.`
         : `Play a few notes to try it. Then keep it, or pick another ${w} sound on the Sounds screen. Decide before you switch the Orba off.`;
@@ -872,9 +890,10 @@ function DECIDE(c) {
   else if (libErr) { result = libErr; cls = 'bad'; err = true; }
   else if (jobErr) { result = jobErr; cls = 'bad'; err = true; }
   // F8: a load the app was closed in: the Orba was not asked, so "did not answer" would be untrue.
-  else if (ll.cut) { result = 'The app was closed while it loaded. Try it, then decide.'; cls = 'warn'; }
+  else if (ll.cut) { result = noKeepFirst ? 'The app was closed while it loaded.' : 'The app was closed while it loaded. Try it, then decide.'; cls = 'warn'; }
   else if (ll.unclear) { result = LOAD_NO_ANSWER.text; cls = 'warn'; }
-  else if (failedLoad) { result = KEEP_FAILED_TEXT; cls = 'warn'; }
+  else if (gone) { result = firstGoneText(ll.title); cls = 'warn'; }
+  else if (failedLoad) { result = failedWhy; cls = 'warn'; }
   else if (waiting) result = waitText;
   // The way back is refused (unplugged, read-only after the load): say why.
   else if (backWhy) { result = backWhy; cls = 'warn'; }
@@ -885,10 +904,10 @@ function DECIDE(c) {
     ...(mine ? newKicker(4) : plainKicker(`Try your new ${w}`)), title: `${ll.title} is your ${w} now`, text, result, resultCls: cls, resultErr: err,
     ans0, ans1, main: act('Say what to do', 'addsound.say', null, busyLine ? { why: busyLine } : {}),
     // A way back that is gone (G1) is not named: its reason is.
-    esc: 'say', escSay: failedLoad ? `${sentence(KEEP_FAILED_TEXT)} ${ans0 && backWhy && !busyLine ? sentence(backWhy) : `Next: ${ans0 ? vn(ans0.label) : `pick another ${w} sound on the Sounds screen`}.`}`
+    esc: 'say', escSay: failedLoad ? `${gone ? `${firstGoneText(ll.title)} ` : ''}${sentence(failedWhy)} ${ans0 && backWhy && !busyLine ? sentence(backWhy) : `Next: ${ans0 ? vn(ans0.label) : `pick another ${w} sound on the Sounds screen`}.`}`
       : ans0 && backWhy && !busyLine ? `Choose: keep ${ll.title}. ${sentence(backWhy)}`
         : `Choose: keep ${ll.title}, or ${ans0 ? vn(ans0.label) : `pick another ${w} sound on the Sounds screen`}.`,
-    soundsWhy: `Decide first: keep it, or put the old ${w} back.`, R: true,
+    soundsWhy: noKeepFirst ? `First put the old ${w} back.` : `Decide first: keep it, or put the old ${w} back.`, R: true,
     // The seconds left are said: the screen is painted again when the number changes, and when Keep shows.
     repaintAt: waiting ? at + KEEP_WAIT_MS - (left - 1) * 1000 : null,
   };

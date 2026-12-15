@@ -405,7 +405,8 @@ async function engineFlow() {
   // The env the view gives the screens (mysounds.js), with the engine's first-time checks.
   const env = () => ({ whyNot: (id, a) => api.whyNot(id, a), isEnabled: id => actions.isEnabled(id), selectedRow: () => api.selectedRow?.() || null,
     claimed: () => null, takenBy: (n, p) => api.takenBy?.(n, p) || null, rangeText: () => api.rangeText(), rangeHz: () => api.rangeHz(), tabPart: () => null,
-    firstFor: p => !!api.firstFor(p), firstFailed: p => !!api.firstFailed(p), firstFailure: p => api.firstFailure(p) || null, flags: { mock: true }, now: Date.now() });
+    firstFor: p => !!api.firstFor(p), firstFailed: p => !!api.firstFailed(p), firstFailure: p => api.firstFailure(p) || null, firstBackKind: p => api.firstBackKind(p) || null,
+    flags: { mock: true }, now: Date.now() });
   const sent = [];
   const real = t.request.bind(t);
   t.request = (p, o) => { sent.push([...p.slice(0, 4)]); return real(p, o); };
@@ -465,7 +466,8 @@ for (const part of ['lead', 'chord']) {
       await wait(20);
       const lc = x.confirms.at(-1);
       assert.deepEqual([lc.title, lc.confirmLabel], [`Load Wob as your ${W}? This is a first.`, `Load it as my ${W}`]);
-      assert.ok(bodyOf(lc).includes(`To go back, press Put Orba 2 ${W} back.`), bodyOf(lc));
+      // The way back is named as HEARD's No button (F-B 6).
+      assert.ok(bodyOf(lc).includes(`If you do not hear it, press No. Put Orba 2 ${W} back.`), bodyOf(lc));
       assert.ok(bodyOf(lc).includes(part === 'chord' ? 'After it loads, play the Chord pads and say if you hear chords of Wob.' : 'After it loads, play the Lead pads, also two at once, and say if you hear Wob.'));
       assert.deepEqual(loads(), [ASSIGN_OF[part], 0x0022], `${W}: the part's assign, then the select; never the Bass assign`);
       assert.equal(x.t.regs[`${part}Name`], 'Wob');
@@ -484,6 +486,7 @@ for (const part of ['lead', 'chord']) {
       assert.equal(x.api.whyNot('addsound.heardYes'), ENG.HEARD_WAIT_TEXT);
       assert.equal(x.api.whyNot('addsound.keep'), 'First say if you hear Wob.');
       assert.equal(x.pending.at(-1)?.first, true, 'the close question knows it is the first of its part');
+      assert.equal(x.pending.at(-1)?.way, 'heard', 'and asks for the answer HEARD waits for (F5)');
       x.waited();
       const h = x.screen();
       assert.deepEqual([h.key, h.ans1.label, h.main.id], ['heard', 'Yes, I hear it', 'addsound.say']);
@@ -521,7 +524,9 @@ test('flow R3: \'load-noanswer\' on the first Lead load: the row and the Lead ar
     assert.equal(r.failedWhy, 'noAnswer');
     assert.deepEqual(x.api.firstFailure('lead'), { title: 'Wob', why: 'noAnswer' });
     assert.equal(x.api.firstFor('lead'), true, 'the first-time step stays on');
-    assert.equal(x.A().lastLoad.first, undefined, 'no question about hearing it');
+    // No question about hearing it, but it stays the first load of the Lead with no Yes: never kept (unclear-first-skips-heard).
+    assert.deepEqual([x.A().lastLoad.first, x.A().lastLoad.heard], [true, 'unclear']);
+    assert.equal(x.pending.at(-1)?.way === 'heard', false, 'the close question never asks a question that is not on screen');
     // The lost answer stopped the session: Check the Orba first (after its wait), as for a Bass load.
     assert.equal(x.screen().id, 'stop');
     globalThis.__flowClock = CHECK_WAIT_MS;

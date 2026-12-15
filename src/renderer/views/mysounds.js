@@ -1381,6 +1381,8 @@ const mySounds = {
       ...(typeof eng.firstFailed === 'function' ? { firstFailed: p => { try { return !!eng.firstFailed(p); } catch { return false; } } } : {}),
       // FIRST's result line: the last first load of the part that did not work ({ title, why }), or null.
       ...(typeof eng.firstFailure === 'function' ? { firstFailure: p => { try { return eng.firstFailure(p) || null; } catch { return null; } } } : {}),
+      // FIRST's result line: the way back a load of the part has now ('mine', 'library', 'stock' or null).
+      ...(typeof eng.firstBackKind === 'function' ? { firstBackKind: p => { try { return eng.firstBackKind(p) || null; } catch { return null; } } } : {}),
       // P5 (plan 4.2): the remove keys, the remove settings and the plan cache entry. A throw is a refusal.
       ...(typeof eng.whyNotKey === 'function' ? {
         whyNotKey: (id, args) => { try { return eng.whyNotKey(id, args) || null; } catch (e) { console.error(e); return { key: 'other', text: 'This cannot run now. See Diagnostics.' }; } },

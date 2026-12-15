@@ -679,6 +679,8 @@ test('main.js: the close question names the Lead or the Chord, and the first one
     [{ ...LEAD, part: 'lead', first: true, way: 'stock' }, 'Wob is your Lead sound now. Your Orba may start with it next time.\nIt is the first Lead sound from this app on your Orba.', 'To change it, go back to the app and press Use the stock Lead now.'],
     [{ ...LEAD, before: 'Orba 2 Chord', part: 'chord', first: true }, 'Wob is your Chord sound now. Your Orba may start with it next time.\nIt is the first Chord sound from this app on your Orba.', 'To put Orba 2 Chord back, go back to the app and press Put Orba 2 Chord back.'],
     [{ ...LEAD, before: 'Orba 2 Chord', part: 'chord', way: 'stock' }, 'Wob is your Chord sound now. Your Orba may start with it next time.', 'To change it, go back to the app and press Use the stock Chord now.'],
+    // F5: HEARD is on screen (no Put back there): the question asks for its answer
+    [{ ...LEAD, part: 'lead', first: true, way: 'heard' }, 'Wob is your Lead sound now. Your Orba may start with it next time.\nIt is the first Lead sound from this app on your Orba.', 'Go back to the app and answer: do you hear Wob? Press Yes, I hear it, or No.'],
     // a Bass record, with or without part 'bass': the words it always had
     [{ ...PENDING, part: 'bass', way: 'stock' }, 'Bassy is your Bass sound now. Your Orba may start with it next time.', 'To change it, go back to the app and press Use the stock Bass now.'],
   ];
@@ -694,7 +696,7 @@ test('main.js: the close question names the Lead or the Chord, and the first one
     assert.deepEqual(h.calls.sent, [['app:showPutBack']]);
   }
   // refused like any other bad record: another part, a first that is not true or false, a first Bass
-  for (const bad of [{ ...LEAD, part: 'drum' }, { ...LEAD, part: 'lead', first: 'yes' }, { ...PENDING, first: true }]) {
+  for (const bad of [{ ...LEAD, part: 'drum' }, { ...LEAD, part: 'lead', first: 'yes' }, { ...PENDING, first: true }, { ...LEAD, part: 'lead', way: 'heard' }, { ...PENDING, way: 'heard' }]) {
     const k = await loadMain(['--mock']);
     await assert.rejects(k.invoke('app:pendingBass', bad), /^Error: refused: /, JSON.stringify(bad));
     assert.equal(k.win.close(), true, 'a refused record sets nothing');

@@ -483,9 +483,10 @@ async function latestBackup(root, { fs = fsp, maxBytes = 32 * MB } = {}) {
 
 /**
  * The way back the page shows for an undecided load, so the close question names the button that is
- * really on screen: Put <before> back, or Use the stock Bass (Lead, Chord) now.
+ * really on screen: Put <before> back, or Use the stock Bass (Lead, Chord) now. 'heard': the page asks whether the
+ * user hears the first sound of a part from this app (Yes, I hear it, or No); only with first.
  */
-const PENDING_WAYS = Object.freeze(['putBack', 'stock']);
+const PENDING_WAYS = Object.freeze(['putBack', 'stock', 'heard']);
 
 /**
  * The page's "this sound is its part's sound now and not kept yet" record for main's close question:
@@ -514,6 +515,7 @@ function cleanPendingBass(v) {
   const first = v.first ?? false;
   if (typeof first !== 'boolean') throw fail('the pending sound\'s first is not true or false');
   if (first && part === 'bass') throw fail('a Bass sound is never the first of its part');
+  if (way === 'heard' && !first) throw fail('the pending Bass way back is not one this app shows');
   return { id, title: line(v.title, 'title'), before: line(v.before, 'before'), ...(way ? { way } : {}), ...(part !== 'bass' ? { part } : {}), ...(first ? { first } : {}) };
 }
 

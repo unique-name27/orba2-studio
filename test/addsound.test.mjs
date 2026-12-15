@@ -2016,7 +2016,7 @@ test('engine v1 E2-N: the close question\'s record names the way back on screen,
   const stock = E.recoverySteps(s('stock'), 1);
   assert.equal(stock.steps[2].text, 'Then press Use the stock Bass now, or keep Bass1.');
   assert.deepEqual(stock.next, { id: 'addsound.stockNow', args: {} });
-  assert.deepEqual(E.BACK_WAYS, ['putBack', 'stock'], 'the setup ways back are gone (P1)');
+  assert.deepEqual(E.BACK_WAYS, ['putBack', 'stock', 'heard'], 'the setup ways back are gone (P1); heard: HEARD asks (F5)');
 });
 
 test('engine v1 E2-O: a check that leaves the Orba read-only asks for a restart of the app, not another replug or check', async () => {
@@ -4130,10 +4130,10 @@ test('P3 (SPEC 7 item 2): a simulated run keeps the migrated records in memory o
 });
 
 test('P3 E2 (SPEC 7 item 4): the ways back drop the setup\'s; a pending record without way and markers of kind install, load and verify are read as before', async () => {
-  assert.deepEqual(E.BACK_WAYS, ['putBack', 'stock']);
+  assert.deepEqual(E.BACK_WAYS, ['putBack', 'stock', 'heard']);
   const { createRequire } = await import('node:module');
   const { PENDING_WAYS, cleanPendingBass } = createRequire(import.meta.url)('../src/main/soundstore.js');
-  assert.deepEqual(PENDING_WAYS, ['putBack', 'stock']);
+  assert.deepEqual(PENDING_WAYS, E.BACK_WAYS, 'main takes every way the page sends');
   assert.deepEqual(cleanPendingBass({ id: ID, title: 'Bass1', before: 'Old' }), { id: ID, title: 'Bass1', before: 'Old' }, 'main\'s record: no way');
   // settings.addSoundPending as saved (it never had a way): asked again while the Orba reports that sound.
   const cid = `connect:${BOOMY}`;
@@ -6268,6 +6268,17 @@ test('Lead and Chord (R1), pure: the row state, the name check, the load words a
   assert.equal(E.remindText({ title: 'Mock2', part: 'lead', bassBefore: 'Orba 2 Lead' }), 'Mock2 is still your Lead sound. Keep it, or put Orba 2 Lead back.');
   assert.equal(E.remindText({ title: 'Mock3', part: 'chord' }, 'stock'), 'Mock3 is still your Chord sound. Keep it, or press Use the stock Chord now.');
   assert.equal(E.remindText({ title: 'Bass1', bassBefore: 'Epic' }), 'Bass1 is still your Bass sound. Keep it, or put Epic back.');
+  // F1: while HEARD is on screen (heardPending) the reminder asks its question and never names Keep, which HEARD does not
+  // show; a first load that was not answered Yes names only the way back. A Bass is never asked (asking is HEARD's only).
+  const wob = { title: 'Wob', part: 'lead', bassBefore: 'Orba 2 Lead', first: true, heard: null };
+  assert.equal(E.remindText(wob, 'putBack', true), 'Wob is still your Lead sound. Do you hear it? Press Yes, I hear it, or No.');
+  assert.equal(E.remindText({ ...wob, part: 'chord' }, 'stock', true), 'Wob is still your Chord sound. Do you hear it? Press Yes, I hear it, or No.');
+  assert.equal(E.remindText({ ...wob, heard: 'gone' }, 'putBack'), 'Wob is still your Lead sound. Put Orba 2 Lead back.');
+  assert.equal(E.remindText({ ...wob, heard: 'unclear' }, 'stock'), 'Wob is still your Lead sound. Press Use the stock Lead now.');
+  assert.equal(E.remindText({ ...wob, heard: 'yes' }, 'putBack'), 'Wob is still your Lead sound. Keep it, or put Orba 2 Lead back.');
+  for (const [ll, way, asking] of [[wob, 'putBack', true], [{ ...wob, heard: 'gone' }, 'stock', false], [{ ...wob, heard: 'unclear' }, 'putBack', false]]) {
+    assert.doesNotMatch(E.remindText(ll, way, asking), /Keep/, JSON.stringify(ll));
+  }
   // The load confirm's words, and the first-of-size line by part (a Bass keeps the words from before).
   const lw = E.loadWording(lead, { backText: 'B.', count: 9, countLoaded: false });
   assert.equal(lw.title, 'Use Mock2 as your Lead sound?');
@@ -6325,7 +6336,8 @@ test('Lead and Chord (R1), simulated Orba: a Lead row loads through 03@0029 and 
       const c = h.confirms.at(-1);
       // R3: the first sound of its part from this app (simulated Orba: nothing passed yet): its own question.
       assert.equal(c.title, `Load ${ms.manifest.title} as your ${word}? This is a first.`);
-      assert.match(bodyText(c), new RegExp(`To go back, press Put Orba 2 ${word} back\\.`), 'the stock sound of the part is the way back');
+      // The way back is named as HEARD's No button (F-B 6).
+      assert.match(bodyText(c), new RegExp(`If you do not hear it, press No\\. Put Orba 2 ${word} back\\.`), 'the stock sound of the part is the way back');
       assert.ok(bodyText(c).includes(E.notTriedLine(ms.manifest.part)), bodyText(c));
       assert.equal(h.A().job.error, null, JSON.stringify(h.A().job.error));
       const sent = t.requests.slice(n0);
@@ -6345,8 +6357,9 @@ test('Lead and Chord (R1), simulated Orba: a Lead row loads through 03@0029 and 
       assert.deepEqual([h.row(ms.id).stateKey, h.row(ms.id).state], ['bass', `Your ${word} sound now`]);
       assert.equal(h.store.get().device.state.bassName, 'Epic');
       assert.equal(h.A().lastLoad.decision, null);
-      // The close question's record names the part (main's cleaner keeps it for Lead and Chord only).
-      assert.deepEqual(h.pending.at(-1), { id: ms.id, title: ms.manifest.title, before: `Orba 2 ${word}`, way: 'putBack', part: ms.manifest.part, first: true });
+      // The close question's record names the part (main's cleaner keeps it for Lead and Chord only). HEARD is on screen
+      // (the first of its part, not answered yet): it asks for the answer (F5).
+      assert.deepEqual(h.pending.at(-1), { id: ms.id, title: ms.manifest.title, before: `Orba 2 ${word}`, way: 'heard', part: ms.manifest.part, first: true });
     }
     assert.equal(h.dev.bassLoaded.length, 0, 'no Bass load was journalled');
     // The listing: each row in its own part's folder (soundtransfer listOnOrba), both found whole.
@@ -6451,16 +6464,25 @@ test('R3 pure: PART_TRIED is pinned (no Lead or Chord sound of this app was trie
   assert.deepEqual(so.lines.slice(1), ['Nothing is loaded yet. The first Lead sound from this app is loaded in its own step, with its own warning.', 'Keep the Orba plugged in and the app open until it finishes.']);
   assert.equal(E.sendOnlyWording('Wob', plan, { part: 'chord' }).lines[1], 'Nothing is loaded yet. The first Chord sound from this app is loaded in its own step, with its own warning.');
   // The load's own question (D5).
-  const lw = E.firstLoadWording({ title: 'Wob', part: 'lead' }, { backText: 'To go back, press Put Orba 2 Lead back.' });
+  // Its last line names what the user will press on HEARD (its No button): "No. Put Orba 2 Lead back…" with a way back
+  // by name, "No. Use the stock Lead now…" with only the stock sound (and then it says the app cannot put it back by name).
+  const lw = E.firstLoadWording({ title: 'Wob', part: 'lead' }, { backText: 'To go back, press Put Orba 2 Lead back.', backKind: 'library', before: 'Orba 2 Lead' });
   assert.deepEqual(lw, { title: 'Load Wob as your Lead? This is a first.', confirmLabel: 'Load it as my Lead', lines: [
     'No Lead sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.',
     'It can make the Orba crash. If it then keeps restarting, no fix is known, and the backup on this PC cannot repair it.',
     'First every file on the Orba is checked against the copy on this PC. Do not unplug the Orba or switch it off while it loads.',
-    'To go back, press Put Orba 2 Lead back.',
-    'After it loads, play the Lead pads, also two at once, and say if you hear Wob.'] });
-  const cw = E.firstLoadWording({ title: 'Wob', part: 'chord' }, { backText: 'B.' });
-  assert.deepEqual([cw.title, cw.confirmLabel, cw.lines.at(-1)], ['Load Wob as your Chord? This is a first.', 'Load it as my Chord', 'After it loads, play the Chord pads and say if you hear chords of Wob.']);
-  for (const t of [...lw.lines, ...cw.lines, ...so.lines, lw.title]) assert.doesNotMatch(t, /octave|higher|R1[356]|test tone|first-time/i, t);
+    'After it loads, play the Lead pads, also two at once, and say if you hear Wob.',
+    'If you do not hear it, press No. Put Orba 2 Lead back.'] });
+  assert.equal(E.firstLoadWording({ title: 'Wob', part: 'lead' }, { backKind: 'mine', before: 'Zap' }).lines.at(-1), 'If you do not hear it, press No. Put Zap back.');
+  const ls = E.firstLoadWording({ title: 'Wob', part: 'lead' }, { backText: 'To go back, pick any Lead sound on the Sounds screen.', backKind: 'stock', before: 'Saw' });
+  assert.equal(ls.lines.at(-1), 'The app cannot put Saw back by name. If you do not hear it, press No. Use the stock Lead now. It loads Orba 2 Lead.');
+  assert.equal(ls.lines.filter(l => /To go back|one press/.test(l)).length, 0, 'no promise of a put back by name');
+  // No way back (the load is refused then): goBackFor's own line, as before.
+  assert.equal(E.firstLoadWording({ title: 'Wob', part: 'lead' }, { backText: 'To go back, pick any Lead sound on the Sounds screen.' }).lines.at(-1), 'To go back, pick any Lead sound on the Sounds screen.');
+  const cw = E.firstLoadWording({ title: 'Wob', part: 'chord' }, { backText: 'B.', backKind: 'stock', before: 'Pads' });
+  assert.deepEqual([cw.title, cw.confirmLabel, cw.lines.at(-2), cw.lines.at(-1)], ['Load Wob as your Chord? This is a first.', 'Load it as my Chord', 'After it loads, play the Chord pads and say if you hear chords of Wob.',
+    'The app cannot put Pads back by name. If you do not hear it, press No. Use the stock Chord now. It loads Orba 2 Chord.']);
+  for (const t of [...lw.lines, ...ls.lines, ...cw.lines, ...so.lines, lw.title]) assert.doesNotMatch(t, /octave|higher|R1[356]|test tone|first-time|real Orba/i, t);
   // sendUsesIt: a first-time part's send only sends.
   const pcLead = { source: 'app', part: 'lead', stateKey: 'pc', title: 'Wob' };
   assert.equal(E.sendUsesIt(pcLead), true);
@@ -6498,7 +6520,8 @@ const firstLadder = (box, over = {}) => ladderTransfer(box, {
   ...over,
 });
 /** The env the view gives the screens, with the engine's first-time checks (mysounds.js). */
-const firstEnvOf = h => ({ ...liveEnvOf(h), firstFor: p => !!h.api.firstFor(p), firstFailed: p => !!h.api.firstFailed(p), firstFailure: p => h.api.firstFailure(p) || null });
+const firstEnvOf = h => ({ ...liveEnvOf(h), firstFor: p => !!h.api.firstFor(p), firstFailed: p => !!h.api.firstFailed(p), firstFailure: p => h.api.firstFailure(p) || null,
+  firstBackKind: p => h.api.firstBackKind(p) || null });
 const flowScreen = h => V.screenFor(h.store.get(), { place: 'flow' }, firstEnvOf(h));
 const answered = h => h.store.set({ addSound: { ...h.A(), lastLoad: { ...h.A().lastLoad, at: Date.now() - 5000 } } });
 
@@ -6523,15 +6546,20 @@ test('R3 engine (a real Orba): a first Lead sound is only sent; FIRST loads it a
     assert.deepEqual([row.part, row.stateKey], ['lead', 'onorba']);
     assert.equal(flowScreen(h).key, 'first');
     assert.equal(h.api.whyNot('addsound.load', { id: row.id }), null, 'the stock Lead is a way back by name');
+    assert.equal(h.api.firstBackKind('lead'), 'library');
+    assert.equal(flowScreen(h).result, 'Your Lead now: Orba 2 Lead. After the load, one press puts it back.');
     // FIRST's confirm, then the load; the pending record says it is the first of its part.
     assert.equal(await h.run('addsound.load', { id: row.id }), true);
     const c = h.confirms.at(-1);
     assert.deepEqual([c.title, c.confirmLabel, c.cancelLabel], ['Load Wob as your Lead? This is a first.', 'Load it as my Lead', 'Not now']);
-    assert.ok(bodyText(c).includes('To go back, press Put Orba 2 Lead back.'), bodyText(c));
+    assert.ok(bodyText(c).includes('If you do not hear it, press No. Put Orba 2 Lead back.'), bodyText(c));
+    assert.ok(!bodyText(c).includes('To go back, press'), 'the confirm names the button HEARD will show');
     assert.ok(bodyText(c).includes('After it loads, play the Lead pads, also two at once, and say if you hear Wob.'));
     assert.deepEqual(box.calls.at(-1), ['load', `${row.id}.artipreset`, 'lead']);
     assert.deepEqual([h.A().lastLoad.first, h.A().lastLoad.heard], [true, null]);
     assert.equal(h.pending.at(-1).first, true);
+    // F5: while HEARD is on screen the close question asks for the answer.
+    assert.equal(h.pending.at(-1).way, 'heard');
     assert.ok(h.statuses.includes('Wob is your Lead sound now. Play the Lead pads, then say if you hear Wob.'), h.statuses.slice(-3).join(' | '));
     assert.equal(flowScreen(h).key, 'heard-wait');
     // Yes waits a moment, as Keep does; Keep waits for the answer.
@@ -6544,6 +6572,7 @@ test('R3 engine (a real Orba): a first Lead sound is only sent; FIRST loads it a
     assert.equal(flowScreen(h).key, 'heard');
     assert.equal(await h.run('addsound.heardYes'), true);
     assert.equal(h.A().lastLoad.heard, 'yes');
+    assert.equal(h.pending.at(-1).way, 'putBack', 'after the answer: the way back on screen (DECIDE)');
     // A real Orba: the pass is stored (settings.partFirstLoads), with the sound it was.
     const rec = h.store.get().settings.partFirstLoads.lead;
     assert.match(rec.passedAt, /^\d{4}-\d\d-\d\dT/);
@@ -6591,6 +6620,9 @@ test('R3 engine: No marks the row and the Lead, then puts the old Lead back afte
     h.store.set({ settings: { ...h.store.get().settings, orbaFiles: { version: SEEN_VERSION, at: '2026-12-14T10:00:00.000Z', parts: { drum: [], bass: [], lead: [], chord: [OWN_PARTS.chord.stockFile] } } } });
     await settle();
     assert.equal(h.api.whyNot('addsound.load', { id: PC.id }), null);
+    // F2: only the stock Chord is a way back: FIRST says so, never that one press puts Mystery back.
+    assert.equal(h.api.firstBackKind('chord'), 'stock');
+    assert.equal(flowScreen(h).result, 'Your Chord now: Mystery. The app cannot put it back by name. After the load, one press loads the stock Orba 2 Chord.');
     // The Lead: loaded, then No.
     await h.run('addsound.select', { id: PL.id });
     assert.equal(await h.run('addsound.load', { id: PL.id }), true);
@@ -6610,6 +6642,26 @@ test('R3 engine: No marks the row and the Lead, then puts the old Lead back afte
     assert.deepEqual([rec.failedWhy, rec.title, rec.presetName, rec.passedAt], ['notHeard', 'Mock2', `${PL.id}.artipreset`, null]);
     assert.deepEqual(h.api.firstFailure('lead'), { title: 'Mock2', why: 'notHeard' });
     assert.equal(h.api.firstFor('lead'), true, 'the first-time step stays on (no hard lock)');
+  } finally { h.done(); }
+});
+
+test('F2 and the confirm (F-B 6): with only the stock Chord as the way back, the confirm says so and names the No that HEARD shows', async () => {
+  const box = { calls: [] }, loads = [];
+  const h = await unlocked(box, { transfer: firstLadder(box), actionsExtra: partLoadFake(loads), sounds: [partRow(PC, ON)] });
+  try {
+    setPartName(h.store, 'chord', 'Mystery');
+    h.store.set({ settings: { ...h.store.get().settings, orbaFiles: { version: SEEN_VERSION, at: '2026-12-14T10:00:00.000Z', parts: { drum: [], bass: [], lead: [], chord: [OWN_PARTS.chord.stockFile] } } } });
+    await settle();
+    assert.equal(h.api.firstBackKind('chord'), 'stock');
+    await h.run('addsound.select', { id: PC.id });
+    assert.equal(await h.run('addsound.load', { id: PC.id }), true);
+    const c = h.confirms.at(-1);
+    assert.equal(c.title, 'Load Mock3 as your Chord? This is a first.');
+    assert.ok(bodyText(c).includes('The app cannot put Mystery back by name. If you do not hear it, press No. Use the stock Chord now. It loads Orba 2 Chord.'), bodyText(c));
+    assert.doesNotMatch(bodyText(c), /To go back|one press|pick any Chord sound/);
+    const hw = flowScreen(h);
+    assert.equal(hw.id, 'heard');
+    assert.equal(hw.spots.ans0.label, 'No. Use the stock Chord now…', 'the button the confirm named');
   } finally { h.done(); }
 });
 
@@ -6649,6 +6701,45 @@ test('R3 engine: No with its put back cancelled leaves DECIDE without Keep; the 
     assert.equal(h.api.firstFor('chord'), true);
     assert.equal(flowScreen(h).id, 'decide', 'no question about a load the Orba went away from');
     assert.equal(h.api.whyNot('addsound.heardYes'), 'There is no new sound to answer about.');
+    // heard-gone-keep: its row is unclear (a restart never asks again as if it were clean), and Keep is never offered:
+    // DECIDE hides it and says why; the way back stays. Also once the Orba is back, still naming Mock3.
+    assert.match(h.row(PC.id).unclearAt || '', /^\d{4}-\d\d-\d\dT/);
+    assert.equal(h.row(PC.id).failedAt, null, 'unclear, never failed');
+    for (const back of [false, true]) {
+      if (back) { h.dev.emit('status', 'ready'); await settle(); }
+      const g = flowScreen(h);
+      assert.equal(g.id, 'decide', `back ${back}`);
+      assert.equal(g.spots.ans1, null, `back ${back}: Keep is hidden`);
+      assert.equal(g.spots.ans0?.id, 'addsound.putBack', `back ${back}: the way back stays`);
+      assert.equal(g.result, 'Your Orba went away while you tried Mock3. It is not known if Mock3 plays, so keeping it is not offered.');
+      assert.equal(g.resultCls, 'warn');
+      assert.doesNotMatch(`${g.text} ${g.escSay}`, /keep it|keep Mock3/i, g.text);
+      assert.equal(h.api.whyNot('addsound.keep'), 'Your Orba went away while you tried Mock3. Put Orba 2 Chord back first.');
+      const n = h.confirms.length;
+      await h.run('addsound.keep');
+      assert.equal(h.confirms.length, n, 'a Keep press is refused before any question');
+      assert.equal(h.A().lastLoad.decision, null);
+    }
+    assert.ok(!h.statuses.some(t => /stays your Chord sound/.test(t)), 'never kept');
+  } finally { h.done(); }
+});
+
+test('F1: the one spoken reminder while HEARD waits asks its question and never names Keep, which HEARD does not show', async t => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.parse('2026-12-14T10:00:00.000Z') });
+  const box = { calls: [] };
+  const h = box.h = await engineHarness({ sounds: [partRow(PL, ON)], transfer: firstLadder(box), settings: {} });
+  try {
+    setPartName(h.store, 'lead', 'Orba 2 Lead');
+    await settle();
+    await h.run('addsound.select', { id: PL.id });
+    assert.equal(await h.run('addsound.load', { id: PL.id }), true);
+    assert.equal(flowScreen(h).id, 'heard');
+    t.mock.timers.tick(E.REMIND_MS + 60000);
+    await settle();
+    const said = h.statusLog.filter(x => x.opts?.speak === 'now').map(x => [x.t, x.level]);
+    assert.deepEqual(said, [['Mock2 is still your Lead sound. Do you hear it? Press Yes, I hear it, or No.', 'warn']]);
+    assert.equal(h.A().lastLoad.reminded, true, 'once');
+    assert.equal(flowScreen(h).id, 'heard', 'the reminder answers nothing');
   } finally { h.done(); }
 });
 
@@ -6674,15 +6765,48 @@ test('R3 engine: Yes on the simulated Orba passes the part for this app run only
     const sc = flowScreen(r);
     assert.deepEqual([sc.id, sc.result], ['heard', 'The app was closed before you answered.']);
   } finally { r.done(); }
-  // One that did not work, or a part that passed: DECIDE, never the question.
-  for (const [o, settings] of [[{ failedAt: '2026-12-14T09:01:00.000Z', failedWhy: 'error' }, {}], [{}, { partFirstLoads: { lead: { passedAt: '2026-12-01T10:00:00.000Z' } } }]]) {
+  // One that did not work, or a part that passed: DECIDE, never the question. One that did not work is still the first
+  // load of its part, with no Yes: never kept (unclear-first-skips-heard).
+  for (const [o, settings, mark] of [[{ failedAt: '2026-12-14T09:01:00.000Z', failedWhy: 'error' }, {}, [true, 'unclear']],
+    [{}, { partFirstLoads: { lead: { passedAt: '2026-12-01T10:00:00.000Z' } } }, [undefined, undefined]]]) {
     const q = await engineHarness({ sounds: [partRow(PL, { ...LOADED, ...o })], flags: {}, settings, actionsExtra: (_a, store) => setPartName(store, 'lead', 'Mock2') });
     try {
       await settle(20);
-      assert.equal(q.A().lastLoad?.first, undefined, JSON.stringify(o));
+      assert.deepEqual([q.A().lastLoad?.first, q.A().lastLoad?.heard], mark, JSON.stringify(o));
       assert.equal(flowScreen(q).id, 'decide');
+      if (mark[0]) { assert.equal(flowScreen(q).spots.ans1, null, 'Keep is hidden'); assert.equal(q.api.whyNot('addsound.keep'), E.KEEP_FAILED_TEXT); }
+      else assert.equal(q.api.whyNot('addsound.keep'), null, 'a part that passed: Keep as before');
     } finally { q.done(); }
   }
+  // heard-gone-keep, unclear-first-skips-heard: the part's record names this sound as one that did not pass, at or after
+  // its last clean load (the Orba went away while HEARD waited, the load did not end clean): no HEARD again, and Keep
+  // stays refused after the restart, also when the row's own mark was lost. A later Yes is never asked for it.
+  const REC = (why, at = '2026-12-14T09:05:00.000Z') => ({ partFirstLoads: { lead: { failedAt: at, failedWhy: why, title: 'Mock2', presetName: `${PL.id}.artipreset` } } });
+  for (const [o, settings, heard, result] of [
+    [{ unclearAt: '2026-12-14T09:05:00.000Z' }, REC('gone'), 'gone', 'Your Orba went away while you tried Mock2. It is not known if Mock2 plays, so keeping it is not offered.'],
+    [{}, REC('gone'), 'gone', 'Your Orba went away while you tried Mock2. It is not known if Mock2 plays, so keeping it is not offered.'],
+    [{ unclearAt: '2026-12-14T09:00:00.000Z' }, REC('noAnswer', '2026-12-14T09:00:00.000Z'), 'unclear', 'It is not known if Mock2 plays, so keeping it is not offered.'],
+  ]) {
+    const q = await engineHarness({ sounds: [partRow(PL, { ...LOADED, ...o })], flags: {}, settings, actionsExtra: (_a, store) => setPartName(store, 'lead', 'Mock2') });
+    try {
+      await settle(20);
+      const what = JSON.stringify([o, heard]);
+      assert.deepEqual([q.A().lastLoad?.first, q.A().lastLoad?.heard, q.A().lastLoad?.restored], [true, heard, true], what);
+      const sc = flowScreen(q);
+      assert.deepEqual([sc.id, sc.spots.ans1, sc.result], ['decide', null, result], what);
+      assert.match(q.api.whyNot('addsound.keep'), heard === 'gone' ? /^Your Orba went away while you tried Mock2\. Put Orba 2 Lead back first\.$/ : /^It is not known if Mock2 plays/, what);
+      assert.equal(q.api.whyNot('addsound.heardYes'), 'There is no new sound to answer about.', what);
+      assert.equal(q.pending.at(-1)?.way, 'putBack', `${what}: the close question names the way back, not the question`);
+    } finally { q.done(); }
+  }
+  // A failure of this sound older than its last clean load (a later Try again loaded it clean): HEARD again.
+  const later = await engineHarness({ sounds: [partRow(PL, LOADED)], flags: {}, settings: REC('noAnswer', '2026-12-14T08:00:00.000Z'), actionsExtra: (_a, store) => setPartName(store, 'lead', 'Mock2') });
+  try {
+    await settle(20);
+    assert.deepEqual([later.A().lastLoad?.first, later.A().lastLoad?.heard], [true, null]);
+    assert.equal(flowScreen(later).id, 'heard');
+    assert.equal(later.pending.at(-1)?.way, 'heard');
+  } finally { later.done(); }
   // A Lead marked 'mismatch' that the Orba now names: the row's mark goes, the part is not passed. A Bass row keeps its mark.
   const MISMATCH = { failedAt: '2026-12-14T09:02:00.000Z', failedWhy: 'mismatch' };
   const m = await engineHarness({ sounds: [partRow(PL, { ...ON, ...MISMATCH }), savedSound({ ...ON, ...MISMATCH })], flags: {}, settings: {} });

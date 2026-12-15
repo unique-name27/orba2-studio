@@ -652,8 +652,15 @@ test('P4b2a marks (SPEC 6.5 D3/D4, plan 2.2): removedAt and removeStartedAt read
 test('E2-N cleanPendingBass: the way back on screen is one of two (P1: the setup\'s two are gone), or left out (Put <before> back)', () => {
   const id = `Bassy_${hex('a')}`;
   const { PENDING_WAYS } = require('../src/main/soundstore.js');
-  assert.deepEqual(PENDING_WAYS, ['putBack', 'stock']);
-  for (const way of PENDING_WAYS) assert.deepEqual(cleanPendingBass({ id, title: 'Bassy', before: 'Old', way }), { id, title: 'Bassy', before: 'Old', way });
+  assert.deepEqual(PENDING_WAYS, ['putBack', 'stock', 'heard']);
+  for (const way of ['putBack', 'stock']) assert.deepEqual(cleanPendingBass({ id, title: 'Bassy', before: 'Old', way }), { id, title: 'Bassy', before: 'Old', way });
+  // F5: 'heard' (HEARD asks whether the user hears the first sound of a part) only with first, never for a Bass.
+  const wob = `Wob_${hex('b')}`;
+  assert.deepEqual(cleanPendingBass({ id: wob, title: 'Wob', before: 'Orba 2 Lead', way: 'heard', part: 'lead', first: true }),
+    { id: wob, title: 'Wob', before: 'Orba 2 Lead', way: 'heard', part: 'lead', first: true });
+  for (const bad of [{ id, title: 'Bassy', before: 'Old', way: 'heard' }, { id: wob, title: 'Wob', before: 'Orba 2 Lead', way: 'heard', part: 'lead' }]) {
+    assert.throws(() => cleanPendingBass(bad), refused(/^refused: the pending Bass way back/), JSON.stringify(bad));
+  }
   assert.deepEqual(cleanPendingBass({ id, title: 'Bassy', before: 'Old', way: null }), { id, title: 'Bassy', before: 'Old' });
   for (const way of ['other', 'PutBack', 5, {}, ['stock'], '__proto__', '', 'firstTime', 'answerFirst']) {
     assert.throws(() => cleanPendingBass({ id, title: 'Bassy', before: 'Old', way }), refused(/^refused: the pending Bass way back/), JSON.stringify(way));
@@ -722,7 +729,7 @@ test('main.js and preload.js: the v1 handlers are main-window only; the close qu
   assert.match(main, /message: busyQuestion\(busyText\)/);
   // P1 (B2): the close question's way back is Put back or the stock Bass only (no setup step).
   const ways = /\nconst BACK_WAY_DETAIL = Object\.freeze\(\{\n([\s\S]*?)\n\}\);/.exec(main)[1];
-  assert.deepEqual([...ways.matchAll(/^ {2}(\w+): /gm)].map(m => m[1]), ['putBack', 'stock']);
+  assert.deepEqual([...ways.matchAll(/^ {2}(\w+): /gm)].map(m => m[1]), ['putBack', 'stock', 'heard']);
   assert.doesNotMatch(main.replace(/^\s*\/\/.*$/gm, '').replace(/\s\/\/ .*$/gm, ''), /Add sound screen|First time|Setup \d/, 'no user text names them (comments aside)');
 });
 

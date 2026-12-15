@@ -261,14 +261,16 @@ const isReloadKey = input => (input.control || input.meta) && !input.alt
 // Enter and Esc) shows the page's Put back button; "Close, and decide next time" closes, and the next
 // start asks again (the sound is still its part's sound and was never kept). A reloaded or crashed page sends
 // it again on start, so both clear it. `way` is the way back the page shows now, so the detail names
-// the button that is really on screen (soundstore.PENDING_WAYS; left out: Put <before> back). `part` names
-// the part (left out: the Bass); `first` adds that it is the first sound of that part from this app.
+// the button that is really on screen (soundstore.PENDING_WAYS; left out: Put <before> back); 'heard': the page asks
+// whether the user hears the first sound of a part from this app (Yes, I hear it, or No). `part` names the part (left
+// out: the Bass); `first` adds that it is the first sound of that part from this app.
 let pendingBass = null;
 let askingBass = false;
 const partWord = p => (Object.hasOwn(soundstore.PART_WORDS, p.part ?? '') ? soundstore.PART_WORDS[p.part] : 'Bass');
 const BACK_WAY_DETAIL = Object.freeze({
   putBack: p => `To put ${p.before} back, go back to the app and press Put ${p.before} back.`,
   stock: p => `To change it, go back to the app and press Use the stock ${partWord(p)} now.`,
+  heard: p => `Go back to the app and answer: do you hear ${p.title}? Press Yes, I hear it, or No.`,
 });
 const bassQuestion = p => ({
   type: 'warning', title: 'Orba 2 Studio',

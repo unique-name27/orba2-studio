@@ -70,6 +70,12 @@ export const TRY_AGAIN_ONLY = 'Only a sound that did not work can be tried again
 export const tryAgainLine = title => `${title} did not work last time. Load it again only while you are at your Orba. If the Orba keeps restarting, see Help.`;
 /** A3: DECIDE hides Keep for a load that did not work, and says this. */
 export const KEEP_FAILED_TEXT = 'It did not work, so keeping it is not offered.';
+/**
+ * The first sound of a part from this app is kept only after "Yes, I hear it". A first load that was not answered Yes
+ * (the Orba went away while HEARD waited, the load did not end clean, the app was closed): Keep is hidden, and these say why.
+ */
+export const firstGoneText = title => `Your Orba went away while you tried ${title}.`;
+export const firstNoKeepText = title => `It is not known if ${title} plays, so keeping it is not offered.`;
 /** The listing's sentence for a sound it found nothing of, with the same version (SPEC 4.3). */
 export const notFoundNowText = title => `${title} was not found: it is now On this PC only.`;
 /** A load refused because files of the sound are not (all) on the Orba (install.js verifyUserPresetOnOrba). */
@@ -184,16 +190,25 @@ export const RECOVERY_TEXT = Object.freeze({
 const RECOVERY_WAIT_MS = 10000;
 /** The actions a recovery step's next press runs. */
 export const NEXT_ID = Object.freeze({ check: 'addsound.check', resume: 'addsound.resume', putBack: 'addsound.putBack', keep: 'addsound.keep', stock: 'addsound.stockNow', listSound: 'addsound.listSound' });
-/** The way back from an undecided load that is on screen now (N): the close question names the same button. */
-export const BACK_WAYS = Object.freeze(['putBack', 'stock']);
+/**
+ * The way back from an undecided load that is on screen now (N): the close question names the same button. 'heard':
+ * HEARD is on screen (the first sound of a part from this app, not answered yet): the close question asks for the answer.
+ */
+export const BACK_WAYS = Object.freeze(['putBack', 'stock', 'heard']);
 /** "Go back to the app" (R): the button each way back is, so the focus lands on the one the close question named. */
 export const BACK_TARGET = Object.freeze({ stock: 'addsound.stockNow', putBack: 'addsound.putBack' });
 /** The one-shot focus target for "Go back to the app": by the way back on screen, else Put back. */
 export const focusTargetFor = way => BACK_TARGET[way] || BACK_TARGET.putBack;
-/** The one spoken reminder after 45 minutes while a load is undecided: it names the way back on screen (R). */
-export function remindText(ll = {}, way = null) {
+/**
+ * The one spoken reminder after 45 minutes while a load is undecided: it names the way back on screen (R). asking:
+ * HEARD is on screen (heardPending): it asks the question, as HEARD does, and never names Keep, which HEARD does not
+ * show. The first sound of a part that was not answered Yes is never kept: only the way back is named.
+ */
+export function remindText(ll = {}, way = null, asking = false) {
   const w = wordOf(ll?.part);
   const now = `${ll.title} is still your ${w} sound.`;
+  if (asking) return `${now} Do you hear it? Press Yes, I hear it, or No.`;
+  if (ll.first === true && ll.heard !== 'yes') return way === 'stock' ? `${now} Press Use the stock ${w} now.` : `${now} Put ${ll.bassBefore || `your old ${w}`} back.`;
   if (way === 'stock') return `${now} Keep it, or press Use the stock ${w} now.`;
   return `${now} Keep it, or put ${ll.bassBefore || `your old ${w}`} back.`;
 }
@@ -819,6 +834,11 @@ function nextAction(s) {
   if (undecidedNow(s)) {
     const w = wordOf(partOf(ll));
     if (heardPending(s)) return `press Yes, I hear it, or No. Do you hear ${ll.title}?`;
+    // The first sound of a part that was not answered Yes is never kept (keepBlocker): only the way back.
+    if (ll.first === true && ll.heard !== 'yes') {
+      if (a.backWay === 'stock') return `press Use the stock ${w} now.`;
+      return ll.bassBefore && ll.backKind ? `press Put ${ll.bassBefore} back.` : `pick another ${w} sound on the Sounds screen.`;
+    }
     if (a.backWay === 'stock') return `press Keep ${ll.title}, or Use the stock ${w} now.`;
     return ll.bassBefore && ll.backKind ? `press Keep ${ll.title}, or Put ${ll.bassBefore} back.` : `press Keep ${ll.title}, or pick another ${w} sound on the Sounds screen.`;
   }
@@ -1532,8 +1552,22 @@ export function sendOnlyWording(title, plan, { part = 'bass', bytesPerMs = null 
     confirmLabel: 'Send it',
   };
 }
-/** FIRST's confirm (DESIGN D5): the load of the first sound of a part from this app. backText: goBackFor's line. */
-export function firstLoadWording(row, { backText = '', part = partOf(row) } = {}) {
+/**
+ * What HEARD's No will say after the first load of a part's sound (its button "No. Put {before} back…" or "No. Use the
+ * stock Lead now…"), from the way back before the load (firstBackKind): 'mine' or 'library' (put back by name), 'stock'
+ * (the stock sound of the part on the Orba's last list). null: none (the load is refused then): backText, as before.
+ */
+export function firstBackLine(kind, { before = '', part = 'bass', backText = '' } = {}) {
+  const p = partOrBass(part), w = wordOf(p);
+  if ((kind === 'mine' || kind === 'library') && before) return `If you do not hear it, press No. Put ${before} back.`;
+  if (kind === 'stock') return `The app cannot put ${before || `your ${w}`} back by name. If you do not hear it, press No. Use the stock ${w} now. It loads ${OWN_PARTS[p].stockName}.`;
+  return backText;
+}
+/**
+ * FIRST's confirm (DESIGN D5): the load of the first sound of a part from this app. backKind and before: the way back
+ * (firstBackLine names the button HEARD's No will have); backText: goBackFor's line, for no way back.
+ */
+export function firstLoadWording(row, { backText = '', backKind = null, before = '', part = partOf(row) } = {}) {
   const p = partOrBass(part), w = wordOf(p), t = row.title;
   return {
     title: `Load ${t} as your ${w}? This is a first.`,
@@ -1541,8 +1575,8 @@ export function firstLoadWording(row, { backText = '', part = partOf(row) } = {}
       notTriedLine(p),
       'It can make the Orba crash. If it then keeps restarting, no fix is known, and the backup on this PC cannot repair it.',
       'First every file on the Orba is checked against the copy on this PC. Do not unplug the Orba or switch it off while it loads.',
-      backText,
       p === 'chord' ? `After it loads, play the Chord pads and say if you hear chords of ${t}.` : `After it loads, play the ${w} pads, also two at once, and say if you hear ${t}.`,
+      firstBackLine(backKind, { before, part: p, backText }),
     ].filter(Boolean),
     confirmLabel: `Load it as my ${w}`,
   };
@@ -2990,10 +3024,20 @@ export default {
     function firstWayWhy(part, s = store.get()) {
       const p = partOrBass(part);
       if (!firstFor(p)) return null;
-      if (goBackFor(nameNow(s.device?.state, p) || '', p).kind) return null;
-      const stockFile = OWN_PARTS[p].stockFile.toLowerCase();
-      if ((validOrbaFiles()?.parts?.[p] || []).some(f => f.toLowerCase() === stockFile)) return null;
-      return firstWayText(p);
+      return firstBackKind(p, s) ? null : firstWayText(p);
+    }
+    /** The stock sound of the part is on the Orba's last list (the way back "Use the stock Lead now"). */
+    const stockListed = p => {
+      const stockFile = OWN_PARTS[partOrBass(p)].stockFile.toLowerCase();
+      return (validOrbaFiles()?.parts?.[partOrBass(p)] || []).some(f => f.toLowerCase() === stockFile);
+    };
+    /**
+     * The way back a load of the part has now (FIRST's result line, its confirm: F2): 'mine' or 'library' (the part's
+     * sound now, put back by name), 'stock' (only the stock sound of the part on the Orba's last list), or null (none).
+     */
+    function firstBackKind(part, s = store.get()) {
+      const p = partOrBass(part);
+      return goBackFor(nameNow(s.device?.state, p) || '', p).kind || (stockListed(p) ? 'stock' : null);
     }
 
     /**
@@ -3079,7 +3123,8 @@ export default {
           setA({ lastLoad: { ...prevLl, backRefused: [pe0.text, `Use the stock ${word} now.`].join(' ') } });
         } else if (assignSent && mode === 'user') {
           // The assign went out but the answer was not clear: the new sound may be the Bass now (undecided).
-          setA({ lastLoad: { id: row.id, title, ...partField, bassBefore: before, backKind: back.kind, backRef: back.ref, decision: null, at: Date.now(), unclear: true } });
+          // The first sound of a part keeps that it is one, with an answer that is not Yes: no HEARD, and never kept.
+          setA({ lastLoad: { id: row.id, title, ...partField, ...(first ? { first: true, heard: 'unclear' } : {}), bassBefore: before, backKind: back.kind, backRef: back.ref, decision: null, at: Date.now(), unclear: true } });
         }
         setBusy(null);
         keepAwake(false);
@@ -3145,7 +3190,7 @@ export default {
       const n = plan.wavs.length;
       // DESIGN D2: the first sound of a part from this app has its own question (also for Try again). Its way back was
       // asked by the blocker above (firstWayWhy), and is asked again after the confirm.
-      const w = row.source === 'app' && firstFor(part) ? firstLoadWording(row, { backText: back.text, part })
+      const w = row.source === 'app' && firstFor(part) ? firstLoadWording(row, { backText: back.text, backKind: back.kind || (stockListed(part) ? 'stock' : null), before, part })
         : loadWording(row, { backText: back.text, count: n, countLoaded: countLoaded(expectedVersion(), n, part), part });
       const ok = await confirmHere({ title: w.title, lines: again ? [tryAgainLine(row.title), ...w.lines] : w.lines, confirmLabel: w.confirmLabel, cancelLabel: 'Not now', safety: true });
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
@@ -3270,9 +3315,19 @@ export default {
       // A3: a load that did not work is never kept (DECIDE hides Keep and says this).
       const r = ll.id ? (s.addSound?.mySounds || []).find(x => x.id === ll.id) : null;
       if (r && ['failed', 'failedbass'].includes(r.stateKey)) return KEEP_FAILED_TEXT;
-      // HEARD: the first sound of a part is kept only after the user said whether they hear it.
-      if (ll.first === true && ll.heard == null) return `First say if you hear ${ll.title}.`;
+      // HEARD: the first sound of a part is kept only after the user answered Yes, I hear it (also after a restart).
+      if (ll.first === true && ll.heard !== 'yes') {
+        if (ll.heard == null) return `First say if you hear ${ll.title}.`;
+        if (ll.heard === 'gone') return `${firstGoneText(ll.title)} ${backFirstText(s, ll)}`;
+        return firstNoKeepText(ll.title);
+      }
       return null;
+    }
+    /** The way back on screen, as "do it first" (the Orba went away while HEARD waited). */
+    function backFirstText(s, ll) {
+      const w = wordOf(partOf(ll));
+      if (wayNow(s) === 'stock') return `Use the stock ${w} first.`;
+      return ll.bassBefore && ll.backKind ? `Put ${ll.bassBefore} back first.` : `Pick another ${w} sound on the Sounds screen first.`;
     }
     const keepWait = ll => inBurst() || Date.now() - (Number(ll?.at) || 0) < KEEP_WAIT_MS;
     async function keep() {
@@ -3346,12 +3401,19 @@ export default {
       ui.status(`${ll.title} did not work. ${putBackBlocker(s)}`, 'warn');
       return false;
     }
-    /** DESIGN D2.9: the Orba went away while HEARD waited: that first load of the part did not pass (no pass without Yes). */
+    /**
+     * DESIGN D2.9: the Orba went away while HEARD waited: that first load of the part did not pass (no pass without Yes).
+     * Keep is refused for it from now on (keepBlocker). Its row gets the unclear mark, and the part's record names this
+     * sound, so a restart never asks HEARD again as if the load were clean, and never offers Keep (checkStartUndecided).
+     */
     function noteHeardGone() {
       const ll = A()?.lastLoad;
       if (!undecided(ll) || ll.first !== true || ll.heard != null) return;
+      const at = iso();
       setA({ lastLoad: { ...ll, heard: 'gone' } });
-      markFirst(partOf(ll), { failedAt: iso(), failedWhy: 'gone', title: ll.title, presetName: presetOfId(ll.id) });
+      markFirst(partOf(ll), { failedAt: at, failedWhy: 'gone', title: ll.title, presetName: presetOfId(ll.id) });
+      const row = rowById(ll.id);
+      if (row) recordFor(row, { unclearAt: at }).then(() => refreshList()).catch(e => log(`record: ${e?.message || e}`));
       syncPending();
     }
 
@@ -3477,12 +3539,17 @@ export default {
     // back that is on screen (N), and is sent only while the Orba reports the new sound or its name is
     // not known (L). Sent again whenever it changes (derive calls this: battery, latch, first-time state).
     let pendingSent = 'null';
+    /**
+     * F5: the way the close question names: 'heard' while HEARD is on screen (its answer: Yes, I hear it, or No), else
+     * the way back on screen (N). "Go back to the app" then focuses Main (Say what to do): HEARD has no Put back.
+     */
+    const pendingWay = (s = store.get()) => (heardPending(s) ? 'heard' : wayNow(s) || 'putBack');
     function syncPending() {
       const s = store.get(), ll = s.addSound?.lastLoad;
       const bn = knownBass(s, partOf(ll));
       // The record names the part and the first time only for a Lead or Chord sound (main's cleaner; B6).
       const want = undecided(ll) && ll.bassBefore && !(bn && norm(bn) !== norm(ll.title))
-        ? { id: ll.id ?? null, title: String(ll.title).slice(0, 60), before: String(ll.bassBefore).slice(0, 60), way: wayNow(s) || 'putBack', ...partFirstOf(ll) } : null;
+        ? { id: ll.id ?? null, title: String(ll.title).slice(0, 60), before: String(ll.bassBefore).slice(0, 60), way: pendingWay(s), ...partFirstOf(ll) } : null;
       keepPendingRecord(ll);
       const key = JSON.stringify(want);
       if (key === pendingSent) return;
@@ -3495,7 +3562,7 @@ export default {
         // in mode 'mine', where DECIDE covers every place) is shown only when it is not the screen already
         // (a new mount would drop the focus).
         const s = store.get();
-        focusTarget = focusTargetFor(wayNow(s));
+        focusTarget = focusTargetFor(pendingWay(s));
         if (!mineShown(s)) { try { ctx.showSounds?.('mine'); } catch (e) { log(`show put back: ${e?.message || e}`); } }
         setA({ focusSeq: (A().focusSeq || 0) + 1 });
       });
@@ -3535,11 +3602,20 @@ export default {
       }
       const kind = row.bassBefore ? backKindOf(row.backRef) : null;
       const part = partOf(row);
-      // DESIGN D2: the first sound of its part, loaded clean (loadedAt) and not answered about before the close: HEARD
-      // again (a load that was cut off, unclear or marked as not working is never asked about: DECIDE).
-      const heardAgain = row.source === 'app' && !cut && firstFor(part) && !!row.loadedAt && !row.unclearAt && !row.failedAt;
+      // DESIGN D2: the first sound of its part from this app (never a Bass). Its part's record names this sound as one
+      // that did not pass, at or after its last clean load (the Orba went away while HEARD waited, the load did not end
+      // clean): that load is not asked about again, and is never kept.
+      const firstHere = row.source === 'app' && firstFor(part);
+      const rec = firstHere ? partFirstLoads()[part] : null;
+      const failedHere = !!rec?.failedAt && rec.presetName === presetOfId(row.id)
+        && !(Date.parse(row.loadedAt) > Date.parse(rec.failedAt));
+      // Loaded clean (loadedAt) and not answered about before the close: HEARD again. A load that was cut off, unclear,
+      // marked as not working, or failed by its part's record is never asked about (DECIDE), and never kept (keepBlocker:
+      // heard is not 'yes').
+      const heardAgain = firstHere && !cut && !failedHere && !!row.loadedAt && !row.unclearAt && !row.failedAt;
+      const firstMark = !firstHere ? {} : heardAgain ? { first: true, heard: null } : { first: true, heard: failedHere && rec.failedWhy === 'gone' ? 'gone' : 'unclear' };
       // cut (F8): DECIDE says the app was closed while it loaded, never that the Orba did not answer.
-      setA({ lastLoad: { id: row.id, title: row.title, ...(part === 'bass' ? {} : { part }), ...(heardAgain ? { first: true, heard: null } : {}), bassBefore: row.bassBefore || '', backKind: kind, backRef: kind ? row.backRef : null, decision: null, at: 0, restored: true, ...(cut ? { unclear: true, cut: true } : {}) } });
+      setA({ lastLoad: { id: row.id, title: row.title, ...(part === 'bass' ? {} : { part }), ...firstMark, bassBefore: row.bassBefore || '', backKind: kind, backRef: kind ? row.backRef : null, decision: null, at: 0, restored: true, ...(cut ? { unclear: true, cut: true } : {}) } });
       syncPending();
       log(`start: ${row.title} is the ${wordOf(part)} sound and was not kept${cut ? ' (the app was closed while it loaded)' : ''}; undecided again`);
     }
@@ -3556,7 +3632,8 @@ export default {
       if (bn && norm(bn) !== norm(ll.title)) return;
       setA({ lastLoad: { ...ll, reminded: true } });
       // R: it names the way back on screen.
-      ui.status(remindText(ll, wayNow()), 'warn', { speak: 'now' });
+      // F1: while HEARD is on screen it asks the question (HEARD shows no Keep).
+      ui.status(remindText(ll, wayNow(), heardPending(store.get())), 'warn', { speak: 'now' });
     }, 60000);
     remindTimer?.unref?.();
 
@@ -4760,6 +4837,8 @@ export default {
       tabPart: () => { try { return ctx.engines.library?.browse?.()?.part ?? null; } catch { return null; } },
       /** DESIGN D: the first-time step applies to this part (PART, SEND, FIRST); its last first load did not work; that failure. */
       firstFor, firstFailed: part => !!firstFailure(part), firstFailure,
+      /** F2: the way back a load of the part has now: 'mine', 'library', 'stock' (only the stock sound), or null (FIRST's result line). */
+      firstBackKind: part => firstBackKind(part),
       /** A looper take, scene, replay or port check that is running now (plain text), or null. */
       sideBusy: () => sidePreflight(env()),
       // --- songs --- The Songs screen's one read of the Orba's song (soundtransfer.js readSavedSong): the listing's
