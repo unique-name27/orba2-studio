@@ -1,0 +1,71 @@
+/* Pads screen (views/pads.js): loaded after look.css. Square and flat like the rest: hairlines, no shadows,
+   no rounded corners (look.css forces them square too), one amber signal for a hit. One step at a time:
+   the step fills the content area, the main button sits bottom right in the same place on every step,
+   and only the list (or the body at a small window) scrolls. */
+#main > .view.pd-view { height: 100%; }
+#main .pd { height: 100%; min-height: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: 10px; }
+#main .pd-head .h1 { margin: 0 0 2px; overflow-wrap: anywhere; }
+#main .pd-head .sub { margin: 0; }
+#main .pd-body { min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: var(--gap); padding: 2px; }
+#main .pd-body-list { overflow: hidden; }
+#main .pd-foot { display: flex; align-items: center; gap: var(--gap); border-top: 1px solid var(--line); padding-top: 10px; min-width: 0; }
+#main .pd-left { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: var(--gap); }
+#main .pd-main { flex: none; min-width: 240px; }
+#main p.pd-main { min-width: 0; margin: 0; }
+#main .pd-hint { margin: 0; color: var(--text-2); font-size: 15px; line-height: 1.3; min-width: 0; }
+#main .pd-note { margin: 0; color: var(--text-2); }
+#main .pd-note.warn { color: var(--warn); }
+#main .pd-text { margin: 0; color: var(--text-2); max-width: 70ch; }
+
+/* the 8 pads: 4 across, 2 down (2 across in a narrow window) */
+#main .pd-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+#main .pd-pad { position: relative; min-height: 88px; min-width: var(--target); padding: 10px 12px 8px 14px; border: 1px solid var(--edge); background: var(--panel);
+  color: var(--text); text-align: left; cursor: pointer; display: grid; grid-template-rows: auto auto auto; align-content: start; gap: 2px; }
+#main .pd-pad:hover { background: var(--panel-2); }
+#main .pd-pad::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--drum); }
+#main .pd-pad .pd-n { font-weight: 600; color: var(--text-2); font-size: 15px; }
+#main .pd-pad .pd-name { font-weight: 600; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .pd-pad .pd-meta { font-size: 14px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .pd-pad .kb { position: absolute; top: 10px; right: 12px; font-size: 13px; color: var(--text-3); }
+#main .pd-pad.silent .pd-meta { color: var(--warn); }
+#main .pd-pad.silent::before { background: var(--edge); }
+#main .pd-pad.mark { border: 2px solid var(--accent); }
+#main .pd-pad.hot { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+#main .pd-pad.hot .pd-n, #main .pd-pad.hot .pd-meta, #main .pd-pad.hot .kb { color: var(--accent-ink); }
+
+#main .pd-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#main .pd-row .btn { padding: 0 14px; }
+/* More: one line per setting, its control on the left and what it does on the right */
+#main .pd-line { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: var(--gap); align-items: center; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+#main .pd-line > .btn { width: 100%; }
+#main .pd-line > .btn + .btn { width: auto; justify-self: start; }
+#main .pd-vol { display: grid; grid-template-columns: var(--target) minmax(0, 1fr) var(--target); align-items: center; gap: 6px; }
+#main .pd-val { text-align: center; font-weight: 600; font-size: 18px; }
+
+/* the sound list: where the sounds come from (one row of choices), then the rows; only the rows scroll */
+#main .pd-src .chip { padding: 0 12px; }
+#main .pd-list { flex: 0 1 auto; min-height: 0; overflow: auto; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-content: start; gap: 6px;
+  border-top: 1px solid var(--line); padding-top: 8px; scrollbar-color: var(--edge) var(--bg); }
+#main .pd-list-short { max-height: 220px; flex: none; }
+#main .pd-rowbtn { min-height: var(--target); padding: 6px 12px; border: 1px solid var(--edge); background: var(--panel); color: var(--text); text-align: left; cursor: pointer;
+  display: grid; align-content: center; gap: 1px; min-width: 0; }
+#main .pd-rowbtn:hover { background: var(--panel-2); }
+#main .pd-rowbtn .pd-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .pd-rowbtn .pd-meta { font-size: 14px; color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .pd-rowbtn[aria-pressed="true"], #main .pd-rowbtn[aria-selected="true"] { background: var(--lit); color: var(--lit-ink); border-color: var(--lit); }
+#main .pd-rowbtn[aria-pressed="true"] .pd-meta, #main .pd-rowbtn[aria-selected="true"] .pd-meta { color: var(--lit-ink); }
+#main .pd-input { min-height: var(--target); min-width: 0; flex: 1 1 180px; max-width: 360px; padding: 0 12px; border: 1px solid var(--edge); background: var(--bg-2); color: var(--text); user-select: text; }
+
+/* a narrow window (large UI scale): pads 2 across, one list column, the main button full width */
+@media (max-width: 760px) {
+  #main .pd-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #main .pd-list { grid-template-columns: minmax(0, 1fr); }
+  #main .pd-line { grid-template-columns: minmax(0, 1fr); }
+  #main .pd-foot { flex-wrap: wrap; }
+  #main .pd-main { flex: 1 1 100%; min-width: 0; }
+  #main .pd-body-list { overflow: auto; }
+}
+@media (max-height: 760px) {
+  #main .pd-pad { min-height: 76px; padding-top: 8px; }
+  #main .pd-head .sub { font-size: 15px; }
+}

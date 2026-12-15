@@ -80,6 +80,13 @@ contextBridge.exposeInMainWorld('host', {
   onShowPutBack: (cb) => { const fn = () => cb(); ipcRenderer.on('app:showPutBack', fn); return () => ipcRenderer.removeListener('app:showPutBack', fn); },
   // "Save a problem report": { files: [{ name, text, about? }] } -> { dir, written, skipped }; opens the folder.
   saveReport: (opts) => ipcRenderer.invoke('report:save', opts),
+  // --- pads ---
+  // The Pads screen: the factory drum samples on this PC (read-only; names only, never a path).
+  pads: {
+    listFactory: () => ipcRenderer.invoke('pads:listFactory'),
+    readFactory: (pool, sub, file) => ipcRenderer.invoke('pads:readFactory', pool, sub, file),
+  },
+  // --- end pads ---
 
   // ---- automation bridge (src/main/automation.js <-> src/renderer/engines/bridge.js) ----
   // Commands from the Looper Remote, the CLI (--do), the named pipe and global hotkeys arrive as

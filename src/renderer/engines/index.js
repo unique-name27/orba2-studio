@@ -12,3 +12,9 @@ import bridgeEngine from './bridge.js';
 // install() returns the engine's public API, available as ctx.engines[id]. Installed in this order.
 export const ENGINES = [earconsEngine, notesEngine, libraryEngine, mixEngine, looperEngine, captureEngine, scenesEngine, addsoundEngine, bridgeEngine];
 
+// --- pads ---
+// The PC pad player: before the bridge, so the Looper Remote, the pipe and the CLI can run its actions.
+import padsEngine from './pads.js';
+ENGINES.splice(ENGINES.indexOf(bridgeEngine), 0, padsEngine);
+// --- end pads ---
+

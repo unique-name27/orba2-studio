@@ -358,6 +358,13 @@ ipcMain.handle('library:mockConnect', mainOnly((_e, sound) => {
   library.setMockConnect(sound);
   return true;
 }));
+// --- pads ---
+// The Pads screen's factory drum samples (src/main/padsamples.js): read-only, only <factory root>\SamplePools\<pool>\<folder>\*.wav.
+const padsamples = require('./padsamples.js');
+const padSamples = () => padsamples.createPadSamples({ root: library.ROOTS.find(r => r.kind === 'factory')?.dir });
+ipcMain.handle('pads:listFactory', mainOnly(() => padSamples().list()));
+ipcMain.handle('pads:readFactory', mainOnly((_e, pool, sub, file) => padSamples().read(pool, sub, file)));
+// --- end pads ---
 
 // ---- device backup (files-backup self-test, spec §4 R7) -------------------------------------
 // userData/device-backup/<id>/manifest.json + files/<device path>. A complete backup is never

@@ -12,3 +12,9 @@ import diagnosticsView from './diagnostics.js';
 // (views/sounds.js mounts views/mysounds.js), opened with key A (sounds.mine).
 export const VIEWS = [nowView, soundsView, mixView, looperView, captureView, scenesView, liveView, settingsView, diagnosticsView];
 
+// --- pads ---
+// The Pads screen (the Orba's Drum pads play sounds on this PC): after the others, so Alt+1..9 stay as they were.
+import padsView from './pads.js';
+VIEWS.push(padsView);
+// --- end pads ---
+
