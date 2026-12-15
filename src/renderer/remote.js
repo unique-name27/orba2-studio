@@ -3,6 +3,9 @@
 const remote = window.orbaRemote;
 
 const BUTTONS = [
+  // --- scenes --- a full-width row on top, shown only while the set list has scenes (scenes.css)
+  { id: 'scenes.setlistNext', icon: '▶▶', label: 'Next in set list', sub: ' ', cls: 'setlist' },
+  // --- end scenes ---
   { id: 'looper.recordToggle', icon: '●', label: 'Record', sub: 'or overdub', cls: 'rec' },
   { id: 'transport.play', icon: '▶', label: 'Play' },
   { id: 'transport.pause', icon: '❚❚', label: 'Pause' },
@@ -32,6 +35,7 @@ for (const d of BUTTONS) {
   $('pad').append(b);
 }
 $('hide').addEventListener('click', e => send('remote.close', e.currentTarget));
+btns['scenes.setlistNext'].hidden = true;   // --- scenes --- until a status says the set list has scenes
 
 function paint(s) {
   if (!s || typeof s !== 'object') return;
@@ -54,6 +58,19 @@ function paint(s) {
   btns['looper.recordToggle'].classList.toggle('on', !!(ok && s.recording));
   btns['transport.play'].classList.toggle('on', !!(ok && s.playing));
   btns['transport.pause'].classList.toggle('on', !!(ok && s.transport === 0));
+  // --- scenes --- Next in set list: "2 of 5: Verse" under its name; hidden (and the grid as before) with no set list
+  const sl = s.setlist || {}, sb = btns['scenes.setlistNext'];
+  const has = Number(sl.n) > 0;
+  sb.hidden = !has;
+  $('pad').classList.toggle('has-set', has);
+  if (has) {
+    const sub = sl.ready === false ? `${sl.n} in the list, none ready now`
+      : `${sl.next} of ${sl.n}: ${String(sl.nextName || '').slice(0, 60)}${sl.wraps ? ' (starts again)' : ''}`;
+    const small = sb.querySelector('small');
+    if (small && small.textContent !== sub) small.textContent = sub;
+    sb.setAttribute('aria-label', `Next in set list: ${sub}`);
+  }
+  // --- end scenes ---
 }
 
 if (remote) {

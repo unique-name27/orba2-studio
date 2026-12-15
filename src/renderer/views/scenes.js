@@ -5,6 +5,9 @@
 import { PART_NAMES } from '../../core/registers.js';
 import { prettyKey } from '../input.js';
 import { fmtBpm, ksName, SCENE_PARTS, QNAMES } from '../engines/scenes.js';
+// --- scenes: set list ---
+import { mountSetlistFrame, setlistOpenButton, setlistAddRow } from './scenes-setlist.js';
+// --- end scenes: set list ---
 
 const STYLE_ID = 'scn-style';
 const CSS = `
@@ -13,7 +16,7 @@ const CSS = `
 .scn-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px; align-items: start; margin: 0 0 18px; }
 .scn-head .h1 { margin: 0; }
 .scn-head .sub { margin: 4px 0 0; max-width: 760px; }
-.scn-steps { display: flex; gap: 10px; }
+.scn-steps { display: grid; grid-template-columns: auto auto; gap: 10px; }
 .scn-body { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 22px; align-items: start; }
 @media (max-width: 1180px) { .scn-body { grid-template-columns: minmax(0, 1fr); } .scn-detail { position: static; } }
 .scn-sec { margin: 0 0 26px; }
@@ -110,9 +113,37 @@ const savedText = iso => {
 };
 
 let offs = [];
+// --- scenes: set list --- The screen shows All scenes (mountBrowse) or the set list (views/scenes-setlist.js), by
+// store.setlist.view: exactly one of them is mounted at a time.
+let modeOff = null, downChild = null;
+const modeOf = s => (s.setlist?.view === 'play' || s.setlist?.view === 'arrange' ? 'setlist' : 'browse');
 export default {
   id: 'scenes', title: 'Scenes', icon: '▦',
   mount(el, ctx) {
+    let shown = null;
+    const sync = () => {
+      const m = modeOf(ctx.store.get());
+      if (m === shown) return;
+      const back = shown === 'setlist';
+      shown = m;
+      try { downChild?.(); } catch (e) { console.error(e); }
+      downChild = null;
+      ctx.ui.clear(el);
+      downChild = m === 'setlist' ? mountSetlistFrame(el, ctx) : mountBrowse(el, ctx);
+      // Back from the set list: the focus lands on the button that opens it again (not on the page body).
+      if (back && (document.activeElement === document.body || !document.activeElement)) {
+        try { el.querySelector('.sl-open')?.focus({ preventScroll: true }); } catch { /* gone */ }
+      }
+    };
+    sync();
+    modeOff = ctx.store.subscribe(sync, ['setlist']);
+  },
+  unmount() { modeOff?.(); modeOff = null; try { downChild?.(); } catch (e) { console.error(e); } downChild = null; },
+};
+// --- end scenes: set list ---
+
+function mountBrowse(el, ctx) {
+  {
     const { ui, store, actions } = ctx;
     const { h, clear } = ui;
     const eng = ctx.engines.scenes;
@@ -216,10 +247,11 @@ export default {
     // ---- header ----
     const prevBtn = actBtn('scene.prev', { label: '◀ Apply previous', title: 'Apply the previous scene (My scenes first, then ready factory scenes)' });
     const nextBtn = actBtn('scene.next', { label: 'Apply next ▶', title: 'Apply the next scene (My scenes first, then ready factory scenes)' });
+    const setlistBtn = setlistOpenButton(ctx);   // --- scenes: set list ---
     root.append(h('div', { class: 'scn-head' },
       h('div', {}, h('h1', { class: 'h1' }, 'Scenes'),
         h('p', { class: 'sub' }, 'One press sets all four sounds, the tempo, the key and scale, and quantize. Pick a card to see exactly what will change, then press Apply scene. Undo recall puts back what you had. Scenes never load a song, so they do not load or erase loops.')),
-      h('div', { class: 'scn-steps' }, prevBtn.b, nextBtn.b)));
+      h('div', { class: 'scn-steps' }, prevBtn.b, nextBtn.b, setlistBtn.el)));
 
     const lists = h('div', { class: 'scn-lists' });
     const detail = h('aside', { class: 'card scn-detail', 'aria-label': 'Scene preview' });
@@ -311,7 +343,8 @@ export default {
     const detailTop = h('div', { class: 'scn-dtop' }, h('div', { class: 'scn-cover' }, dArt, dImg), h('div', {}, dName, dMeta, dBadge));
     const diffBox = h('div', { class: 'scn-diffbox' }, diffHead, diffList, sameLine, notesBox);
     // Apply and Undo sit at the top of the panel so they never need scrolling to reach.
-    detail.append(detailEmpty, detailTop, h('div', { class: 'scn-act' }, applyBtn.b, undoBtn.b), progress, diffBox, undoText, dDesc, mineTools,
+    const slRow = setlistAddRow(ctx);   // --- scenes: set list ---
+    detail.append(detailEmpty, detailTop, h('div', { class: 'scn-act' }, applyBtn.b, undoBtn.b), slRow.el, progress, diffBox, undoText, dDesc, mineTools,
       h('p', { class: 'scn-small' }, 'Each step (sounds, tempo, key and scale, quantize) is checked by reading it back from the Orba. A whole scene in one go has so far been tried only on the simulated Orba.'));
 
     let renameFor = null, topSig = '';
@@ -423,9 +456,10 @@ export default {
 
       paintDetail(s, st);
       paintButtons();
+      setlistBtn.paint(); slRow.paint(eng.get(s.selected));   // --- scenes: set list ---
     }
-    offs.push(store.subscribe(paint, ['scenes', 'library', 'device']));
+    offs.push(store.subscribe(paint, ['scenes', 'library', 'device', 'setlist']));   // setlist: scenes package
     paint();
-  },
-  unmount() { offs.forEach(f => f()); offs = []; },
-};
+  }
+  return () => { offs.forEach(f => f()); offs = []; };
+}

@@ -7,6 +7,7 @@
 import { REG, PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
 import { RESERVED, prettyKey } from '../input.js';
+import { mountGestureSettings } from './scenes-gestures.js';   // --- scenes ---
 
 const STYLE_ID = 'settings-view-css';
 const KM_PAGE = 10;
@@ -514,6 +515,10 @@ export default {
       h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Command for auto-run tools'),
       h('p', { class: 'set-note' }, 'This line sends one action to the running app. Put any action name from the keyboard map (the grey name under each action) in place of looper.recordToggle. Actions that ask first, like erasing, are refused from outside.'),
       cmdBox)));
+
+    // --- scenes --- Hands-free gestures (views/scenes-gestures.js): Bump or Shake runs one chosen action.
+    offs.push(mountGestureSettings(el, ctx));
+    // --- end scenes ---
 
     // ---- paint ----
     const paintKeys = () => {
