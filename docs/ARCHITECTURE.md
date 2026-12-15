@@ -12,9 +12,13 @@ It never touches firmware, storage, the serial port or undocumented registers.
 
 ## Safety rules (non-negotiable)
 1. The ONLY path to the device is `OrbaDevice` (`src/core/device.js`) → `REGISTERS` allowlist
-   (`src/core/registers.js`). No other module builds SysEx. No serial/HID/USB code in v1
-   (the main process grants only `midi`/`midiSysex`, and only to the app's own pages, denies
-   device permissions and cancels the serial, HID and USB choosers).
+   (`src/core/registers.js`). No other module builds SysEx. No serial/HID/USB code in v1 (the main
+   process grants only `midi`/`midiSysex`, plus `media` for audio capture only (never video: every
+   type in `details.mediaTypes`, or the check's `mediaType`, must be `audio`) for the Note history
+   sound recorder, and all of it only to the app's own `file://` pages; a `--mock` run gets none of
+   them; everything else is denied; the rule is `permissionAllowed` in `src/main/permissions.js`; it
+   also denies device permissions and cancels the serial, HID and USB choosers). Changed with the
+   user's OK on 2026-12-08 for the sound recorder.
 2. No SET before the **Original Baseline** exists: a double read, CRC-clean, saved once to
    `userData/baseline.json` and never overwritten (`device.ensureBaseline()`).
 3. Every SET: validate → send → ACK → read back → journal entry with the before value (undo).
@@ -89,7 +93,11 @@ It never touches firmware, storage, the serial port or undocumented registers.
 | `renderer/ui.js` | DOM helpers + components (button, tile, stepper, chips, confirm, status) |
 | `renderer/app.js` | bootstrap, nav, header, dock, view switching |
 | `renderer/views/<id>.js` | one file per screen (contract below) |
-| `renderer/engines/<name>.js` | non-UI logic: capture, looper, scenes, earcons, keyscale |
+| `renderer/engines/<name>.js` | non-UI logic: capture, looper, scenes, earcons, keyscale, history |
+| `renderer/history-math.js` | Note history additions, pure: piano-roll layout, beat cuts, one loop pass, 16-bit PCM store, WAV writer, sample-rate converter |
+| `renderer/history-view.js`, `renderer/history.css` | Note history additions on screen: entry row, piano roll with cuts, sound recorder |
+| `renderer/history-rec.js`, `renderer/history-worklet.js` | the sound recorder: a PC audio input (`getUserMedia`, audio only) through an AudioWorklet tap to 48 kHz 16-bit samples; simulated on `--mock` |
+| `main/permissions.js` | the permission rule of safety rule 1, a pure function (`permissionAllowed`) |
 
 ### Store
 `store.get()` returns the state tree; `store.set(partial)` shallow-merges top-level keys and
@@ -187,6 +195,12 @@ earcons/speech.
 - **capture**: always-on ring buffer of incoming MIDI + 1 s JSONL journal (crash recovery),
   take splitting at silence, "save last 30 s / 2 / 5 min / take" → SMF type 1, 480 PPQ, one
   track per part, tempo + key meta. Replay a take through the Orba's part ports.
+- **history** (after capture and looper): on the Note history screen, a take's notes as a piano roll
+  with its start and end cut one beat per press (`[` `]`, Shift for the end); Save as MIDI and Replay use
+  the cut take (capture's `buildRange` / `replayRange`, so Stop, Esc and panic end it). Save one loop pass
+  (O): the looper's loop length (bars x tempo, from Timed record), or the last 4 bars at today's tempo when
+  unknown (said so). Record the sound (W): a PC sound input to a 48 kHz 16-bit WAV in Captures, with the notes
+  played meanwhile as a MIDI file of the same name; opened only from the app window (`external: false`).
 - **looper**: count-in (host click + numerals + optional speech), record N bars → auto close →
   play; overdub one pass; transport sends bypass the poll queue; state learned from `07@0001`.
 - **scenes**: factory songs whose 4 presets are all in the stock list ("Ready") + My Scenes
@@ -209,7 +223,7 @@ earcons/speech.
 125 % layout) · `npx electron . --selftest=<names>` against the real unit (read-only unless
 named `write-*`, which restore the baseline; only when the user asks). Never touch COM3.
 Never scan. With `--mock` every self-test runs on the simulated Orba, and the main process refuses
-Web MIDI to `--mock` runs. File-transfer self-tests (`src/renderer/filetests.js`, read-only, each in
+Web MIDI and audio capture to `--mock` runs (the sound recorder simulates its inputs there). File-transfer self-tests (`src/renderer/filetests.js`, read-only, each in
 its own run, Artiphon Connect closed): `files-gets` (R2), `files-list` (R3/R4), `files-read` (R5),
 `files-backup` (R7: `userData/device-backup/<id>/` + SHA-256 `manifest.json`, resumable;
 `--backup-samples` adds /SamplePools, `--backup-max-files=N` stops cleanly after N new files,

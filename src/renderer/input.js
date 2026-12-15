@@ -28,7 +28,8 @@ export function prettyKey(chord) {
   if (Array.isArray(chord)) chord = chord[0];
   if (!chord) return '';
   return chord.split('+').map(p => p.replace(/^Key/, '').replace(/^Digit/, '').replace(/^Numpad/, 'Num ')
-    .replace('Equal', '+').replace('Minus', '−').replace('Comma', ',').replace('Period', '.').replace('Space', 'Space')).join('+');
+    .replace('Equal', '+').replace('Minus', '−').replace('Comma', ',').replace('Period', '.').replace('Space', 'Space')
+    .replace('BracketLeft', '[').replace('BracketRight', ']')).join('+');   // --- history --- the beat-cut keys
 }
 
 export function createInput({ actions, getKeymap, isTyping = () => false, onCapture = null }) {

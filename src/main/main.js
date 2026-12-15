@@ -1,8 +1,9 @@
 // Orba 2 Studio — Electron main process.
-// Owns: window, Web MIDI permissions (MIDI + SysEx for the app's own pages only; serial, HID and USB
-// device access are always refused), read-only access to the local Artiphon library, settings
-// persistence, file export, the My sounds PC store, transfer guards, close question and
-// problem reports, and test hooks (--selftest, --screenshot, --mock and its --mock-* flags).
+// Owns: window, permissions (Web MIDI + SysEx, and audio capture only for the Note history sound recorder,
+// for the app's own pages only, src/main/permissions.js; video, serial, HID and USB device access are always
+// refused), read-only access to the local Artiphon library, settings persistence, file export, the My sounds
+// PC store, transfer guards, close question and problem reports, and test hooks (--selftest, --screenshot,
+// --mock and its --mock-* flags).
 const { app, BrowserWindow, ipcMain, protocol, net, session, dialog, shell, powerSaveBlocker } = require('electron');
 const path = require('node:path');
 const os = require('node:os');
@@ -16,6 +17,9 @@ const vault = require('./vault');             // Library Vault (verified copy of
 const soundstore = require('./soundstore');   // Add sound: the PC copy of made sounds, the transfer marker
 const reports = require('./reports');         // Add sound: "Save a problem report" (a folder in userData/reports)
 const audiofind = require('./audiofind');     // Add sound: the file list (sound files in a folder the user pressed)
+// --- history ---
+const permissions = require('./permissions'); // which permissions the app's pages get (safety rule 1): MIDI, audio capture
+// --- end history ---
 
 const argv = process.argv.slice(1);
 const flag = (name) => {
@@ -59,6 +63,9 @@ const FLAGS = {
   mockReadonly: false,                 // the simulated Orba stays out of control after it connects
   mockSounds: 0,                       // n generated sounds in the in-memory store
   mockConnectOpen: false,              // set below, simulated runs only (the ORBAWAIT-connect screenshot)
+  // --- history ---
+  historyShot: null,                   // --history-shot=roll|cut|record|recording: a Note history picture (simulated runs only)
+  // --- end history ---
 };
 // A screenshot run must never sit next to the user's open app on the real Orba (shared control port,
 // interleaved requests, start-up writes). It is simulated unless --real is given on purpose.
@@ -82,6 +89,11 @@ if (FLAGS.mock && /^\d{1,3}$/.test(String(flag('mock-sounds') ?? ''))) FLAGS.moc
 // --mock-connect-open (simulated runs only, literal): the Artiphon Connect check answers that Connect is
 // open, so the screen that asks to close it can be seen. Never on a real Orba (the real check runs there).
 if (FLAGS.mock && argv.includes('--mock-connect-open')) FLAGS.mockConnectOpen = true;
+// --- history ---
+// --history-shot=roll|cut|record|recording (simulated runs only): the Note history screen opens a take's piano roll
+// (uncut or cut) or the sound recorder (waiting, or recording the simulated input), for screenshots.
+if (FLAGS.mock && /^(roll|cut|record|recording)$/.test(String(flag('history-shot') ?? ''))) FLAGS.historyShot = flag('history-shot');
+// --- end history ---
 const APP_STARTED_AT = new Date().toISOString();
 
 // Simulated-Orba runs (UI work, screenshots, parallel test runs) get a throwaway userData folder,
@@ -115,22 +127,22 @@ function writeSettings(obj) {
   fs.renameSync(tmp, settingsFile());
 }
 
-// Only the app's own pages (file://) may use Web MIDI. Every other permission is refused, and so is
-// every device chooser: v1 never opens the Orba's serial port (safety rule 1), HID or USB devices.
-const ALLOWED_PERMISSIONS = new Set(['midi', 'midiSysex']);
-const isAppUrl = u => typeof u === 'string' && u.startsWith('file://');
-function fromAppPage(wc, ...urls) {
+// Only the app's own pages (file://) may use Web MIDI, and audio capture (never video) for the Note history sound
+// recorder. Every other permission is refused, and so is every device chooser: v1 never opens the Orba's serial
+// port (safety rule 1), HID or USB devices. The rule itself is permissions.permissionAllowed (a pure function).
+// A --mock run never needs Web MIDI (the simulated Orba replaces it) or a microphone (the recorder simulates its
+// input), so it gets neither: a mock run, including a mock self-test, cannot reach the real Orba even through a bug.
+// --- history ---
+const pageUrls = (wc, ...urls) => {
   let current = null;
   try { current = wc && !wc.isDestroyed() ? wc.getURL() : null; } catch { current = null; }
-  const known = [...urls, current].filter(u => typeof u === 'string' && u && u !== 'null');
-  return known.length > 0 && known.every(isAppUrl);
-}
-// A --mock run never needs Web MIDI (the simulated Orba replaces it), so it gets none: a mock run,
-// including a mock self-test, cannot reach the real Orba even through a bug.
-const midiAllowed = perm => !FLAGS.mock && ALLOWED_PERMISSIONS.has(perm);
+  return [...urls, current];
+};
+const allowed = (kind, wc, perm, details, ...urls) => permissions.permissionAllowed(perm, { mock: FLAGS.mock, kind, details, urls: pageUrls(wc, ...urls) });
 function setupPermissions(ses) {
-  ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(midiAllowed(perm) && fromAppPage(wc, details?.requestingUrl)));
-  ses.setPermissionCheckHandler((wc, perm, origin, details) => midiAllowed(perm) && fromAppPage(wc, details?.requestingUrl, origin));
+  ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(allowed('request', wc, perm, details, details?.requestingUrl)));
+  ses.setPermissionCheckHandler((wc, perm, origin, details) => allowed('check', wc, perm, details, details?.requestingUrl, origin));
+  // --- end history ---
   ses.setDevicePermissionHandler(() => false);
   ses.on('select-serial-port', (event, _portList, _wc, callback) => { event.preventDefault(); callback(''); });
   ses.on('select-hid-device', (event, _details, callback) => { event.preventDefault(); callback(''); });

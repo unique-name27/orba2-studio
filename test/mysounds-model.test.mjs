@@ -2772,7 +2772,9 @@ test('round 6 K2 (2026-12-08): a confirm over My sounds sits over the tile colum
   };
   const styles = readFileSync(new URL('../src/renderer/styles.css', import.meta.url), 'utf8');
   const sheets = SHEETS();
-  assert.equal(sheets.length, 2, 'styles.css and look.css');
+  // history package: index.html also links history.css (all its rules are #main .hx-*); the first two stay.
+  assert.equal(sheets.length, 3, 'styles.css, look.css and history.css');
+  assert.ok(!/\.modal|^\*|\.btn\.big/m.test(sheets[2]), 'history.css styles none of the rules measured here');
   assert.equal(cssDecls(sheets, '*')['box-sizing'], 'border-box');
   const back = cssDecls(sheets, '.modal-back');
   assert.deepEqual([back.position, back.inset], ['fixed', '0']);
