@@ -214,7 +214,9 @@ test('Put it on your Orba: available only when everything is ready; otherwise it
   assert.match(why({ draft: { phase: 'reading' } }), /still being read/);
   assert.equal(why({ draft: { phase: 'error', error: 'This file is silent.' } }), 'This file is silent.');
   assert.match(why({ draft: { nameStem: '' } }), /^Type a name/);
-  assert.equal(why({}, { takenBy: () => ({ name: 'Epic', stopped: false }) }), 'There is already a Bass sound called Epic. Pick another name.');
+  assert.equal(why({}, { takenBy: () => ({ name: 'Epic', stopped: false }) }), 'There is already a sound called Epic. Pick another name.');
+  // F7: the name may be another part's sound (My sounds titles are taken for every part): no part is named.
+  assert.equal(why({ draft: { part: 'lead' } }, { takenBy: () => ({ name: 'Rumble', stopped: false }) }), 'There is already a sound called Rumble. Pick another name.');
   assert.match(why({}, { takenBy: () => ({ name: 'Bass1', stopped: true }) }), /stopped part way.*Finish sending/);
   assert.match(why({ draft: { analysis: { f0: 300 } } }), /^This note is outside the notes this app can make Bass sounds from \(F#0 to F#3\)\.$/);
   // R2: the chosen part's window (env.windowOf); a draft with no part is sent as a Bass sound, so it is Bass's.
@@ -424,8 +426,8 @@ test('a name taken by an own sound that is not on the Orba points to its My soun
   // The button by the name the sound's own screen in My sounds gives it.
   assert.equal(why({ name: 'Wobble', stopped: false, stateKey: 'pc' }), 'Wobble is in My sounds. Pick it there and press Send Wobble to my Orba, or type another name.');
   assert.equal(why({ name: 'Wobble', stopped: true, stateKey: 'stopped' }), 'Wobble stopped part way. Pick it in My sounds and press Finish sending Wobble, or type another name.');
-  assert.equal(why({ name: 'Epic', stopped: false }), 'There is already a Bass sound called Epic. Pick another name.');
-  assert.equal(why({ name: 'Wobble', stopped: false, stateKey: 'onorba' }), 'There is already a Bass sound called Wobble. Pick another name.');
+  assert.equal(why({ name: 'Epic', stopped: false }), 'There is already a sound called Epic. Pick another name.');
+  assert.equal(why({ name: 'Wobble', stopped: false, stateKey: 'onorba' }), 'There is already a sound called Wobble. Pick another name.');
   // After a send that sent nothing, the next step names the button on screen (SEND's Main and SOUND's
   // Main are both "Send <title> to my Orba…", P2 check C), never a place to go to first.
   assert.equal(E.sendAgainNext('Close it, then try again.', 'Wob'), 'Close it, then press Send Wob to my Orba.');
@@ -1317,7 +1319,7 @@ test('engine v1: when the in-app way back is refused (battery), "Use the stock B
   try {
     await settle();
     await h.run('addsound.select', { id: ID });
-    assert.match(h.api.whyNot('addsound.stockNow'), /no new Bass sound/);
+    assert.match(h.api.whyNot('addsound.stockNow'), /no new sound/);
     await h.run('addsound.load');
     assert.match(h.api.whyNot('addsound.stockNow'), /Put Old back is ready/, 'only when the way back is refused');
     h.store.set({ device: { ...h.store.get().device, state: { ...h.store.get().device.state, battery: 30 } } });
@@ -3943,7 +3945,7 @@ test('P3 (P2 check A): a sound that did not work and is the Bass, with nothing u
     assert.deepEqual(loads, [E.STOCK_BASS_FILE]);
     assert.equal(h.store.get().device.state.bassName, E.STOCK_BASS_NAME);
     assert.equal(h.row(ID).stateKey, 'failed');
-    assert.equal(h.api.whyNot('addsound.stockNow'), 'There is no new Bass sound to replace.', 'nothing left to replace');
+    assert.equal(h.api.whyNot('addsound.stockNow'), 'There is no new sound to replace.', 'nothing left to replace');
     sc = sound();
     assert.equal(sc.place, 'failed');
   } finally { h.done(); }
@@ -3963,7 +3965,7 @@ test('P3 (P2 check A): a sound that did not work and is the Bass, with nothing u
   try {
     await settle();
     assert.equal(h3.row(ID).stateKey, 'failed');
-    assert.equal(h3.api.whyNot('addsound.stockNow'), 'There is no new Bass sound to replace.');
+    assert.equal(h3.api.whyNot('addsound.stockNow'), 'There is no new sound to replace.');
   } finally { h3.done(); }
 });
 
@@ -6434,7 +6436,7 @@ test('Lead and Chord (R1), engine: the first-of-size key per part, put back by t
     await settle(20);
     assert.equal(h.store.get().device.state.chordName, 'Orba 2 Chord');
     assert.equal(h.row(PC.id).stateKey, 'failed');
-    assert.equal(h.api.whyNot('addsound.stockNow'), 'There is no new Bass sound to replace.');
+    assert.equal(h.api.whyNot('addsound.stockNow'), 'There is no new sound to replace.');
     assert.equal(h.dev.soundLoaded.filter(x => x.part === 'lead').length, 1);
   } finally { h.done(); }
 });

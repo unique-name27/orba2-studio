@@ -70,6 +70,8 @@ export const TRY_AGAIN_ONLY = 'Only a sound that did not work can be tried again
 export const tryAgainLine = title => `${title} did not work last time. Load it again only while you are at your Orba. If the Orba keeps restarting, see Help.`;
 /** A3: DECIDE hides Keep for a load that did not work, and says this. */
 export const KEEP_FAILED_TEXT = 'It did not work, so keeping it is not offered.';
+/** "Use the stock … now" with nothing to replace: no part named (the press may be for any part's sound). */
+export const NO_STOCK_TEXT = 'There is no new sound to replace.';
 /**
  * The first sound of a part from this app is kept only after "Yes, I hear it". A first load that was not answered Yes
  * (the Orba went away while HEARD waited, the load did not end clean, the app was closed): Keep is hidden, and these say why.
@@ -959,7 +961,7 @@ export function sendBlocker(s, env = {}) {
     if (t.stopped || t.stateKey === 'stopped') return `${t.name} stopped part way. Pick it in My sounds and press ${finishName(t.name)}, or type another name.`;
     // A sound made here that is not on the Orba yet (for example a send that Artiphon Connect refused).
     if (t.stateKey === 'pc') return `${t.name} is in My sounds. Pick it there and press Send ${t.name} to my Orba, or type another name.`;
-    return `There is already a ${wordOf(partOf(d))} sound called ${t.name}. Pick another name.`;
+    return `There is already a sound called ${t.name}. Pick another name.`;
   }
   // The chosen part's window (a draft with no part is sent as a Bass sound, so it is Bass's).
   if (env.countFor && d.analysis?.f0) {
@@ -2590,7 +2592,7 @@ export default {
       if (!stem) { ui.status('Type a name with letters or numbers.', 'warn'); return; }
       const part = partOf(d);
       const t = takenBy(stem, part);
-      if (t) ui.status(`There is already a ${wordOf(part)} sound called ${t.name}. Pick another name.`, 'warn');
+      if (t) ui.status(`There is already a sound called ${t.name}. Pick another name.`, 'warn');
       else ui.status(`Saved as: ${stem}.`);
     }
 
@@ -3422,19 +3424,24 @@ export default {
      * load waits for a decision: the stock sound of its part is its way back on its own SOUND screen (4.2), so that
      * screen always has a Main. The row whose title the Orba reports for its part, never a guess.
      */
-    const failedBassRow = s => (s.addSound?.mySounds || []).find(r => r.stateKey === 'failedbass' && isBassRow(r, s.device?.state || {})) || null;
+    // With an id (the SOUND screen's own row): that row only, never another part's. Without one: the first such row.
+    const failedBassRow = (s, id = null) => {
+      const rows = (s.addSound?.mySounds || []).filter(r => r.stateKey === 'failedbass' && isBassRow(r, s.device?.state || {}));
+      return (id ? rows.find(r => r.id === id) : rows[0]) || null;
+    };
     /** The part "Use the stock … now" loads for: the undecided load's, else the failed sound's (Bass when neither). */
-    const stockPartOf = s => { const ll = s.addSound?.lastLoad; return undecided(ll) ? partOf(ll) : partOf(failedBassRow(s)); };
+    const stockPartOf = (s, id = null) => { const ll = s.addSound?.lastLoad; return undecided(ll) ? partOf(ll) : partOf(failedBassRow(s, id)); };
     /**
      * "Use the stock Bass now": while a new sound is undecided and the in-app way back is refused, or (P2 check A)
-     * while one of the user's sounds that did not work is the sound of its part and nothing is undecided.
+     * while one of the user's sounds that did not work is the sound of its part and nothing is undecided. id: the
+     * row the press is for (SOUND); it counts only when nothing is undecided.
      */
-    function stockNowBlocker(s, e = env(s)) {
+    function stockNowBlocker(s, e = env(s), id = null) {
       if (jobBusy(s)) return BUSY_TEXT;
       const ll = s.addSound?.lastLoad;
       const waiting = undecided(ll);
-      const part = stockPartOf(s), stockPart = OWN_PARTS[part];
-      if (!waiting && !failedBassRow(s)) return 'There is no new Bass sound to replace.';
+      const part = stockPartOf(s, id), stockPart = OWN_PARTS[part];
+      if (!waiting && !failedBassRow(s, id)) return NO_STOCK_TEXT;
       const dv = s.device || {};
       if (s.addSound?.latchStopped) return 'An earlier send stopped early. Press Check the Orba first.';
       if (dv.status !== 'ready') return usbWhy(dv);
@@ -3446,28 +3453,28 @@ export default {
       if (waiting && !putBackBlocker(s, e)) return `Put ${ll.bassBefore} back is ready. Use that.`;
       return null;
     }
-    async function stockNow() {
-      const why = stockNowBlocker(store.get());
+    async function stockNow({ id = null } = {}) {
+      const why = stockNowBlocker(store.get(), undefined, id);
       if (why) throw own(why);
-      // The sound it replaces: the undecided load's, else the failed sound the Orba plays (P2 check A). This is the
-      // name the confirm asks about.
+      // The sound it replaces: the undecided load's, else the failed sound the Orba plays (P2 check A; the pressed
+      // row's when the press names one). This is the name the confirm asks about.
       const asked = A().lastLoad;
-      const t = undecided(asked) ? asked.title : failedBassRow(store.get()).title;
-      const part = stockPartOf(store.get()), stockPart = OWN_PARTS[part];
+      const t = undecided(asked) ? asked.title : failedBassRow(store.get(), id).title;
+      const part = stockPartOf(store.get(), id), stockPart = OWN_PARTS[part];
       const ok = await confirmHere({
         title: `Use the stock ${stockPart.word} now?`,
         lines: [`This loads ${stockPart.stockName}, a sound that came with your Orba, in place of ${t}.`],
         confirmLabel: `Use the stock ${stockPart.word}`,
       });
       if (!ok) { ui.status('Cancelled. Nothing was loaded.'); return false; }
-      const why2 = stockNowBlocker(store.get());
+      const why2 = stockNowBlocker(store.get(), undefined, id);
       if (why2) { ui.status(why2, 'warn'); return false; }
       // P3 check C: worked out again after the confirm. A load decided while it was open (the Bass changed, or a
       // restart's record) leaves the failed sound the Orba plays: that one is replaced, and its read-back runs. The
       // stock Bass never replaces a sound the confirm did not name: a Bass that changed loads nothing.
       const ll = A().lastLoad;
       const waiting = undecided(ll);
-      const failed = waiting ? null : failedBassRow(store.get());
+      const failed = waiting ? null : failedBassRow(store.get(), id);
       const tNow = waiting ? ll.title : failed?.title;
       // The part the sound now asked about is of: the stock file of the part the confirm named, never another part's.
       const partNow = waiting ? partOf(ll) : partOf(failed);
@@ -4696,12 +4703,14 @@ export default {
     def({ id: 'addsound.send', label: 'Put the new sound on the Orba', external: false, noKey: true, enabled: s => !sendBlocker(s, env(s)), run: quiet(send) });
     def({ id: 'addsound.stop', label: 'Stop sending after this file', burstMs: 0, enabled: stopEnabled, run: () => { setJob({ stopRequested: true }); ui.status(STOP_TEXT); } });
     def({ id: 'addsound.resume', label: 'Finish sending the chosen sound', external: false, noKey: true, enabled: resumeOk, run: quiet(args => resume(args)) });
-    def({ id: 'addsound.load', label: 'Use the chosen sound as the Bass sound', external: false, noKey: true, enabled: s => !loadBlocker(s, env(s), selOf(s)), run: quiet(args => load(args?.id || undefined)) });
+    // whyNot (on these four): the engine's own words for a refused press, by the sound's part, never the label's.
+    def({ id: 'addsound.load', label: 'Use the chosen sound for its part', external: false, noKey: true, enabled: s => !loadBlocker(s, env(s), selOf(s)), whyNot: s => loadBlocker(s, env(s), selOf(s)), run: quiet(args => load(args?.id || undefined)) });
     def({ id: 'addsound.tryAgain', label: 'Try a sound that did not work again', external: false, noKey: true, enabled: s => !tryAgainBlocker(s, env(s), selOf(s)), run: quiet(args => load(args?.id || undefined, { again: true })) });
     def({ id: 'addsound.hearRow', label: 'Hear the chosen sound on this PC', burstMs: 500, enabled: s => !hearRowBlocker(s, selOf(s)), run: quiet(args => hearRow(args)) });
-    def({ id: 'addsound.putBack', label: 'Put the old Bass sound back', external: false, noKey: true, enabled: s => !putBackBlocker(s), run: quiet(putBack) });
-    def({ id: 'addsound.keep', label: 'Keep the new sound as the Bass sound', external: false, noKey: true, enabled: s => !keepBlocker(s), run: quiet(keep) });
-    def({ id: 'addsound.stockNow', label: 'Use the stock Bass now', external: false, noKey: true, enabled: s => !stockNowBlocker(s), run: quiet(stockNow) });
+    def({ id: 'addsound.putBack', label: 'Put the old sound back', external: false, noKey: true, enabled: s => !putBackBlocker(s), whyNot: s => putBackBlocker(s), run: quiet(putBack) });
+    def({ id: 'addsound.keep', label: 'Keep the new sound', external: false, noKey: true, enabled: s => !keepBlocker(s), whyNot: s => keepBlocker(s), run: quiet(keep) });
+    // args.id: the SOUND screen's own row (a sound that did not work and is its part's sound now).
+    def({ id: 'addsound.stockNow', label: 'Use the stock sound now', external: false, noKey: true, enabled: s => !stockNowBlocker(s), whyNot: s => stockNowBlocker(s), run: quiet(args => stockNow(args)) });
     // HEARD (DESIGN D2): the answer about the first sound of a part from this app. No changes the Orba only through the
     // way back, which asks first (putBack, stockNow).
     def({ id: 'addsound.heardYes', label: 'Yes, I hear the new sound', external: false, noKey: true, enabled: s => !heardBlocker(s), run: quiet(heardYes) });
@@ -4744,7 +4753,7 @@ export default {
         case 'addsound.trash': return trashBlocker(s, row);
         case 'addsound.putBack': return putBackBlocker(s, e);
         case 'addsound.keep': return keepBlocker(s) || (keepWait(s.addSound?.lastLoad) ? KEEP_WAIT_TEXT : null);
-        case 'addsound.stockNow': return stockNowBlocker(s, e);
+        case 'addsound.stockNow': return stockNowBlocker(s, e, args?.id || null);
         case 'addsound.heardYes': return heardBlocker(s) || (keepWait(s.addSound?.lastLoad) ? HEARD_WAIT_TEXT : null);
         case 'addsound.heardNo': return heardBlocker(s);
         case 'addsound.listOrba': return listBlocker(s, e);

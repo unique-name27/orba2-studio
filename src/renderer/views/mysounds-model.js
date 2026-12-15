@@ -695,6 +695,13 @@ function EDIT(c) {
 const PART_LINE = Object.freeze({ bass: 'Low notes, one at a time', lead: 'The tune, one note at a time', chord: 'Plays your sound as chords' });
 /** A part no sound of this app was loaded as yet (env.firstFor; without it: Lead and Chord, none of which was tried). */
 const firstOf = (env, p) => (typeof env?.firstFor === 'function' ? !!env.firstFor(p) : p !== 'bass');
+/** PART's arm key: Main's target in it, so Main that changed its part re-arms (the view's user moves set it first). */
+export const partArmKey = p => (p ? `part:${p}` : 'part');
+/**
+ * The part PART's Main makes the sound for, or null (another screen). The view keeps it in V.partFocus once PART is
+ * shown, so the Sounds tab's part (which follows the Orba's part) chooses the start only once per sound.
+ */
+export const partFocusOf = sc => (sc?.id === 'part' ? sc.main?.args?.part || null : null);
 function PART(c) {
   const { d, V, env } = c, stem = d.nameStem || '';
   const parts = draftParts(d);
@@ -717,7 +724,7 @@ function PART(c) {
   // The focused part's line in full (a tile shows only its start, as on FILES).
   const focusSub = cells.find(x => x.part === focus)?.sub || '';
   return {
-    id: 'part', key: 'part', ...newKicker(2), kicker: `New sound 2 of ${NEW_STEPS.length}${stem ? ` · ${stem}` : ''}`,
+    id: 'part', key: 'part', armKey: partArmKey(focus), ...newKicker(2), kicker: `New sound 2 of ${NEW_STEPS.length}${stem ? ` · ${stem}` : ''}`,
     title: `Which part is ${name} for?`,
     // The note decides which parts fit: the panel says it, and what the focused part is.
     text: parts.length ? `Note ${c.env.claimed?.()?.text || d.analysis?.noteName || 'not found'}. ${w}: ${focusSub}.` : 'This note is outside the notes this app can make sounds from. Choose another file.',
@@ -1268,10 +1275,11 @@ export function soundPlan(sel, c) {
     }
     case 'failedbass': {
       text = `It did not work as your ${w}: ${failedWords(sel)}.`;
-      // B2: Put {before} back… when the last load was this one and it may run; else the stock sound of its part.
+      // B2: Put {before} back… when the last load was this one and it may run; else the stock sound of its part, for
+      // this row (another part's sound that did not work may be its part's sound too).
       const ll = c.ll;
       const pb = ll && ll.id === sel.id && ll.bassBefore ? act(`Put ${ll.bassBefore} back…`, 'addsound.putBack') : null;
-      main = pb && !(typeof c.env.whyNot === 'function' && c.env.whyNot(pb.id)) ? pb : act(`Use the stock ${w} now…`, 'addsound.stockNow');
+      main = pb && !(typeof c.env.whyNot === 'function' && c.env.whyNot(pb.id)) ? pb : act(`Use the stock ${w} now…`, 'addsound.stockNow', id);
       alt = check;
       break;
     }

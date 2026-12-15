@@ -358,9 +358,10 @@ const WORD = { lead: 'Lead', chord: 'Chord' };
 
 /**
  * The engine over the real OrbaDevice and the simulated Orba (flags.mock, as `--mock`): the device's state goes to
- * the store as app.js pushes it; My sounds is kept in memory; the confirms say yes. Every request is recorded.
+ * the store as app.js pushes it; My sounds is kept in memory (sounds: rows there from the start); the confirms say
+ * yes. Every request is recorded.
  */
-async function engineFlow() {
+async function engineFlow({ sounds = [] } = {}) {
   const t = new MockTransport({ files: { latencyMs: 0 } });
   const dev = new OrbaDevice(t);
   const on = new Promise(r => { const off = dev.on('mode', m => { if (m === 'control') { off(); r(); } }); });
@@ -379,7 +380,7 @@ async function engineFlow() {
     h: (tag, props, ...kids) => ({ tag, props, kids }),
     pushEscape: () => () => {},
   };
-  const db = new Map();
+  const db = new Map(sounds.map(x => [x.id, structuredClone(x)]));
   let mark = null;
   const host = {
     connectCheck: async () => null,
@@ -411,7 +412,7 @@ async function engineFlow() {
   const real = t.request.bind(t);
   t.request = (p, o) => { sent.push([...p.slice(0, 4)]); return real(p, o); };
   return {
-    t, dev, store, api, A, statuses, confirms, pending,
+    t, dev, store, api, actions, A, statuses, confirms, pending,
     run: (id, args = {}) => actions.run(id, args, { source: 'click' }),
     screen: (place = 'flow') => MODEL.screenFor(store.get(), { place }, env()),
     // The group-3 SETs (assign, select) sent from here on, as 4-hex addresses.
@@ -545,5 +546,57 @@ test('flow R3: \'load-noanswer\' on the first Lead load: the row and the Lead ar
     assert.equal(x.api.whyNot('addsound.heardYes'), 'There is no new sound to answer about.');
     // FIRST names the failure the next time a Lead sound of this app is loaded.
     assert.equal(ENG.firstFailedLine('Wob', 'noAnswer', 'lead'), 'Last time Wob did not work as your Lead: the Orba did not answer the load.');
+  } finally { x.stop(); }
+});
+
+test('flow F-C (stock-now-wrong-row): a Bass and a Lead sound that did not work are both their part\'s sound: the Lead\'s "Use the stock Lead now…" asks about Orba 2 Lead and loads it with 03@0029 then 03@0022 (never 03@0027); the Bass\'s asks about Orba 2 Bass', async () => {
+  // Kept once, then found not to work (nothing undecided at start, as P2 check A). The Bass row has no part (a Bass row).
+  const at = { installedAt: '2026-12-01T10:00:00.000Z', lastResult: 'on the Orba', loadedAt: '2026-12-01T10:05:00.000Z', keptAt: '2026-12-01T10:06:00.000Z', failedAt: '2026-12-02T10:00:00.000Z', failedWhy: 'noAnswer' };
+  const mk = (stem, hex, part = null) => ({ id: `${stem}_${hex.repeat(32)}`, presetName: `${stem}_${hex.repeat(32)}.artipreset`, presetBytes: new Uint8Array([60, 63]), poolFolder: `${stem}_${'e'.repeat(32)}`, samples: {},
+    manifest: { title: stem, stem, noteName: 'A1', count: 9, totalBytes: 9000, createdAt: '2026-11-29T10:00:00.000Z', ...(part ? { part } : {}), ...at } });
+  const BASS = mk('Bass1', 'b'), LEAD = mk('Wob', 'c', 'lead');
+  const x = await engineFlow({ sounds: [BASS, LEAD] });
+  try {
+    // The library's own load of a stock sound (engines/library.js: device.selectPreset), on the real device.
+    x.actions.define({ id: 'sound.load', label: 'Load the chosen sound', run: async ({ part, fileName } = {}) => { await x.dev.selectPreset(part, fileName); } });
+    x.t.regs.bassName = 'Bass1';
+    x.t.regs.leadName = 'Wob';
+    await x.readName('bass');
+    await x.readName('lead');
+    await wait(10);
+    const row = r => x.A().mySounds.find(y => y.id === r.id);
+    assert.deepEqual([row(BASS).stateKey, row(LEAD).stateKey], ['failedbass', 'failedbass'], 'both are their part\'s sound and did not work');
+    assert.equal(x.A().lastLoad, null, 'nothing undecided');
+    assert.equal(x.A().mySounds.find(r => r.stateKey === 'failedbass').id, BASS.id, 'without the row, the first one would be the Bass');
+    // The Lead's own screen: Main names the stock Lead and carries the row.
+    await x.run('addsound.select', { id: LEAD.id });
+    const sc = x.screen('sound');
+    assert.deepEqual([sc.place, sc.main.id, sc.main.label, sc.main.gone ?? false], ['failedbass', 'addsound.stockNow', 'Use the stock Lead now…', false]);
+    assert.deepEqual(sc.main.args, { id: LEAD.id });
+    const sets = x.sets();
+    await x.run(sc.main.id, sc.main.args);
+    const c = x.confirms.at(-1);
+    assert.deepEqual([c.title, bodyOf(c), c.confirmLabel], ['Use the stock Lead now?', 'This loads Orba 2 Lead, a sound that came with your Orba, in place of Wob.', 'Use the stock Lead']);
+    assert.deepEqual(sets(), [0x0029, 0x0022], 'the Lead assign, then the select; never the Bass assign (03@0027)');
+    await wait(10);
+    assert.equal(x.store.get().device.state.bassName, 'Bass1', 'the Bass did not change');
+    assert.deepEqual([row(LEAD).stateKey, row(BASS).stateKey], ['failed', 'failedbass']);
+    // The Lead's press again (a stale screen): nothing to replace for that row, and no part is named; the Bass is never
+    // loaded in its place.
+    assert.equal(x.api.whyNot('addsound.stockNow', { id: LEAD.id }), ENG.NO_STOCK_TEXT);
+    assert.equal(ENG.NO_STOCK_TEXT, 'There is no new sound to replace.');
+    const n = x.confirms.length, again = x.sets();
+    await x.run('addsound.stockNow', { id: LEAD.id });
+    assert.equal(x.confirms.length, n, 'no question');
+    assert.deepEqual(again(), []);
+    assert.equal(x.statuses.at(-1), ENG.NO_STOCK_TEXT);
+    // The Bass's own screen: the stock Bass, as before (03@0027 then 03@0022).
+    await x.run('addsound.select', { id: BASS.id });
+    const sb = x.screen('sound');
+    assert.deepEqual([sb.main.id, sb.main.label, sb.main.args], ['addsound.stockNow', 'Use the stock Bass now…', { id: BASS.id }]);
+    const bassSets = x.sets();
+    await x.run(sb.main.id, sb.main.args);
+    assert.deepEqual([x.confirms.at(-1).title, bodyOf(x.confirms.at(-1))], ['Use the stock Bass now?', 'This loads Orba 2 Bass, a sound that came with your Orba, in place of Bass1.']);
+    assert.deepEqual(bassSets(), [0x0027, 0x0022]);
   } finally { x.stop(); }
 });

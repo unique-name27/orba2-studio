@@ -64,7 +64,7 @@ function fx({ device = {}, addSound = {}, V = {}, why = {}, pf = {}, env = {}, r
     if (id === 'addsound.stockNow') {
       const ll = s.addSound.lastLoad;
       const waiting = !!ll?.title && ll.decision == null;
-      if (!waiting && !rows.some(r => r.stateKey === 'failedbass' && E.isBassRow(r, dev.state.bassName))) return 'There is no new Bass sound to replace.';
+      if (!waiting && !rows.some(r => r.stateKey === 'failedbass' && E.isBassRow(r, dev.state.bassName))) return E.NO_STOCK_TEXT;
     }
     const k = M.kindOf(id);
     return k ? p.whyNot(k) : null;
@@ -549,7 +549,7 @@ test('invariant 8: gated() turns a refused forward step into the screen that say
   for (const id of ['addsound.send', 'addsound.resume', 'addsound.load', 'addsound.verify']) assert.equal(nl.env.whyNot(id, { id: ID }), E.ORBA_WHY, id);
   for (const id of ['addsound.listOrba', 'addsound.putBack']) assert.equal(nl.env.whyNot(id), null, id);
   // The stock Bass is never held by the `orba` item (here it is refused only for having nothing to replace, P2 check A).
-  assert.equal(nl.env.whyNot('addsound.stockNow'), 'There is no new Bass sound to replace.');
+  assert.equal(nl.env.whyNot('addsound.stockNow'), 'There is no new sound to replace.');
   // The listing needs the Orba plugged in, with control, Connect closed and nothing busy; not the battery,
   // the backup, the space or the tick.
   for (const [o, want] of [[{ device: { status: 'disconnected' } }, 'usb'], [{ pf: { connectOpen: 'open' } }, 'connect'], [{ pf: { scenesBusy: true } }, 'busy']]) {
@@ -3794,6 +3794,32 @@ test('R2 PART in the view: square cells from the same grid, the part colour, the
       assert.doesNotMatch(t, /\btried on (a|your) real Orba\b|\bworks on\b|R13|R15|test tone|\bspec\b/i, t);
     }
   }
+});
+
+test('part-focus-follows-orba: PART starts on the Sounds tab\'s part once per sound; a later change of the Orba\'s part never moves Main; Main\'s part is in the arm key', () => {
+  // The start (ADDENDUM 4): the Sounds tab's part, which follows the Orba's part. The arm key names Main's part.
+  const first = screenOf(fx({ addSound: { draft: PART_DRAFT(55) }, env: { tabPart: () => 'lead' } }));
+  assert.equal(bt(first.main), 'wz:partPick|Make it a Lead sound');
+  assert.equal(first.armKey, 'part:lead');
+  assert.equal(first.key, 'part', 'the screen key stays (the help, the shots and the where line use it)');
+  assert.equal(M.partFocusOf(first), 'lead');
+  // The view keeps that start (V.partFocus) when PART is shown. The Orba then goes to Chord mode: Main stays on Lead,
+  // and its arm key does not change, so nothing moves under the user.
+  const later = screenOf(fx({ addSound: { draft: PART_DRAFT(55) }, V: { partFocus: M.partFocusOf(first) }, env: { tabPart: () => 'chord' } }));
+  assert.equal(bt(later.main), 'wz:partPick|Make it a Lead sound');
+  assert.equal(later.armKey, first.armKey);
+  assert.deepEqual(later.list.cells.map(x => !!x.focused), [false, true, false]);
+  // Main that changed its part is a new screen for the arm guard; the user's own move sets the key first (the view).
+  const moved = screenOf(fx({ addSound: { draft: PART_DRAFT(55) }, V: { partFocus: 'chord' } }));
+  assert.equal(moved.armKey, M.partArmKey('chord'));
+  assert.notEqual(moved.armKey, first.armKey);
+  assert.equal(M.partArmKey(null), 'part');
+  assert.equal(M.partFocusOf(screenOf(fx({ addSound: { draft: READY() } }))), null, 'only PART has one');
+  // The view: PART's first paint keeps its start, before the arm key is read; a cell the user moves to (keys or pointer)
+  // sets the arm key first, so the click that focused it is never dropped as a screen change.
+  const view = VIEW_SRC();
+  assert.match(view, /const sc = screenNow\(\);\n(\s+\/\/.*\n)+\s+const pinned = partFocusOf\(sc\);\n\s+if \(pinned && V\.partFocus !== pinned\) V\.partFocus = pinned;\n(\s+\/\/.*\n)+\s+const ak = sc\.armKey \|\| sc\.key;/);
+  assert.match(view, /else if \(cur\?\.id === 'part' && c\.args\?\.part && V\.partFocus !== c\.args\.part\) \{ V\.partFocus = c\.args\.part; curKey = partArmKey\(c\.args\.part\); paint\(\); \}/);
 });
 
 // ---- R3: FIRST and HEARD (DESIGN D2, D3, D5; ADDENDUM: nothing was tried, no octaves) --------------------------

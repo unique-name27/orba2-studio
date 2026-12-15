@@ -25,7 +25,7 @@ import { sawWav, starterWav, MOCK_LISTING, mockBytes, STARTERS } from '../../cor
 import {
   SPOT_NAMES, frameLayout, panelFor, LAYOUT, PAGE_MAX, mineList, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
   FILTERS, fileRows, fileKey, ipcMessage, visibleName, showKeepingFocus, focusStays, CONNECT_UNCHECKED_TITLE, CONFIRMED_IDS, OWN_CONFIRM_IDS,
-  canRetry, needsRelist, lastingProblem, listedProblem, triedText,
+  canRetry, needsRelist, lastingProblem, listedProblem, triedText, partArmKey, partFocusOf,
 } from './mysounds-model.js';
 
 // The screen model (screenFor, frameLayout, the moved helpers and the rest) is re-exported, so the tests that
@@ -2022,8 +2022,9 @@ const mySounds = {
       const c = tiles?.cells?.[i];
       if (!c) return;
       if (cur?.id === 'files') { if (V.focusIdx !== i) { V.focusIdx = i; paint(); } }
-      // PART: Main names the part the keyboard is on.
-      else if (cur?.id === 'part' && c.args?.part && V.partFocus !== c.args.part) { V.partFocus = c.args.part; paint(); }
+      // PART: Main names the part the keyboard (or the pointer) is on. The user's own move is no change of the screen
+      // for the arm guard (curKey first): the click that put the focus on a cell still presses it.
+      else if (cur?.id === 'part' && c.args?.part && V.partFocus !== c.args.part) { V.partFocus = c.args.part; curKey = partArmKey(c.args.part); paint(); }
       else if (cur?.id === 'sounds' && c.args?.id && V.soundFocus !== c.args.id) { V.soundFocus = c.args.id; paint(); }
     }
     frame.addEventListener('keydown', e => {
@@ -2131,7 +2132,12 @@ const mySounds = {
       sizeLayout();
       // A question the engine opened My sounds for (onShowPutBack): it covers every place, so nothing else moves.
       const sc = screenNow();
-      // armKey: the key, or (SOUND) the key with its row, so another row under one sound's screen re-arms too.
+      // PART: its first focus (the Sounds tab's part, ADDENDUM 4) is kept for this sound, so a change of the Orba's
+      // part while PART is open never moves Main to another part under the user.
+      const pinned = partFocusOf(sc);
+      if (pinned && V.partFocus !== pinned) V.partFocus = pinned;
+      // armKey: the key, or (SOUND) the key with its row, so another row under one sound's screen re-arms too; (PART)
+      // the key with Main's part, so Main that changed its part by itself re-arms.
       const ak = sc.armKey || sc.key;
       const changed = ak !== curKey;
       const prev = cur;
