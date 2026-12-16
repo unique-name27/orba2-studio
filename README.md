@@ -100,6 +100,8 @@ Everything in this section was tried with the simulated Orba only, with these ex
 
 **Switching parts (fixed in 0.12).** On a real Orba 2, switching parts from the app could show "Active part: the Orba kept …, not …" and a red line, because the Orba reports the new part a moment late. The app now waits for it, and the switch shows no error.
 
+**Orba Control Enabled / Disabled (new in 0.12).** The box under the screen list says whether the app can change your Orba (Enabled) or only watches it (Disabled), and why. After several failed replies, **Try again** turns Orba Control back on once the Orba answers every read.
+
 **Stop all sound** (**X**) stops everything these screens play, with a note-off for every note they started.
 
 ### My sounds: your own Lead and Chord sounds (new in 0.12)
@@ -247,3 +249,7 @@ How it works:
 - Built with [Electron](https://www.electronjs.org/).
 
 Artiphon and Orba are trademarks of Artiphon. This project is not affiliated with Artiphon.
+
+## License
+
+Free to use for noncommercial purposes under the [PolyForm Noncommercial License 1.0.0](LICENSE). Parts made by others keep their own licenses.

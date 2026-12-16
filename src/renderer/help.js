@@ -13,7 +13,7 @@
 export const HELP = Object.freeze({
   'app.window': { label: 'this window', text: [
     'The bar at the top shows whether the Orba is connected, its battery, the last thing that happened, and its tempo and key.',
-    'The list on the left opens each screen; the key beside each name opens it from the keyboard. Under the list, "Control on" means the app can change the Orba; "Read-only" means it only watches, and says why.',
+    'The list on the left opens each screen; the key beside each name opens it from the keyboard. Under the list, "Orba Control Enabled" means the app can change the Orba; "Orba Control Disabled" means it only watches, and says why.',
     'The bar at the bottom picks a part and runs the looper on every screen. Stop all sound (left) silences every note at once.',
   ] },
   // ---- Play ----
@@ -255,7 +255,7 @@ export const HELP = Object.freeze({
   ] },
   'settings.device': { label: 'Orba device settings', text: [
     'These are the Orba’s own settings: MIDI mode, Pitch-bend range and Haptics. They are saved inside the Orba, not in this app, so they also change how it works with other apps.',
-    'This app expects the MIDI mode "Channel per part". You can change these only while the Orba is connected and Control is on. Each change asks first.',
+    'This app expects the MIDI mode "Channel per part". You can change these only while the Orba is connected and Orba Control is enabled. Each change asks first.',
   ] },
   'settings.safety': { label: 'Safety', text: [
     'Safety shows the Original Baseline: a copy of every setting your Orba had before this app changed anything. The app saves it the first time the Orba connects and never overwrites it.',
@@ -279,7 +279,7 @@ export const HELP = Object.freeze({
     'Use it when something does not work. Copy diagnostics makes a plain-text report you can paste into a message when you ask for help.',
   ] },
   'checks.connection': { label: 'Connection', text: [
-    'Connection shows how the app talks to the Orba: whether it is connected, whether Control is on, and which MIDI ports it uses.',
+    'Connection shows how the app talks to the Orba: whether it is connected, whether Orba Control is enabled, and which MIDI ports it uses.',
     'The four counters count the control messages the app sent and the Orba’s replies. Timeouts are replies that never came; CRC errors are messages from the Orba that arrived damaged. Those two turn red above zero.',
   ] },
   'checks.portMap': { label: 'the port map check', text: [
@@ -377,7 +377,7 @@ export const HELP = Object.freeze({
   'practice.speed': { label: 'the Speed trainer', text: [
     'The speed trainer sets the Orba’s tempo and raises it a little at a time while you play, so you build up speed.',
     'Set Start at, Go up to, Step and how often it goes up, then press the big Start button. Stop puts your old tempo back.',
-    'It needs the Orba connected with Control on, because it changes the tempo.',
+    'It needs the Orba connected with Orba Control enabled, because it changes the tempo.',
   ] },
   'practice.speedWhen': { label: 'When it goes up', text: [
     'Every few loops raises the tempo after a number of loops. A loop here is as long as the Looper screen’s loop.',

@@ -672,7 +672,7 @@ export default {
     def({ id: 'pads.saveWav', label: 'Save the last 2 minutes of PC pads as a WAV', run: async () => { scr.busy = 'wav'; paint(); try { await api.saveWav(); } finally { scr.busy = ''; paint(); } } });
     def({ id: 'pads.nextSet', label: 'Next pad set', run: async () => { const n = await api.nextSet(); if (n) say(`Pad set: ${n.name}.`); paint(); } });
     def({ id: 'pads.muteOrba', label: 'Mute the Orba’s own drums', external: false, enabled: s => ctl(s) && !!ctx.engines.mix && !ctx.engines.mix.isMuted?.('drum'),
-      whyNot: s => (!ctl(s) ? 'Muting the Orba’s drums needs the Orba connected with Control on.' : ctx.engines.mix?.isMuted?.('drum') ? 'The Orba’s drums are muted already.' : null),
+      whyNot: s => (!ctl(s) ? 'Muting the Orba’s drums needs the Orba connected with Orba Control enabled.' : ctx.engines.mix?.isMuted?.('drum') ? 'The Orba’s drums are muted already.' : null),
       run: async () => {
         const ok = await ctx.ui.confirm({ title: MUTE_TITLE, body: MUTE_BODY, confirmLabel: 'Mute Orba drums', danger: false });
         if (!ok) { say('The Orba’s drums are not muted.'); return; }
@@ -680,7 +680,7 @@ export default {
         paint();
       } });
     def({ id: 'pads.unmuteOrba', label: 'Unmute the Orba’s own drums', enabled: s => ctl(s) && !!ctx.engines.mix?.isMuted?.('drum'),
-      whyNot: s => (!ctl(s) ? 'Unmuting the Orba’s drums needs the Orba connected with Control on.' : 'The Orba’s drums are not muted.'),
+      whyNot: s => (!ctl(s) ? 'Unmuting the Orba’s drums needs the Orba connected with Orba Control enabled.' : 'The Orba’s drums are not muted.'),
       run: async () => { await actions.run('mix.unmute.drum', {}, { source: 'click' }); paint(); } });
     def({ id: 'pads.gesturesOnOff', label: 'PC pads: pad feel from the Orba on / off', run: () => {
       const on = !api.gesturesOn(); api.setGestures(on);

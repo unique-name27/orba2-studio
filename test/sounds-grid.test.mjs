@@ -5,6 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+// core/device.js REPLIES_FAILED (kept in step by the L2 test below).
+const REPLIES_FAILED_TEXT = 'Several replies from the Orba failed in the last minute. Check the cable, then press Try again.';
 
 const G = await import('../src/renderer/soundsgrid.js');
 const M = await import('../src/renderer/views/mysounds-model.js');
@@ -26,10 +28,10 @@ test('loadReason (SPEC 3.4): the reasons Load is hidden, in their order; null wh
   assert.equal(r({ dev: { status: 'searching' } }), G.PLUG_IN);
   assert.equal(r({ dev: { status: 'searching' }, entry: { ...BASS, canLoad: false } }), G.PLUG_IN, 'plug in before "not on your Orba"');
   // No Control: the nav's own reason, else what holds the Orba, else the wait.
-  assert.equal(r({ dev: { ...READY, mode: 'observe', modeReason: 'Simulated: read-only' } }), 'Sounds can be loaded when Control is on. Simulated: read-only.');
-  assert.equal(r({ dev: { ...READY, mode: 'observe', modeReason: '' }, held: 'Sending a sound to the Orba' }), 'Sounds can be loaded when Control is on. Sending a sound to the Orba.');
-  assert.equal(r({ dev: { ...READY, mode: 'observe' } }), 'Sounds can be loaded when Control is on. Waiting for the Orba.');
-  assert.equal(r({ dev: { ...READY, mode: 'observe' }, entry: { ...BASS, canLoad: false } }), 'Sounds can be loaded when Control is on. Waiting for the Orba.', 'Control before "not on your Orba"');
+  assert.equal(r({ dev: { ...READY, mode: 'observe', modeReason: 'Simulated: read-only' } }), 'Sounds can be loaded when Orba Control is enabled. Simulated: read-only.');
+  assert.equal(r({ dev: { ...READY, mode: 'observe', modeReason: '' }, held: 'Sending a sound to the Orba' }), 'Sounds can be loaded when Orba Control is enabled. Sending a sound to the Orba.');
+  assert.equal(r({ dev: { ...READY, mode: 'observe' } }), 'Sounds can be loaded when Orba Control is enabled. Waiting for the Orba.');
+  assert.equal(r({ dev: { ...READY, mode: 'observe' }, entry: { ...BASS, canLoad: false } }), 'Sounds can be loaded when Orba Control is enabled. Waiting for the Orba.', 'Control before "not on your Orba"');
   assert.equal(r({ entry: { ...BASS, canLoad: false } }), G.NOT_ON_ORBA);
   assert.equal(r({ entry: { ...BASS, canLoad: false, loaded: true } }), G.NOT_ON_ORBA, '"not on your Orba" before "plays now"');
   assert.equal(r({ entry: { ...BASS, loaded: true } }), 'This is the sound your Bass plays now.');
@@ -37,11 +39,11 @@ test('loadReason (SPEC 3.4): the reasons Load is hidden, in their order; null wh
   assert.equal(r({ busy: true }), G.LIB_BUSY);
   assert.equal(G.playsNow('lead'), 'This is the sound your Lead plays now.');
   assert.equal(G.playsNow('nope'), 'This is the sound your part plays now.');
-  assert.equal(G.controlWhy('Waiting for a stable reading...'), 'Sounds can be loaded when Control is on. Waiting for a stable reading.');
+  assert.equal(G.controlWhy('Waiting for a stable reading...'), 'Sounds can be loaded when Orba Control is enabled. Waiting for a stable reading.');
   // deviceReason: the device and the job only (, . and Load before a sound is known; the library's whyNot).
   assert.equal(G.deviceReason({ dev: READY }), null);
   assert.equal(G.deviceReason({ dev: {} }), G.PLUG_IN);
-  assert.equal(G.deviceReason({ dev: { ...READY, mode: 'observe', modeReason: 'Busy' } }), 'Sounds can be loaded when Control is on. Busy.');
+  assert.equal(G.deviceReason({ dev: { ...READY, mode: 'observe', modeReason: 'Busy' } }), 'Sounds can be loaded when Orba Control is enabled. Busy.');
   assert.equal(G.deviceReason({ dev: READY, busy: true }), G.LIB_BUSY);
   assert.equal(G.deviceReason(), G.PLUG_IN);
   assert.equal(G.modeWhyOf({ modeReason: 'A' }, 'B'), 'A');
@@ -111,14 +113,14 @@ test('page info, Preview\'s reason, the hidden pager and Clear, and what I says 
   assert.equal(G.pageLine({ total: 0 }), 'No sounds');
   // Line 2 in the cell's words; the full sentence is the title (pageWhyFull), what I says and the status line.
   const spot = G.loadSpotFor(BASS, []);
-  const ro = G.controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.');
+  const ro = G.controlWhy(REPLIES_FAILED_TEXT);
   // P3 fixes 2 (L2): the Orba's reason in short words, here in line 2 (the nav's mode box is cut at 1000 and 1088 px
   // wide, so it does not show the reason there); the full reason is the cell's title, what I says and the status line.
-  assert.equal(G.pageReason(ro), 'Control is off. Replies from the Orba failed.', 'line 2 says why Control is off');
+  assert.equal(G.pageReason(ro), 'Control disabled. Replies from the Orba failed.', 'line 2 says why Control is off');
   assert.equal(G.pageReason(G.NOT_ON_ORBA), 'This sound is not on your Orba.');
   for (const r of [G.PICK_FIRST, G.PLUG_IN, G.playsNow('chord'), G.LIB_BUSY]) assert.equal(G.pageReason(r), r);
   assert.equal(G.pageReason(null), '');
-  assert.equal(G.pageWhy({ spot, reason: ro }), 'Control is off. Replies from the Orba failed.');
+  assert.equal(G.pageWhy({ spot, reason: ro }), 'Control disabled. Replies from the Orba failed.');
   assert.equal(G.pageWhyFull({ spot, reason: ro }), ro);
   assert.equal(G.pageWhy({ spot: { kind: 'open', label: G.OPEN_MINE, id: 'x' } }), G.OPEN_LINE);
   assert.equal(G.pageWhy({ spot }), 'Press Load into Bass, or Enter on its cover.');
@@ -240,7 +242,7 @@ test('P3 fix W: every text the page info can show is read in full in the narrowe
   // pageTexts holds every line 2 the grid can make: each reason, part, device state and chosen sound, the Open line,
   // and the last-load lines (the stock sounds' longest names, as the library names them).
   const set = new Set(line2);
-  const devs = [READY, {}, { ...READY, mode: 'observe', modeReason: 'Several replies from the Orba failed in the last minute. Check the cable; control is paused.' }, { ...READY, mode: 'observe' }];
+  const devs = [READY, {}, { ...READY, mode: 'observe', modeReason: REPLIES_FAILED_TEXT }, { ...READY, mode: 'observe' }];
   for (const part of ['drum', 'bass', 'chord', 'lead']) {
     const entries = [null, { ...BASS, part }, { ...BASS, part, canLoad: false }, { ...BASS, part, loaded: true }];
     for (const dev of devs) for (const held of [null, 'Sending a sound to the Orba']) for (const e of entries) for (const busy of [false, true]) {
@@ -258,7 +260,7 @@ test('P3 fix W: every text the page info can show is read in full in the narrowe
   assert.ok(textWidth('Page 3 of 4 · 41 sounds (25–36)', LINE1_PX) > W, 'P3\'s line 1 is cut at 216 px');
   assert.ok(textWidth('Page 3 of 4 · 41 sounds (25–36)', LINE1_PX) > 218, 'and at 218 px (1360x860)');
   assert.ok(textWidth(G.controlWhy('Simulated: read-only'), LINE2_PX) > 304, 'P3\'s one-line Control reason is cut at 304 px (1088x688)');
-  assert.ok(wrapLines(G.controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.'), W, LINE2_PX) > 2);
+  assert.ok(wrapLines(G.controlWhy(REPLIES_FAILED_TEXT), W, LINE2_PX) > 2);
   // views/sounds.js: line 2 may take two lines (and no more) of 14 px, line 1 one; the row stays 64 px (22 + 2 + 2 x 18;
   // line 1 is 22 px tall because the font's line needs 21: the shot hook measured 21 in 20).
   const s = stripComments(src('renderer/views/sounds.js'));
@@ -380,11 +382,11 @@ test('actions: a refused action says its own reason (whyNot) on the status line,
   const actions = createActions({ onStatus: (t, l) => said.push([t, l]), onError: () => {}, burstMs: () => 0 });
   actions.setContext({ store: { get: () => st } });
   let ran = 0;
-  actions.define({ id: 'x.why', label: 'X', enabled: s => s.device.mode === 'control', whyNot: s => (s.device.mode === 'control' ? null : 'Sounds can be loaded when Control is on.'), run: () => { ran++; } });
+  actions.define({ id: 'x.why', label: 'X', enabled: s => s.device.mode === 'control', whyNot: s => (s.device.mode === 'control' ? null : 'Sounds can be loaded when Orba Control is enabled.'), run: () => { ran++; } });
   actions.define({ id: 'x.plain', label: 'Plain', enabled: () => false, run: () => { ran++; } });
   actions.define({ id: 'x.throws', label: 'Throws', enabled: () => false, whyNot: () => { throw new Error('no'); }, run: () => { ran++; } });
   assert.equal(await actions.run('x.why'), false);
-  assert.deepEqual(said.at(-1), ['Sounds can be loaded when Control is on.', 'warn']);
+  assert.deepEqual(said.at(-1), ['Sounds can be loaded when Orba Control is enabled.', 'warn']);
   assert.equal(await actions.run('x.plain'), false);
   assert.deepEqual(said.at(-1), ['Plain is not available right now.', 'warn']);
   assert.equal(await actions.run('x.throws'), false);
@@ -419,7 +421,7 @@ test('library: , . and Load say why they are refused (the device and the job), a
     st = { ...st, device: { ...st.device, status: 'searching' } };
     assert.equal(why(id), G.PLUG_IN, id);
     st = { ...st, device: { status: 'ready', mode: 'observe', modeReason: 'Simulated: read-only', state: {} } };
-    assert.equal(why(id), 'Sounds can be loaded when Control is on. Simulated: read-only.', id);
+    assert.equal(why(id), 'Sounds can be loaded when Orba Control is enabled. Simulated: read-only.', id);
     st = { ...st, device: { status: 'ready', mode: 'control', modeReason: '', state: {} }, addSound: { job: { phase: 'listing' } } };
     assert.equal(why(id), G.LIB_BUSY, id);
     st = { ...st, addSound: { job: { phase: 'idle' } } };
@@ -1213,12 +1215,13 @@ test('P3 fixes 2 L2: with Control off, line 2 says why in short plain words for 
   for (const m of dev.matchAll(/_setMode\('observe', '([^']+)'/g)) reasons.add(m[1]);
   for (const m of app.matchAll(/device\.observe\('([^']+)'\)/g)) reasons.add(m[1]);
   for (const m of app.matchAll(/device\.observe\(`([^`$]+)/g)) reasons.add(m[1]);
-  for (const r of [D.TRANSFER_STOPPED, D.NO_ANSWER_AFTER_TRANSFER, ...Object.values(T.HOLD_REASONS), T.VERIFY_HOLD_REASON]) reasons.add(r);
+  assert.equal(D.REPLIES_FAILED, REPLIES_FAILED_TEXT);
+  for (const r of [D.TRANSFER_STOPPED, D.NO_ANSWER_AFTER_TRANSFER, D.REPLIES_FAILED, ...Object.values(T.HOLD_REASONS), T.VERIFY_HOLD_REASON]) reasons.add(r);
   // Every observe( and wait( call of the device is one the scans above read (none is left out by its quotes; the
   // lookahead leaves out observe's own definition, observe(reason) {).
   const devCode = stripComments(dev);
   const calls = [...devCode.matchAll(/\b(observe|wait)\((?!reason\))/g)].length;
-  const read = [...devCode.matchAll(/\bobserve\('[^']+'\)|\bobserve\(`|\bwait\(`/g)].length;
+  const read = [...devCode.matchAll(/\bobserve\('[^']+'\)|\bobserve\(`|\bobserve\(REPLIES_FAILED\)|\bwait\(`/g)].length;
   assert.ok(calls >= 10, `${calls} calls`);
   assert.equal(read, calls, `every observe( and wait( call is read (${read} of ${calls})`);
   // The unexpected reply of _read, in full, for every register the Orba can be asked for (its label in the middle).
@@ -1241,22 +1244,22 @@ test('P3 fixes 2 L2: with Control off, line 2 says why in short plain words for 
       assert.ok(full.startsWith(G.CONTROL_ON), full);
       const line = G.pageWhy({ spot, reason: full });
       assert.notEqual(line, G.CONTROL_ON, `"${r}": line 2 says why Control is off`);
-      assert.match(line, /^Control is off\. [A-Z]/, line);
+      assert.match(line, /^Control disabled\. [A-Z]/, line);
       assert.ok(wrapLines(line, G.PAGEINFO_MIN_W, LINE2_PX) <= G.LOADWHY_LINES, `"${line}": ${wrapLines(line, G.PAGEINFO_MIN_W, LINE2_PX)} lines`);
       assert.doesNotMatch(line, G.PLAIN_WORDS_RE, line);
       assert.ok(set.has(line), `in pageTexts (the hook measures it at each size): "${line}"`);
       assert.equal(G.pageWhyFull({ spot, reason: full }), full, 'the title: the full reason');
     }
   }
-  assert.equal(G.pageReason(G.controlWhy('Simulated: read-only')), 'Control is off. The simulated Orba is read-only.');
-  assert.equal(G.pageReason(G.controlWhy(D.TRANSFER_STOPPED)), 'Control is off. A sound transfer stopped early.');
+  assert.equal(G.pageReason(G.controlWhy('Simulated: read-only')), 'Control disabled. The simulated Orba is read-only.');
+  assert.equal(G.pageReason(G.controlWhy(D.TRANSFER_STOPPED)), 'Control disabled. A sound transfer stopped early.');
   // The verifiers' case: before, this fell back to its first sentence, three lines long, so line 2 said no reason.
   for (const label of ['Key', 'Tempo (BPM x100)']) {
-    assert.equal(G.pageReason(G.controlWhy(`The Orba answered ${label} with an unexpected reply. Control is paused to be safe.`)), 'Control is off. The Orba gave an unexpected reply.', label);
+    assert.equal(G.pageReason(G.controlWhy(`The Orba answered ${label} with an unexpected reply. Control is paused to be safe.`)), 'Control disabled. The Orba gave an unexpected reply.', label);
   }
-  assert.equal(G.pageReason(G.controlWhy('')), 'Control is off. Waiting for the Orba.');
+  assert.equal(G.pageReason(G.controlWhy('')), 'Control disabled. Waiting for the Orba.');
   // A reason the list does not know: its first sentence when it fits, else the old sentence alone.
-  assert.equal(G.pageReason(G.controlWhy('Busy')), 'Control is off. Busy.');
+  assert.equal(G.pageReason(G.controlWhy('Busy')), 'Control disabled. Busy.');
   assert.equal(G.pageReason(G.controlWhy('Something unusual stopped control on the Orba for a reason this app cannot put in a few words. More.')), G.CONTROL_ON);
   // What is true: soundsgrid.js no longer says the nav's mode box beside the grid shows the reason (it is cut at 1000
   // and 1088 px wide: "Read-only Simulated: rea…"); the comment says so instead.

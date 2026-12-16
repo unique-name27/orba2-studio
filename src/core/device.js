@@ -22,9 +22,14 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
  * Orba ACKs the switch and does switch, but a read right after it still gives the old part, and a later read gives the
  * new one (seen 2026-12-15 on part switches from the app: "Active part: the Orba kept 0, not 1"). _setValue reads such
  * a register again (readBackGapMs apart, at most readBackTries reads) before it calls the write a mismatch. Every other
- * register keeps the one read.
+ * register gets the short READBACK_SETTLE_MS reads.
  */
 export const LAGGING_READBACK = Object.freeze(['activePart']);
+// Every other register: extra read-backs after a write whose first read-back still shows the old value (about 300 ms
+// in all). The active part (LAGGING_READBACK) has its own, longer wait.
+const READBACK_SETTLE_MS = [20, 40, 80, 160];
+/** The read-only reason after several failed replies; resumeControl may lift it. */
+export const REPLIES_FAILED = 'Several replies from the Orba failed in the last minute. Check the cable, then press Try again.';
 // File-transfer hold (holdForFiles). The texts are shown to the user as the read-only reason.
 const busy = reason => new Error(`The Orba is busy: ${reason}`);
 export const TRANSFER_STOPPED = 'A sound transfer stopped early. Control stays off until Check the Orba passes.';
@@ -229,7 +234,26 @@ export class OrbaDevice extends Emitter {
     const now = performance.now();
     this._crcWindow = this._crcWindow.filter(t => now - t < 60000);
     this._crcWindow.push(now);
-    if (this._crcWindow.length >= 5) this.observe('Several replies from the Orba failed in the last minute. Check the cable; control is paused.');
+    if (this._crcWindow.length >= 5) this.observe(REPLIES_FAILED);
+  }
+  /** True when Control is off only because replies failed (resumeControl can lift it). */
+  get canResume() {
+    return this.status === 'ready' && this.mode === 'observe' && !this._hold && !this._baselineGate && !!this.baseline
+      && !this._transferStopReason && this.modeReason === REPLIES_FAILED;
+  }
+  /**
+   * Try again after "Several replies failed": read everything once; when every reply comes back, Control goes on
+   * again. Never lifts any other read-only reason (a transfer stop, the baseline, an unexpected reply). -> true / false.
+   */
+  resumeControl() {
+    return this._op(async () => {
+      if (!this.canResume) return false;
+      this._crcWindow = [];
+      try { await this._readAll(); } catch { return false; }
+      if (!this.canResume || this._crcWindow.length) return false;
+      this._setMode('control', '');
+      return true;
+    });
   }
   /** Count a failed write / read-back once (an error can pass through several layers). */
   _noteFail(e) {
@@ -477,22 +501,33 @@ export class OrbaDevice extends Emitter {
     const before = this.state[id];
     const seq = (this._setSeq[id] = (this._setSeq[id] || 0) + 1);
     let back;
+    const want = Math.round(value);
+    // The active part (LAGGING_READBACK): read again until it matches, readBackGapMs apart, at most readBackTries reads.
+    // A newer write of the same register (two part keys pressed quickly) takes over: this one stops quietly (no
+    // error, no failure counted, no journal entry); the newer write checks its own value.
+    const lagging = LAGGING_READBACK.includes(id), superseded = () => lagging && this._setSeq[id] !== seq;
     try {
       await this._setRaw(r.domain, r.addr, bytes);
-      const want = Math.round(value);
       back = await this._read(id);
-      // A register the Orba switches a moment after its ACK: read again until it matches, at most readBackTries reads.
-      // A newer write of the same register (two part keys pressed quickly) takes over: this one stops quietly (no
-      // error, no failure counted, no journal entry); the newer write checks its own value.
-      const lagging = LAGGING_READBACK.includes(id), superseded = () => lagging && this._setSeq[id] !== seq;
-      for (let n = 1; back !== want && lagging && n < this.readBackTries; n++) {
-        await sleep(this.readBackGapMs);
-        if (superseded()) return back;
-        back = await this._read(id);
+      if (lagging) {
+        for (let n = 1; back !== want && n < this.readBackTries; n++) {
+          await sleep(this.readBackGapMs);
+          if (superseded()) return back;
+          back = await this._read(id);
+        }
+      } else {
+        // The Orba ACKs some writes before it has applied them (feedback 2026-12-16: the first press on a part
+        // errored, the second worked). Read again a few times before calling it a refusal.
+        for (const wait of READBACK_SETTLE_MS) {
+          if (back === want) break;
+          await sleep(wait);
+          back = await this._read(id);
+        }
       }
       if (back !== want && superseded()) return back;
-      if (back !== want) throw new Error(`${r.label}: the Orba kept ${back}, not ${value}`);
     } catch (e) { this._noteFail(e); throw e; }
+    // The Orba answered, it just kept another value: not a failed reply, so it does not count toward pausing Control.
+    if (back !== want) throw new Error(`${r.label}: the Orba kept ${back}, not ${value}`);
     if (journal && before !== back) this._journal(id, before, back, r.label);
     return back;
   }

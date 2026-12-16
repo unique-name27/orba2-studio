@@ -162,7 +162,7 @@ function mountBrowse(el, ctx) {
       const device = ['scene.recall', 'scene.undoRecall', 'scene.next', 'scene.prev'].includes(id);
       if (id === 'scene.saveCurrent' && d.status !== 'ready') return 'Connect your Orba 2 first, so the app can read its current setup.';
       if (device && d.status !== 'ready') return 'Connect your Orba 2 to apply scenes.';
-      if (device && d.mode !== 'control') return `Read-only mode: ${d.modeReason || 'control is paused'}.`;
+      if (device && d.mode !== 'control') return `Orba Control disabled: ${d.modeReason || 'control is paused'}.`;
       if (id === 'scene.recall') {
         const sc = eng.get(s.selected);
         if (!sc) return 'Pick a scene first.';
@@ -395,7 +395,7 @@ function mountBrowse(el, ctx) {
           if (connected && p.same.length) sameLine.textContent = `Already the same: ${p.same.join(', ')}.`;
           for (const n of p.notes) notesBox.append(h('p', { class: 'scn-note warn' }, n));
           if (!connected) idle = 'Connect your Orba 2 to see what will change and to apply it.';
-          else if (st.device?.mode !== 'control') idle = `Read-only mode: ${st.device?.modeReason || 'control is paused'}.`;
+          else if (st.device?.mode !== 'control') idle = `Orba Control disabled: ${st.device?.modeReason || 'control is paused'}.`;
           else if (p.steps.length) idle = 'Nothing is sent until you press Apply scene. Then each step is sent, read back to check it, and shown here.';
           else idle = 'Your Orba already matches this scene.';
         }

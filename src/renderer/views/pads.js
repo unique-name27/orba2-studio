@@ -92,7 +92,7 @@ export default {
         btn('pads.saveWav', scr.busy === 'wav' ? 'Saving…' : 'Save last 2 min (WAV)', { aria: 'Save the last 2 minutes of PC pads as a WAV' }),
         btn('pads.more', 'More…', { aria: 'More PC pad settings' }), ui.help('pads.row'));
       const notes = [];
-      if (!control()) notes.push('Mute Orba drums appears when the Orba is connected with Control on.');
+      if (!control()) notes.push('Mute Orba drums appears when the Orba is connected with Orba Control enabled.');
       // Off (the start, until the user turns them on): the line by the main button says so, in place of the Drum part line.
       const offLine = `PC pads are off: the Orba’s pads play nothing here. Press PC pads: off${key('pads.onOff') ? ` (${key('pads.onOff')})` : ''} to turn them on.`;
       return [

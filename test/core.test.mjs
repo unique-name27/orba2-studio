@@ -615,7 +615,7 @@ test('mockStoreSounds: Bass sounds as before unless parts asks for Lead or Chord
 });
 
 // ---- the active part's read-back trails its ACK on a real Orba 2 (2026-12-15: "Active part: the Orba kept 0, not 1") ----
-test('activePart: a read-back that still gives the old part is read again until it matches; other registers keep the one read', async () => {
+test('activePart: a read-back that still gives the old part is read again until it matches; other registers get the short settle reads', async () => {
   const { LAGGING_READBACK } = await import('../src/core/device.js');
   assert.deepEqual([...LAGGING_READBACK], ['activePart']);
   assert.ok(Object.isFrozen(LAGGING_READBACK));
@@ -645,7 +645,7 @@ test('activePart: a read-back that still gives the old part is read again until 
     const fails0 = dev._crcWindow.length;
     await assert.rejects(dev.set('activePart', 3, { journal: false }), e => e.message === 'Active part: the Orba kept 0, not 3');
     assert.equal(partReads(t) - reads0, 5);
-    assert.equal(dev._crcWindow.length, fails0 + 1, 'a real mismatch still counts once');
+    assert.equal(dev._crcWindow.length, fails0, 'the Orba answered, it kept another value: not a failed reply (0.11.2)');
     dev._stopPolling();
   }
   // Two switches close together (part keys pressed quickly): the older read-back sees the newer part and stops quietly
@@ -664,17 +664,69 @@ test('activePart: a read-back that still gives the old part is read again until 
     assert.deepEqual(dev.journal.slice(j0).map(e => [e.id, e.before, e.after]), [['activePart', 2, 3]]);
     dev._stopPolling();
   }
-  // Any other register is read once: a lagging tempo is a mismatch at once (only the active part is known to lag).
+  // Any other register gets the short settle reads (READBACK_SETTLE_MS: 4 more, about 300 ms), not readBackTries.
   {
-    const { dev, t } = await controlDevice({ readBackGapMs: 1 }, { lagReads: { tempo: 2 } });
+    const { dev, t } = await controlDevice({ readBackGapMs: 1, readBackTries: 15 }, { lagReads: { tempo: 2 } });
     const tempoReads = () => t.requests.filter(p => p[0] === 0x02 && p[1] === REG.tempo.domain && ((p[2] << 8) | p[3]) === REG.tempo.addr).length;
     const reads0 = tempoReads();
-    await assert.rejects(dev.set('tempo', 9500), /the Orba kept 12000, not 9500/);
-    assert.equal(tempoReads() - reads0, 1);
+    assert.equal(await dev.set('tempo', 9500), 9500);
+    assert.equal(tempoReads() - reads0, 3, 'matched on the 3rd read');
+    t.lagReads.tempo = 50;
+    const reads1 = tempoReads();
+    await assert.rejects(dev.set('tempo', 9000), /the Orba kept 9500, not 9000/);
+    assert.equal(tempoReads() - reads1, 5, 'one read and 4 settle reads, then the mismatch');
     dev._stopPolling();
   }
   // The defaults: 15 reads, 100 ms apart (about 1.5 s at most before a real mismatch is reported).
   const d = new OrbaDevice(new MockTransport());
   assert.deepEqual([d.readBackTries, d.readBackGapMs], [15, 100]);
   d._stopPolling();
+});
+
+// Feedback 2026-12-16 (web version, a real Orba): the first press on a part errored and the second worked, and after a
+// few presses every Play control said "not available right now". The Orba can ACK a write before it applies it.
+test('a write whose first read-back still shows the old value is read again, and counts as no failed reply (mock)', async () => {
+  const { dev, t } = await readyDevice();
+  dev._stopPolling();
+  const inner = t._handle.bind(t);
+  let lagging = 0;
+  t._handle = p => {
+    if (p[0] === 0x02 && p[1] === 0x01 && p[2] === 0x00 && p[3] === 0x03 && lagging > 0) { lagging--; return [0x02, 0x01, 0x00, 0x03, 0]; }
+    return inner(p);
+  };
+  for (const part of [1, 2, 3, 1, 2, 3]) {
+    lagging = 2;                      // two stale read-backs, then the new part
+    assert.equal(await dev.set('activePart', part, { journal: false }), part);
+  }
+  assert.equal(dev.mode, 'control', 'Control stays on');
+  assert.equal(dev._crcWindow.length, 0);
+  // An Orba that really keeps another value is still refused, and that answer does not pause Control either.
+  lagging = 99;
+  await assert.rejects(dev.set('activePart', 2, { journal: false }), /kept 0, not 2/);
+  assert.equal(dev._crcWindow.length, 0);
+  assert.equal(dev.mode, 'control');
+});
+
+test('Control off after failed replies: Try again (resumeControl) turns it back on only when the Orba answers (mock)', async () => {
+  const { dev } = await readyDevice();
+  dev._stopPolling();
+  const { REPLIES_FAILED } = await import('../src/core/device.js');
+  assert.equal(dev.canResume, false);
+  for (let i = 0; i < 5; i++) dev._noteError(new Error('timeout'));
+  assert.equal(dev.mode, 'observe');
+  assert.equal(dev.modeReason, REPLIES_FAILED);
+  assert.equal(dev.canResume, true);
+  // Still not answering: Control stays off.
+  const req = dev.t.request.bind(dev.t);
+  dev.t.request = () => Promise.reject(new Error('timeout'));
+  assert.equal(await dev.resumeControl(), false);
+  assert.equal(dev.mode, 'observe');
+  dev.t.request = req;
+  assert.equal(await dev.resumeControl(), true);
+  assert.equal(dev.mode, 'control');
+  // Any other read-only reason is never lifted by it.
+  dev.observe('The Orba answered Tempo (BPM x100) with an unexpected reply. Control is paused to be safe.');
+  assert.equal(dev.canResume, false);
+  assert.equal(await dev.resumeControl(), false);
+  assert.equal(dev.mode, 'observe');
 });

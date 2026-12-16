@@ -1,7 +1,8 @@
 // Makes the Windows download: a folder (and a zip of it) that runs without Node or npm.
 // It is Electron's own files from node_modules/electron/dist with the app in resources/app,
-// electron.exe renamed to "Orba 2 Studio.exe" (so app.isPackaged is true), plus README.md
-// and "Back up my Orba.cmd". Nothing is downloaded. Output goes to dist/ (git-ignored).
+// electron.exe renamed to "Orba 2 Studio.exe" (so app.isPackaged is true), plus README.md,
+// LICENSE (the app's own; Electron's is LICENSE.electron.txt) and "Back up my Orba.cmd".
+// Nothing is downloaded. Output goes to dist/ (git-ignored).
 // Run: npm run build:win
 import { cpSync, rmSync, mkdirSync, renameSync, writeFileSync, readFileSync, existsSync, statSync } from 'node:fs';
 import { join, dirname } from 'node:path';
@@ -38,7 +39,7 @@ cpSync(join(root, 'scripts'), join(app, 'scripts'), { recursive: true });
 const { devDependencies, scripts, directories, ...runPkg } = pkg;
 writeFileSync(join(app, 'package.json'), JSON.stringify(runPkg, null, 2) + '\n');
 
-for (const f of ['README.md', 'Back up my Orba.cmd']) cpSync(join(root, f), join(out, f));
+for (const f of ['README.md', 'LICENSE', 'Back up my Orba.cmd']) cpSync(join(root, f), join(out, f));
 
 // Zip it with Windows' own tar (bsdtar can write zip files).
 const zip = join(distDir, `${name}.zip`);

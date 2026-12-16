@@ -25,6 +25,9 @@ It never touches firmware, storage, the serial port or undocumented registers.
    **SET ACK is `01 00 00` on this unit** (verified 2026-11-28; the spec documents
    `30 20 00 00 00`, both are accepted). The read-back stays the real check. The one register known to read
    back late is the active part (01@0003): it is read again, 100 ms apart, up to 15 reads (`LAGGING_READBACK`).
+   Every other register gets 4 short settle reads (about 300 ms, `READBACK_SETTLE_MS`). A value the Orba kept is
+   refused but not counted as a failed reply; after 5 failed replies in a minute Control goes off, and Try again
+   (`resumeControl`) turns it back on once the Orba answers every read.
 4. Transport `0x04` (record fresh) is never sent. Erase loop `0x02` / erase song `0x03` only
    via a guarded confirm (two buttons in different positions, locked during click bursts),
    never from hotkeys, the pipe, the CLI, macros or the Remote. Defence in depth:

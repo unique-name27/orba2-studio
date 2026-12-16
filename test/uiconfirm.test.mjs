@@ -522,7 +522,7 @@ test('app.js: Undo is off unless the Add sound job is idle; closing or reloading
   assert.match(app, /function syncActionButtons\(\) \{\n  for \(const b of document\.querySelectorAll\('button\[data-action\]'\)\) if \(!b\.closest\('\.wz, \.snd'\)\) setActionDisabled\(b, !actions\.isEnabled\(b\.dataset\.action\)\);\n\}/);
   assert.equal(app.match(/setActionDisabled\(b, /g)?.length, 1, 'every generic loop goes through syncActionButtons');
   // The mode box tooltip holds the full text (the short-window box is one cut line).
-  assert.match(app, /mode\.title = d\.mode === 'control' \? `Control on\. \$\{why\}` : held \? `Busy: \$\{why\}` : `Read-only: \$\{why\}`;/);
+  assert.match(app, /mode\.title = d\.mode === 'control' \? `Orba Control Enabled\. \$\{why\}` : held \? `Busy: \$\{why\}` : `Orba Control Disabled: the app can only watch your Orba\. \$\{why\}`;/);
 });
 
 // P1 (5.1): the new --mock-* flags act only on a simulated run; MockConn1 and the generated sounds are in
