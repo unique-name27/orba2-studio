@@ -55,11 +55,14 @@ use is test step R14 in docs/SOUND-TRANSFER-SPEC.md, on a throwaway sound, with 
   still there. The copy on this PC always stays (On this PC only, removed on that date), so the sound can be sent
   again. Help has an 11th topic, "Removing a sound". A problem report says how many sounds were removed.
 
-## Your own Lead and Chord sounds: built 2026-12-14, simulator only
+## Your own Lead and Chord sounds: built 2026-12-14, first loaded on a real Orba 2026-12-15
 
-My sounds now makes the user's own sounds for Bass, Lead and Chord. It has run on the simulated Orba only. **No Lead
-or Chord sound made by this app has been loaded on any Orba yet**: the first real loads are spec rungs R15 (Lead), then
-R16a (a stock sample-Chord swap) and R16b (Chord), each only with the user at the Orba and their OK.
+My sounds now makes the user's own sounds for Bass, Lead and Chord. **On 2026-12-15 the first Lead sound and the first
+Chord sound from this app loaded and played on one real Orba 2** (firmware 1.1.17), with the user at the Orba and their
+OK: spec rungs R15 (Lead), R16a (a stock sample-Chord swap) and R16b (Chord), spec §6.8. SawBassA1 became the Lead and
+SawChord1 the Chord, 9 sound files each; the user heard both, kept them, and both were still there after the Orba was
+switched off and on. Lead and Chord sounds with 5-7 sound files, other sources and higher notes have run on the
+simulated Orba only.
 
 - **Which part.** Every new sound has one more step, also for Bass: after the file is read, "Which part is {t} for?"
   shows one big square cell per part that fits, and Main reads "Make it a {Part} sound". A new sound is now "New
@@ -71,8 +74,9 @@ R16a (a stock sample-Chord swap) and R16b (Chord), each only with the user at th
   (the Bass sound Connect made, which played on this Orba) with the part's own settings taken from the stock Orba 2
   Lead and Orba 2 Chord in this Orba's backup. Each part has its own gate; anything else is refused.
 - **The first Lead and the first Chord.** The first sound of each part only sends. Its load is its own screen and
-  question ("Load {t}: the first Lead sound from this app"), which says that no such sound has been loaded on any
-  Orba yet and needs a way back (a Lead the Orba has). After the load: "Do you hear {t} on the Lead?", then Keep or
+  question ("Load {t}: the first Lead sound from this app"), which says that a sound of that part from this app has
+  loaded and played on one real Orba 2 (firmware 1.1.17) but not on yours yet, and needs a way back (a Lead the Orba
+  has). After the load: "Do you hear {t} on the Lead?", then Keep or
   put the old one back. It passes only on a real Orba, and only with "Yes, I hear it".
 - **Everywhere else** the words follow the sound's part: badges ("Lead now"), the list's tiles ("Lead · E1"), the
   Sounds grid's top line ("Lead now: X, one of your sounds"), put back, remove and the close question.
@@ -212,10 +216,10 @@ What they said (their memory, not checked on this Orba), and what it means here:
 
 | Feature | Why not yet |
 |---|---|
-| Load sounds into Drum, Chord or Lead | Corrected 2026-12-14: the app loads stock and factory sounds into every part from the Sounds screen with the per-part assigns 03@0026-0029 (Drum, Chord, Bass, Lead; registers.js SELECT) and the commit 03@0022, not with 03@0021/0023/0024 (never sent). The journal has 9 Lead and 4 Chord assigns (2026-11-29 and 2026-12-02); the Chord ones were synth-only factory Chords, the Chord name afterwards not recorded. A stock sample-Chord swap with the name read back is spec rung R16a, not yet run. Drum: the user's own kit loaded on 2026-12-13 (above). |
+| Load sounds into Drum, Chord or Lead | Corrected 2026-12-14: the app loads stock and factory sounds into every part from the Sounds screen with the per-part assigns 03@0026-0029 (Drum, Chord, Bass, Lead; registers.js SELECT) and the commit 03@0022, not with 03@0021/0023/0024 (never sent). The journal has 9 Lead and 4 Chord assigns (2026-11-29 and 2026-12-02); the Chord ones were synth-only factory Chords, the Chord name afterwards not recorded. A stock sample-Chord swap with the name read back, spec rung R16a, passed on 2026-12-15 (Big Strings, then Orba 2 Chord back; spec §6.8). Lead and Chord: the user's own sounds loaded on 2026-12-15 (above). Drum: the user's own kit loaded on 2026-12-13 (above). |
 | Install missing factory sounds | The first factory install (R10) has never run, and every first load carries the boot-loop risk (F1). |
 | Install missing factory songs | Song writes and song select are unproven; one song can mean four first loads at once. |
-| Lead and Chord user sounds | **Built 2026-12-14, simulator only; not yet loaded on any Orba** (see "Your own Lead and Chord sounds" above). No Connect-made template exists, so the app makes its own two from INCEPTION and the stock Lead and Chord on this Orba, each with its own gate (spec §3.6). The first real loads are spec rungs R15 (Lead), then R16a and R16b (Chord), each only with the user at the Orba. |
+| Lead and Chord user sounds | **Built 2026-12-14; first loaded and played on one real Orba 2 on 2026-12-15** (see "Your own Lead and Chord sounds" above). No Connect-made template exists, so the app makes its own two from INCEPTION and the stock Lead and Chord on this Orba, each with its own gate (spec §3.6). The first real loads, spec rungs R15 (Lead) and R16b (Chord), passed with the user at the Orba (spec §6.8), with one 9-file sound per part; R16a (the stock Chord swap) passed on the name reads. Still unproven: 5-7 sound files and other sources (spec F5), and any other Orba. |
 | Loop points for held notes | Creates a preset shape no user sound on this unit has had; needs its own test step. |
 | Sound characters (envelope, filter, reverb) | Any change to the synth settings is boot-loop territory; free sliders should never be built. |
 | High notes with 6-7 samples | Bass still: no unit has loaded a user preset with fewer than 8 samples; use the octave shift instead. Lead and Chord now allow 5-10 files (F#0 to F6, the user's choice 2026-12-14); 5, 6 and 7 files are a shape no Orba has loaded yet, so the first load of each count is new (spec §3.6). |
