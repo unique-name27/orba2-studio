@@ -78,6 +78,10 @@ export default {
 
     // ---- step bodies: each returns { el, paint(s) -> { main, why } } ------------------------------------
     const builders = { menu: buildMenu, speed: buildSpeed, ear: buildEar, pads: buildPads, arp: buildArp, beats: buildBeats };
+    const STEP_HELP = {
+      menu: () => ui.help('practice.screen'), speed: () => ui.help('practice.speed'), ear: () => ui.help('practice.ear'),
+      pads: () => ui.help('practice.pads'), arp: () => ui.help('practice.arp'), beats: () => ui.help('practice.beats'),
+    };
     let cur = null, curStep = null, cameFrom = null;
     const field = (label, ...kids) => h('div', { class: 'pr-field' }, h('span', { class: 'pr-label' }, label), ...kids);
 
@@ -126,7 +130,7 @@ export default {
       const info = h('p', { class: 'pr-info' });
       const setup = h('div', { class: 'pr-col' },
         h('div', { class: 'pr-row' }, field('Start at', start.el), field('Go up to', target.el), field('Step', step.el)),
-        h('div', { class: 'pr-row' }, field('When it goes up', unit.el), field('How often', everyBox)),
+        h('div', { class: 'pr-row' }, field(['When it goes up', ui.help('practice.speedWhen')], unit.el), field('How often', everyBox)),
         info);
       const big = h('div', { class: 'pr-big' });
       const line = h('p', { class: 'pr-info' });
@@ -314,6 +318,7 @@ export default {
         ui.clear(body).append(cur.el);
         frame.dataset.step = step;
         title.textContent = step === 'menu' ? 'Practice' : `Practice: ${STEP_NAMES[step]}`;
+        title.append(STEP_HELP[step]());   // the step's "?" button, last in its title
         sub.textContent = SUBS[step];
         note.hidden = !SENDS.has(step);
         show(back, step !== 'menu');

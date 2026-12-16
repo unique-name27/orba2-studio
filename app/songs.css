@@ -9,7 +9,8 @@
 /* the head: the step's title and one line, a few tools on the right */
 .sg-head { flex: none; display: flex; align-items: flex-start; gap: 12px; }
 .sg-titles { flex: 1 1 auto; min-width: 0; }
-.sg-titles .h1 { margin: 0; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sg-titles .h1 { margin: 0; line-height: 32px; display: flex; align-items: center; min-width: 0; }
+.sg-titles .h1 .sg-tt { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the ? (help.js) stays in view */
 .sg-sub { margin: 2px 0 0; color: var(--text-2); font-size: 15px; line-height: 20px; max-height: 40px; overflow: hidden; }
 .sg-tools { flex: none; display: flex; gap: 8px; }
 .sg-tools:empty { display: none; }

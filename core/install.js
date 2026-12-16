@@ -1,8 +1,9 @@
 // Installing a sound on the Orba (docs/SOUND-TRANSFER-SPEC.md §3.4): a user-sample preset is its WAVs
 // in one user pool folder plus the preset file. The rules:
-//  - Everything is checked BEFORE anything is sent (planUserPresetInstall): Bass only (§3.5), engine
-//    1.x with samplePlayback (§3.3), every referenced sample present, canonical 44-byte mono 16-bit
-//    48 kHz WAVs (K4), names and path lengths (§3.2), and, when given, the expected sizes and CRCs.
+//  - Everything is checked BEFORE anything is sent (planUserPresetInstall): a part this app makes sounds
+//    for (ownparts.js, §3.5), engine 1.x with samplePlayback (§3.3), every referenced sample present,
+//    canonical 44-byte mono 16-bit 48 kHz WAVs (K4), names and path lengths (§3.2), and, when given, the
+//    expected sizes and CRCs.
 //  - WAVs first, preset last (K2): a preset never sits on the Orba while one of its samples is missing.
 //  - Never an overwrite (D1, F2): a file already on the Orba is read back; identical = kept and
 //    skipped, different = stop. Every written file is read back byte for byte (§0.3).
@@ -13,6 +14,7 @@
 //    nothing at all after a lost reply.
 import { crc16arc, checkFile, checkName, joinPath, removeAllowedByPolicy, DELETE_CHANGED_REASONS } from './files.js';
 import { parseXml } from './artipreset.js';
+import { OWN_PARTS, partOfMode } from './ownparts.js';
 
 export const USER_POOLS = '/SamplePools/User';
 export const RECOVERY_WAIT_MS = 10000;   // §4 universal recovery
@@ -28,11 +30,12 @@ const isPrefix = (back, full) => back.length < full.length && sameBytes(back, fu
 export const POOL_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}$/;
 export const SAMPLE_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.wav$/;
 export const PRESET_RE = /^([A-Za-z0-9]{1,40})_([0-9a-f]{32})\.artipreset$/;
-// §3.5: only Bass user-sample presets can be installed with current knowledge.
-const PART_DIRS = Object.freeze({ bass: '/Presets/Bass' });
+// §3.5: user-sample presets are installed only for the parts this app makes sounds for (ownparts.js).
+const PART_DIRS = Object.freeze(Object.fromEntries(Object.entries(OWN_PARTS).map(([k, p]) => [k, p.dir])));
 /** The Bass presets folder (the listing of what is on the Orba lists it; SPEC 4.3). */
 export const BASS_PRESETS = PART_DIRS.bass;
-const PART_MODES = Object.freeze({ bass: 'Bass' });
+const PART_MODES = Object.freeze(Object.fromEntries(Object.entries(OWN_PARTS).map(([k, p]) => [k, p.mode])));
+const PART_LIST = (w => `${w.slice(0, -1).join(', ')} or ${w.at(-1)}`)(Object.values(OWN_PARTS).map(p => p.word));
 
 const latin1 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192)); return s; };
 const attrsOf = tag => { const o = {}; for (const m of tag.matchAll(/([\w:.-]+)="([^"]*)"/g)) o[m[1]] = m[2]; return o; };
@@ -67,15 +70,15 @@ export function checkWavCanonical(bytes, label = 'WAV') {
 
 /**
  * Check a user-sample preset and its WAVs, before anything is sent, and lay out what goes where.
- * @param part         'bass' (the only part allowed, §3.5)
+ * @param part         'bass', 'lead' or 'chord' (OWN_PARTS; the preset's mode must be the part's, §3.5)
  * @param presetName   e.g. INCEPTION_<32hex>.artipreset
  * @param presetBytes  Uint8Array
  * @param samples      Map or object: fileName -> Uint8Array (the WAVs the preset refers to)
  * @param expected     optional { fileName: { size, crc } } that every file must match (e.g. a record of a known-good set)
  */
 export function planUserPresetInstall({ part, presetName, presetBytes, samples, expected = null }) {
-  const presetDir = PART_DIRS[part];
-  if (!presetDir) throw fail(`only Bass user-sample presets can be installed for now (spec §3.5); asked for "${part}"`);
+  const presetDir = Object.hasOwn(PART_DIRS, part) ? PART_DIRS[part] : null;
+  if (!presetDir) throw fail(`only ${PART_LIST} user-sample presets can be installed (spec §3.5); asked for "${part}"`);
   const m = PRESET_RE.exec(String(presetName ?? ''));
   if (!m) throw fail(`preset name "${presetName}" is not <Stem>_<32hex>.artipreset (spec §3.2)`);
   checkName(presetName);
@@ -698,11 +701,13 @@ const plainWhy = bytes => {
 };
 
 /**
- * Lay out the remove of a user Bass sound (pure; nothing is sent): its settings file, its pool folder (from
+ * Lay out the remove of a user Bass, Lead or Chord sound (pure; nothing is sent): its settings file in its part's
+ * folder (the part is the one whose PresetEntry mode the file carries, ownparts.js; plan.part), its pool folder (from
  * the settings file's SampledSound references) and every sound file it names, with the PC copy's bytes,
  * smallest first. Refused (e.key) when a named sound file has no PC copy ('noPcCopy'), the settings file is
- * factory or read-only ('factory'), or the sound is not one user Bass sound in one User pool folder ('notMine'),
- * also when the settings file does not read as a plain preset with the strict reader (round 2).
+ * factory or read-only ('factory'), or the sound is not one user sound of one of those parts in one User pool
+ * folder ('notMine'), also when the settings file does not read as a plain preset with the strict reader (round 2).
+ * opts.part: when given, the part the caller's record says; it must be the file's part (notMine otherwise).
  * Round 3: the sound files are read with either quote and spaces around '=', a fileName, pool or subdirectory given
  * twice is notMine (R7); any element whose factory or readOnly is not "0" is 'factory' (R5); the plan carries the
  * SoundPreset names (soundNames, R2), which the Bass, the songs and the saved state are compared with too.
@@ -713,18 +718,16 @@ const plainWhy = bytes => {
  * in the XML declaration, is notMine), and the uuid is the root's.
  * pcFiles: Map or object, fileName -> bytes.
  */
-export function planUserPresetRemove(presetName, presetBytes, pcFiles) {
-  try { return planRemove(presetName, presetBytes, pcFiles); }
+export function planUserPresetRemove(presetName, presetBytes, pcFiles, { part = null } = {}) {
+  try { return planRemove(presetName, presetBytes, pcFiles, part); }
   catch (e) { if (e && typeof e === 'object' && !e.key) e.key = 'notMine'; throw e; }   // a name or path guard (checkName, checkFile): not one of the user's sounds
 }
-function planRemove(presetName, presetBytes, pcFiles) {
+function planRemove(presetName, presetBytes, pcFiles, wantPart) {
   const notMine = msg => keyed(fail(msg), 'notMine');
   const m = PRESET_RE.exec(String(presetName ?? ''));
   if (!m) throw notMine(`"${presetName}" is not <Stem>_<32hex>.artipreset (spec §3.2)`);
   checkName(presetName);
-  const presetDir = BASS_PRESETS;
-  checkFile(presetDir, presetName);
-  if (!removeAllowedByPolicy(presetDir, presetName)) throw notMine(`${joinPath(presetDir, presetName)} is not a user Bass settings file (spec K7b)`);
+  // The folder and the remove rule come from the part, so after the mode is read (below).
   const pb = presetBytes instanceof Uint8Array ? presetBytes : Uint8Array.from(presetBytes ?? []);
   if (!pb.length || pb.length > 256 * 1024) throw notMine(`the settings file is ${pb.length} bytes`);
   // Hardening round 4 (S1): only a plain settings file is removed; checked on the raw bytes before anything reads them.
@@ -748,9 +751,16 @@ function planRemove(presetName, presetBytes, pcFiles) {
   if (oddCase) throw notMine(`the settings file gives its PresetEntry ${oddCase[0].toLowerCase()} as ${oddCase[0]}=, in another case`);
   const only = key => { const v = ea.filter(([k]) => k === key).map(([, x]) => x); if (v.length > 1) throw notMine(`the settings file gives its ${key} twice`); return v[0]; };
   const mode = only('mode'), title = only('name');
-  if (mode !== PART_MODES.bass) throw notMine(`the settings file is for "${mode}", not the Bass`);
-  // H11: no name, no remove: the Bass check (A2) compares the Orba's Bass name with this title.
-  if (title == null || !normName(unXml(title))) throw notMine('the settings file gives its sound no name (PresetEntry name), so the app cannot tell when it is the Bass');
+  // The part is the one whose mode the file carries (ownparts.js: Bass, Lead, Chords); a record's part must agree.
+  const part = partOfMode(mode);
+  if (!part) throw notMine(`the settings file is for "${mode}", not a part this app makes sounds for`);
+  const word = OWN_PARTS[part].word;
+  if (wantPart != null && wantPart !== part) throw notMine(`the settings file is for the ${word}, not "${wantPart}"`);
+  const presetDir = OWN_PARTS[part].dir;
+  checkFile(presetDir, presetName);
+  if (!removeAllowedByPolicy(presetDir, presetName)) throw notMine(`${joinPath(presetDir, presetName)} is not a user ${word} settings file (spec K7b)`);
+  // H11: no name, no remove: the part's name check (A2) compares the Orba's name for the part with this title.
+  if (title == null || !normName(unXml(title))) throw notMine(`the settings file gives its sound no name (PresetEntry name), so the app cannot tell when it is the ${word}`);
   // Hardening round 4 (S6): the PresetEntry uuid (any case of the name; S1 lets it stand only once), when there, is
   // 32 hex digits as written (no entity), as in the real DeepSubE1 and all 177 settings files of the 2026-11-29 device
   // backup; steps 4, 6 and 7 look for it bare. The plan takes it from the strict reader's root (below).
@@ -797,7 +807,7 @@ function planRemove(presetName, presetBytes, pcFiles) {
     return { name: r.fileName, dir: poolDir, bytes, size: bytes.length };
   }).sort((a, b) => a.size - b.size);                                // smallest first
   const preset = { name: presetName, dir: presetDir, bytes: pb, size: pb.length };
-  return { presetDir, preset, poolFolder, poolDir, wavs, title, stem: m[1], soundNames, totalBytes: wavs.reduce((n, w) => n + w.size, 0) + preset.size, uuid: uuid == null ? null : uuid.toLowerCase() };
+  return { part, presetDir, preset, poolFolder, poolDir, wavs, title, stem: m[1], soundNames, totalBytes: wavs.reduce((n, w) => n + w.size, 0) + preset.size, uuid: uuid == null ? null : uuid.toLowerCase() };
 }
 
 /**
@@ -875,9 +885,10 @@ function strictRead(xml, { title, mode, refs }, notMine) {
 /**
  * Hardening H5: removeUserPreset does not trust the plan it is given. The plan is made again with
  * planUserPresetRemove from its own settings file name and bytes and its sound files' bytes (copies), and must be
- * that plan: the Bass folder (/Presets/Bass) and the settings file in it, the pool folder (/SamplePools/User/<pool
- * folder>) and every sound file in it, the stem of the file name, the title (the settings file's PresetEntry name)
- * and exactly the sound files the settings file names. -> { plan } (the fresh copy, used from then on) or { why }.
+ * that plan: the part and its folder (/Presets/Bass, /Presets/Lead or /Presets/Chord, from the settings file's
+ * mode) and the settings file in it, the pool folder (/SamplePools/User/<pool folder>) and every sound file in it,
+ * the stem of the file name, the title (the settings file's PresetEntry name) and exactly the sound files the
+ * settings file names. -> { plan } (the fresh copy, used from then on) or { why }.
  */
 function planAgain(plan) {
   let p;
@@ -887,7 +898,8 @@ function planAgain(plan) {
     p = planUserPresetRemove(plan?.preset?.name, copy(plan?.preset?.bytes), pc);
   } catch (e) { return { why: `it cannot be made again from its own files: ${e?.message ?? e}` }; }
   const bad = [];
-  if (plan.presetDir !== BASS_PRESETS) bad.push(`presetDir "${plan.presetDir}"`);
+  if (plan.part !== p.part) bad.push(`part "${plan.part}"`);
+  if (plan.presetDir !== p.presetDir) bad.push(`presetDir "${plan.presetDir}"`);
   if (plan.preset.dir !== plan.presetDir) bad.push(`preset.dir "${plan.preset.dir}"`);
   if (plan.poolFolder !== p.poolFolder) bad.push(`poolFolder "${plan.poolFolder}"`);
   if (plan.poolDir !== p.poolDir) bad.push(`poolDir "${plan.poolDir}"`);
@@ -907,6 +919,8 @@ function planAgain(plan) {
  * step(label, fn, { guard }) (guard: removeStepGuard(label), A9):
  *   0 the plan is made again from its own files and must be the same plan, or 'notMine' (hardening H5);
  *   1 the factory list and version (loadRemoveGuards); the version must equal expectedVersion ('orbaChanged');
+ *   (Bass, Lead or Chord: everything said here of the Bass, its name and /Presets/Bass is said of the plan's part,
+ *   its name register (getPartName) and its folder; the refusal keys keep their Bass names.)
  *   2 the Bass name: refused if empty, unreadable or this sound, by title or stem, normalised, or a full-length
  *     name the title or stem starts with (A2, H9); round 2: also refused ('bassUnsure') when the names cannot be
  *     compared for sure: a character that is not plain ASCII in the title or the Bass name, or a shorter name the
@@ -1046,16 +1060,19 @@ async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expect
   };
   const refuseWith = (key, text, extra = {}) => { r.refused = true; r.refusedWhy = { key, text, ...extra }; leftNow(); return r; };
   Object.assign(ctx, { refuseWith, hard });
-  const bassRefusal = async (label, key) => {
-    // Hardening round 4 (S5): the Bass name counts only when its step gave back the very answer getBassName gave in it
-    // (as R3 for a delete). A kept or made-up answer, or one given without running the read, proves nothing: the
+  // The part's sound now (Bass, Lead or Chord: plan.part, from the settings file's mode). The refusal keys keep their
+  // Bass names (bassUnread, bassIsThis, bassChanged, bassUnsure) and r.bassNames its name: they mean "the part's".
+  const word = OWN_PARTS[plan.part].word;
+  const partRefusal = async (label, key) => {
+    // Hardening round 4 (S5): the part's name counts only when its step gave back the very answer getPartName gave in
+    // it (as R3 for a delete). A kept or made-up answer, or one given without running the read, proves nothing: the
     // remove stops as a program error, 'internal' (noResult), before anything more is sent.
-    // The checkers' review (S5-bass-proof-identity-only): what counts is getBassName's answer as it was when it came
+    // The checkers' review (S5-bass-proof-identity-only): what counts is getPartName's answer as it was when it came
     // (its text and a copy of its bytes, taken in the step's own work), never the returned object's fields later (a
     // stepper that gives back the same object with its text or bytes changed changes nothing).
     let ran = false, real, seen = null;
     const b = await attempt(label, async () => {
-      real = await s.getBassName();
+      real = await s.getPartName(plan.part);
       seen = { text: real?.text, raw: real?.raw != null && typeof real.raw.length === 'number' ? Array.from(real.raw) : null };
       ran = true;
       return real;
@@ -1064,16 +1081,16 @@ async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expect
     const name = b.error ? '' : String(seen?.text ?? '').trim();
     (r.bassNames ||= []).push(name || null);
     const is = name ? bassNameCheck(seen, plan) : 'empty';
-    if (is === 'empty') return refuseWith('bassUnread', 'The app could not read which sound is the Bass, so nothing was removed.');
+    if (is === 'empty') return refuseWith('bassUnread', `The app could not read which sound is the ${word}, so nothing was removed.`);
     if (is === 'this') {
-      return key === 'bassIsThis' ? refuseWith(key, `${t} is the Bass now. First pick another Bass.`)
-        : refuseWith(key, `${t} became the Bass just before the first file was to be removed. Nothing was removed.`);
+      return key === 'bassIsThis' ? refuseWith(key, `${t} is the ${word} now. First pick another ${word}.`)
+        : refuseWith(key, `${t} became the ${word} just before the first file was to be removed. Nothing was removed.`);
     }
     // Round 2: fail closed when the names cannot be compared for sure (bassNameCheck 'unsure').
     if (is === 'unsure') {
       return refuseWith('bassUnsure', plainName(plan.title) && plainName(unXml(plan.title))
-        ? `The app cannot tell for sure that ${t} is not the Bass now, so nothing was removed. First pick another Bass.`
-        : `${t}’s name has a letter the app cannot compare with the Bass name your Orba shows, so nothing was removed.`);
+        ? `The app cannot tell for sure that ${t} is not the ${word} now, so nothing was removed. First pick another ${word}.`
+        : `${t}’s name has a letter the app cannot compare with the ${word} name your Orba shows, so nothing was removed.`);
     }
     return null;
   };
@@ -1086,8 +1103,8 @@ async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expect
   const want = typeof expectedVersion === 'string' ? expectedVersion.trim().toLowerCase() : '';
   if (!want || g.value.version !== want) return refuseWith('orbaChanged', 'Your Orba changed since this app last listed it, so nothing was removed.');
 
-  // 2. The Bass now is another sound.
-  if (await bassRefusal('read the Bass name', 'bassIsThis')) return r;
+  // 2. The part's sound now (the Bass for a Bass sound) is another sound.
+  if (await partRefusal(`read the ${word} name`, 'bassIsThis')) return r;
 
   // 3. The settings file: identical, or the whole remove is refused (D5); not there: only sound files go.
   const bass = await run(`list ${plan.presetDir}`, () => s.listDirectory(plan.presetDir));
@@ -1264,8 +1281,8 @@ async function removeSteps(s, plan, { step = (label, fn) => fn(), r = {}, expect
     // those too, but as a program error; this says it plainly, before the Bass is read again).
     const factoryFile = [plan.preset, ...toDelete].find(f => s.isFactoryFile(f.dir, f.name));
     if (factoryFile) return refuseWith('factory', `${t} is one of your Orba’s own sounds, so nothing was removed.`, { file: joinPath(factoryFile.dir, factoryFile.name) });
-    // 9. The Bass name again, immediately before the first delete (A7).
-    if (await bassRefusal('read the Bass name again', 'bassChanged')) return r;
+    // 9. The part's name again, immediately before the first delete (A7).
+    if (await partRefusal(`read the ${word} name again`, 'bassChanged')) return r;
     // 9a. P4b1: the read-only pre-check (checkOnly) ends here, after checks 1-9, before anything is deleted.
     if (checkOnly) {
       r.checkedOnly = true;

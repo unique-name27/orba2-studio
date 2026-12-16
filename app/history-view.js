@@ -143,7 +143,7 @@ export function mountHistory(el, ctx) {
   for (const n of page.querySelectorAll('.hx-entry')) if (n._off) offs.push(n._off);
 
   // ---- roll ----
-  const rTitle = h('h1', { class: 'h1', tabindex: '-1' }, '');
+  const rTitle = h('h1', { class: 'h1', tabindex: '-1' }, '', ui.help('history.roll'));   // the title is its first (text) node
   const rInfo = h('p', { class: 'hx-info' }, '');
   const canvas = h('canvas', { class: 'hx-canvas', role: 'img', 'aria-label': '' });
   const rollBox = h('div', { class: 'hx-rollbox' }, canvas);
@@ -156,8 +156,8 @@ export function mountHistory(el, ctx) {
   eLater.setAttribute('aria-label', 'End one beat later (put a beat back)');
   const sWhere = h('small', {}, ''), eWhere = h('small', {}, '');
   const cuts = h('div', { class: 'hx-cuts' },
-    h('div', { class: 'hx-cut', role: 'group', 'aria-label': 'Start of the take' }, h('div', { class: 'hx-cutlbl' }, h('b', {}, 'Start'), sWhere), sEarlier, sLater),
-    h('div', { class: 'hx-cut', role: 'group', 'aria-label': 'End of the take' }, h('div', { class: 'hx-cutlbl' }, h('b', {}, 'End'), eWhere), eEarlier, eLater));
+    h('div', { class: 'hx-cut', role: 'group', 'aria-label': 'Start of the take' }, h('div', { class: 'hx-cutlbl' }, h('b', {}, 'Start', ui.help('history.cutStart')), sWhere), sEarlier, sLater),
+    h('div', { class: 'hx-cut', role: 'group', 'aria-label': 'End of the take' }, h('div', { class: 'hx-cutlbl' }, h('b', {}, 'End', ui.help('history.cutEnd')), eWhere), eEarlier, eLater));
   const rBack = plainBtn('◀ Back to the takes', 'Esc', () => run('history.back'));
   const rReplay = ui.actionButton('history.replayCut', { label: '▶ Replay as cut' });
   const rStop = ui.actionButton('capture.replayStop', { label: '■ Stop', showKey: false });
@@ -168,7 +168,7 @@ export function mountHistory(el, ctx) {
     h('div', { class: 'hx-foot' }, rBack, rReplay, rStop, rWhy, rSave));
 
   // ---- recorder ----
-  const qTitle = h('h1', { class: 'h1', tabindex: '-1' }, 'Record the sound');
+  const qTitle = h('h1', { class: 'h1', tabindex: '-1' }, 'Record the sound', ui.help('history.record'));
   const qInfo = h('p', { class: 'hx-info' }, 'Records a sound input of this PC as a WAV file, and the notes you play meanwhile as a MIDI file with the same name. Use a cable from the Orba’s headphone socket to the line in, or a microphone.');
   const inList = h('div', { class: 'hx-inlist', role: 'group', 'aria-label': 'Sound inputs' });
   const inWhy = h('p', { class: 'hx-inwhy', 'aria-live': 'polite' }, '');
@@ -185,7 +185,7 @@ export function mountHistory(el, ctx) {
   const recEl = h('div', { class: 'hx-screen hx-rec', role: 'region', 'aria-label': 'Record the sound', hidden: '' },
     h('div', { class: 'hx-top' }, qTitle, qInfo),
     h('div', { class: 'hx-recbody' },
-      h('div', { class: 'hx-inputs' }, h('div', { class: 'hx-inhead' }, h('b', {}, 'Sound input'), qLook), inList, inWhy),
+      h('div', { class: 'hx-inputs' }, h('div', { class: 'hx-inhead' }, h('b', {}, 'Sound input', ui.help('history.input')), qLook), inList, inWhy),
       h('div', { class: 'hx-readout' }, qClock, qMeter, qState, qLast)),
     h('div', { class: 'hx-foot' }, qBack, qShow, qWhy, qMain));
 
@@ -231,7 +231,7 @@ export function mountHistory(el, ctx) {
 
     if (mode === 'roll' && hs.roll) {
       const r = hs.roll, c = r.cut;
-      put(rTitle, `Take ${r.id}: its notes`);
+      put(rTitle.firstChild, `Take ${r.id}: its notes`);   // the text node only, so the ? stays
       const parts = r.parts.map(laneName).join(', ') || 'no parts';
       put(rInfo, `${clock(r.wall)} · ${c.cut ? `keeps ${r.kept} of ${plural(r.notes, 'note')}` : plural(r.notes, 'note')} · ${beatsWords(c.keptBeats)} at ${Math.round(r.bpm)} BPM · ${parts}`);
       put(sWhere, c.startCut ? `Beat ${c.startBeat + 1} (${beatsWords(c.startCut)} cut)` : 'At the first note');
@@ -295,7 +295,7 @@ export function mountHistory(el, ctx) {
     // A press that just got hidden keeps no focus: it moves to the screen's main button.
     const a = document.activeElement;
     if (a && (rollEl.contains(a) || recEl.contains(a)) && !shown(a)) {
-      const sib = a.parentElement?.querySelector('button:not(.hx-gone):not([hidden])');
+      const sib = a.parentElement?.querySelector('button:not(.hx-gone):not([hidden]):not(.help-q)');
       (sib && sib !== a && shown(sib) ? sib : mode === 'roll' ? rSave : qMain).focus();
     }
   };

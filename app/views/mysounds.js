@@ -19,11 +19,13 @@
 // Space is the looper key; Home, End, PageUp, PageDown and F6-F12 belong to the user's tools.
 import { prettyKey } from '../input.js';
 import { MAX_FILE_BYTES, TOO_BIG, KEEP_WAIT_MS, busyEscText, focusTargetFor } from '../engines/addsound.js';
+import { artColor } from '../soundsgrid.js';
+import { OWN_PARTS } from '../../core/ownparts.js';
 import { sawWav, starterWav, MOCK_LISTING, mockBytes, STARTERS } from '../../core/starters.js';
 import {
-  SPOT_NAMES, frameLayout, panelFor, LAYOUT, PAGE_MAX, BADGE, mineList, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
+  SPOT_NAMES, frameLayout, panelFor, LAYOUT, PAGE_MAX, mineList, ARMED_SPOTS, UNARMED_EXTRAS, SCREEN_ARM_MS, screenFor, where, enterSentence, mainSentence, escapeFor, goBackSpot, pressPlan, gridMove,
   FILTERS, fileRows, fileKey, ipcMessage, visibleName, showKeepingFocus, focusStays, CONNECT_UNCHECKED_TITLE, CONFIRMED_IDS, OWN_CONFIRM_IDS,
-  canRetry, needsRelist, lastingProblem, listedProblem, triedText,
+  canRetry, needsRelist, lastingProblem, listedProblem, triedText, partArmKey, partFocusOf,
 } from './mysounds-model.js';
 
 // The screen model (screenFor, frameLayout, the moved helpers and the rest) is re-exported, so the tests that
@@ -48,7 +50,9 @@ body:has(.as) #statusLine { white-space: normal; display: -webkit-box; -webkit-b
 
 /* the header: My sounds (as the grid's Sounds), the kicker under it */
 .as-head { display: flex; flex-direction: column; justify-content: center; gap: 2px; overflow: hidden; container-type: inline-size; }
-.as-head .h1 { margin: 0; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-head .h1 { margin: 0; line-height: 32px; display: flex; align-items: center; min-width: 0; }
+.as-head .h1 .as-hw { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the ? (help.js) stays in view */
+.as-head .help-q { width: 40px; height: 40px; min-width: 40px; margin-block: -4px; }   /* fits the 64px head, which clips */
 .as-kick { display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 20px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .as-kick .k { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .as-kick .mock { flex: none; margin-left: auto; color: var(--text-3); }
@@ -69,7 +73,9 @@ body:has(.as) #statusLine { white-space: normal; display: -webkit-box; -webkit-b
 .as-info.foot { align-items: flex-start; }
 .as-info.foot .l1 { font: 400 14px/24px var(--font); color: var(--text-3); }
 
-/* the cover tiles (the grid's cards: initials on the Bass colour, a badge, the name and one line) */
+/* the cover tiles (the grid's cards: initials on the part's colour, a badge, the name and one line). Lead is a
+   neutral grey here, as on the Sounds page (the global --lead is lavender). */
+.as { --lead-flat: #8f949b; }
 .wz .btn.as-cell { display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 0; padding: 0; border: 2px solid var(--line); background: var(--panel); text-align: left; overflow: hidden; }
 .wz .as-cover { position: relative; flex: 1 1 auto; min-height: 0; display: grid; place-items: center; background: var(--bass); overflow: hidden; }
 .wz .as-art { font: 700 34px var(--font); color: #151618; }
@@ -271,8 +277,14 @@ const LIBRARY_LOADS = new Set(['addsound.stockNow', 'addsound.putBack']);
  * "Putting X back…" before the confirm, and the screen after it (DONEBACK) is never held as a library load.
  */
 export const libraryLoad = (id, ll) => LIBRARY_LOADS.has(id) && (id !== 'addsound.putBack' || ll?.backKind === 'library');
+/**
+ * The way back a press loads: HEARD's "No. Put X back…" (addsound.heardNo) runs the way back that is on screen (the
+ * engine's backWay: the stock sound, else Put back), so the view treats its load as that press's own. Any other press: itself.
+ */
+export const loadPressOf = (id, backWay = null) => (id === 'addsound.heardNo' ? (backWay === 'stock' ? 'addsound.stockNow' : 'addsound.putBack') : id);
 const UNARMED = new Set(UNARMED_EXTRAS);
-const LIBRARY_BUSY = 'A Bass sound is loading. Wait until it is done.';
+// The way back of a Bass, Lead or Chord load (Put back, the stock sound): words for every part.
+const LIBRARY_BUSY = 'A sound is loading. Wait until it is done.';
 // "Check again" (ORBAWAIT-connect): what the status line says.
 const CHECKING_CONNECT = 'Checking if Artiphon Connect is open…';
 const STILL_CONNECT = 'Artiphon Connect is still open. Close it, then press Check again.';
@@ -403,7 +415,7 @@ export const SHOTS = Object.freeze({
   // A load that did not work (--mock-fault=load-noanswer): Keep is hidden, and the line says why.
   'decide-failed': ['add', 'decide'],
   'help-space': ['help', 'help-space'], 'help-keys': ['help', 'help-keys'],
-  files: ['add', 'files'], send: ['add', 'send'], edit: ['add', 'edit'], 'send-confirm': ['add', 'send', true], 'run-send': ['add', 'run-send'],
+  files: ['add', 'files'], part: ['add', 'part'], send: ['add', 'send'], edit: ['add', 'edit'], 'send-confirm': ['add', 'send', true], 'run-send': ['add', 'run-send'],
   'run-stopping': ['add', 'run-stopping'],
   'run-load': ['add', 'run-load'],
   // K2: the load confirm of a sound made of 10 sound files (Deep sub E1: its extra line), and the longest
@@ -425,7 +437,15 @@ export const SHOTS = Object.freeze({
   'stop-remove': ['mine', 'stop-wait'],
   // SOUND of the Bass: Remove is hidden, and the result line says why (--mock-sounds=5).
   'sound-removehidden': ['mine', 'sound', false, null, 'bass'],
+  // Lead and Chord (DESIGN L9): PART for a high note (a 440 Hz file dropped on FILES: only Lead and Chord fit), then the
+  // first Lead sound from this app made from it: sent only, FIRST (its confirm left open), then HEARD.
+  'part-high': ['add', 'part'], first: ['add', 'first'], 'first-confirm': ['add', 'first', true],
+  'heard-wait': ['add', 'heard-wait'], heard: ['add', 'heard'],
+  // My sounds with a Bass, a Lead and a Chord sound, each its part's sound now (--mock-sounds=3 --mock-sound-parts=bass,lead,chord).
+  'sounds-parts': ['mine', 'sounds'],
 });
+/** The shots of the first Lead sound from this app (firstWalk). */
+const FIRST_SHOTS = Object.freeze(new Set(['first', 'first-confirm', 'heard-wait', 'heard']));
 // A WAV's first chunk going out: RxBulkTransfer (03 01 00 04) at buffer offset 0, type FILE_TRANSFER
 // (00 0c), file offset 0, data starting with RIFF.
 const isWavStart = p => p[0] === 0x03 && p[1] === 0x01 && p[2] === 0x00 && p[3] === 0x04 && p[4] === 0 && p[5] === 0 && p[6] === 0 && p[7] === 0x0c
@@ -501,8 +521,22 @@ async function runShotHook(el, ctx, want, view) {
     return true;
   };
   const jobErr = () => (A().job?.error ? `${A().job.error.text} ${A().job.error.next}` : 'none');
-  // FILES: press the starter row (made in the app, nothing read from disk).
-  const useStarter = async (name = 'Saw bass A1') => {
+  // PART (step 2): the cell of a part, as a user presses it.
+  const choosePart = async p => {
+    if (!(await screenIs('part', 5000))) return false;
+    await armed();
+    const cells = view.screen()?.list?.cells || [];
+    const i = cells.findIndex(c => c?.args?.part === p);
+    const b = i >= 0 ? el.querySelector(`.wz [data-cell="${i}"]`) : null;
+    if (!b) { log(`part ${p}: not on ${key()}`); return false; }
+    log(`press part ${i} on ${key()}: ${cells[i].label}`);
+    pointAt(b);
+    b.click();
+    return until(() => A().draft?.part === p, 3000);
+  };
+  // FILES: press the starter row (made in the app, nothing read from disk), then (part) its part on PART.
+  // part null stays on PART.
+  const useStarter = async (name = 'Saw bass A1', { part = 'bass' } = {}) => {
     await armed();
     const cells = view.screen()?.list?.cells || [];
     const i = cells.findIndex(c => c?.label === name);
@@ -511,7 +545,22 @@ async function runShotHook(el, ctx, want, view) {
     el.querySelector(`.wz [data-cell="${i}"]`)?.click();
     await until(() => ['ready', 'error'].includes(A().draft?.phase), 8000);
     log('draft:', A().draft?.phase, A().draft?.analysis?.noteName || '-', 'name', A().draft?.nameStem || '-', A().draft?.error || '');
-    return A().draft?.phase === 'ready';
+    if (A().draft?.phase !== 'ready') return false;
+    return part ? choosePart(part) : true;
+  };
+  // FILES: a file dropped on the screen, as a user drops one from a folder. The file is a stand-in made here (a
+  // sawtooth of hz), so nothing is read from disk; the drop runs the view's own drop handler.
+  const dropSaw = async (hz, name) => {
+    if (!(await screenIs('files', 5000))) return false;
+    await armed();
+    const dt = new DataTransfer();
+    dt.items.add(new File([sawWav(hz, 2)], name, { type: 'audio/wav' }));
+    log(`drop ${name} (${hz} Hz) on ${key()}`);
+    el.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    await until(() => A().draft?.source?.name === name && ['ready', 'error'].includes(A().draft?.phase), 8000);
+    const d = A().draft || {};
+    log('draft:', d.phase || '-', d.analysis?.noteName || '-', 'name', d.nameStem || '-', 'parts', (d.analysis?.parts || []).join(',') || '-', d.error || '');
+    return d.phase === 'ready';
   };
   // My sounds: a row of the list, as a user presses it.
   const pressCell = async i => {
@@ -586,6 +635,11 @@ async function runShotHook(el, ctx, want, view) {
   async function addWalk(to) {
     if (!(await toFiles())) return;
     if (to === 'files') return;
+    // PART (step 2): the starter's parts, before one is chosen.
+    if (to === 'part') { if (await useStarter('Saw bass A1', { part: null })) await screenIs('part', 5000); return; }
+    // PART for a high note (A4, 440 Hz): too high for Bass, so only Lead and Chord are shown.
+    if (to === 'part-high') { if (await dropSaw(440, 'Lead A4.wav')) await screenIs('part', 5000); return; }
+    if (FIRST_SHOTS.has(to)) return firstWalk(to);
     const tenFiles = to === 'deep-confirm' || to === 'longest-confirm';
     if (!(await useStarter(tenFiles ? 'Deep sub E1' : 'Saw bass A1'))) return;
     if (!(await screenIs('send', 10000))) return;
@@ -646,6 +700,24 @@ async function runShotHook(el, ctx, want, view) {
     await pressSpot('main');
     if (!(await screenIs('sounds', 5000)) || to === 'sounds') return;
     if (await pressCell(0)) await screenIs('sound', 5000);
+  }
+  // DESIGN D2: the first Lead sound from this app, made from the high note (A4) as a user does: the send only sends,
+  // FIRST loads it in its own step (its confirm), then HEARD asks if it plays. The simulated Orba only. From FILES (addWalk).
+  async function firstWalk(to) {
+    if (!(await dropSaw(440, 'Lead A4.wav')) || !(await choosePart('lead'))) return;
+    if (!(await screenIs('send', 10000))) return;
+    await pressSpot('main');
+    await confirmYes('send');
+    if (!(await screenIs('first', 120000))) { log('send error:', jobErr()); return; }
+    if (to === 'first') return;
+    await pressSpot('main');
+    if (to === 'first-confirm') { await leaveOpen('the first load'); return; }
+    await confirmYes('the first load');
+    if (!(await screenIs(k => k === 'heard-wait' || k === 'heard', 120000))) { log('load error:', jobErr()); return; }
+    log('Lead now:', store.get().device?.state?.leadName || '-');
+    if (to === 'heard-wait') return;
+    // Yes, I hear it shows KEEP_WAIT_MS after the load result.
+    await screenIs('heard', KEEP_WAIT_MS + 2000);
   }
   async function stopWalk(to) {
     if (!(await toFiles())) return;
@@ -742,6 +814,25 @@ async function runShotHook(el, ctx, want, view) {
     }
     // The simulated rows arrive a moment after mount, so wait for them before saying the flag is missing.
     if (to === 'sounds-five') { if (!(await until(() => (A().mySounds || []).length >= 5, 8000))) log('sounds-five needs --mock-sounds=5'); return; }
+    // A sound of each part, each on the Orba (its record in the simulated store, this run only) and its part's sound now
+    // as the simulated Orba reports it (in this window only), so each row shows its own part's badge.
+    if (to === 'sounds-parts') {
+      const firstOf = p => (A().mySounds || []).find(r => r.source === 'app' && (r.part || 'bass') === p);
+      if (!(await until(() => Object.keys(OWN_PARTS).every(firstOf), 8000))) { log('sounds-parts needs --mock-sounds=3 --mock-sound-parts=bass,lead,chord'); return; }
+      const at = new Date().toISOString();
+      for (const p of Object.keys(OWN_PARTS)) await ctx.host?.sounds?.update?.(firstOf(p).id, { installedAt: at, lastResult: 'on the Orba' });
+      const names = Object.fromEntries(Object.keys(OWN_PARTS).map(p => [OWN_PARTS[p].nameKey, firstOf(p).title]));
+      // The simulated Orba's own name registers and the device's copy, so a later state push keeps the names.
+      await until(() => store.get().device?.status === 'ready', 5000);
+      if (ctx.device?.t?.regs) Object.assign(ctx.device.t.regs, names);
+      if (ctx.device?.state) Object.assign(ctx.device.state, names);
+      const dev = store.get().device || {};
+      store.set({ device: { ...dev, state: { ...(dev.state || {}), ...names } } });
+      log('simulated: the Orba reports', JSON.stringify(names), '(in this window only)');
+      await ctx.engines.addsound?.refreshList?.();
+      await screenIs('sounds', 5000);
+      return;
+    }
     if (to === 'sounds-listed') {
       await pressSpot('alt');
       await confirmYes('the listing');
@@ -848,7 +939,8 @@ async function runShotHook(el, ctx, want, view) {
   const report = () => {
     const main = document.getElementById('main'), nav = document.getElementById('nav'), navList = nav?.querySelector('.nav-list');
     const shown = b => !!b.offsetParent && getComputedStyle(b).visibility !== 'hidden';
-    const btns = [...el.querySelectorAll('button')].filter(shown);
+    // The ? beside the title (help.js) is 44px by design and has no name of its own: not one of the screen's buttons.
+    const btns = [...el.querySelectorAll('button:not(.help-q)')].filter(shown);
     const nameOf = b => visibleName(b.querySelector('.lab')?.textContent ?? b.querySelector('b')?.textContent ?? b.textContent);
     const names = btns.map(nameOf);
     const sc = view.screen();
@@ -1144,7 +1236,7 @@ const mySounds = {
     const boxes = Array.from({ length: 5 }, () => h('i'));
     const steps = h('span', { class: 'steps', 'aria-hidden': 'true' }, ...boxes);
     const mockTag = h('span', { class: 'mock' }, '');
-    const headEl = area('head', 'div', { class: 'as-head' }, h('div', { class: 'h1' }, 'My sounds'), h('div', { class: 'as-kick' }, kickText, kickSr, steps, mockTag));
+    const headEl = area('head', 'div', { class: 'as-head' }, h('div', { class: 'h1' }, h('span', { class: 'as-hw' }, 'My sounds'), ui.help('mysounds.screen')), h('div', { class: 'as-kick' }, kickText, kickSr, steps, mockTag));
     // The pager row: Previous page, the page line, Next page (Back is the spot at the row's right end).
     const pager = {};
     for (const n of ['prev', 'next']) { const b = mkBtn('as-x'); b.dataset.area = n; frame.append(b); pager[n] = b; }
@@ -1167,7 +1259,7 @@ const mySounds = {
       const t = h('b', {}, ''), sm = h('small', {}, '');
       const b = h('button', { class: 'btn as-cell', type: 'button', 'data-area': `cell${i}`, 'data-cell': String(i), tabindex: '-1' },
         h('span', { class: 'as-cover', 'aria-hidden': 'true' }, art, badge), h('span', { class: 'as-ctext' }, t, sm));
-      b._b = t; b._s = sm; b._art = art; b._badge = badge;
+      b._b = t; b._s = sm; b._art = art; b._badge = badge; b._cover = art.parentNode;
       frame.append(b);
       b.addEventListener('focus', () => onCellFocus(i));
       return b;
@@ -1200,7 +1292,7 @@ const mySounds = {
     panel.append(tools);
     const folderBtn = mkBtn('as-x');
     folderBtn.dataset.area = 'folder'; tools.append(folderBtn);
-    const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new Bass sound', spellcheck: 'false', autocomplete: 'off' });
+    const input = h('input', { class: 'as-input', type: 'text', maxlength: '40', 'aria-label': 'Name for the new sound', spellcheck: 'false', autocomplete: 'off' });
     const edInput = h('div', { 'data-area': 'edInput' }, input);
     tools.append(edInput);
     const EXTRA_SLOTS = ['edLower', 'edHigher', 'edDetected', 'sendEdit', 'helpPrev', 'helpNext'];
@@ -1281,8 +1373,19 @@ const mySounds = {
       isEnabled: id => actions.isEnabled(id),
       selectedRow: () => eng.selectedRow?.() || null,
       claimed: () => eng.claimed?.() || null,
-      takenBy: n => eng.takenBy?.(n) || null,
+      // A name is taken within a part (PART, EDIT: the new sound's part).
+      takenBy: (n, p) => eng.takenBy?.(n, p) || null,
       rangeText: () => (typeof eng.rangeText === 'function' ? eng.rangeText() : eng.rangeText),
+      rangeHz: () => (typeof eng.rangeHz === 'function' ? eng.rangeHz() : ''),
+      // PART: the focus starts on the Sounds screen's tab part when the note fits it.
+      tabPart: () => { try { return eng.tabPart?.() ?? null; } catch { return null; } },
+      // The first-time checks of a part (later): only when the engine has them.
+      ...(typeof eng.firstFor === 'function' ? { firstFor: p => { try { return !!eng.firstFor(p); } catch { return true; } } } : {}),
+      ...(typeof eng.firstFailed === 'function' ? { firstFailed: p => { try { return !!eng.firstFailed(p); } catch { return false; } } } : {}),
+      // FIRST's result line: the last first load of the part that did not work ({ title, why }), or null.
+      ...(typeof eng.firstFailure === 'function' ? { firstFailure: p => { try { return eng.firstFailure(p) || null; } catch { return null; } } } : {}),
+      // FIRST's result line: the way back a load of the part has now ('mine', 'library', 'stock' or null).
+      ...(typeof eng.firstBackKind === 'function' ? { firstBackKind: p => { try { return eng.firstBackKind(p) || null; } catch { return null; } } } : {}),
       // P5 (plan 4.2): the remove keys, the remove settings and the plan cache entry. A throw is a refusal.
       ...(typeof eng.whyNotKey === 'function' ? {
         whyNotKey: (id, args) => { try { return eng.whyNotKey(id, args) || null; } catch (e) { console.error(e); return { key: 'other', text: 'This cannot run now. See Diagnostics.' }; } },
@@ -1320,7 +1423,9 @@ const mySounds = {
       const cellAt = ae?.dataset?.cell == null ? null : tiles?.cells?.[Number(ae.dataset.cell)] || null;
       // MINE (SPEC 4.1): the marked cell is the focused one, and Enter presses it: it is named too.
       const other = !!ae && ae !== spot.main && ae !== spot.where && (ae.dataset?.cell == null || (!!cellAt && (!cellAt.current || cur?.id !== 'files'))) && frame.contains(ae) && ae.tagName === 'BUTTON' && !isGone(ae);
-      return other ? whereForFocus(line, vn(ae._lab?.textContent ?? ae._b?.textContent ?? ae.textContent), enterSentence(sc), '', mainSentence(sc)) : line;
+      // The ? beside the title (help.js) has no words of its own: say what it is.
+      const qName = ae?.classList?.contains('help-q') ? 'the ? button that explains My sounds' : null;
+      return other ? whereForFocus(line, vn(qName ?? ae._lab?.textContent ?? ae._b?.textContent ?? ae.textContent), enterSentence(sc), '', mainSentence(sc)) : line;
     };
 
     // ---- FILES: the folder filters. A folder is read only when its filter is pressed (§5.1). ----
@@ -1434,11 +1539,11 @@ const mySounds = {
     // its title and the where line keep the whole kicker.
     const kickShown = k => {
       const x = String(k || '').replace(/^My sounds(?: · |$)/, '').replace(/^page \d+ of \d+(?: · |$)/, '').replace(/, page \d+ of \d+/, '')
-        .replace(/^(New sound 1 of 3) · [^·]+?(?= · |$)/, '$1');
+        .replace(/^(New sound 1 of \d) · [^·]+?(?= · |$)/, '$1');
       return x ? x[0].toUpperCase() + x.slice(1) : '';
     };
     // The sound a card is about (its cover and state in the panel): the open sound, else the new sound's name.
-    const FLOW_IDS = new Set(['send', 'edit', 'run', 'decide', 'donekept', 'doneback', 'soundfailed', 'use', 'finish', 'orbawait']);
+    const FLOW_IDS = new Set(['send', 'part', 'edit', 'run', 'heard', 'decide', 'donekept', 'doneback', 'soundfailed', 'use', 'finish', 'orbawait']);
     function subjectOf(sc) {
       if (!sc || sc.id === 'help' || sc.id === 'nostart') return null;
       if (V.place === 'sound' || V.place === 'remove') {
@@ -1446,8 +1551,11 @@ const mySounds = {
         if (row) return { title: row.title, row };
       }
       if (!FLOW_IDS.has(sc.id)) return null;
-      const t = A().draft?.nameStem || A().lastLoad?.title || '';
-      return t ? { title: t, row: null } : null;
+      const d = A().draft || {}, t = d.nameStem || A().lastLoad?.title || '';
+      // The cover's colour: the new sound's part (PART: the part the focus is on; none chosen yet: no part colour), else
+      // the load's.
+      const focusPart = sc.id === 'part' ? (sc.list?.cells || []).find(c => c?.current)?.part || null : null;
+      return t ? { title: t, row: null, part: d.nameStem ? focusPart || d.part || null : A().lastLoad?.part || 'bass' } : null;
     }
 
     function paintScreen(sc) {
@@ -1466,6 +1574,8 @@ const mySounds = {
       const subj = subjectOf(sc), row = subj?.row || null;
       put(pcoverArt, subj ? initials(subj.title) : '');
       pcover.classList.toggle('none', !subj);
+      const coverPart = row ? row.part || 'bass' : subj?.part || null;
+      pcover.style.background = coverPart ? artColor(coverPart) : '';
       put(tagEl, row?.state || '');
       klass(tagEl, `as-tag${row?.stateKey === 'bass' ? ' lit' : row && WARN_TAG.has(row.stateKey) ? ' warn' : ''}`);
       // The panel's text: the card's text and result (Help: its text box; My sounds: the part line; FILES: the
@@ -1511,7 +1621,10 @@ const mySounds = {
           put(b._s, c.line ?? c.sub ?? '');
           put(b._art, c.wz === 'openToAdd' ? '+' : initials(c.label));
           put(b._badge, c.badge || '');
-          klass(b._badge, `as-badge${c.badge === BADGE.bass ? ' lit' : c.cls === 'warn' ? ' warn' : ''}`);
+          // The light is the row's state (its part's sound now: "Bass now", "Lead now"), never the badge's words.
+          klass(b._badge, `as-badge${c.lit ? ' lit' : c.cls === 'warn' ? ' warn' : ''}`);
+          // A sound's and a part's cover take the part's colour; a file's keeps the default.
+          b._cover.style.background = c.part ? artColor(c.part) : '';
           klass(b, `btn as-cell${c.cls ? ` ${c.cls}` : ''}`);
           attr(b, 'aria-label', c.aria || null);
           // The tile Main uses (FILES "Use X"), the open sound, or the one the keyboard is on (My sounds): one mark.
@@ -1529,17 +1642,20 @@ const mySounds = {
       }
       const pages = tl?.pages || 1, pg = (tl?.page | 0) + 1;
       const shownTiles = (tl?.cells || []).filter(Boolean).length;
-      const n1 = !tl || tl.held ? '' : isFiles ? FILTERS.find(f => f.key === list.filter)?.label || '' : isSounds ? `Page ${pg} of ${pages}` : 'Your sounds';
-      const n2 = !tl || tl.held ? '' : isFiles ? `Page ${pg} of ${pages}` : isSounds ? `${(A().mySounds || []).length === 1 ? '1 sound' : `${(A().mySounds || []).length} sounds`}` : pages > 1 ? `Page ${pg} of ${pages}` : '';
+      // PART: its cells are the parts (no page and no sounds to count).
+      const isPart = sc.id === 'part';
+      const n1 = !tl || tl.held || isPart ? '' : isFiles ? FILTERS.find(f => f.key === list.filter)?.label || '' : isSounds ? `Page ${pg} of ${pages}` : 'Your sounds';
+      const n2 = !tl || tl.held || isPart ? '' : isFiles ? `Page ${pg} of ${pages}` : isSounds ? `${(A().mySounds || []).length === 1 ? '1 sound' : `${(A().mySounds || []).length} sounds`}` : pages > 1 ? `Page ${pg} of ${pages}` : '';
       const atFoot = !(isFiles ? layFiles : lay)?.wide;
       put(info1, atFoot ? [n1, n2].filter(Boolean).join(' · ') : n1);
       put(info2, atFoot ? '' : n2);
-      put(hintEl, !shownTiles || atFoot ? '' : isFiles ? 'Arrow keys move between files. Enter on a file uses it.' : 'Arrow keys move between your sounds. Enter on one opens it.');
+      put(hintEl, !shownTiles || atFoot ? '' : isFiles ? 'Arrow keys move between files. Enter on a file uses it.' : isPart ? 'Arrow keys move between the parts. Enter on one chooses it.'
+        : 'Arrow keys move between your sounds. Enter on one opens it.');
       // The screen's own extras, each in its own slot.
       const ex = Object.fromEntries((sc.extras || []).filter(x => x?.slot).map(x => [x.slot, x]));
       const inp = ex.edInput;
       if (inp && document.activeElement !== input && input.value !== (inp.value ?? '')) input.value = inp.value ?? '';
-      if (inp) attr(input, 'aria-label', inp.aria || 'Name for the new Bass sound');
+      if (inp) attr(input, 'aria-label', inp.aria || 'Name for the new sound');
       show(edInput, !!inp);
       for (const n of EXTRA_SLOTS) {
         const p = ex[n] || null;
@@ -1646,13 +1762,15 @@ const mySounds = {
       if (!p?.id) return;
       if (p.id === 'addsound.say') { sayWhere(); return; }
       const trashed = p.id === 'addsound.trash' ? A().selected ?? null : null;
-      const lib = libraryLoad(p.id, A().lastLoad);
+      // HEARD's No runs the way back on screen: its load is held and shown as that press's (loadPressOf).
+      const lp = loadPressOf(p.id, A().backWay);
+      const lib = libraryLoad(lp, A().lastLoad);
       // G5: a way back through the library that fails leaves only a status line: kept for DECIDE's result.
-      const backLl = p.id === 'addsound.putBack' || p.id === 'addsound.stockNow' ? A().lastLoad : null;
+      const backLl = lp === 'addsound.putBack' || lp === 'addsound.stockNow' ? A().lastLoad : null;
       const st0 = store.get().status;
       if (backLl) V.libError = null;
       if (lib) {
-        libraryBusy = true; V.libLoad = p.id;
+        libraryBusy = true; V.libLoad = lp;
         // The busy line and the waiting spots show once the press's own confirm is closed (F5).
         let open = !!ui.confirmOpen?.();
         clearInterval(libPoll);
@@ -1767,6 +1885,14 @@ const mySounds = {
         // "Add a different sound": the file list, also while the draft of the stopped sound is still there.
         case 'skipFinish': V.skipFinish = a.id || null; V.place = 'files'; break;
         case 'editDone': await editDone(); return;
+        // PART: a part cell or Main ("Make it a Lead sound"): the engine sets the draft's part, then the flow goes on.
+        case 'partPick': {
+          if (!a.part) return;
+          V.partFocus = a.part;
+          await run('addsound.partPick', { part: a.part });
+          if (A().draft?.part === a.part) V.place = 'flow';
+          break;
+        }
         // One sound opens only when the engine chose that row (a row gone from the list opens nothing).
         case 'openSound':
           // A tile beside the file list opens a sound: the file read ends as on any other way off the list.
@@ -1872,6 +1998,8 @@ const mySounds = {
       const d = A().draft || {};
       if (d === before) { paint(); return; }   // the press did not run: nothing was tried
       // The add flow goes on only from the list (or the flow), never from another place opened meanwhile.
+      // A new file asks its part again: PART's focus starts over.
+      if (d.phase === 'ready') V.partFocus = null;
       if (d.phase === 'ready') { if (V.place === 'files' || V.place === 'flow') V.place = 'flow'; setTried(k, null); }
       else {
         // The engine read the bytes and refused them (too long, too short, not audio…): its kind, which a retry never changes.
@@ -1899,6 +2027,9 @@ const mySounds = {
       const c = tiles?.cells?.[i];
       if (!c) return;
       if (cur?.id === 'files') { if (V.focusIdx !== i) { V.focusIdx = i; paint(); } }
+      // PART: Main names the part the keyboard (or the pointer) is on. The user's own move is no change of the screen
+      // for the arm guard (curKey first): the click that put the focus on a cell still presses it.
+      else if (cur?.id === 'part' && c.args?.part && V.partFocus !== c.args.part) { V.partFocus = c.args.part; curKey = partArmKey(c.args.part); paint(); }
       else if (cur?.id === 'sounds' && c.args?.id && V.soundFocus !== c.args.id) { V.soundFocus = c.args.id; paint(); }
     }
     frame.addEventListener('keydown', e => {
@@ -1964,6 +2095,7 @@ const mySounds = {
       V.fromList = false;
       await run('addsound.drop', { name: f.name, size: f.size, bytes: new Uint8Array(buf) });
       if (!alive || readSeq !== mySeq) return;
+      if (A().draft?.phase === 'ready' && A().draft !== draftAtPress) V.partFocus = null;
       if (A().draft?.phase === 'ready' && (V.place === 'files' || V.place === 'flow')) V.place = 'flow';
       paint();
     });
@@ -2005,7 +2137,12 @@ const mySounds = {
       sizeLayout();
       // A question the engine opened My sounds for (onShowPutBack): it covers every place, so nothing else moves.
       const sc = screenNow();
-      // armKey: the key, or (SOUND) the key with its row, so another row under one sound's screen re-arms too.
+      // PART: its first focus (the Sounds tab's part, ADDENDUM 4) is kept for this sound, so a change of the Orba's
+      // part while PART is open never moves Main to another part under the user.
+      const pinned = partFocusOf(sc);
+      if (pinned && V.partFocus !== pinned) V.partFocus = pinned;
+      // armKey: the key, or (SOUND) the key with its row, so another row under one sound's screen re-arms too; (PART)
+      // the key with Main's part, so Main that changed its part by itself re-arms.
       const ak = sc.armKey || sc.key;
       const changed = ak !== curKey;
       const prev = cur;

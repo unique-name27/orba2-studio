@@ -147,7 +147,7 @@ function mountBrowse(el, ctx) {
     const { ui, store, actions } = ctx;
     const { h, clear } = ui;
     const eng = ctx.engines.scenes;
-    if (!eng?.plan) { el.append(h('h1', { class: 'h1' }, 'Scenes'), h('div', { class: 'empty' }, 'The scenes feature did not start. See Diagnostics.')); return; }
+    if (!eng?.plan) { el.append(h('h1', { class: 'h1' }, 'Scenes', ui.help('scenes.screen')), h('div', { class: 'empty' }, 'The scenes feature did not start. See Diagnostics.')); return; }
     if (!document.getElementById(STYLE_ID)) document.head.append(h('style', { id: STYLE_ID }, CSS));
     const run = (id, args = {}) => actions.run(id, args, { source: 'click' });
     const S = () => store.get().scenes || {};
@@ -249,7 +249,7 @@ function mountBrowse(el, ctx) {
     const nextBtn = actBtn('scene.next', { label: 'Apply next ▶', title: 'Apply the next scene (My scenes first, then ready factory scenes)' });
     const setlistBtn = setlistOpenButton(ctx);   // --- scenes: set list ---
     root.append(h('div', { class: 'scn-head' },
-      h('div', {}, h('h1', { class: 'h1' }, 'Scenes'),
+      h('div', {}, h('h1', { class: 'h1' }, 'Scenes', ui.help('scenes.screen')),
         h('p', { class: 'sub' }, 'One press sets all four sounds, the tempo, the key and scale, and quantize. Pick a card to see exactly what will change, then press Apply scene. Undo recall puts back what you had. Scenes never load a song, so they do not load or erase loops.')),
       h('div', { class: 'scn-steps' }, prevBtn.b, nextBtn.b, setlistBtn.el)));
 
@@ -273,7 +273,7 @@ function mountBrowse(el, ctx) {
     const mineMsg = h('div', { class: 'empty', hidden: true }, 'No saved scenes yet. Set up your Orba the way you like it, type a name above (or keep the one shown), then press Save current as a scene.');
     const mineGrid = h('div', { class: 'scn-grid' }, mineSlots.map(x => x.b));
     lists.append(h('section', { class: 'scn-sec', 'aria-label': 'My scenes' },
-      h('div', { class: 'scn-sechead' }, h('h2', {}, 'My scenes', mineCount), minePrev.b, minePage, mineNext.b),
+      h('div', { class: 'scn-sechead' }, h('h2', {}, 'My scenes', ui.help('scenes.mine'), mineCount), minePrev.b, minePage, mineNext.b),
       h('div', { class: 'scn-save' }, saveInput, saveBtn.b),
       h('div', { class: 'scn-gridwrap' }, mineGrid, mineMsg)));
 
@@ -308,7 +308,7 @@ function mountBrowse(el, ctx) {
     const facSlots = Array.from({ length: eng.FACTORY_PAGE }, makeSlot);
     const facMsg = h('div', { class: 'empty scn-msg', hidden: true });
     lists.append(h('section', { class: 'scn-sec', 'aria-label': 'Factory scenes' },
-      h('div', { class: 'scn-sechead' }, h('h2', {}, 'Factory scenes', facCount), facPrev.b, facPage, facNext.b),
+      h('div', { class: 'scn-sechead' }, h('h2', {}, 'Factory scenes', ui.help('scenes.factory'), facCount), facPrev.b, facPage, facNext.b),
       h('div', { class: 'scn-filters' }, readyChips.el, tagBox),
       h('div', { class: 'scn-gridwrap' }, h('div', { class: 'scn-grid' }, facSlots.map(x => x.b)), facMsg)));
 
@@ -340,7 +340,7 @@ function mountBrowse(el, ctx) {
     const mineTools = h('div', { class: 'scn-tools', hidden: true },
       h('h3', {}, 'This saved scene'), h('div', { class: 'scn-row2' }, renameInput, renameBtn.b), deleteBtn.b);
     const detailEmpty = h('p', { class: 'scn-note' }, 'Pick a scene to see what it will change.');
-    const detailTop = h('div', { class: 'scn-dtop' }, h('div', { class: 'scn-cover' }, dArt, dImg), h('div', {}, dName, dMeta, dBadge));
+    const detailTop = h('div', { class: 'scn-dtop' }, h('div', { class: 'scn-cover' }, dArt, dImg), h('div', {}, dName, dMeta, dBadge, ui.help('scenes.preview')));
     const diffBox = h('div', { class: 'scn-diffbox' }, diffHead, diffList, sameLine, notesBox);
     // Apply and Undo sit at the top of the panel so they never need scrolling to reach.
     const slRow = setlistAddRow(ctx);   // --- scenes: set list ---

@@ -84,11 +84,16 @@ export const WHITELIST = Object.freeze([
   { cmd: GET, group: GROUP.SYSTEM, param: 0x001e, name: 'AudioEngineVersion', data: 'none' },
   { cmd: GET, group: GROUP.APP, param: 0x000f, name: 'Battery', data: 'none' },   // the app's own battery read (registers.js); the write rungs need >= 50 % (§4)
   { cmd: GET, group: GROUP.APP, param: 0x001b, name: 'BassName', data: 'none' },  // the app's own Bass name read (registers.js bassName)
-  // Loading a Bass sound (§4 R11, flag F1): Connect's own Bass sequence (D5, §2.12 step 6), byte for
-  // byte what the app's selectPreset sends. Gated (loadSound) and only through loadBassPreset, which
-  // first reads the preset back and compares it byte for byte. Never any other part or slot.
+  { cmd: GET, group: GROUP.APP, param: 0x0019, name: 'LeadName', data: 'none' },  // the app's own Lead name read (registers.js leadName)
+  { cmd: GET, group: GROUP.APP, param: 0x001a, name: 'ChordName', data: 'none' }, // the app's own Chord name read (registers.js chordName)
+  // Loading a Bass, Lead or Chord sound (§4 R11, flag F1): the part's assign, byte for byte what the app's
+  // selectPreset sends (registers.js SELECT; for Bass Connect's own sequence, D5, §2.12 step 6), then the commit
+  // 03@0022. Gated (loadSound) and only through loadPartPreset, which first reads the preset back and compares it
+  // byte for byte. Never any other part, slot or select: never 03@0023 or 03@0024 (Connect's Chord and Lead selects).
   { cmd: SET, group: GROUP.APP, param: 0x0027, name: 'AssignBassPreset', data: 'assign', gate: 'loadSound' },
-  { cmd: SET, group: GROUP.APP, param: 0x0022, name: 'SelectBassSlot', data: 'slot0', gate: 'loadSound' },
+  { cmd: SET, group: GROUP.APP, param: 0x0029, name: 'AssignLeadPreset', data: 'assign', gate: 'loadSound' },
+  { cmd: SET, group: GROUP.APP, param: 0x0028, name: 'AssignChordPreset', data: 'assign', gate: 'loadSound' },
+  { cmd: SET, group: GROUP.APP, param: 0x0022, name: 'SelectBassSlot', data: 'slot0', gate: 'loadSound' },   // the commit every part load sends
   // --- drumkit --- Loading one of the user's own drum kits (rungs D2/D3, flag F1): the Drum assign the app's
   // selectPreset sends (registers.js SELECT.drum), then the same commit 03@0022. Gated, only through loadDrumPreset.
   { cmd: SET, group: GROUP.APP, param: 0x0026, name: 'AssignDrumPreset', data: 'assign', gate: 'loadSound' },
@@ -148,7 +153,18 @@ const NAME_RE = /^[0-9A-Za-z!@#$%^&()\-_.]+$/;
 // What loadBassPreset and the assign encoder accept: <name>_<32 hex>.artipreset, as every preset on the Orba is named.
 const LOADABLE_PRESET_RE = /^[A-Za-z0-9]{1,40}_[0-9a-f]{32}\.artipreset$/;
 export const BASS_PRESETS = '/Presets/Bass';
+export const LEAD_PRESETS = '/Presets/Lead';
+export const CHORD_PRESETS = '/Presets/Chord';
 export const DRUM_PRESETS = '/Presets/Drum';   // --- drumkit ---
+/**
+ * The parts loadPartPreset loads and getPartName reads: [preset folder, assign register, name register] (03@…).
+ * This layer's own table (it imports no other module); a test checks it against ownparts.js and registers.js.
+ */
+export const PART_LOAD = Object.freeze({
+  bass: Object.freeze([BASS_PRESETS, 0x0027, 0x001b]),
+  lead: Object.freeze([LEAD_PRESETS, 0x0029, 0x0019]),
+  chord: Object.freeze([CHORD_PRESETS, 0x0028, 0x001a]),
+});
 // Reserved prefixes (§3.2, N5): macOS '._' sidecars, the firmware's own 'tmp_' write files
 // (the simulator writes to tmp_<name> and commits on Close) and the firmware's autosave song.
 const RESERVED = [[/^\._/, "'._'"], [/^tmp_/i, "'tmp_'"], [/^DefaultSavedSong/i, "'DefaultSavedSong'"]];
@@ -418,15 +434,16 @@ const READONLY_FLAG_RE = /\breadOnly\s*=\s*(?:"([^"]*)"|'([^']*)')?/gi;
 const PLAIN_PRESET_BYTE = c => (c >= 0x20 && c <= 0x7e) || c === 0x09 || c === 0x0a || c === 0x0d;
 
 /**
- * K7b: the only two shapes deleteCheckedFile may delete: a user Bass settings file in /Presets/Bass, or a
- * sound file in one User pool folder. Everything else is refused: songs, stems, other pools, other parts,
- * folders and the reserved names ('._', 'tmp_', 'DefaultSavedSong'). These shapes alone also match the 41
- * factory Bass settings files, so deleteCheckedFile checks the factory list and the flags as well (A6).
+ * K7b: the only two shapes deleteCheckedFile may delete: a user settings file in /Presets/Bass, /Presets/Lead or
+ * /Presets/Chord, or a sound file in one User pool folder. Everything else is refused: songs, stems, other pools,
+ * the Drum folder, folders and the reserved names ('._', 'tmp_', 'DefaultSavedSong'). These shapes alone also match
+ * the factory Bass, Lead and Chord settings files, so deleteCheckedFile checks the factory list and the flags as
+ * well (A6).
  */
 export function removeAllowedByPolicy(dir, name) {
   if (typeof dir !== 'string' || typeof name !== 'string') return false;
   if (RESERVED.some(([re]) => re.test(name) || dir.split('/').some(seg => re.test(seg)))) return false;
-  if (dir === BASS_PRESETS && REMOVE_PRESET_RE.test(name)) return true;
+  if ((dir === BASS_PRESETS || dir === LEAD_PRESETS || dir === CHORD_PRESETS) && REMOVE_PRESET_RE.test(name)) return true;
   if (REMOVE_POOL_RE.test(dir) && REMOVE_SAMPLE_RE.test(name)) return true;
   return false;
 }
@@ -1078,29 +1095,40 @@ export class FileSession {
       return { raw: v, hex: toHex(v), u16be };
     });
   }
-  /** GET 03@001B, the Bass sound's name as the Orba shows it (ASCII, NUL-padded). */
+  /** GET 03@001B, the Bass sound's name as the Orba shows it (ASCII, NUL-padded). The same traffic as getPartName('bass'). */
   getBassName() {
+    return this.getPartName('bass');
+  }
+  /** The part's sound name as the Orba shows it (ASCII, NUL-padded): GET 03@001B Bass, 03@0019 Lead, 03@001A Chord (PART_LOAD). */
+  getPartName(part) {
+    if (typeof part !== 'string' || !Object.hasOwn(PART_LOAD, part)) return Promise.reject(refuse(`no name register for the part ${JSON.stringify(part)}`));
+    const reg = PART_LOAD[part][2];
     return this._exclusive(async () => {
-      const v = await this._getValue(GROUP.APP, 0x001b);
+      const v = await this._getValue(GROUP.APP, reg);
       const end = v.indexOf(0);
       return { raw: v, text: String.fromCharCode(...v.slice(0, end < 0 ? v.length : end)).trim() };
     });
   }
 
-  /**
-   * Load a Bass sound that is on the Orba (§4 R11, flag F1). Only with enableLoadSound and
-   * allowLoad === true, and only after, in this same call: a listing of /Presets/Bass that shows the
-   * file, and a read-back byte-identical to `expectedBytes` (§0.4: never select a preset until its
-   * read-back matches). Then Connect's Bass sequence: assign SET 03@0027 [name][slot 0], select
-   * SET 03@0022 [00], each must answer 00. After a lost or other answer nothing more is sent (the
-   * session stops). Returns { name, listingCrc, assign: 0, select: 0, ms }.
-   */
+  /** Load a Bass sound that is on the Orba: loadPartPreset('bass', …), byte for byte the same traffic. */
   loadBassPreset(name, expectedBytes, { allowLoad = false } = {}) {
+    return this.loadPartPreset('bass', name, expectedBytes, { allowLoad });
+  }
+  /**
+   * Load a Bass, Lead or Chord sound that is on the Orba (§4 R11, flag F1). Only with enableLoadSound and
+   * allowLoad === true, and only after, in this same call: a listing of the part's folder (PART_LOAD) that shows
+   * the file, and a read-back byte-identical to `expectedBytes` (§0.4: never select a preset until its read-back
+   * matches). Then the part's assign SET 03@<assign> [name][slot 0] (Bass 0027, Lead 0029, Chord 0028) and the
+   * commit SET 03@0022 [00], each must answer 00. After a lost or other answer nothing more is sent (the session
+   * stops). Returns { name, listingCrc, assign: 0, select: 0, ms }.
+   */
+  loadPartPreset(part, name, expectedBytes, { allowLoad = false } = {}) {
     if (!this.enableLoadSound || allowLoad !== true) return Promise.reject(refuse('loading a sound needs enableLoadSound and allowLoad (spec §4 R11, flag F1)'));
+    if (typeof part !== 'string' || !Object.hasOwn(PART_LOAD, part)) return Promise.reject(refuse(`${JSON.stringify(part)} is not a part this app loads sounds for`));
     if (typeof name !== 'string' || !LOADABLE_PRESET_RE.test(name)) return Promise.reject(refuse(`${JSON.stringify(name)} is not a preset file name`));
     const want = expectedBytes instanceof Uint8Array ? expectedBytes : null;
-    if (!want || !want.length) return Promise.reject(refuse('loadBassPreset needs the expected preset bytes'));
-    const dir = BASS_PRESETS;
+    if (!want || !want.length) return Promise.reject(refuse('loading a sound needs the expected preset bytes'));
+    const [dir, assign] = PART_LOAD[part];
     try { checkFile(dir, name); } catch (e) { return Promise.reject(e); }
     return this._exclusive(async () => {
       const entries = await this._list(dir);
@@ -1110,7 +1138,7 @@ export class FileSession {
       if (back.length !== want.length || back.some((b, i) => b !== want[i])) throw refuse(`${joinPath(dir, name)} on the Orba is not byte-identical to the expected file (${back.length} of ${want.length} bytes read); nothing loaded`);
       const t0 = this.now();
       const slot = [...field(name), 0x00];
-      await this._setOk(GROUP.APP, 0x0027, slot);
+      await this._setOk(GROUP.APP, assign, slot);
       await this._setOk(GROUP.APP, 0x0022, [0x00]);
       return { name, listingCrc: e.crc ?? null, assign: 0, select: 0, ms: Math.round(this.now() - t0) };
     });

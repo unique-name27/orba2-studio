@@ -56,7 +56,7 @@ export default {
     const off = b => b.getAttribute('aria-disabled') === 'true';
 
     if (!mix?.PARTS) {
-      el.append(h('h1', { class: 'h1' }, 'Mix'), h('div', { class: 'empty' }, 'The mix engine did not load, so the mixer is not available right now. The Orba’s own controls still work.'));
+      el.append(h('h1', { class: 'h1' }, 'Mix', ui.help('mix.screen')), h('div', { class: 'empty' }, 'The mix engine did not load, so the mixer is not available right now. The Orba’s own controls still work.'));
       return;
     }
 
@@ -88,11 +88,11 @@ export default {
     const masterV = h('div', { class: 'v' }, '—');
     el.append(h('div', { class: 'mx-top' },
       h('div', {},
-        h('h1', { class: 'h1' }, 'Mix'),
+        h('h1', { class: 'h1' }, 'Mix', ui.help('mix.screen')),
         h('p', { class: 'sub' }, 'Volume, reverb and delay for each part, shown as 0–100%. Every change is checked on the Orba, and U undoes it.')),
       ui.actionButton('mix.unsolo', { label: 'Solo off', cls: 'big', title: 'Solo off: bring all parts back' }),
       h('div', { class: 'card mx-master', role: 'group', 'aria-label': 'Master volume (read-only)' },
-        h('div', {}, h('div', { class: 'k' }, 'Master volume · read-only'), masterV, h('div', { class: 'note' }, 'Set it on the Orba itself.')),
+        h('div', {}, h('div', { class: 'k' }, 'Master volume · read-only', ui.help('mix.master')), masterV, h('div', { class: 'note' }, 'Set it on the Orba itself.')),
         ui.actionButton('mix.readMaster', { label: 'Read again', title: 'Read the master volume from the Orba again' }))));
 
     // ---- channel strips ----
@@ -125,7 +125,7 @@ export default {
         return h('div', { class: 'mx-param' }, stepper, quick);
       });
       const strip = h('section', { class: `card mx-strip part-${p}`, 'aria-label': `${N(p)} channel` },
-        h('div', { class: 'mx-head' }, h('div', { class: 'mx-part' }, N(p)), badges, sound),
+        h('div', { class: 'mx-head' }, h('div', { class: 'mx-part' }, N(p), ui.help('mix.part')), badges, sound),
         info,
         h('div', { class: 'mx-pair' }, mute.el, solo.el),
         h('div', { class: 'mx-pair' }, lock.el, reset),

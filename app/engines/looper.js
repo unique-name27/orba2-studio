@@ -303,7 +303,14 @@ export default {
       try {
         // 1. the part to record on
         const idx = PART_KEYS.indexOf(part);
-        if (device.state.activePart !== idx) await device.set('activePart', idx, { journal: false });
+        if (device.state.activePart !== idx) {
+          await device.set('activePart', idx, { journal: false });
+          // A newer part switch (a part key pressed meanwhile) can take over the read-back (device LAGGING_READBACK):
+          // never record on a part other than the one the take names.
+          if (device.state.activePart !== idx) { status(`The Orba was switched to another part, so the take on ${partName} did not start. Nothing was recorded.`, 'warn'); return false; }
+        }
+        // The switch can take a moment on a real Orba: Esc during it cancels before anything else is sent.
+        if (take.cancelled) { status(cancelledText()); return false; }
         // Fresh read after the part switch (the loop flag may be per part); cached values if it fails.
         let fresh = { transportState: device.state.transportState, loopPresent: device.state.loopPresent };
         try { fresh = { transportState: await device.read('transportState'), loopPresent: await device.read('loopPresent') }; } catch { /* keep the cached values */ }
@@ -384,7 +391,7 @@ export default {
           ? `Something went wrong during the take: ${e.message}. Check the Orba; if it is still recording, press Record / overdub (Space) to stop.`
           : stage === 'starting'
             ? `The Orba did not confirm the start of the take: ${e.message}. If it is recording anyway, press Record / overdub (Space) to stop.`
-            : `Could not start the timed recording: ${e.message}`, 'error');
+            : take.cancelled ? cancelledText() : `Could not start the timed recording: ${e.message}`, take.cancelled && stage === 'prep' ? 'info' : 'error');
         return false;
       } finally {
         take.cancel();

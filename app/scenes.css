@@ -10,7 +10,8 @@
 #main .sl .sl-gone { visibility: hidden; }
 #main .sl-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: center; }
 #main .sl-titles { min-width: 0; }
-#main .sl-head .h1 { margin: 0; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#main .sl-head .h1 { margin: 0; line-height: 32px; display: flex; align-items: center; min-width: 0; }
+#main .sl-head .h1 > span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the ? (help.js) stays in view */
 #main .sl-kick { margin: 2px 0 0; font-size: 15px; line-height: 20px; color: var(--text-2); }
 #main .sl-back { min-width: 170px; }
 #main .sl-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; min-height: 0; }

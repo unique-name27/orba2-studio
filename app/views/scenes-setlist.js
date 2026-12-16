@@ -34,10 +34,11 @@ export function mountSetlistFrame(el, ctx) {
   const { ui, store } = ctx;
   const { h, clear } = ui;
   const eng = ctx.engines.setlist;
-  if (!eng) { el.append(h('h1', { class: 'h1' }, 'Set list'), h('div', { class: 'empty' }, 'The set list did not start. See Diagnostics.')); return () => {}; }
+  if (!eng) { el.append(h('h1', { class: 'h1' }, 'Set list', ui.help('scenes.setlist')), h('div', { class: 'empty' }, 'The set list did not start. See Diagnostics.')); return () => {}; }
   const offs = [];
 
-  const title = h('h1', { class: 'h1' }, 'Set list');
+  const titleText = h('span', {}, 'Set list');   // the title's words, so the "?" beside them stays when they change
+  const title = h('h1', { class: 'h1' }, titleText, ui.help('scenes.setlist'));
   const kick = h('p', { class: 'sl-kick' });
   const back = makeButton(ctx, 'scenes.setlistBrowse', { label: 'All scenes', cls: 'sl-back', key: false });
   const listHead = h('div', { class: 'sl-listhead' });
@@ -113,7 +114,7 @@ export function mountSetlistFrame(el, ctx) {
     frame.dataset.step = view;
     const focusWas = document.activeElement;
 
-    title.textContent = view === 'arrange' ? 'Change the set list' : 'Set list';
+    titleText.textContent = view === 'arrange' ? 'Change the set list' : 'Set list';
     kick.textContent = view === 'arrange'
       ? 'Pick a scene in the list, then move it or take it out. To add one, open All scenes.'
       : n ? `${n} scene${n === 1 ? '' : 's'} in show order, saved on this computer. Next in set list applies the next one.` : 'Your scenes in show order, for a show or a practice.';

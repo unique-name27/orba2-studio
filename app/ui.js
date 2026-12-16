@@ -4,6 +4,7 @@
 // actionButton ignores clicks while it is set.
 import { prettyKey, chordOf } from './input.js';
 import { pushEscape } from './escape.js';
+import { createHelp } from './help.js';
 
 /** Mark an action button available or not without ever moving the focus. */
 export const setActionDisabled = (b, off) => b.setAttribute('aria-disabled', String(!!off));
@@ -119,7 +120,7 @@ window.addEventListener('pointerdown', () => {
 // user's Enter fires no pointerdown, so a count that only shrinks on the next click would lock for ever).
 export const inClickBurst = () => { const now = performance.now(); return clickTimes.filter(t => now - t <= 1000).length >= 3; };
 
-export function createUI({ actions, store, statusEl, liveEl, getKeymap, speak }) {
+export function createUI({ actions, store, statusEl, liveEl, getKeymap, speak, web = false }) {
   let lastPointer = { x: 0, y: 0 };
   let confirmSeq = 0;
   window.addEventListener('pointerdown', e => { lastPointer = { x: e.clientX, y: e.clientY }; }, true);
@@ -142,9 +143,24 @@ export function createUI({ actions, store, statusEl, liveEl, getKeymap, speak })
   // A screen's own rule for where the focus goes when a dialog closes and the button that opened it
   // is gone or hidden: fn(opener) -> element (set while that screen is shown).
   let focusFallback = null;
+  // The "?" buttons (help.js): the note is said to a screen reader, and out loud when speech is on. Another screen closes it.
+  // Another screen, or the Sounds page switching between All sounds and My sounds, closes an open note.
+  // A note read out loud stops when it closes, unless something else was said after it (a warning is never cut).
+  let saidSeq = 0, noteSeq = -1;
+  const speakRaw = speak;
+  speak = speakRaw ? t => { saidSeq++; speakRaw(t); } : speakRaw;
+  const help = createHelp({ h, pushEscape, announce: t => { liveEl.textContent = t; }, web,
+    speak: t => { speak?.(t); noteSeq = saidSeq; },
+    hush: () => { if (noteSeq === saidSeq && store.get().settings?.speak) { try { window.speechSynthesis?.cancel(); } catch { /* none */ } } noteSeq = -1; } });
+  const helpWhere = s => `${s.ui?.view}|${s.ui?.soundsMode}`;
+  let helpAt = helpWhere(store.get());
+  store.subscribe?.(s => { const now = helpWhere(s); if (now !== helpAt) { helpAt = now; help.close(); } }, ['ui']);
 
   const ui = {
     h, clear, setActionDisabled,
+    /** A square "?" button that opens HELP[id]'s short note (help.js). closeHelp() closes an open one. */
+    help: (id, opts) => help.button(id, opts),
+    closeHelp: () => help.close(),
     /**
      * A key press that presses a button it is not on (Enter on a screen's frame does its Main): counts as a
      * press in that button's middle, so a confirm it opens puts Yes away from it, as a click there does.

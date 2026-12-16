@@ -9,9 +9,10 @@ import { PART_NAMES } from '../../core/registers.js';
 import { soundsModeOf, soundsSwitch } from '../soundsmode.js';
 import { mountMySounds, unmountMySounds, openInMySounds } from './mysounds.js';
 import { LIST_ORBA_LABEL } from '../engines/addsound.js';
+import { OWN_PARTS } from '../../core/ownparts.js';
 import {
   frameBox, loadVsSpots, artColor, badgeFor, mineRowFor, loadSpotFor, loadReason, previewReason, hiddenControls,
-  bassNowLine, metaLine, pageLine, pageWhy, pageWhyFull, pageTexts, LOADWHY_LINES, focusAfterHide, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY, NO_LIBRARY_WEB,
+  bassNowLine, partNowLine, metaLine, pageLine, pageWhy, pageWhyFull, pageTexts, LOADWHY_LINES, focusAfterHide, gridWhere, GESTURE_WORDS, LIBRARY_READING, NO_LIBRARY, NO_LIBRARY_WEB,
   loadTargetChanged, coverChanged, matchLine, MATCH_LONGEST, COUNTS_LONGEST, FIT_NAMES, gridHint,
 } from '../soundsgrid.js';
 
@@ -285,6 +286,9 @@ export const GRID_SHOTS = Object.freeze({
   // Not in the compared set (feedback 2026-12-08): the simulated Orba listed (no confirm in a shot), then its own Bass
   // sound that this PC does not have (MockUsed1) chosen.
   listed: { part: 'bass', list: true },
+  // The Lead tab's "Lead now" line (DESIGN C5): the simulated Orba reports My sounds' first Lead sound as its Lead, in
+  // this window only (--mock-sounds=3 --mock-sound-parts=bass,lead,chord).
+  'mine-lead': { part: 'lead', minePart: 'lead' },
 });
 /** The rectangles the hook logs, by name (data-g on the grid's own elements; nav = the nav's Stop all sound). */
 export const GRID_RECT_NAMES = Object.freeze(['head', 'row1', 'row2', 'tabs', 'search', 'clear', 'filters', 'tags', 'load', 'pager', 'prev',
@@ -335,6 +339,23 @@ async function runGridHook(el, ctx, want) {
           const dev = store.get().device || {};
           store.set({ device: { ...dev, state: { ...(dev.state || {}), bassName: row.title } } });
           log(`simulated: the Orba reports ${row.title} as its Bass (in this window only)`);
+        }
+      }
+      if (recipe.minePart) {
+        const p = recipe.minePart, w = OWN_PARTS[p].word;
+        const mineOf = () => (A().mySounds || []).find(r => r.source !== 'connect' && (r.part || 'bass') === p);
+        // After the simulated Orba's own first read of the name (which would write over the one set here).
+        await until(() => !!mineOf() && store.get().device?.status === 'ready' && !!store.get().device?.state?.[OWN_PARTS[p].nameKey], 5000);
+        const row = mineOf();
+        if (!row) log(`${want.name}: no ${w} sound of this app in My sounds (--mock-sounds=3 --mock-sound-parts=bass,lead,chord)`);
+        else {
+          // The simulated Orba's own name register and the device's copy of it, so a later state push keeps the name.
+          const k = OWN_PARTS[p].nameKey, t = ctx.device?.t;
+          if (t?.regs) t.regs[k] = row.title;
+          if (ctx.device?.state) ctx.device.state[k] = row.title;
+          const dev = store.get().device || {};
+          store.set({ device: { ...dev, state: { ...(dev.state || {}), [k]: row.title } } });
+          log(`simulated: the Orba reports ${row.title} as its ${w} (in this window only)`);
         }
       }
       if (recipe.press) {
@@ -435,7 +456,7 @@ function mountGrid(el, ctx) {
     const { ui, store, actions } = ctx;
     const { h, clear } = ui;
     const lib = ctx.engines.library;
-    if (!lib?.browse) { el.append(h('h1', { class: 'h1' }, 'Sounds'), h('div', { class: 'empty' }, 'The sound library did not start. See Diagnostics.')); return; }
+    if (!lib?.browse) { el.append(h('h1', { class: 'h1' }, 'Sounds', ui.help('sounds.screen')), h('div', { class: 'empty' }, 'The sound library did not start. See Diagnostics.')); return; }
     if (!document.getElementById(STYLE_ID)) document.head.append(h('style', { id: STYLE_ID }, CSS));
     const run = (id, args = {}) => actions.run(id, args, { source: 'click' });
     const A = () => store.get().addSound || {};
@@ -457,7 +478,7 @@ function mountGrid(el, ctx) {
     // own too). It opens My sounds, where the listing runs.
     const listBtn = button('sounds.listOrba', { label: LIST_ORBA_LABEL, cls: 'snd-list' });
     listBtn.dataset.g = 'list';
-    root.append(h('div', { class: 'snd-head', 'data-g': 'head' }, h('h1', { class: 'h1' }, 'Sounds'), libLine, listBtn));
+    root.append(h('div', { class: 'snd-head', 'data-g': 'head' }, h('h1', { class: 'h1' }, 'Sounds', ui.help('sounds.screen')), libLine, listBtn));
 
     // ---- row 1: part tabs + search ----
     const tabs = ui.chips({ label: 'Part', value: lib.browse().part, options: lib.TAB_PARTS.map(p => ({ label: PART_NAMES[p], value: p })),
@@ -553,7 +574,7 @@ function mountGrid(el, ctx) {
     // as a Connect sound it is Open in My sounds (Q3).
     const loadLabel = h('span', {}, 'Load');
     const loadBtn = h('button', { class: 'btn primary snd-load', 'data-g': 'load', type: 'button' }, loadLabel);
-    root.append(h('div', { class: 'snd-bar', 'data-g': 'row2' }, h('div', { class: 'snd-filters', 'data-g': 'filters', role: 'group', 'aria-label': 'Filters' }, fOrba, fFav), tagStrip, loadBtn));
+    root.append(h('div', { class: 'snd-bar', 'data-g': 'row2' }, h('div', { class: 'snd-filters', 'data-g': 'filters', role: 'group', 'aria-label': 'Filters' }, fOrba, fFav), ui.help('sounds.filters'), tagStrip, loadBtn));
 
     // ---- pager + grid ----
     // The page info: line 1 the page, line 2 why Load is hidden or the last load (P3 fix W: in words that fit the
@@ -617,11 +638,11 @@ function mountGrid(el, ctx) {
     const gNote = h('p', { class: 'snd-small' }, '');
     // Preview stays in its row and is hidden when it cannot run; .snd-why under the row says why (C1).
     const detail = h('aside', { class: 'card snd-detail', 'data-g': 'detail', 'aria-label': 'Chosen sound' },
-      h('div', { class: 'snd-dtop' }, h('div', { class: 'snd-dcover' }, dArt, dImg), h('div', {}, dName, dMeta, dBadge, dAka)),
+      h('div', { class: 'snd-dtop' }, h('div', { class: 'snd-dcover' }, dArt, dImg), h('div', {}, dName, dMeta, dBadge, ui.help('sounds.badge'), dAka)),
       h('div', { class: 'snd-drow' }, favBtn, previewBtn), why,
       dDesc,
-      h('h3', {}, 'How to play it'), gList, gNote,
-      h('h3', {}, 'Preview after loading'),
+      h('h3', {}, 'How to play it', ui.help('sounds.gestures')), gList, gNote,
+      h('h3', {}, 'Preview after loading', ui.help('sounds.preview')),
       auditionChips.el,
       h('p', { class: 'snd-small' }, 'When on, the Orba plays a short 2-second phrase after you load a sound, and ▶ Preview plays it again. It stops as soon as you play the Orba. Not tested on a real Orba yet.'));
     const detailEmpty = h('div', { class: 'empty', hidden: true }, 'No sound chosen.');
@@ -818,8 +839,10 @@ function mountGrid(el, ctx) {
       if (document.activeElement !== search && search.value !== b.query) search.value = b.query;
       const c = lib.counts(b.part);
       // L3: while a search or a tag is set, the header says how many match (the tab's counts are not that number).
+      // The tab's part now ("Lead now: Wob, one of your sounds."), from that part's name register; none on the Drum tab.
+      const nowName = Object.hasOwn(OWN_PARTS, b.part) ? store.get().device?.state?.[OWN_PARTS[b.part].nameKey] || '' : '';
       libLine.textContent = !lib.libraryLoaded() ? LIBRARY_READING : !lib.libraryCount() ? (ctx.flags?.web ? NO_LIBRARY_WEB : NO_LIBRARY)
-        : bassNowLine({ bassName: store.get().device?.state?.bassName || '', rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b), checked: !!store.get().addSound?.orbaFiles,
+        : partNowLine({ part: b.part, name: nowName, rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b), checked: !!store.get().addSound?.orbaFiles,
           hidden: b.onlyOnOrba ? lib.notChecked(b.part, mineRows()) : 0 });
       libLine.title = libLine.textContent;
       const km = ctx.keymap?.() || {};
@@ -859,7 +882,7 @@ function mountGrid(el, ctx) {
     // Round 3 (N-a): a confirm that closes onto an opener a hide took (or a card emptied) gives the focus by the grid's
     // own rule: the other arrow, the search box for Clear, else the grid itself; never <body>, never a cover.
     offs.push(ui.setFocusFallback?.(opener => gridFallback(opener, { root, search, prev: prevBtn, next: nextBtn })) || (() => {}));
-    // My sounds' rows ("In My sounds", Open in My sounds, the Bass now line) and its job (Load's busy reason).
+    // My sounds' rows ("In My sounds", Open in My sounds, the part now line) and its job (Load's busy reason).
     let mineSeen = [A().mySounds, A().job?.phase];
     offs.push(store.subscribe(s => {
       const k = [s.addSound?.mySounds, s.addSound?.job?.phase];

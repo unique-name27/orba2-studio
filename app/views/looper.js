@@ -83,12 +83,12 @@ export default {
     const eng = engines.looper;
     if (!document.getElementById(STYLE_ID)) document.head.append(h('style', { id: STYLE_ID }, CSS));
     el.classList.add('lv');
-    el.append(h('h1', { class: 'h1' }, 'Looper'),
+    el.append(h('h1', { class: 'h1' }, 'Looper', ui.help('looper.screen')),
       h('p', { class: 'sub' }, 'Hands-free looping: press Start, hear the count-in, play, and the loop closes by itself after the bars you chose.'));
 
     const orbaButtons = () => {
       const remote = actions.get('remote.open') ? ui.actionButton('remote.open', { label: 'Open Looper Remote', cls: 'big' }) : null;
-      return h('div', { class: 'section' }, h('h2', {}, 'The Orba’s looper buttons'),
+      return h('div', { class: 'section' }, h('h2', {}, 'The Orba’s looper buttons', ui.help('looper.buttons')),
         h('div', { class: 'card' },
           h('div', { class: 'row' },
             ui.actionButton('looper.recordToggle', { label: '● Record / overdub', cls: 'rec big' }),
@@ -118,7 +118,7 @@ export default {
     const numBox = h('div', { class: 'lv-num', 'aria-hidden': 'true' }, numEl, numSub);
     const band = h('div', { class: 'card lv-band', role: 'region', 'aria-label': 'Looper state', dataset: { phase: 'idle' } },
       h('div', { class: 'lv-main' },
-        h('div', { class: 'lv-top' }, phaseEl, h('span', { class: 'lv-tag' }, 'Timed recording: experimental until tested on your Orba')),
+        h('div', { class: 'lv-top' }, phaseEl, ui.help('looper.state'), h('span', { class: 'lv-tag' }, 'Timed recording: experimental until tested on your Orba')),
         detailEl, meter, factsEl, hintEl),
       numBox);
     el.append(band);
@@ -146,13 +146,13 @@ export default {
       onChange: v => actions.run('looper.setCountIn', { bars: v }, { source: 'click' }) });
     const snapChips = ui.chips({ label: 'Snap my playing to the grid during the take', options: [{ label: 'Off', value: false }, { label: 'On', value: true }], value: o0.snap,
       onChange: v => actions.run('looper.setSnap', { on: v }, { source: 'click' }) });
-    const opt = (title, chips, note, wide) => h('div', { class: `lv-opt${wide ? ' wide' : ''}` }, h('h3', {}, title), chips.el, note ? h('p', {}, note) : null);
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Timed record options'),
+    const opt = (title, chips, note, wide, q) => h('div', { class: `lv-opt${wide ? ' wide' : ''}` }, h('h3', {}, title, q), chips.el, note ? h('p', {}, note) : null);
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Timed record options', ui.help('looper.options')),
       h('div', { class: 'card lv-opts' },
         opt('Part', partChips, 'Start switches the Orba to this part first.', true),
         opt('Bars to record', barsChips, 'Bars of 4 beats at the Orba’s tempo.'),
-        opt('Count-in', countChips, 'Clicks from this computer, loudest on beat 1. Turn on speech in Settings to hear the count.'),
-        opt('Snap my playing to the grid during the take', snapChips, 'Sets the part’s quantize to Grid for the take, then puts it back.', true))));
+        opt('Count-in', countChips, 'Clicks from this computer, loudest on beat 1. Turn on speech in Settings to hear the count.', false, ui.help('looper.countIn')),
+        opt('Snap my playing to the grid during the take', snapChips, 'Sets the part’s quantize to Grid for the take, then puts it back.', true, ui.help('looper.snap')))));
 
     // ---- the Orba's own buttons ----
     el.append(orbaButtons());
@@ -166,7 +166,7 @@ export default {
       obsBody.append(h('tr', {}, cells));
       return cells;
     });
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'How a timed take ends (experimental)'),
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'How a timed take ends (experimental)', ui.help('looper.ending')),
       h('div', { class: 'card' },
         h('p', { class: 'lv-note', style: { margin: '0 0 12px' } }, 'The Orba has one record button. The guide says the 1st press records, the 2nd closes the loop and keeps overdubbing, and the 3rd stops overdubbing. This is not confirmed on hardware yet. If your takes end the wrong way, pick another ending here.'),
         h('p', { class: 'lv-note', style: { margin: '0 0 12px' } }, 'Seen once on your Orba: if nothing is played, the 2nd press throws the take away. So when no notes arrived and the Orba reports no loop, the app sends no more presses, because another press would start a new recording.'),

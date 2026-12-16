@@ -1,6 +1,7 @@
-// Building a Bass user-sample sound from an audio file the way Artiphon Connect 1.0.670 does it
-// (docs/SOUND-TRANSFER-SPEC.md §3.4, corrected by Connect's code and the two Connect-made Bass sets on
-// this PC): N octave WAVs in one User pool folder plus one .artipreset, ready for planUserPresetInstall.
+// Building a Bass, Lead or Chord user-sample sound from an audio file the way Artiphon Connect 1.0.670
+// does it (docs/SOUND-TRANSFER-SPEC.md §3.4, corrected by Connect's code and the two Connect-made Bass
+// sets on this PC): N octave WAVs in one User pool folder plus one .artipreset, ready for
+// planUserPresetInstall. The part only chooses the template (TEMPLATES) and the sample counts allowed.
 // Pure functions: no DOM, no Node APIs (crypto.getRandomValues exists in the renderer and in node).
 //
 // The pipeline, in Connect's order. CE = seen in Connect's code; OWN = this app's own choice.
@@ -14,23 +15,30 @@
 //  6. A second DC blocker at x = 0.35*f0/48000 (CE), on a copy.
 //  7. For each octave k: int16 = clamp(trunc(v*32768 + 0.5)) (CE, small dead zone and all), a canonical
 //     44-byte WAV, then Connect's 31-tap halfband halving for the next octave (CE).
-//  8. The preset: Connect's INCEPTION preset parsed, its placeholder fields set, and written back with the
-//     JUCE writer. Never text substitution: the line wrapping depends on the value lengths.
+//  8. The preset: the part's template (INCEPTION, or INCEPTION made into a Lead or Chord preset) parsed,
+//     its placeholder fields set, and written back with the JUCE writer. Never text substitution: the
+//     line wrapping depends on the value lengths.
 // The number of samples follows the note (CE): trunc((149 - T0)/12) with T0 the rounded MIDI note.
-// Only 8, 9 and 10 are allowed (Connect makes them, and factory presets use these counts in the same
-// '[]'/'[k]' forms). Every sound buildBassSound returns has passed planUserPresetInstall and
-// checkPresetAgainstTemplate (the K1 gate) on its own output.
+// Each part allows its own window of counts (ownparts.js): Bass 8 to 10 (Connect makes them, and factory
+// presets use these counts in the same '[]'/'[k]' forms), Lead and Chord 5 to 10 (5, 6 and 7 are
+// Connect's shape too, but no factory set has them). Every sound buildSound returns has passed
+// planUserPresetInstall and checkPresetAgainstTemplate (the K1 gate) on its own output.
 import { parseXml, writeXml, presetTextToBytes, presetBytesToText } from './artipreset.js';
 import { BASS_TEMPLATE } from './vendor/bass-template.js';
+import { LEAD_TEMPLATE } from './vendor/lead-template.js';
+import { CHORD_TEMPLATE } from './vendor/chord-template.js';
 import { planUserPresetInstall, checkWavCanonical } from './install.js';
+import { OWN_PARTS, countFits, partsForCount } from './ownparts.js';
 
 export const SAMPLE_RATE = 48000;
 export const MAX_SECONDS = 20;              // official limit; capped AFTER trimming
 export const PAD_FRAMES = 16384;            // Connect zero-fills the normalised buffer to this (sample 0 is never shorter)
 export const MIN_SIGNAL_FRAMES = 4800;      // 0.1 s of real signal
-export const MIN_COUNT = 8, MAX_COUNT = 10; // sample counts allowed: f0 about 22.5..179.7 Hz (T0 18..53)
+export const MIN_COUNT = 8, MAX_COUNT = 10; // Bass's sample counts: f0 about 22.5..179.7 Hz (T0 18..53); countWindow(part) for any part
 export const STEM_MAX = 9;                  // spec §3.2: full path 90 + 2*len(stem) <= 108 (k is one digit since count <= 10)
 export const STEM_RE = /^[A-Za-z0-9]{1,9}$/;
+/** The template each part's sounds are built from and checked against (the K1 gate). */
+export const TEMPLATES = Object.freeze({ bass: BASS_TEMPLATE, lead: LEAD_TEMPLATE, chord: CHORD_TEMPLATE });
 
 const f = Math.fround;
 const CONNECT_STEM_RE = /^[A-Za-z0-9]{1,40}$/;   // a Connect-made preset's name (INCEPTION); the plan checks the path limits
@@ -71,7 +79,22 @@ export function connectT0(f0f) {
 /** Connect's number of samples for a root note. */
 export const sampleCount = T0 => Math.trunc((149 - T0) / 12);
 export const countForF0 = f0 => sampleCount(connectT0(f(f0)));
-const countOk = c => c >= MIN_COUNT && c <= MAX_COUNT;
+
+/**
+ * The sample counts a part allows: { min, max } from OWN_PARTS (Bass 8..10, Lead and Chord 5..10).
+ * part null = any part (the union, used before the part is chosen); the windows overlap, so it is one window.
+ */
+export function countWindow(part = 'bass') {
+  if (part === null) {
+    const all = Object.values(OWN_PARTS).map(p => p.counts);
+    const min = Math.min(...all.map(w => w[0])), max = Math.max(...all.map(w => w[1]));
+    for (let c = min; c <= max; c++) if (!partsForCount(c).length) throw new Error(`no part allows ${c} samples, so the parts' counts are not one window`);
+    return { min, max };
+  }
+  if (typeof part !== 'string' || !Object.hasOwn(OWN_PARTS, part)) throw new Error(`no own sounds are made for the part "${part}"`);
+  const [min, max] = OWN_PARTS[part].counts;
+  return { min, max };
+}
 
 const NOTES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 /** 'F2', 'F#2' (C-1 = 0, A4 = 69). */
@@ -83,16 +106,21 @@ export function noteName(midi) {
 const F32 = new Float32Array(1), U32 = new Uint32Array(F32.buffer);
 const bitsOf = v => { F32[0] = v; return U32[0]; };
 const fromBits = u => { U32[0] = u; return F32[0]; };
-let RANGE = null;
+const RANGES = new Map();                     // part (or '*' for any part) -> its range
 /**
- * The float32 f0 range (Hz) whose sample count is within MIN_COUNT..MAX_COUNT, with its root notes.
- * T0 never falls as f0 rises, so the allowed values form one interval; its ends are found by bisection
- * over the float32 bit patterns (positive floats sort like their bits).
+ * The float32 f0 range (Hz) whose sample count is within the part's window (countWindow), with its root
+ * notes: Bass F#0 to F3 (about 22.47 to 179.73 Hz), Lead and Chord F#0 to F6 (to about 1437 Hz).
+ * part null = any part (F#0 to F6). T0 never falls as f0 rises, so the allowed values form one interval;
+ * its ends are found by bisection over the float32 bit patterns (positive floats sort like their bits).
  */
-export function f0Range() {
-  if (!RANGE) {
-    const ok = u => countOk(countForF0(fromBits(u)));
-    const inside = bitsOf(55);
+export function f0Range(part = 'bass') {
+  const key = part === null ? '*' : part;
+  let range = RANGES.get(key);
+  if (!range) {
+    const { min: lo, max: hi } = countWindow(part);
+    const ok = u => { const c = countForF0(fromBits(u)); return c >= lo && c <= hi; };
+    const inside = bitsOf(440 * 2 ** ((149 - 12 * lo - 6 - 69) / 12));   // the middle note of the fewest samples
+    if (!ok(inside)) throw new Error(`f0Range: no note found for ${lo} to ${hi} samples`);
     let a = bitsOf(1), b = inside;                       // ok(a) false, ok(b) true
     while (b - a > 1) { const m = Math.floor((a + b) / 2); if (ok(m)) b = m; else a = m; }
     const min = fromBits(b);
@@ -100,9 +128,10 @@ export function f0Range() {
     while (b - a > 1) { const m = Math.floor((a + b) / 2); if (ok(m)) a = m; else b = m; }
     const max = fromBits(a);
     const minNote = connectT0(min), maxNote = connectT0(max);
-    RANGE = Object.freeze({ min, max, minNote, maxNote, minName: noteName(minNote), maxName: noteName(maxNote) });
+    range = Object.freeze({ min, max, minNote, maxNote, minName: noteName(minNote), maxName: noteName(maxNote) });
+    RANGES.set(key, range);
   }
-  return { ...RANGE };
+  return { ...range };
 }
 
 /** juce::String(double): 6 significant digits, trailing zeros stripped (C++ ostream %g): 1436.3, 22980.8, 1e+06. */
@@ -153,7 +182,7 @@ const HB_TAP = (() => {
 })();
 /**
  * Half the frames (floor(n/2)), low-passed first: Connect's octave step (internal; exported for the
- * golden test). Connect writes nothing for n < 32, so buildBassSound refuses that.
+ * golden test). Connect writes nothing for n < 32, so buildSound refuses that.
  */
 export function halve(src) {
   const n = src.length, half = n >> 1, out = new Float32Array(half), T = HB_TAP.length;
@@ -310,19 +339,25 @@ export function detectPitch(padded) {
 
 // ---- the source -------------------------------------------------------------------------------------
 
-const rangeProblem = (name, hz) => { const r = f0Range(); return `This note (${name}, ${hz.toFixed(1)} Hz) is outside the range this app can make Bass sounds for (${r.minName} to ${r.maxName}).`; };
+const rangeProblem = (part, name, hz) => {
+  const r = f0Range(part), what = part === null ? 'sounds' : `${OWN_PARTS[part].word} sounds`;
+  return `This note (${name}, ${hz.toFixed(1)} Hz) is outside the notes this app can make ${what} from (${r.minName} to ${r.maxName}).`;
+};
 
 /**
- * Analyse decoded audio (mono Float32Array at 48 kHz) for a Bass sound. See the pipeline above (steps 2-5).
+ * Analyse decoded audio (mono Float32Array at 48 kHz) for a sound. See the pipeline above (steps 2-5).
+ * part: the part it is for, or null while the part is not chosen yet (then any part's notes are taken).
  * -> { frames (real signal), seconds, cappedFrom (seconds before the cap, or null), f0 (float32 Hz or null),
- *      rootNote, noteName, count, samples (normalised, trimmed, padded, NOT second-filtered), problems,
+ *      rootNote, noteName, count, parts (the OWN_PARTS keys whose window holds the count, in table order;
+ *      [] when none or no note), samples (normalised, trimmed, padded, NOT second-filtered), problems,
  *      detected (what the detector said, for the log: { hz, share, periodicity, frames, of } or null; when
  *      the sound repeats only at 2 or 3 times the detected period, hz is the corrected note and
  *      correctedFrom the detector's own answer) }.
  * problems non-empty = cannot build. The texts are plain and shown to the user as they are.
  */
-export function analyzeSource(mono, { maxSeconds = MAX_SECONDS } = {}) {
-  const out = { frames: 0, seconds: 0, cappedFrom: null, f0: null, rootNote: null, noteName: null, count: null, samples: null, problems: [], detected: null };
+export function analyzeSource(mono, { maxSeconds = MAX_SECONDS, part = null } = {}) {
+  if (part !== null && !Object.hasOwn(OWN_PARTS, part)) throw new Error(`no own sounds are made for the part "${part}"`);
+  const out = { frames: 0, seconds: 0, cappedFrom: null, f0: null, rootNote: null, noteName: null, count: null, parts: [], samples: null, problems: [], detected: null };
   const buf = Float32Array.from(mono ?? []);                   // a copy: the caller's buffer is never changed
   for (let i = 0; i < buf.length; i++) if (!Number.isFinite(buf[i])) buf[i] = 0;
   dcBlock(buf, 10 / SAMPLE_RATE);
@@ -362,7 +397,8 @@ export function analyzeSource(mono, { maxSeconds = MAX_SECONDS } = {}) {
   out.rootNote = connectT0(hz);
   out.noteName = noteName(out.rootNote);
   out.count = sampleCount(out.rootNote);
-  if (!countOk(out.count)) out.problems.push(rangeProblem(out.noteName, hz));
+  out.parts = partsForCount(out.count);
+  if (part === null ? !out.parts.length : !out.parts.includes(part)) out.problems.push(rangeProblem(part, out.noteName, hz));
   return out;
 }
 
@@ -422,15 +458,16 @@ export function buildPresetText({ name, stem = name, presetUuid, poolUuid, sampl
   return writeXml(root);
 }
 
-// The template tree, parsed once. The gate below relies on one SoundPreset in the root and one SampleSet in it.
-let TEMPLATE_TREE = null;
-function templateTree() {
-  if (!TEMPLATE_TREE) {
-    const root = parseXml(BASS_TEMPLATE);
+// Each part's template tree, parsed once. The gate below relies on one SoundPreset in the root and one SampleSet in it.
+const TEMPLATE_TREES = new Map();
+function templateTree(part) {
+  let root = TEMPLATE_TREES.get(part);
+  if (!root) {
+    root = parseXml(TEMPLATES[part]);
     only(only(root, 'SoundPreset'), 'SampleSet');
-    TEMPLATE_TREE = root;
+    TEMPLATE_TREES.set(part, root);
   }
-  return TEMPLATE_TREE;
+  return root;
 }
 // The fields a sound may change, by role: the root, the SoundPreset in it, the SampleSet in that.
 const ALLOWED = { entry: ['name', 'description', 'uuid'], sound: ['name'], set: ['name', 'noteThresholds', 'velocityThresholds', 'sampleMap'] };
@@ -448,8 +485,10 @@ function float32sWithG6(s) {
 }
 
 /**
- * The K1 gate (spec §3.4 "a structural diff against INCEPTION must show changes only in those fields").
- * Throws Error('refused: ...') with e.rule = 1..7 unless ALL hold:
+ * The K1 gate (spec §3.4 "a structural diff against INCEPTION must show changes only in those fields"),
+ * against the template of the part the sound is for (part: 'bass', 'lead' or 'chord'; TEMPLATES). The
+ * root mode and the part's own elements are outside the allowed fields, so rule 2 alone proves the part.
+ * Throws Error('refused: ...') with e.rule = 1..7 unless ALL hold (a part without a template: rule 2):
  *  1 the text is exactly what the JUCE writer gives for its own tree: plain ASCII, canonical spacing and
  *    wrapping, nothing after the root, the final CRLF;
  *  2 the tree equals the template's except PresetEntry name/description/uuid, SoundPreset name, SampleSet
@@ -461,14 +500,16 @@ function float32sWithG6(s) {
  *  6 each SampledSound has exactly Connect's 8 attributes in order, sampleIndex k, loopStart = loopEnd = 0,
  *    name `${stem}${k}`, fileName `${stem}${k}_<id>.wav`, pool User, one subdirectory `${stem}_<id>`;
  *  7 one float32 f0 gives every pitch string (g6(f0 * 2^k)), T0 = connectT0(f0), count = sampleCount(T0)
- *    = the number of samples, within MIN_COUNT..MAX_COUNT, and noteThresholds, velocityThresholds and
- *    sampleMap are the ones for that T0 and count (when several f0 give the pitch strings, the one whose
- *    T0 matches noteThresholds).
+ *    = the number of samples, within the part's window (countWindow), and noteThresholds,
+ *    velocityThresholds and sampleMap are the ones for that T0 and count (when several f0 give the pitch
+ *    strings, the one whose T0 matches noteThresholds).
  * Returns { stem, count, T0, f0 }.
  */
-export function checkPresetAgainstTemplate(presetBytes, { presetName = null } = {}) {
+export function checkPresetAgainstTemplate(presetBytes, { presetName = null, part = 'bass' } = {}) {
+  const known = typeof part === 'string' && Object.hasOwn(TEMPLATES, part);
   // The prefix names no app: a log reader must not take a gate refusal for "Artiphon Connect is open".
-  const no = (rule, msg) => { const e = fail(`this preset does not match the Bass template: ${msg}`); e.rule = rule; return e; };
+  const no = (rule, msg) => { const e = fail(`this preset does not match the ${known ? OWN_PARTS[part].word : `"${part}"`} template: ${msg}`); e.rule = rule; return e; };
+  if (!known) throw no(2, 'there is no template for that part');
   if (!(presetBytes instanceof Uint8Array) && !Array.isArray(presetBytes)) throw no(1, 'it is not bytes');
   const text = presetBytesToText(presetBytes);
   // 1: canonical JUCE form
@@ -495,7 +536,7 @@ export function checkPresetAgainstTemplate(presetBytes, { presetName = null } = 
       walk(tc, c.children[i], sub, `${where} > ${tc.tag}`);
     }
   };
-  const tpl = templateTree();
+  const tpl = templateTree(part);
   walk(tpl, root, 'entry', tpl.tag);
   if (!set) throw no(2, 'there is no SampleSet');
   const sound = only(root, 'SoundPreset');
@@ -541,7 +582,7 @@ export function checkPresetAgainstTemplate(presetBytes, { presetName = null } = 
   const fits = chain.filter(v => sampleCount(connectT0(v)) === sounds.length);
   if (!fits.length) throw no(7, `it has ${sounds.length} samples, but its note needs ${sampleCount(connectT0(chain[0]))}`);
   const count = sounds.length;
-  if (!countOk(count)) throw no(7, `it has ${count} samples; only ${MIN_COUNT} to ${MAX_COUNT} are allowed`);
+  if (!countFits(part, count)) { const w = countWindow(part); throw no(7, `it has ${count} samples; only ${w.min} to ${w.max} are allowed`); }
   // A few float32 values print the same pitches. Just above a semitone boundary they fall on two notes
   // with the same count, so take the one whose noteThresholds the file has: every value in the chain
   // writes this same text, so that value describes the file exactly.
@@ -557,21 +598,25 @@ export function checkPresetAgainstTemplate(presetBytes, { presetName = null } = 
 // ---- the sound ---------------------------------------------------------------------------------------
 
 /**
- * Build the Bass sound from analyzeSource's result (steps 6-8 above).
+ * Build a sound for a part ('bass', 'lead' or 'chord') from analyzeSource's result (steps 6-8 above).
  * name: the stem (checkStem); it is also the display name. f0: float32 Hz (detected, or shifted by whole
  * semitones). now: the creation time (the description, local time). uuid: () => 32 hex (fresh ids).
- * -> { title, stem, f0, T0, count, rootNote, noteName, presetName, presetBytes, poolFolder,
+ * -> { part, title, stem, f0, T0, count, rootNote, noteName, presetName, presetBytes, poolFolder,
  *      samples: Map(fileName -> Uint8Array), sampleNames, pitches (Hz, by k), totalBytes, seconds, createdAt }
- * Throws Error('refused: ...') when the name, the note, the ids or any check refuses.
+ * Throws Error('refused: ...') when the part, the name, the note, the ids or any check refuses.
  */
-export function buildBassSound(analysis, { name, f0 = analysis?.f0, now = new Date(), uuid = newUuid } = {}) {
+export function buildSound(analysis, { part = 'bass', name, f0 = analysis?.f0, now = new Date(), uuid = newUuid } = {}) {
+  if (typeof part !== 'string' || !Object.hasOwn(OWN_PARTS, part)) throw fail(`no own sounds are made for the part "${part}"`);
   const stem = checkStem(name);
   const src = analysis?.samples;
   if (!(src instanceof Float32Array) || src.length < PAD_FRAMES) throw fail('there is no analysed sound to build from');
   if (!(typeof f0 === 'number' && Number.isFinite(f0) && f0 > 0)) throw fail('the sound has no note to build from');
   if (!(now instanceof Date) || Number.isNaN(now.getTime())) throw fail('the creation time is not a valid date');
   const f0f = f(f0), T0 = connectT0(f0f), count = sampleCount(T0);
-  if (!countOk(count)) { const r = f0Range(); throw fail(`the note ${noteName(T0)} (${f0f.toFixed(1)} Hz) would need ${count} samples; only ${MIN_COUNT} to ${MAX_COUNT} are allowed (${r.minName} to ${r.maxName})`); }
+  if (!countFits(part, count)) {
+    const r = f0Range(part), w = countWindow(part);
+    throw fail(`the note ${noteName(T0)} (${f0f.toFixed(1)} Hz) would need ${count} samples; only ${w.min} to ${w.max} are allowed for ${OWN_PARTS[part].word} sounds (${r.minName} to ${r.maxName})`);
+  }
   // Fresh ids: the preset R, the pool P, then one per sample.
   const presetUuid = uuid(), poolUuid = uuid(), sampleUuids = Array.from({ length: count }, () => uuid());
   const ids = [presetUuid, poolUuid, ...sampleUuids];
@@ -590,17 +635,20 @@ export function buildBassSound(analysis, { name, f0 = analysis?.f0, now = new Da
     sampleNames.push(fileName);
     pitches.push(f0f * 2 ** k);
   }
-  const presetBytes = presetTextToBytes(buildPresetText({ name: stem, stem, presetUuid, poolUuid, sampleUuids, date: now, f0: f0f }));
+  const presetBytes = presetTextToBytes(buildPresetText({ name: stem, stem, presetUuid, poolUuid, sampleUuids, date: now, f0: f0f, template: TEMPLATES[part] }));
   const presetName = `${stem}_${presetUuid}.artipreset`, poolFolder = `${stem}_${poolUuid}`;
   // Its own output must pass both checks the transfer runs again before anything is sent.
-  const plan = planUserPresetInstall({ part: 'bass', presetName, presetBytes, samples });
-  const gate = checkPresetAgainstTemplate(presetBytes, { presetName });
+  const plan = planUserPresetInstall({ part, presetName, presetBytes, samples });
+  const gate = checkPresetAgainstTemplate(presetBytes, { presetName, part });
   if (gate.stem !== stem || gate.count !== count || gate.T0 !== T0) throw fail('the template check read back a different name, note or sample count');
   let totalBytes = presetBytes.length;
   for (const b of samples.values()) totalBytes += b.length;
   if (plan.totalBytes !== totalBytes || plan.poolFolder !== poolFolder || plan.wavs.length !== count) throw fail('the install plan does not match the built files');
   return {
-    title: stem, stem, f0: f0f, T0, count, rootNote: T0, noteName: noteName(T0), presetName, presetBytes, poolFolder,
+    part, title: stem, stem, f0: f0f, T0, count, rootNote: T0, noteName: noteName(T0), presetName, presetBytes, poolFolder,
     samples, sampleNames, pitches, totalBytes, seconds: analysis.seconds ?? 0, createdAt: now.toISOString(),
   };
 }
+
+/** buildSound for the Bass: the same files, byte for byte, as before Lead and Chord sounds existed. */
+export const buildBassSound = (analysis, opts = {}) => buildSound(analysis, { ...opts, part: 'bass' });

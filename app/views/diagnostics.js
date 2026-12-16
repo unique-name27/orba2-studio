@@ -351,14 +351,14 @@ export default {
     const { h } = ui;
     if (!document.getElementById(STYLE_ID)) document.head.append(h('style', { id: STYLE_ID }, CSS));
 
-    el.append(h('h1', { class: 'h1' }, 'Diagnostics'),
+    el.append(h('h1', { class: 'h1' }, 'Diagnostics', ui.help('checks.screen')),
       h('p', { class: 'sub' }, 'What the app sees. Nothing on this screen changes the Orba’s settings. The port map check only plays notes.'));
 
     // ---- connection ----
     const kv = h('dl', { class: 'dg-kv' });
     const stat = (name) => { const b = h('b', {}, '0'); const box = h('div', { class: 'dg-stat' }, b, h('span', {}, name)); return { box, b }; };
     const stats = { sent: stat('Sent'), replies: stat('Replies'), timeouts: stat('Timeouts'), crcErrors: stat('CRC errors') };
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Connection'), h('div', { class: 'card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Connection', ui.help('checks.connection')), h('div', { class: 'card' },
       kv, h('div', { class: 'dg-stats', 'aria-label': 'Message counters' }, ...Object.values(stats).map(s => s.box)),
       h('div', { class: 'row', style: { marginTop: '14px' } },
         ui.actionButton('diag.copyReport', { label: 'Copy diagnostics' }),
@@ -372,7 +372,7 @@ export default {
     const answers = h('div', { class: 'dg-answers', role: 'group', 'aria-label': 'Which part did you hear?' },
       ...ANSWERS.map(([k, word]) => ui.actionButton(`diag.portCheck.answer.${k}`, { label: word, cls: `big ${k === 'nothing' ? '' : `part-${k}`}`, title: `I heard ${word === 'Nothing' ? 'nothing' : `the ${word} part`}` })));
     const pcResult = h('div', { class: 'dg-result' });
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Port map check'), h('div', { class: 'card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Port map check', ui.help('checks.portMap')), h('div', { class: 'card' },
       h('p', { style: { margin: '0 0 12px', color: 'var(--text-2)' } },
         'The app plays the Orba’s sounds one part at a time: through four outputs on firmware 1.0, or on four channels of one shared output on firmware 1.1.17 and later. This check plays one quiet middle C for each part in turn and asks what you heard. It is safe: it only sends a note, and nothing on the Orba is changed. Turn the Orba’s volume up a little first. Drum sounds may be silent on this note; if one part plays nothing, the app works it out from the other three.'),
       pcBox, answers,
@@ -388,7 +388,7 @@ export default {
       onChange: v => actions.run(v === 'notes' ? 'diag.monitor.notesOnly' : 'diag.monitor.everything', {}, { source: 'click' }) });
     const pauseBtn = ui.actionButton('diag.monitor.pause', { label: '❚❚ Pause' });
     const resumeBtn = ui.actionButton('diag.monitor.resume', { label: '▶ Resume' });
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'MIDI monitor (what the Orba sends)'), h('div', { class: 'card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'MIDI monitor (what the Orba sends)', ui.help('checks.monitor')), h('div', { class: 'card' },
       h('div', { class: 'dg-bar' }, pauseBtn, resumeBtn, ui.actionButton('diag.monitor.clear', { label: 'Clear' }), filterChips.el),
       monBox,
       h('div', { class: 'dg-bar', style: { marginTop: '12px' } },
@@ -402,7 +402,7 @@ export default {
     const jEmpty = h('div', { class: 'empty' }, 'No changes yet. Every change the app makes on the Orba is listed here with its old value.');
     const jTable = h('table', { class: 'data dg-journal', 'aria-label': 'Change journal, newest first' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Time'), h('th', {}, 'What'), h('th', {}, 'Before'), h('th', {}, 'After'))), jBody);
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Change journal (newest first)'), h('div', { class: 'card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Change journal (newest first)', ui.help('checks.journal')), h('div', { class: 'card' },
       h('div', { class: 'dg-bar', style: { marginBottom: '12px' } }, ui.actionButton('undo', { label: 'Undo the newest change' }),
         h('span', { class: 'sub', style: { margin: 0 } }, 'Only the newest change can be undone, one at a time.')),
       jTable, jEmpty,
@@ -532,7 +532,8 @@ export default {
       log('notes sent:', JSON.stringify((device.t.sentToParts || []).slice(-8)));
       const rep = await buildReport(ctx);
       log('report lines:', rep.split('\n').length, '| has user path:', /Users\\/i.test(rep), '\n' + rep.split('\n').slice(0, 14).join('\n'));
-      const small = [...el.querySelectorAll('button')].filter(b => b.offsetParent && !b.classList.contains('chip') && (b.offsetHeight < 64 || b.offsetWidth < 64));
+      // The ? buttons (help.js) are 44px by design: a small extra beside a heading, not a control of the screen.
+      const small = [...el.querySelectorAll('button')].filter(b => b.offsetParent && !b.classList.contains('chip') && !b.classList.contains('help-q') && (b.offsetHeight < 64 || b.offsetWidth < 64));
       log('buttons under 64px:', small.length, small.slice(0, 6).map(b => `${b.textContent.trim()} ${b.offsetWidth}x${b.offsetHeight}`).join(' | '));
       const main = document.getElementById('main');
       log('horizontal overflow:', main.scrollWidth > main.clientWidth);
