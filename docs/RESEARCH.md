@@ -90,6 +90,7 @@ accessibility (large targets, full keyboard control, hands-free looper via key/p
 ## Verified on the user's unit (2026-11-28)
 - SET replies are `01 00 00` (not the spec's `30 20 00 00 00`) and the value is applied.
 - Write + read-back round trip: 2–4 ms over USB on Windows. Pad-table write + commit: ~12 ms for all three.
+- The active part (01@0003) is the exception (seen 2026-12-15 on firmware 1.1.17): the Orba ACKs the switch and switches, but a read right after the ACK still gives the old part; a later read gives the new one. The app now reads it again, 100 ms apart, up to 15 reads, before it calls the write a mismatch, and an older switch stops quietly once a newer one is sent (device.js `LAGGING_READBACK`). Tried the same evening on the real Orba: 8 switches through all four parts and 2 back-to-back pairs, each confirmed within about a quarter of a second with no error. The lag itself was not measured more closely.
 - Verified writes (each restored): tempo, quantize.lead, metronome, fx.chord.reverb, key label, pad tables 03@0008/0009/000a + commit 01@000b.
 - Windows' own cached data maps the four PC-side outputs, in order, to Lead, Chord, Bass, Drum.
 

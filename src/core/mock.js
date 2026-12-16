@@ -259,10 +259,14 @@ export class MockTransport extends Emitter {
    *     exact bytes, D11), writtenListCrc 0x4040 (what 1.0.8
    *     listed for files Connect wrote; null = the real CRC), engineVersion null (InvalidParameterId,
    *     as 1.0.8 answered), latencyMs 2, removeSeeds false, usedParts [] (MockFs) }
+   * lagReads: { <register id>: n }: after a SET of that register the next n GETs still answer the old value, as the
+   *   real Orba 2 does for the active part (device.js LAGGING_READBACK). None by default.
    */
-  constructor({ autoplay = false, layout = 'multi', files = {} } = {}) {
+  constructor({ autoplay = false, layout = 'multi', files = {}, lagReads = {} } = {}) {
     super();
     this.regs = { ...BASELINE };
+    this.lagReads = { ...lagReads };
+    this._lagging = {};   // { <register id>: { old, left } } while a lagReads register still answers its old value
     this.byAddr = new Map(REGISTERS.map(r => [`${r.domain}:${r.addr}`, r]));
     const control = { name: 'Simulated Orba 2' };
     const parts = layout === 'single'
@@ -343,7 +347,8 @@ export class MockTransport extends Emitter {
       const r = this.byAddr.get(`${domain}:${addr}`);
       if (!r && domain === 0x01) { this.rejected.push({ op, domain, addr }); return ACK(E.InvalidParameterId); }
       if (!r) return [0x02, domain, aH, aL];
-      const v = this.regs[r.id];
+      const lag = this._lagging[r.id];
+      const v = lag && lag.left > 0 ? (lag.left--, lag.old) : this.regs[r.id];
       if (r.kind === 'ascii') return [0x02, domain, aH, aL, ...[...String(v)].map(c => c.charCodeAt(0)), 0];
       if (r.kind === 'u16be') return [0x02, domain, aH, aL, (v >> 8) & 0xff, v & 0xff];
       return [0x02, domain, aH, aL, v & 0xff];
@@ -359,7 +364,12 @@ export class MockTransport extends Emitter {
         this.regs[NAME_FOR_SELECT[addr]] = file.replace(/_[0-9a-f]{32}\.\w+$/i, '');
       } else {
         const r = this.byAddr.get(`${domain}:${addr}`);
-        if (r) this.regs[r.id] = r.kind === 'u16be' ? (val[0] << 8) | val[1] : val[0];
+        if (r) {
+          const old = this.regs[r.id];
+          this.regs[r.id] = r.kind === 'u16be' ? (val[0] << 8) | val[1] : val[0];
+          const n = Math.max(0, this.lagReads[r.id] | 0);
+          if (n) this._lagging[r.id] = { old, left: n };
+        }
       }
       return [0x01, 0x00, 0x00];   // real unit ACK
     }

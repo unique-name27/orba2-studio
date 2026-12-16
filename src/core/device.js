@@ -17,6 +17,14 @@ const FILE_RE = { preset: /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artipreset$/i, song: /
 const ERASE = new Set(['eraseActiveLoop', 'eraseSong']);
 const BASELINE_WAIT = 'Waiting for the safety baseline';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+/**
+ * Registers whose read-back trails the SET's ACK on a real Orba 2. The active part (01@0003): on firmware 1.1.17 the
+ * Orba ACKs the switch and does switch, but a read right after it still gives the old part, and a later read gives the
+ * new one (seen 2026-12-15 on part switches from the app: "Active part: the Orba kept 0, not 1"). _setValue reads such
+ * a register again (readBackGapMs apart, at most readBackTries reads) before it calls the write a mismatch. Every other
+ * register keeps the one read.
+ */
+export const LAGGING_READBACK = Object.freeze(['activePart']);
 // File-transfer hold (holdForFiles). The texts are shown to the user as the read-only reason.
 const busy = reason => new Error(`The Orba is busy: ${reason}`);
 export const TRANSFER_STOPPED = 'A sound transfer stopped early. Control stays off until Check the Orba passes.';
@@ -44,8 +52,10 @@ export class OrbaDevice extends Emitter {
    *                            outside its part's set is refused (optional)
    * @param opts.baselineRetryMs / opts.baselineTries  double-read retries for the baseline (3 s, 3 tries)
    * @param opts.holdDrainMs  how long holdForFiles waits for running calls to finish (5 s)
+   * @param opts.readBackGapMs / opts.readBackTries  the read-back of a LAGGING_READBACK register after its SET:
+   *                            up to readBackTries reads, readBackGapMs apart (100 ms, 15 reads)
    */
-  constructor(transport = new OrbaTransport(), { host = null, allowedFiles = null, allowedByPart = null, baselineRetryMs = 3000, baselineTries = 3, holdDrainMs = 5000, noFiles = false } = {}) {
+  constructor(transport = new OrbaTransport(), { host = null, allowedFiles = null, allowedByPart = null, baselineRetryMs = 3000, baselineTries = 3, holdDrainMs = 5000, readBackGapMs = 100, readBackTries = 15, noFiles = false } = {}) {
     super();
     // The web version (docs/WEB.md): no file session ever runs, so holdForFiles refuses before anything happens. Fixed
     // for the life of the device (not writable).
@@ -57,6 +67,9 @@ export class OrbaDevice extends Emitter {
     this.baselineRetryMs = baselineRetryMs;
     this.baselineTries = Math.max(1, baselineTries | 0);
     this.holdDrainMs = holdDrainMs;
+    this.readBackGapMs = Math.max(0, Number(readBackGapMs) || 0);
+    this.readBackTries = Math.max(1, readBackTries | 0);
+    this._setSeq = Object.create(null);   // per register: how many _setValue calls started (a newer one supersedes)
     // Lead plays all 7 notes of a 7-note scale (the Play screen's choice, kept in the app's settings).
     this.leadAllNotes = false;
     // A file transfer holds the port: { reason, draining, releasing, anomaly, ... } (holdForFiles).
@@ -462,11 +475,23 @@ export class OrbaDevice extends Emitter {
     if (!r) throw new Error(`unknown register ${id}`);
     const bytes = encodeValue(r, value);
     const before = this.state[id];
+    const seq = (this._setSeq[id] = (this._setSeq[id] || 0) + 1);
     let back;
     try {
       await this._setRaw(r.domain, r.addr, bytes);
+      const want = Math.round(value);
       back = await this._read(id);
-      if (back !== Math.round(value)) throw new Error(`${r.label}: the Orba kept ${back}, not ${value}`);
+      // A register the Orba switches a moment after its ACK: read again until it matches, at most readBackTries reads.
+      // A newer write of the same register (two part keys pressed quickly) takes over: this one stops quietly (no
+      // error, no failure counted, no journal entry); the newer write checks its own value.
+      const lagging = LAGGING_READBACK.includes(id), superseded = () => lagging && this._setSeq[id] !== seq;
+      for (let n = 1; back !== want && lagging && n < this.readBackTries; n++) {
+        await sleep(this.readBackGapMs);
+        if (superseded()) return back;
+        back = await this._read(id);
+      }
+      if (back !== want && superseded()) return back;
+      if (back !== want) throw new Error(`${r.label}: the Orba kept ${back}, not ${value}`);
     } catch (e) { this._noteFail(e); throw e; }
     if (journal && before !== back) this._journal(id, before, back, r.label);
     return back;

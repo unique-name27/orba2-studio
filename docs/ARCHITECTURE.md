@@ -23,7 +23,8 @@ It never touches firmware, storage, the serial port or undocumented registers.
    `userData/baseline.json` and never overwritten (`device.ensureBaseline()`).
 3. Every SET: validate → send → ACK → read back → journal entry with the before value (undo).
    **SET ACK is `01 00 00` on this unit** (verified 2026-11-28; the spec documents
-   `30 20 00 00 00`, both are accepted). The read-back stays the real check.
+   `30 20 00 00 00`, both are accepted). The read-back stays the real check. The one register known to read
+   back late is the active part (01@0003): it is read again, 100 ms apart, up to 15 reads (`LAGGING_READBACK`).
 4. Transport `0x04` (record fresh) is never sent. Erase loop `0x02` / erase song `0x03` only
    via a guarded confirm (two buttons in different positions, locked during click bursts),
    never from hotkeys, the pipe, the CLI, macros or the Remote. Defence in depth:

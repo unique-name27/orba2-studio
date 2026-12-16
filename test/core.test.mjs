@@ -613,3 +613,68 @@ test('mockStoreSounds: Bass sounds as before unless parts asks for Lead or Chord
   assert.throws(() => mockStoreSounds(1, { parts: ['drum'] }), /drum/);
   assert.throws(() => mockStoreSounds(1, { parts: 'lead' }), /parts/);
 });
+
+// ---- the active part's read-back trails its ACK on a real Orba 2 (2026-12-15: "Active part: the Orba kept 0, not 1") ----
+test('activePart: a read-back that still gives the old part is read again until it matches; other registers keep the one read', async () => {
+  const { LAGGING_READBACK } = await import('../src/core/device.js');
+  assert.deepEqual([...LAGGING_READBACK], ['activePart']);
+  assert.ok(Object.isFrozen(LAGGING_READBACK));
+  const partReads = t => t.requests.filter(p => p[0] === 0x02 && p[1] === 0x01 && p[2] === 0x00 && p[3] === 0x03).length;
+  // The Orba still answers the old part for 3 reads after the switch: the 4th read matches, and nothing is noted.
+  {
+    const { dev, t } = await controlDevice({ readBackGapMs: 1 }, { lagReads: { activePart: 3 } });
+    const fails0 = dev._crcWindow.length;
+    const reads0 = partReads(t);
+    assert.equal(await dev.set('activePart', 1, { journal: false }), 1);
+    assert.equal(partReads(t) - reads0, 4, 'read until it matched');
+    assert.equal(dev.state.activePart, 1);
+    assert.equal(dev.mode, 'control');
+    assert.equal(dev._crcWindow.length, fails0, 'not counted as a failed reply (5 in a minute would pause control)');
+    assert.deepEqual(t.writes.filter(w => w.domain === 0x01 && w.addr === 0x0003).map(w => w.bytes), [[1]], 'the switch is sent once, never again');
+    // No lag: one read, as before.
+    t.lagReads.activePart = 0;
+    const reads1 = partReads(t);
+    assert.equal(await dev.set('activePart', 2, { journal: false }), 2);
+    assert.equal(partReads(t) - reads1, 1);
+    dev._stopPolling();
+  }
+  // Still the old part after readBackTries reads: the same error as before, after exactly that many reads.
+  {
+    const { dev, t } = await controlDevice({ readBackGapMs: 1, readBackTries: 5 }, { lagReads: { activePart: 50 } });
+    const reads0 = partReads(t);
+    const fails0 = dev._crcWindow.length;
+    await assert.rejects(dev.set('activePart', 3, { journal: false }), e => e.message === 'Active part: the Orba kept 0, not 3');
+    assert.equal(partReads(t) - reads0, 5);
+    assert.equal(dev._crcWindow.length, fails0 + 1, 'a real mismatch still counts once');
+    dev._stopPolling();
+  }
+  // Two switches close together (part keys pressed quickly): the older read-back sees the newer part and stops quietly
+  // (before: 'the Orba kept 2, not 1' and a failure counted); the newer one checks its own part and wins.
+  {
+    const { dev, t } = await controlDevice({ readBackGapMs: 1 });
+    const fails0 = dev._crcWindow.length;
+    const [a, b] = await Promise.all([dev.set('activePart', 1, { journal: false }), dev.set('activePart', 2, { journal: false })]);
+    assert.deepEqual([a, b], [2, 2], 'the older one returns what it read; it does not throw');
+    assert.equal(dev.state.activePart, 2);
+    assert.equal(dev._crcWindow.length, fails0, 'no failure counted');
+    assert.deepEqual(t.writes.filter(w => w.domain === 0x01 && w.addr === 0x0003).map(w => w.bytes), [[1], [2]]);
+    // Journaled sets: only the newer one is journaled.
+    const j0 = dev.journal.length;
+    await Promise.all([dev.set('activePart', 0), dev.set('activePart', 3)]);
+    assert.deepEqual(dev.journal.slice(j0).map(e => [e.id, e.before, e.after]), [['activePart', 2, 3]]);
+    dev._stopPolling();
+  }
+  // Any other register is read once: a lagging tempo is a mismatch at once (only the active part is known to lag).
+  {
+    const { dev, t } = await controlDevice({ readBackGapMs: 1 }, { lagReads: { tempo: 2 } });
+    const tempoReads = () => t.requests.filter(p => p[0] === 0x02 && p[1] === REG.tempo.domain && ((p[2] << 8) | p[3]) === REG.tempo.addr).length;
+    const reads0 = tempoReads();
+    await assert.rejects(dev.set('tempo', 9500), /the Orba kept 12000, not 9500/);
+    assert.equal(tempoReads() - reads0, 1);
+    dev._stopPolling();
+  }
+  // The defaults: 15 reads, 100 ms apart (about 1.5 s at most before a real mismatch is reported).
+  const d = new OrbaDevice(new MockTransport());
+  assert.deepEqual([d.readBackTries, d.readBackGapMs], [15, 100]);
+  d._stopPolling();
+});
