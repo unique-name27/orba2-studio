@@ -5,6 +5,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+// core/device.js REPLIES_FAILED (kept in step by the L2 test below).
+const REPLIES_FAILED_TEXT = 'Several replies from the Orba failed in the last minute. Check the cable, then press Try again.';
 
 const G = await import('../src/renderer/soundsgrid.js');
 const M = await import('../src/renderer/views/mysounds-model.js');
@@ -93,7 +95,7 @@ test('page info, Preview\'s reason, the hidden pager and Clear, and what I says 
   assert.equal(G.pageLine({ total: 0 }), 'No sounds');
   // Line 2 in the cell's words; the full sentence is the title (pageWhyFull), what I says and the status line.
   const spot = G.loadSpotFor(BASS, []);
-  const ro = G.controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.');
+  const ro = G.controlWhy(REPLIES_FAILED_TEXT);
   // P3 fixes 2 (L2): the Orba's reason in short words, here in line 2 (the nav's mode box is cut at 1000 and 1088 px
   // wide, so it does not show the reason there); the full reason is the cell's title, what I says and the status line.
   assert.equal(G.pageReason(ro), 'Control is off. Replies from the Orba failed.', 'line 2 says why Control is off');
@@ -222,7 +224,7 @@ test('P3 fix W: every text the page info can show is read in full in the narrowe
   // pageTexts holds every line 2 the grid can make: each reason, part, device state and chosen sound, the Open line,
   // and the last-load lines (the stock sounds' longest names, as the library names them).
   const set = new Set(line2);
-  const devs = [READY, {}, { ...READY, mode: 'observe', modeReason: 'Several replies from the Orba failed in the last minute. Check the cable; control is paused.' }, { ...READY, mode: 'observe' }];
+  const devs = [READY, {}, { ...READY, mode: 'observe', modeReason: REPLIES_FAILED_TEXT }, { ...READY, mode: 'observe' }];
   for (const part of ['drum', 'bass', 'chord', 'lead']) {
     const entries = [null, { ...BASS, part }, { ...BASS, part, canLoad: false }, { ...BASS, part, loaded: true }];
     for (const dev of devs) for (const held of [null, 'Sending a sound to the Orba']) for (const e of entries) for (const busy of [false, true]) {
@@ -240,7 +242,7 @@ test('P3 fix W: every text the page info can show is read in full in the narrowe
   assert.ok(textWidth('Page 3 of 4 · 41 sounds (25–36)', LINE1_PX) > W, 'P3\'s line 1 is cut at 216 px');
   assert.ok(textWidth('Page 3 of 4 · 41 sounds (25–36)', LINE1_PX) > 218, 'and at 218 px (1360x860)');
   assert.ok(textWidth(G.controlWhy('Simulated: read-only'), LINE2_PX) > 304, 'P3\'s one-line Control reason is cut at 304 px (1088x688)');
-  assert.ok(wrapLines(G.controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.'), W, LINE2_PX) > 2);
+  assert.ok(wrapLines(G.controlWhy(REPLIES_FAILED_TEXT), W, LINE2_PX) > 2);
   // views/sounds.js: line 2 may take two lines (and no more) of 14 px, line 1 one; the row stays 64 px (22 + 2 + 2 x 18;
   // line 1 is 22 px tall because the font's line needs 21: the shot hook measured 21 in 20).
   const s = stripComments(src('renderer/views/sounds.js'));
@@ -1195,12 +1197,13 @@ test('P3 fixes 2 L2: with Control off, line 2 says why in short plain words for 
   for (const m of dev.matchAll(/_setMode\('observe', '([^']+)'/g)) reasons.add(m[1]);
   for (const m of app.matchAll(/device\.observe\('([^']+)'\)/g)) reasons.add(m[1]);
   for (const m of app.matchAll(/device\.observe\(`([^`$]+)/g)) reasons.add(m[1]);
-  for (const r of [D.TRANSFER_STOPPED, D.NO_ANSWER_AFTER_TRANSFER, ...Object.values(T.HOLD_REASONS), T.VERIFY_HOLD_REASON]) reasons.add(r);
+  assert.equal(D.REPLIES_FAILED, REPLIES_FAILED_TEXT);
+  for (const r of [D.TRANSFER_STOPPED, D.NO_ANSWER_AFTER_TRANSFER, D.REPLIES_FAILED, ...Object.values(T.HOLD_REASONS), T.VERIFY_HOLD_REASON]) reasons.add(r);
   // Every observe( and wait( call of the device is one the scans above read (none is left out by its quotes; the
   // lookahead leaves out observe's own definition, observe(reason) {).
   const devCode = stripComments(dev);
   const calls = [...devCode.matchAll(/\b(observe|wait)\((?!reason\))/g)].length;
-  const read = [...devCode.matchAll(/\bobserve\('[^']+'\)|\bobserve\(`|\bwait\(`/g)].length;
+  const read = [...devCode.matchAll(/\bobserve\('[^']+'\)|\bobserve\(`|\bobserve\(REPLIES_FAILED\)|\bwait\(`/g)].length;
   assert.ok(calls >= 10, `${calls} calls`);
   assert.equal(read, calls, `every observe( and wait( call is read (${read} of ${calls})`);
   // The unexpected reply of _read, in full, for every register the Orba can be asked for (its label in the middle).

@@ -19,6 +19,7 @@ import { migrateUi } from '../core/mysounds-migrate.js';
 import { listFromSounds } from './views/mysounds.js';
 import { LIST_ORBA_LABEL, listedSounds, mineKeyOf } from './engines/addsound.js';
 import { isUserKitFile } from '../core/drumkit.js';   // --- drumkit ---
+import { CONTROL_ON_WHY, controlOffReason, controlRefusal } from './controlwords.js';
 
 const $ = sel => document.querySelector(sel);
 const host = window.host;
@@ -161,6 +162,8 @@ const actions = createActions({
   onStatus: (t, l) => ui?.status(t, l),
   onError: t => ui?.status(t, 'error'),
   burstMs: () => store.get().settings.burstMs,
+  // An action that is off only because Control is off says so in plain words (controlwords.js), not "not available".
+  controlWhy: (d, s) => controlRefusal(d.label, { ...s.device, held: device.held }),
 });
 ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), getKeymap: keymap, speak });
 
@@ -205,6 +208,14 @@ const st = () => store.get().device.state;
 const ready = s => s.device.status === 'ready';
 const control = s => ready(s) && s.device.mode === 'control';
 const def = d => actions.define(d);
+
+// Control off after several failed replies: Try again reads the Orba once and turns Control back on when it answers.
+def({ id: 'device.resumeControl', label: 'Try again', group: 'Orba', noKey: true, enabled: () => device.canResume,
+  run: async () => {
+    const ok = await device.resumeControl();
+    pushDevice();
+    ui.status(ok ? 'Control is back on: the app can change your Orba again.' : 'Your Orba still did not answer every time. Check the cable, or unplug the Orba and plug it in again.', ok ? 'info' : 'warn');
+  } });
 
 for (const p of PARTS_UI) {
   def({ id: `part.${p.key}`, label: `${p.name} part`, group: 'Parts', enabled: control,
@@ -386,6 +397,11 @@ const partBtns = PARTS_UI.map(p => {
 // Record / Play keep their symbol at every size; the word hides in the narrowest layout, so the
 // accessible name is set explicitly.
 const symLabel = (sym, word) => [h('span', { class: 'sym', 'aria-hidden': 'true' }, sym), h('span', { class: 'lbl' }, ` ${word}`)];
+// The mode box's parts are made once (paintChrome only changes their text), so a press on Try again is never lost.
+const modeLabel = h('b', {}, '');
+const modeWhy = h('span', { class: 'why' }, '');
+const resumeBtn = ui.actionButton('device.resumeControl', { label: 'Try again (turn Control back on)', cls: 'resume', showKey: false });
+resumeBtn.hidden = true;
 const recBtn = ui.actionButton('looper.recordToggle', { label: symLabel('●', 'Record'), cls: 'rec' });
 recBtn.setAttribute('aria-label', 'Record / overdub');
 const playBtn = ui.actionButton('transport.playPause', { label: symLabel('▶', 'Play') });
@@ -399,7 +415,7 @@ const paintPlay = paused => {
 paintPlay(true);
 const panicBtn = ui.actionButton('panic', { label: 'Stop all sound', cls: 'stop-all' });
 dock.append(...partBtns.map(([, b]) => b), h('div', { id: 'dockInfo', class: 'slot', 'aria-live': 'polite' }), recBtn, playBtn);
-$('#dockExtra')?.append(panicBtn);
+$('#dockExtra')?.append(resumeBtn, panicBtn);
 
 // Looper state names come from core/registers.js (seen on this unit: 0 stopped, 2 recording).
 // Every other value is shown as "State N" until it has been seen on hardware.
@@ -418,11 +434,16 @@ function paintChrome(s) {
   const mode = $('#modeBox');
   // While a sound transfer holds the Orba the box says Busy (with the hold's reason), not Read-only.
   const held = d.mode !== 'control' ? device.held : null;
-  const why = d.mode === 'control' ? 'Changes are checked and can be undone (U).' : (d.modeReason || held || 'Waiting for the Orba.');
+  // Plain words (feedback 2026-12-16): Control on = the app can change the Orba; Control off = it only watches.
+  const why = d.mode === 'control' ? CONTROL_ON_WHY : held ? held : controlOffReason({ ...d, held });
   // The full text: short windows show the box on one line and cut it (look.css).
-  mode.title = d.mode === 'control' ? `Control on. ${why}` : held ? `Busy: ${why}` : `Read-only: ${why}`;
+  mode.title = d.mode === 'control' ? `Control on. ${why}` : held ? `Busy: ${why}` : `Control off: the app can only watch your Orba. ${why}`;
   mode.classList.toggle('ctl', d.mode === 'control');
-  clear(mode).append(h('b', {}, d.mode === 'control' ? 'Control on' : held ? 'Busy:' : 'Read-only'), h('span', { class: 'why' }, why));
+  // Try again is made once and only shown or hidden: a button made again on every paint can lose a click.
+  resumeBtn.hidden = !device.canResume;
+  if (!modeLabel.isConnected) clear(mode).append(modeLabel, modeWhy);
+  modeLabel.textContent = d.mode === 'control' ? 'Control on' : held ? 'Busy:' : 'Control off';
+  modeWhy.textContent = why;
   for (const [p, b] of partBtns) b.classList.toggle('on', ok && PART_KEYS[ds.activePart] === p.key);
   const ts = ds.transportState ?? 0;
   recBtn.classList.toggle('on', ok && isRecordingState(ts));

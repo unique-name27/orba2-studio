@@ -2,7 +2,7 @@
 // is hidden, and the check that Load stays clear of the My sounds frame's ten spots. No DOM and no store, so
 // test/sounds-grid.test.mjs runs them in node; views/sounds.js and engines/library.js use them.
 import { PART_NAMES } from '../core/registers.js';
-import { TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER } from '../core/device.js';
+import { TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, REPLIES_FAILED } from '../core/device.js';
 import { HOLD_REASONS, VERIFY_HOLD_REASON } from './soundtransfer.js';
 import { isBassRow, LIST_ORBA_LABEL } from './engines/addsound.js';
 import { SPOT_NAMES, frameLayout } from './views/mysounds-model.js';
@@ -282,7 +282,7 @@ export function pageWhyFull({ spot = null, reason = null, last = null } = {}) {
 export function pageTexts({ names = [] } = {}) {
   const parts = Object.keys(PART_NAMES);
   const line1 = [pageLine({ page: 98, pages: 99, total: 1188 }), pageLine({ total: 0 })];
-  const line2 = new Set([PICK_FIRST, PLUG_IN, controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.'),
+  const line2 = new Set([PICK_FIRST, PLUG_IN, controlWhy(REPLIES_FAILED),
     controlWhy(''), NOT_ON_ORBA, NOT_LISTED, LIB_BUSY, ...CONTROL_OFF_WORDS.map(([start]) => controlWhy(start))].map(pageReason));
   line2.add(OPEN_LINE);
   for (const p of parts) {

@@ -521,3 +521,51 @@ test('P1 (5.1): the simulated Orba has its content version file; each --mock-fau
   assert.equal(n.regs.bassName, 'Bassy', 'acted on');
   assert.deepEqual(await n.request(assign, { timeout: 5, retries: 0 }), plain, 'one load only');
 });
+
+// Feedback 2026-12-16 (web version, a real Orba): the first press on a part errored and the second worked, and after a
+// few presses every Play control said "not available right now". The Orba can ACK a write before it applies it.
+test('a write whose first read-back still shows the old value is read again, and counts as no failed reply (mock)', async () => {
+  const { dev, t } = await readyDevice();
+  dev._stopPolling();
+  const inner = t._handle.bind(t);
+  let lagging = 0;
+  t._handle = p => {
+    if (p[0] === 0x02 && p[1] === 0x01 && p[2] === 0x00 && p[3] === 0x03 && lagging > 0) { lagging--; return [0x02, 0x01, 0x00, 0x03, 0]; }
+    return inner(p);
+  };
+  for (const part of [1, 2, 3, 1, 2, 3]) {
+    lagging = 2;                      // two stale read-backs, then the new part
+    assert.equal(await dev.set('activePart', part, { journal: false }), part);
+  }
+  assert.equal(dev.mode, 'control', 'Control stays on');
+  assert.equal(dev._crcWindow.length, 0);
+  // An Orba that really keeps another value is still refused, and that answer does not pause Control either.
+  lagging = 99;
+  await assert.rejects(dev.set('activePart', 2, { journal: false }), /kept 0, not 2/);
+  assert.equal(dev._crcWindow.length, 0);
+  assert.equal(dev.mode, 'control');
+});
+
+test('Control off after failed replies: Try again (resumeControl) turns it back on only when the Orba answers (mock)', async () => {
+  const { dev } = await readyDevice();
+  dev._stopPolling();
+  const { REPLIES_FAILED } = await import('../src/core/device.js');
+  assert.equal(dev.canResume, false);
+  for (let i = 0; i < 5; i++) dev._noteError(new Error('timeout'));
+  assert.equal(dev.mode, 'observe');
+  assert.equal(dev.modeReason, REPLIES_FAILED);
+  assert.equal(dev.canResume, true);
+  // Still not answering: Control stays off.
+  const req = dev.t.request.bind(dev.t);
+  dev.t.request = () => Promise.reject(new Error('timeout'));
+  assert.equal(await dev.resumeControl(), false);
+  assert.equal(dev.mode, 'observe');
+  dev.t.request = req;
+  assert.equal(await dev.resumeControl(), true);
+  assert.equal(dev.mode, 'control');
+  // Any other read-only reason is never lifted by it.
+  dev.observe('The Orba answered Tempo (BPM x100) with an unexpected reply. Control is paused to be safe.');
+  assert.equal(dev.canResume, false);
+  assert.equal(await dev.resumeControl(), false);
+  assert.equal(dev.mode, 'observe');
+});

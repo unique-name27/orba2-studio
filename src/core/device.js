@@ -16,6 +16,10 @@ const FILE_RE = { preset: /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artipreset$/i, song: /
 const ERASE = new Set(['eraseActiveLoop', 'eraseSong']);
 const BASELINE_WAIT = 'Waiting for the safety baseline';
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Extra read-backs after a write whose first read-back still shows the old value (about 300 ms in all).
+const READBACK_SETTLE_MS = [20, 40, 80, 160];
+/** The read-only reason after several failed replies; resumeControl may lift it. */
+export const REPLIES_FAILED = 'Several replies from the Orba failed in the last minute. Check the cable, then press Try again.';
 // File-transfer hold (holdForFiles). The texts are shown to the user as the read-only reason.
 const busy = reason => new Error(`The Orba is busy: ${reason}`);
 export const TRANSFER_STOPPED = 'A sound transfer stopped early. Control stays off until Check the Orba passes.';
@@ -213,7 +217,26 @@ export class OrbaDevice extends Emitter {
     const now = performance.now();
     this._crcWindow = this._crcWindow.filter(t => now - t < 60000);
     this._crcWindow.push(now);
-    if (this._crcWindow.length >= 5) this.observe('Several replies from the Orba failed in the last minute. Check the cable; control is paused.');
+    if (this._crcWindow.length >= 5) this.observe(REPLIES_FAILED);
+  }
+  /** True when Control is off only because replies failed (resumeControl can lift it). */
+  get canResume() {
+    return this.status === 'ready' && this.mode === 'observe' && !this._hold && !this._baselineGate && !!this.baseline
+      && !this._transferStopReason && this.modeReason === REPLIES_FAILED;
+  }
+  /**
+   * Try again after "Several replies failed": read everything once; when every reply comes back, Control goes on
+   * again. Never lifts any other read-only reason (a transfer stop, the baseline, an unexpected reply). -> true / false.
+   */
+  resumeControl() {
+    return this._op(async () => {
+      if (!this.canResume) return false;
+      this._crcWindow = [];
+      try { await this._readAll(); } catch { return false; }
+      if (!this.canResume || this._crcWindow.length) return false;
+      this._setMode('control', '');
+      return true;
+    });
   }
   /** Count a failed write / read-back once (an error can pass through several layers). */
   _noteFail(e) {
@@ -460,8 +483,17 @@ export class OrbaDevice extends Emitter {
     try {
       await this._setRaw(r.domain, r.addr, bytes);
       back = await this._read(id);
-      if (back !== Math.round(value)) throw new Error(`${r.label}: the Orba kept ${back}, not ${value}`);
+      // The Orba ACKs some writes before it has applied them (the active part switches a moment later, feedback
+      // 2026-12-16: the first press on a part errored, the second worked). Read again a few times before calling it
+      // a refusal.
+      for (const wait of READBACK_SETTLE_MS) {
+        if (back === Math.round(value)) break;
+        await sleep(wait);
+        back = await this._read(id);
+      }
     } catch (e) { this._noteFail(e); throw e; }
+    // The Orba answered, it just kept another value: not a failed reply, so it does not count toward pausing Control.
+    if (back !== Math.round(value)) throw new Error(`${r.label}: the Orba kept ${back}, not ${value}`);
     if (journal && before !== back) this._journal(id, before, back, r.label);
     return back;
   }

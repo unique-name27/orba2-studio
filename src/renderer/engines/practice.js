@@ -232,7 +232,7 @@ export function createPractice(ctx, deps = {}) {
   };
   function endTrainer() { if (tickTimer != null) { stopEvery(tickTimer); tickTimer = null; } }
   async function speedStart() {
-    if (!control()) throw new Error('The speed trainer changes the Orba’s tempo, so it needs the Orba connected with Control on.');
+    if (!control()) throw new Error('The speed trainer changes your Orba’s tempo, so it needs Control on (the app able to change your Orba).');
     if (trainer.running) { status('The speed trainer is already running.'); return; }
     const cfg = config().speed;
     const p = speedProblem(cfg);
@@ -454,7 +454,7 @@ export function createPractice(ctx, deps = {}) {
   }));
   def({ id: 'practice.padsDemo', label: 'Play all 8 pads', external: true, burstMs: 500, enabled: readyS, whyNot: notReadyWhy, run: () => padsDemo() });
   def({ id: 'practice.speedStart', label: 'Start the speed trainer', external: true, burstMs: 500, enabled: s => controlS(s) && !trainer.running,
-    whyNot: () => (trainer.running ? 'The speed trainer is already running.' : 'The speed trainer needs the Orba connected with Control on.'), run: () => speedStart() });
+    whyNot: () => (trainer.running ? 'The speed trainer is already running.' : 'The speed trainer changes your Orba’s tempo, so it needs Control on (the app able to change your Orba).'), run: () => speedStart() });
   def({ id: 'practice.speedStop', label: 'Stop the speed trainer (tempo back)', external: true, burstMs: 300, run: () => speedStop() });
   def({ id: 'practice.speedSet', label: 'Speed trainer setting', noKey: true, burstMs: 0, run: (args = {}) => {
     const cur = config().speed;
