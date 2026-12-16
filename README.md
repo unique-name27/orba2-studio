@@ -230,3 +230,7 @@ How it works:
 - Built with [Electron](https://www.electronjs.org/).
 
 Artiphon and Orba are trademarks of Artiphon. This project is not affiliated with Artiphon.
+
+## License
+
+Free to use for noncommercial purposes under the [PolyForm Noncommercial License 1.0.0](LICENSE). Parts made by others keep their own licenses.
