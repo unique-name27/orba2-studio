@@ -2662,7 +2662,7 @@ test('P4b1-S31 the remove\'s options: stopAfterPreset and holdIfPresetGone true 
 
 // ---- Lead and Chord (DESIGN C3, E1): the sound's part decides the gate, the folders, the name read and the assign -----------
 // The same flows as Bass, on the simulated Orba (it names the Lead on 03@0029 and the Chord on 03@0028, and answers GET 03@0019
-// and 03@001A). Nothing real is touched: no Lead or Chord sound from this app has been loaded on a real Orba.
+// and 03@001A). Nothing real is touched here. (On the real Orba these flows passed as spec rungs R15 and R16b, 2026-12-15, §6.8.)
 const PART_REGS = Object.freeze({ bass: { assign: 0x0027, name: 0x001b }, lead: { assign: 0x0029, name: 0x0019 }, chord: { assign: 0x0028, name: 0x001a } });
 const PARTS2 = ['lead', 'chord'];
 const otherPart = part => (part === 'lead' ? 'chord' : 'lead');

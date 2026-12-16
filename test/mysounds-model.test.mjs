@@ -176,8 +176,9 @@ const CASES = [
       assert.deepEqual(sc.list.cells.map(x => x.wz), ['partPick', 'partPick', 'partPick']);
       assert.deepEqual(sc.list.cells.map(x => x.args), [{ part: 'bass' }, { part: 'lead' }, { part: 'chord' }]);
       assert.deepEqual(sc.list.cells.map(x => x.part), ['bass', 'lead', 'chord'], 'the view colours each cover by its part');
-      // Lead and Chord: no sound of either was ever loaded from this app, so never "tried".
-      assert.deepEqual(sc.list.cells.map(x => x.sub), ['Low notes, one at a time', 'New. Not tried on an Orba yet', 'New. Not tried on an Orba yet']);
+      // Lead and Chord: no sound of either from this app was loaded on this Orba yet (one of each played on one real
+      // Orba 2, PART_TRIED), so "not tried on your Orba", never "not tried on an Orba".
+      assert.deepEqual(sc.list.cells.map(x => x.sub), ['Low notes, one at a time', 'New. Not tried on your Orba yet', 'New. Not tried on your Orba yet']);
       assert.ok(sc.list.cells.every(x => !x.why && !x.gone), 'nothing greyed or hidden');
       assert.deepEqual(sc.list.cells.map(x => !!x.focused), [true, false, false]);
       assert.deepEqual(sc.main.args, { part: 'bass' });
@@ -192,7 +193,7 @@ const CASES = [
     more: sc => { assert.deepEqual(sc.list.cells.map(x => x.label), ['Lead', 'Chord'], 'Bass is absent, not greyed');
       assert.equal(sc.list.cells.length, 2);
       // (The note itself comes from env.claimed, which this fixture keeps at A1.)
-      assert.match(sc.text, /^Note .*\. Lead: New\. Not tried on an Orba yet\.$/, 'the focused part\'s line in full');
+      assert.match(sc.text, /^Note .*\. Lead: New\. Not tried on your Orba yet\.$/, 'the focused part\'s line in full');
       assert.equal(sc.facts, 'A sound is made for one part. For another part, make it again from the same file. Too high for Bass: Bass sounds are made from F#0 to F3.'); } },
   { name: 'part, the Sounds tab is Chord', f: () => fx({ addSound: { draft: PART_DRAFT(55) }, env: { tabPart: () => 'chord' } }),
     want: { key: 'part', main: 'wz:partPick|Make it a Chord sound', report: false },
@@ -3822,7 +3823,7 @@ test('part-focus-follows-orba: PART starts on the Sounds tab\'s part once per so
   assert.match(view, /else if \(cur\?\.id === 'part' && c\.args\?\.part && V\.partFocus !== c\.args\.part\) \{ V\.partFocus = c\.args\.part; curKey = partArmKey\(c\.args\.part\); paint\(\); \}/);
 });
 
-// ---- R3: FIRST and HEARD (DESIGN D2, D3, D5; ADDENDUM: nothing was tried, no octaves) --------------------------
+// ---- R3: FIRST and HEARD (DESIGN D2, D3, D5; ADDENDUM: claim only what really ran, no octaves) -----------------
 test('heard-gone-keep, unclear-first-skips-heard: a first Lead load with no Yes is never kept: DECIDE hides Keep, names only the way back, and says why', () => {
   const noKeep = 'It is not known if Wob plays, so keeping it is not offered.';
   // The Orba went away while HEARD waited.
@@ -3865,11 +3866,11 @@ test('R3 FIRST: the first Lead or Chord sound from this app loads in its own ste
   const at = (o = {}, env = {}, dev = { leadName: 'Saw', chordName: 'Orba 2 Chord' }) => screenOf(fx({ device: { state: dev }, addSound: { draft: R3_DRAFT(), mySounds: [R3_ROW(o)] }, env: FIRST_ENV(env) }));
   const f = at();
   assert.equal(f.text, `Wob is on your Orba. Every file was checked. ${E.notTriedLine('lead')} It can make the Orba crash, and if it then keeps restarting, no fix is known.`);
-  assert.equal(f.text, 'Wob is on your Orba. Every file was checked. No Lead sound made by this app has been loaded on any Orba yet, so nobody knows if it plays. It can make the Orba crash, and if it then keeps restarting, no fix is known.');
+  assert.equal(f.text, 'Wob is on your Orba. Every file was checked. A Lead sound made by this app has loaded and played on one real Orba 2 (firmware 1.1.17), but not on yours yet. It can make the Orba crash, and if it then keeps restarting, no fix is known.');
   // The Chord's own words.
   const c = at({ part: 'chord' });
   assert.deepEqual([c.key, c.title, bt(c.main), c.result], ['first', 'Load Wob: the first Chord sound from this app', 'addsound.load|Load Wob as my Chord…', 'Your Chord now: Orba 2 Chord. After the load, one press puts it back.']);
-  assert.match(c.text, /No Chord sound made by this app has been loaded on any Orba yet/);
+  assert.match(c.text, /A Chord sound made by this app has loaded and played on one real Orba 2 \(firmware 1\.1\.17\), but not on yours yet\./);
   // F2: "one press puts it back" only with a way back by name (env.firstBackKind 'mine' or 'library'); with only the stock
   // sound of the part, that press loads the stock sound, and the line says so. With none known: the part's sound only.
   assert.equal(at({}, { firstBackKind: () => 'mine' }).result, 'Your Lead now: Saw. After the load, one press puts it back.');
@@ -3892,8 +3893,13 @@ test('R3 FIRST: the first Lead or Chord sound from this app loads in its own ste
   assert.equal(at({}, { firstFor: () => false }).key, 'use');
   assert.equal(screenOf(fx({ device: { state: { leadName: 'Saw' } }, addSound: { draft: R3_DRAFT(), mySounds: [R3_ROW()] } })).key, 'use');
   assert.equal(screenOf(fx({ addSound: { draft: READY(), mySounds: [row()] }, env: { firstFor: () => true } })).key, 'use', 'a Bass sound never gets FIRST');
-  // Nothing claims a try on a real Orba, names a spec step or an octave.
-  for (const sc of [f, c, failed, noWay, stock]) for (const t of [sc.title, sc.text, sc.result]) assert.doesNotMatch(t, /real Orba|R1[356]|test tone|octave|higher than/i, t);
+  // Only notTriedLine (from PART_TRIED, set by hand after R15 and R16b passed) names a real Orba; nothing names a spec
+  // step or an octave.
+  const tried = ['lead', 'chord'].map(E.notTriedLine);
+  for (const sc of [f, c, failed, noWay, stock]) for (const t of [sc.title, sc.text, sc.result]) {
+    assert.doesNotMatch(t, /R1[356]|test tone|octave|higher than/i, t);
+    assert.doesNotMatch(tried.reduce((s, l) => s.split(l).join(''), String(t ?? '')), /real Orba/i, t);
+  }
 });
 
 test('R3 HEARD: after the first load of a part the Orba names, the user says if they hear it; Yes waits a moment as Keep does; No is the way back', () => {

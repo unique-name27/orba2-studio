@@ -1516,12 +1516,15 @@ export const firstOfSizeLine = (part, n) => `No ${partOrBass(part) === 'bass' ? 
  * What the app may say about real Orbas, per part: null while no sound of that part made by this app has loaded on a
  * real Orba 2; else the firmware it loaded on (e.g. 'firmware 1.1.17'). Set by hand, in a commit of its own, only after
  * such a load really ran with the user at the Orba. Never set from code.
+ * Lead: spec rung R15 passed 2026-12-15 (SawBassA1 as the Lead, 9 sound files; heard, kept, and still the Lead after the
+ * Orba was switched off and on). Chord: R16a and R16b passed 2026-12-15 (SawChord1 as the Chord, 9 sound files; heard in
+ * A Natural Minor, kept, and still the Chord after an off and on). Both on the user's own Orba 2, firmware 1.1.17.
  */
-export const PART_TRIED = Object.freeze({ lead: null, chord: null });
+export const PART_TRIED = Object.freeze({ lead: 'firmware 1.1.17', chord: 'firmware 1.1.17' });
 /** The honest line about the first sound of a part (FIRST's text, its confirm). */
 export const notTriedLine = part => {
   const p = partOrBass(part), w = wordOf(p), fw = PART_TRIED[p] ?? null;
-  return fw ? `A ${w} sound made by this app has loaded on one real Orba 2 (${fw}), but not on yours yet.`
+  return fw ? `A ${w} sound made by this app has loaded and played on one real Orba 2 (${fw}), but not on yours yet.`
     : `No ${w} sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.`;
 };
 /** Why the first sound of a part did not work last time (settings.partFirstLoads failedWhy), in plain words. */

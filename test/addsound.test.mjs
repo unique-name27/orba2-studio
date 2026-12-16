@@ -6442,12 +6442,13 @@ test('Lead and Chord (R1), engine: the first-of-size key per part, put back by t
 });
 
 // ---- R3 (DESIGN D): the first Lead or Chord sound from this app on an Orba ------------------------------------------
-test('R3 pure: PART_TRIED is pinned (no Lead or Chord sound of this app was tried on a real Orba); the first-time words; the cleaner; the HEARD question', () => {
-  // ADDENDUM: nothing was tried yet, so nothing may claim it.
-  assert.deepEqual({ ...E.PART_TRIED }, { lead: null, chord: null });
+test('R3 pure: PART_TRIED is pinned (R15 and R16b passed on one real Orba 2, firmware 1.1.17); the first-time words; the cleaner; the HEARD question', () => {
+  // ADDENDUM: only what really ran may be claimed. R15 (Lead) and R16a/R16b (Chord) passed on 2026-12-15, with the user
+  // at the Orba (spec §4), so both parts name that firmware; nothing else may.
+  assert.deepEqual({ ...E.PART_TRIED }, { lead: 'firmware 1.1.17', chord: 'firmware 1.1.17' });
   assert.ok(Object.isFrozen(E.PART_TRIED));
-  assert.equal(E.notTriedLine('lead'), 'No Lead sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.');
-  assert.equal(E.notTriedLine('chord'), 'No Chord sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.');
+  assert.equal(E.notTriedLine('lead'), 'A Lead sound made by this app has loaded and played on one real Orba 2 (firmware 1.1.17), but not on yours yet.');
+  assert.equal(E.notTriedLine('chord'), 'A Chord sound made by this app has loaded and played on one real Orba 2 (firmware 1.1.17), but not on yours yet.');
   assert.deepEqual([...E.FIRST_WHYS], ['mismatch', 'noAnswer', 'error', 'notHeard', 'gone']);
   assert.deepEqual(E.FIRST_WHYS.map(w => E.firstFailedLine('Wob', w, 'lead')), [
     'Last time Wob did not work as your Lead: the Orba named another Lead sound after the load.',
@@ -6470,7 +6471,7 @@ test('R3 pure: PART_TRIED is pinned (no Lead or Chord sound of this app was trie
   // by name, "No. Use the stock Lead now…" with only the stock sound (and then it says the app cannot put it back by name).
   const lw = E.firstLoadWording({ title: 'Wob', part: 'lead' }, { backText: 'To go back, press Put Orba 2 Lead back.', backKind: 'library', before: 'Orba 2 Lead' });
   assert.deepEqual(lw, { title: 'Load Wob as your Lead? This is a first.', confirmLabel: 'Load it as my Lead', lines: [
-    'No Lead sound made by this app has been loaded on any Orba yet, so nobody knows if it plays.',
+    'A Lead sound made by this app has loaded and played on one real Orba 2 (firmware 1.1.17), but not on yours yet.',
     'It can make the Orba crash. If it then keeps restarting, no fix is known, and the backup on this PC cannot repair it.',
     'First every file on the Orba is checked against the copy on this PC. Do not unplug the Orba or switch it off while it loads.',
     'After it loads, play the Lead pads, also two at once, and say if you hear Wob.',
@@ -6484,7 +6485,13 @@ test('R3 pure: PART_TRIED is pinned (no Lead or Chord sound of this app was trie
   const cw = E.firstLoadWording({ title: 'Wob', part: 'chord' }, { backText: 'B.', backKind: 'stock', before: 'Pads' });
   assert.deepEqual([cw.title, cw.confirmLabel, cw.lines.at(-2), cw.lines.at(-1)], ['Load Wob as your Chord? This is a first.', 'Load it as my Chord', 'After it loads, play the Chord pads and say if you hear chords of Wob.',
     'The app cannot put Pads back by name. If you do not hear it, press No. Use the stock Chord now. It loads Orba 2 Chord.']);
-  for (const t of [...lw.lines, ...ls.lines, ...cw.lines, ...so.lines, lw.title]) assert.doesNotMatch(t, /octave|higher|R1[356]|test tone|first-time|real Orba/i, t);
+  // Only notTriedLine (from PART_TRIED) may name a real Orba; no other line of these screens does.
+  const triedLines = new Set(['lead', 'chord'].map(E.notTriedLine));
+  for (const t of [...lw.lines, ...ls.lines, ...cw.lines, ...so.lines, lw.title]) {
+    assert.doesNotMatch(t, /octave|higher|R1[356]|test tone|first-time|\bspec\b/i, t);
+    if (!triedLines.has(t)) assert.doesNotMatch(t, /real Orba/i, t);
+  }
+  assert.ok([lw, ls, cw].every(x => x.lines.filter(l => triedLines.has(l)).length === 1), 'each first-load confirm says it once');
   // sendUsesIt: a first-time part's send only sends.
   const pcLead = { source: 'app', part: 'lead', stateKey: 'pc', title: 'Wob' };
   assert.equal(E.sendUsesIt(pcLead), true);

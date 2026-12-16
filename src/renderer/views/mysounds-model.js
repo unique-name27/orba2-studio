@@ -693,7 +693,7 @@ function EDIT(c) {
 // PART (step 2 of 4): which part the new sound is for. One square cell per part whose window holds the note the
 // draft claims now (draftParts): a part that does not fit is not shown, never greyed. Main always names the part.
 const PART_LINE = Object.freeze({ bass: 'Low notes, one at a time', lead: 'The tune, one note at a time', chord: 'Plays your sound as chords' });
-/** A part no sound of this app was loaded as yet (env.firstFor; without it: Lead and Chord, none of which was tried). */
+/** A part no sound of this app was loaded as on this Orba yet (env.firstFor; without it: Lead and Chord). */
 const firstOf = (env, p) => (typeof env?.firstFor === 'function' ? !!env.firstFor(p) : p !== 'bass');
 /** PART's arm key: Main's target in it, so Main that changed its part re-arms (the view's user moves set it first). */
 export const partArmKey = p => (p ? `part:${p}` : 'part');
@@ -713,7 +713,8 @@ function PART(c) {
   const cells = parts.map(p => {
     const w = wordOf(p);
     const failed = typeof env.firstFailed === 'function' && !!env.firstFailed(p);
-    const sub = failed ? 'Did not work on your Orba last time' : firstOf(env, p) ? 'New. Not tried on an Orba yet' : PART_LINE[p];
+    // "your Orba": a sound of this part from this app has played on one real Orba 2 (PART_TRIED), not yet on this one.
+    const sub = failed ? 'Did not work on your Orba last time' : firstOf(env, p) ? 'New. Not tried on your Orba yet' : PART_LINE[p];
     return wz(w, 'partPick', { part: p }, { sub, part: p, aria: `${w}. ${sub}.`, why: null, focused: p === focus, current: p === focus });
   });
   const facts = ['A sound is made for one part. For another part, make it again from the same file.'];
@@ -783,9 +784,10 @@ function USE(c) {
 }
 /**
  * FIRST (step 4 of 4, a USE variant: DESIGN D2, D5): the first sound of a Lead or Chord part from this app, while the
- * engine says the part's first-time step applies (env.firstFor). It says plainly that no such sound was tried
- * (notTriedLine, PART_TRIED) and what the Orba may do. The result names the way back, or the last first load of the
- * part that did not work. Without a way back the engine refuses the load (gated(): Main keeps its place, with the reason).
+ * engine says the part's first-time step applies (env.firstFor). It says plainly what is known of such sounds on real
+ * Orbas (notTriedLine, from PART_TRIED: one played on one real Orba 2, not yet on this one) and what the Orba may do.
+ * The result names the way back, or the last first load of the part that did not work. Without a way back the engine
+ * refuses the load (gated(): Main keeps its place, with the reason).
  */
 function FIRST(c) {
   const { row, j, env } = c, t = row.title;
