@@ -10,6 +10,7 @@ An unofficial app for the **Artiphon Orba 2**, for Windows or in a browser. Plug
 
 New in this version, and mostly not tried on a real Orba yet (see [New in this version](#new-in-this-version)):
 
+- a square **?** beside each screen's title and headings explains what it is (new in 0.12),
 - the Orba's drum pads can play sounds on your PC,
 - play the Orba's songs, or save them as MIDI files,
 - practice with a speed trainer, an ear game and simple beats,
@@ -93,11 +94,15 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 
 ## New in this version
 
-Everything in this section was tried with the simulated Orba only, with three exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. **My sounds** loaded one Lead sound and one Chord sound it made on that same Orba 2, and both played. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+Everything in this section was tried with the simulated Orba only, with these exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. **My sounds** loaded one Lead sound and one Chord sound it made on that same Orba 2, and both played. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. The **?** buttons and the part switch fix below were tried with that same Orba 2 plugged in. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+
+**? buttons (new in 0.12).** A square **?** beside each screen's title and most headings explains what it is, in a few plain sentences. See [What is in it](#what-is-in-it).
+
+**Switching parts (fixed in 0.12).** On a real Orba 2, switching parts from the app could show "Active part: the Orba kept …, not …" and a red line, because the Orba reports the new part a moment late. The app now waits for it, and the switch shows no error.
 
 **Stop all sound** (**X**) stops everything these screens play, with a note-off for every note they started.
 
-### My sounds: your own Lead and Chord sounds
+### My sounds: your own Lead and Chord sounds (new in 0.12)
 
 **Read this first.** So far one Lead sound and one Chord sound from this app have been loaded on one real Orba 2 (firmware 1.1.17). Both played, and both were still there after the Orba was switched off and on. Both were made from the same low note (A1), with 9 sound files each. Lead and Chord sounds made from other notes, such as the higher notes that use 5 to 7 sound files, have not been loaded on any Orba yet, and none of this proves every sound plays on every Orba. If your Orba does not like one, it may restart, or keep restarting, and no fix is known.
 
