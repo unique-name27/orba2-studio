@@ -2,14 +2,24 @@
 // the named pipe and the CLI all run the same code with the same guards.
 const UI_SOURCES = new Set(['key', 'click']);
 
-export function createActions({ onStatus = () => {}, onError = () => {}, burstMs = () => 350 } = {}) {
+export function createActions({ onStatus = () => {}, onError = () => {}, burstMs = () => 350, controlWhy = null } = {}) {
   const defs = new Map();
   const lastRun = new Map();
   let ctx = null;
   // A def may say why it is refused (whyNot(state, ctx) -> a sentence or null; P3, SPEC 3.4): that sentence goes
   // on the status line instead of the plain "{label} is not available right now."
+  // controlWhy(def, state) -> a sentence or null: why Control is off. Used for a def without its own whyNot, and only
+  // when the def would be enabled with the Orba connected and Control on (so it is off only because of Control).
+  const offOnlyForControl = (d, s) => {
+    if (typeof d.enabled !== 'function' || !s?.device) return false;
+    try { return !!d.enabled({ ...s, device: { ...s.device, status: 'ready', mode: 'control' } }, ctx); } catch { return false; }
+  };
   const refusalOf = d => {
     try { const w = typeof d.whyNot === 'function' ? d.whyNot(ctx.store.get(), ctx) : null; if (w) return String(w); } catch { /* the plain line */ }
+    try {
+      const s = ctx.store.get();
+      if (typeof controlWhy === 'function' && offOnlyForControl(d, s)) { const w = controlWhy(d, s); if (w) return String(w); }
+    } catch { /* the plain line */ }
     return `${d.label} is not available right now.`;
   };
   return {

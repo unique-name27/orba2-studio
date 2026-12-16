@@ -184,7 +184,7 @@ export function mountSetlistFrame(el, ctx) {
       gone(restart, p.now < 0);
       change.b.hidden = n === 0;
       if (n && !connected) why = 'Connect your Orba 2 to apply the set list. You can still change the order.';
-      else if (n && !control) why = `Read-only mode: ${d.modeReason || 'control is paused'}. The set list waits until control is on.`;
+      else if (n && !control) why = `Orba Control disabled: ${d.modeReason || 'control is paused'}. The set list waits until control is on.`;
       else if (n && t.i < 0) why = 'None of the scenes in the set list can be applied now: they are marked Not ready. Change the set list, or add scenes that are ready.';
       const m = cleanGestureMap(st.settings?.gestures);
       const by = GESTURE_KINDS.filter(g => m[g.id] === 'scenes.setlistNext').map(g => g.label);

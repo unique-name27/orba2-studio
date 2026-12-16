@@ -4,6 +4,7 @@
 // Everything runs through actions (engines/practice.js), so keys, the Remote and automation tools reach it too.
 import { PART_NAMES } from '../../core/registers.js';
 import { prettyKey } from '../input.js';
+import { controlOffReason } from '../controlwords.js';
 import { STEPS, STEP_NAMES, NOT_CHECKED, PAD_KEYS } from '../engines/practice.js';
 import { ARP_ORDERS, ARP_DIVISIONS, BEATS, SPEED_LIMITS, speedProblem, pcName } from '../practice-core.js';
 
@@ -158,7 +159,7 @@ export default {
             + `Stop puts back the tempo you had before Start${tempo ? ` (now ${tempo} BPM)` : ''}.`;
           const problem = speedProblem(c);
           if (problem) return { main: null, why: problem };
-          if (!eng.control()) return { main: null, why: 'Connect your Orba 2 with Control on: the speed trainer changes its tempo.' };
+          if (!eng.control()) return { main: null, why: `The speed trainer changes your Orba’s tempo, so it needs Orba Control enabled. ${controlOffReason({ ...(s.device || {}), held: ctx.device?.held })}` };
           return { main: { label: `Start at ${c.start} BPM`, id: 'practice.speedStart' }, why: '' };
         },
       };

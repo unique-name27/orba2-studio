@@ -2,7 +2,7 @@
 // is hidden, and the check that Load stays clear of the My sounds frame's ten spots. No DOM and no store, so
 // test/sounds-grid.test.mjs runs them in node; views/sounds.js and engines/library.js use them.
 import { PART_NAMES } from '../core/registers.js';
-import { TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER } from '../core/device.js';
+import { TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, REPLIES_FAILED } from '../core/device.js';
 import { HOLD_REASONS, VERIFY_HOLD_REASON } from './soundtransfer.js';
 import { isBassRow, LIST_ORBA_LABEL } from './engines/addsound.js';
 import { SPOT_NAMES, frameLayout } from './views/mysounds-model.js';
@@ -24,7 +24,7 @@ export const NOT_LISTED_SHORT = 'Not checked on your Orba yet.';
 export const LIB_BUSY = 'Wait until the current job on the Orba finishes.';
 const sentenceOf = s => { const t = String(s ?? '').trim().replace(/[.\s]+$/, ''); return t ? `${t}.` : ''; };
 /** The first sentence of the no-control reason (line 2 shows it alone only when no short reason fits, P3 fixes 2 L2). */
-export const CONTROL_ON = 'Sounds can be loaded when Control is on.';
+export const CONTROL_ON = 'Sounds can be loaded when Orba Control is enabled.';
 /** No control: the Orba's own reason for read-only (the device's mode reason, for example after a stop), as one sentence. */
 export const controlWhy = why => `${CONTROL_ON} ${sentenceOf(why) || 'Waiting for the Orba.'}`;
 /** The chosen sound is the one its part plays now: loading it again is not offered. */
@@ -199,7 +199,7 @@ export const FIT_NAMES = Object.freeze(['W'.repeat(NAME_MAX), `${'W'.repeat(13)}
  * a template's start is enough), each in short plain words for line 2, after
  * "Control is off.". The full reason stays in the cell's title, in what I says and on the status line.
  */
-export const CONTROL_OFF = 'Control is off.';
+export const CONTROL_OFF = 'Control disabled.';   // short: the grid's line 2 is narrow (the mode box says Orba Control Disabled)
 export const CONTROL_OFF_WORDS = Object.freeze([
   ['Waiting for the safety baseline', 'Waiting for the safety baseline.'],
   ['The saved safety baseline could not be read', 'The safety baseline could not be read.'],
@@ -208,7 +208,7 @@ export const CONTROL_OFF_WORDS = Object.freeze([
   ['Settings changed while the safety baseline was read', 'Settings changed. Trying again.'],
   ['The safety baseline could not be saved', 'The safety baseline could not be saved.'],
   [TRANSFER_STOPPED, 'A sound transfer stopped early.'],
-  [NO_ANSWER_AFTER_TRANSFER, 'The Orba did not answer after a transfer.'],
+  [NO_ANSWER_AFTER_TRANSFER, 'No answer after a transfer.'],
   ['Several replies from the Orba failed', 'Replies from the Orba failed.'],
   // core/device.js's _read: `The Orba answered ${label} with an unexpected reply. …` (any register's label).
   ['The Orba answered', 'The Orba gave an unexpected reply.'],
@@ -282,7 +282,7 @@ export function pageWhyFull({ spot = null, reason = null, last = null } = {}) {
 export function pageTexts({ names = [] } = {}) {
   const parts = Object.keys(PART_NAMES);
   const line1 = [pageLine({ page: 98, pages: 99, total: 1188 }), pageLine({ total: 0 })];
-  const line2 = new Set([PICK_FIRST, PLUG_IN, controlWhy('Several replies from the Orba failed in the last minute. Check the cable; control is paused.'),
+  const line2 = new Set([PICK_FIRST, PLUG_IN, controlWhy(REPLIES_FAILED),
     controlWhy(''), NOT_ON_ORBA, NOT_LISTED, LIB_BUSY, ...CONTROL_OFF_WORDS.map(([start]) => controlWhy(start))].map(pageReason));
   line2.add(OPEN_LINE);
   for (const p of parts) {
