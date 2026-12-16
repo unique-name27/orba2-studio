@@ -281,6 +281,11 @@ function paint() {
   const left = h('div', { class: 'sg-left' }), mid = h('div', { class: 'sg-midd' });
   const steps = { list: listStep, song: songStep, save: saveStep, midi: midiStep, routes: routesStep };
   fitter = (steps[st] || listStep)(s, body, head, left, mid);
+  // The step's "?" button, last in its title (after the step has set the title's words). The words go in a span of
+  // their own, so a long song or file name is cut with an ellipsis and the ? stays in view (songs.css .sg-tt).
+  head.title.replaceChildren(h('span', { class: 'sg-tt' }, head.title.textContent));
+  head.title.append(st === 'song' ? ctx.ui.help('songs.song') : st === 'save' ? ctx.ui.help('songs.save')
+    : st === 'midi' ? ctx.ui.help('songs.midi') : st === 'routes' ? ctx.ui.help('songs.routes') : ctx.ui.help('songs.screen'));
   const playing = s.songs.play && s.songs.play.kind !== 'setup' ? h('p', { class: 'sg-playing' }, `Playing: ${s.songs.play.title}${s.songs.play.target === 'pc' ? ' (on this PC)' : ' (on your Orba)'}`) : null;
   root.append(
     h('div', { class: 'sg-head' }, h('div', { class: 'sg-titles' }, head.title, head.sub), head.tools),
@@ -289,7 +294,7 @@ function paint() {
   if (hadFocus || (nowhere && lastFocusKey)) {
     const again = lastFocusKey && root.querySelector(`[data-k="${CSS.escape(lastFocusKey)}"]`);
     if (again) again.focus({ preventScroll: true });
-    else if (hadFocus) (root.querySelector('[data-k="main"]') || root.querySelector('button'))?.focus({ preventScroll: true });
+    else if (hadFocus) (root.querySelector('[data-k="main"]') || root.querySelector('button:not(.help-q)'))?.focus({ preventScroll: true });
   }
   fit();
 }

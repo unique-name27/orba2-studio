@@ -105,7 +105,7 @@ export default {
     // Only touch text that changed: live regions would otherwise re-announce every second.
     const put = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
-    el.append(h('h1', { class: 'h1' }, 'Note history'),
+    el.append(h('h1', { class: 'h1' }, 'Note history', ui.help('history.screen')),
       h('p', { class: 'sub' }, `The notes you play on the Orba are kept for ${RETAIN_MS / 60000} minutes, so you can save a good idea after you played it. Only the notes the Orba sends over USB (MIDI): no sound is kept here. Sound is recorded only by Record the sound, while you record.`));   // --- history --- wording
 
     if (!store.get().capture) {
@@ -136,7 +136,7 @@ export default {
     el.append(h('div', { class: 'card cv-band', role: 'region', 'aria-label': 'Note history: MIDI notes only' },   // --- history --- wording
       recDot,
       h('div', { style: { minWidth: 0 } },
-        h('div', { class: 'cv-title' }, 'Keeping notes, not sound'),
+        h('div', { class: 'cv-title' }, 'Keeping notes, not sound', ui.help('history.keeping')),
         h('div', { class: 'cv-only' }, 'MIDI notes from the Orba only, no audio. The microphone is used only by Record the sound.'),   // --- history --- wording
         facts,
         h('div', { class: 'meter cv-meter', role: 'img', 'aria-label': 'How much of the 15 minutes is filled' }, meterFill),
@@ -193,9 +193,9 @@ export default {
     const pageInfo = h('div', { class: 'info', role: 'status' }, '');
     const newer = btn('◀ Newer takes', { onClick: () => run('capture.takesNewer') });
     const older = btn('Older takes ▶', { onClick: () => run('capture.takesOlder') });
-    el.append(h('div', { class: 'section', style: { marginTop: '20px' } }, h('h2', {}, 'Takes'),
+    el.append(h('div', { class: 'section', style: { marginTop: '20px' } }, h('h2', {}, 'Takes', ui.help('history.takes')),
       h('div', { class: 'card' },
-        h('div', { class: 'cv-head' }, h('span', { class: 'lbl' }, 'New take after a pause of'), gap.el, h('span', { class: 'grow' }),
+        h('div', { class: 'cv-head' }, h('span', { class: 'lbl' }, 'New take after a pause of', ui.help('history.gap')), gap.el, h('span', { class: 'grow' }),
           ui.actionButton('capture.newTake', { label: 'Start a new take now' })),
         list,
         h('div', { class: 'cv-pager' }, newer, pageInfo, older),

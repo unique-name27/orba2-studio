@@ -121,7 +121,8 @@ It never touches firmware, storage, the serial port or undocumented registers.
 | `renderer/actions.js` | action registry: every user-triggerable thing has an id |
 | `renderer/input.js` | keyboard map, burst guard, remapping |
 | `renderer/escape.js` | the Esc stack shared by `ui.js` (`pushEscape`) and `input.js` (`runEscape`) |
-| `renderer/ui.js` | DOM helpers + components (button, tile, stepper, chips, confirm, status) |
+| `renderer/ui.js` | DOM helpers + components (button, tile, stepper, chips, confirm, status, the "?" button `ui.help(id)`) |
+| `renderer/help.js` | the "?" buttons' words (`HELP`, one entry per id, optional web words) and the note that opens under a "?" (`createHelp`); `test/help.test.mjs` checks every id a screen uses has words and every entry is used |
 | `renderer/app.js` | bootstrap, nav, header, dock, view switching |
 | `renderer/views/<id>.js` | one file per screen (contract below) |
 | `renderer/engines/<name>.js` | non-UI logic: capture, looper, scenes, earcons, keyscale, history, setlist, gestures, songs, practice, pads, drumkit |

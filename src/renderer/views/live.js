@@ -101,7 +101,7 @@ export default {
 
     if (!document.getElementById(CSS_ID)) document.head.append(h('style', { id: CSS_ID }, CSS));
 
-    el.append(h('h1', { class: 'h1' }, 'Live view'),
+    el.append(h('h1', { class: 'h1' }, 'Live view', ui.help('live.screen')),
       h('p', { class: 'sub' }, 'What your Orba is playing right now: pads, gestures and held notes. This screen only listens; it never changes the Orba.'));
 
     if (!notes?.held) {
@@ -143,7 +143,7 @@ export default {
     const bumpLamp = { dot: bumpDot, shown: -1 };
 
     const orbaCard = h('div', { class: 'card lvw-orba' }, drawing, lampRow,
-      h('p', { class: 'lvw-hint' }, 'Pad positions are approximate. Pads follow the key this app last set, or C major. The outer ring flashes on a bump.'));
+      h('p', { class: 'lvw-hint' }, 'Pad positions are approximate. Pads follow the key this app last set, or C major. The outer ring flashes on a bump.', ui.help('live.drawing')));
 
     // ---- stats ----
     const stat = (k, s) => {
@@ -169,13 +169,13 @@ export default {
       meters[gd.id] = { gd, row, fill, val, v: undefined, part: undefined, stale: null };
     }
     const meterCard = h('div', { class: 'card' },
-      h('div', { class: 'lvw-mhead' }, h('b', {}, 'Gestures'), h('span', {}, 'Each sound picks which gestures it sends. Dim = no change for 3 s.')),
+      h('div', { class: 'lvw-mhead' }, h('b', {}, 'Gestures', ui.help('live.gestures')), h('span', {}, 'Each sound picks which gestures it sends. Dim = no change for 3 s.')),
       meterList);
 
     // ---- panic + MIDI mode ----
     const panicBtn = ui.actionButton('panic', { label: 'Stop all sound', cls: 'danger' });
     const modeText = h('p', { class: 'lvw-mode' }, '');
-    const foot = h('div', { class: 'lvw-foot' }, panicBtn, modeText);
+    const foot = h('div', { class: 'lvw-foot' }, panicBtn, modeText, ui.help('live.midimode'));
 
     el.append(h('div', { class: 'lvw-grid' }, h('div', { class: 'lvw-col' }, orbaCard), h('div', { class: 'lvw-col' }, statsCard, meterCard, foot)));
 

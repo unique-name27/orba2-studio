@@ -68,7 +68,8 @@ export default {
     };
 
     // ---- the steps ----
-    const head = (title, sub) => h('div', { class: 'pd-head' }, h('h1', { class: 'h1' }, title), sub ? h('p', { class: 'sub' }, sub) : null);
+    // q: the step's "?" button (ui.help), last in its title.
+    const head = (title, sub, q) => h('div', { class: 'pd-head' }, h('h1', { class: 'h1' }, title, q), sub ? h('p', { class: 'sub' }, sub) : null);
     const foot = (main, ...left) => h('div', { class: 'pd-foot' }, h('div', { class: 'pd-left' }, ...left), main);
     function drumLine() {
       const s = store.get().device;
@@ -89,13 +90,13 @@ export default {
         btn('pads.nextSet', 'Next set', { aria: `Next pad set (now ${set?.name || 'none'})` }),
         btn('pads.sets', 'Pad sets…'),
         btn('pads.saveWav', scr.busy === 'wav' ? 'Saving…' : 'Save last 2 min (WAV)', { aria: 'Save the last 2 minutes of PC pads as a WAV' }),
-        btn('pads.more', 'More…', { aria: 'More PC pad settings' }));
+        btn('pads.more', 'More…', { aria: 'More PC pad settings' }), ui.help('pads.row'));
       const notes = [];
       if (!control()) notes.push('Mute Orba drums appears when the Orba is connected with Control on.');
       // Off (the start, until the user turns them on): the line by the main button says so, in place of the Drum part line.
       const offLine = `PC pads are off: the Orba’s pads play nothing here. Press PC pads: off${key('pads.onOff') ? ` (${key('pads.onOff')})` : ''} to turn them on.`;
       return [
-        head(`PC pads: ${set?.name || ''}`, 'The Orba’s 8 Drum pads play these sounds on this PC. Nothing is sent to the Orba. Click a pad to hear it, or press its Num key (with Num Lock on).'),
+        head(`PC pads: ${set?.name || ''}`, 'The Orba’s 8 Drum pads play these sounds on this PC. Nothing is sent to the Orba. Click a pad to hear it, or press its Num key (with Num Lock on).', ui.help('pads.screen')),
         h('div', { class: 'pd-body' }, padGrid(), row, notes.length ? h('p', { class: 'pd-note' }, notes.join(' ')) : null),
         foot(btn('pads.change', 'Change a pad', { cls: 'primary big pd-main' }), h('p', { class: 'pd-hint' }, on ? drumLine() : offLine)),
       ];
@@ -103,7 +104,7 @@ export default {
     function choose() {
       const p = scr.pending;
       return [
-        head('Tap the pad you want to change', 'Tap it on your Orba, or click it here.'),
+        head('Tap the pad you want to change', 'Tap it on your Orba, or click it here.', ui.help('pads.choose')),
         h('div', { class: 'pd-body' }, padGrid(),
           p ? h('p', { class: 'pd-note warn' }, `That tap was note ${p.note} on channel ${p.ch + 1}, which no pad has yet. Click the drawn pad it should play.`) : null),
         foot(btn('pads.done', 'Done', { cls: 'primary big pd-main' }), h('p', { class: 'pd-hint' }, drumLine())),
@@ -129,7 +130,7 @@ export default {
       });
       const has = scr.sel >= 0 && !scr.loading;
       return [
-        head(`Pick a sound for pad ${scr.pad + 1}`, `Now: ${cur?.slot?.name || 'no sound'}${cur && (cur.status === 'missing' || cur.status === 'bad') ? ` (${cur.why})` : ''}. Pick one, hear it, then press Use this sound.`),
+        head(`Pick a sound for pad ${scr.pad + 1}`, `Now: ${cur?.slot?.name || 'no sound'}${cur && (cur.status === 'missing' || cur.status === 'bad') ? ` (${cur.why})` : ''}. Pick one, hear it, then press Use this sound.`, ui.help('pads.list')),
         h('div', { class: 'pd-body pd-body-list' }, chips, box),
         foot(has ? btn('pads.use', scr.busy === 'use' ? 'Using…' : 'Use this sound', { cls: 'primary big pd-main' }) : h('p', { class: 'pd-hint pd-main' }, 'Pick a sound in the list first.'),
           has ? btn('pads.hear', 'Hear', { cls: 'big', aria: `Hear ${scr.rows[scr.sel]?.name}` }) : null),
@@ -149,7 +150,7 @@ export default {
       rename.addEventListener('click', () => run('pads.renameSet', { id: cur?.id, name: name.value }));
       name.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); run('pads.renameSet', { id: cur?.id, name: name.value }); } });
       return [
-        head('Pad sets', 'Press a set to use it: the pads change at once. Next set (on the first step) goes through them with one press.'),
+        head('Pad sets', 'Press a set to use it: the pads change at once. Next set (on the first step) goes through them with one press.', ui.help('pads.sets')),
         h('div', { class: 'pd-body pd-body-list' }, box,
           h('div', { class: 'pd-row' }, name, rename, btn('pads.newSet', 'New set (a copy)'),
             all.length > 1 ? btn('pads.removeSet', 'Remove this set…', { args: { id: cur?.id }, cls: 'danger' }) : null),
@@ -161,7 +162,7 @@ export default {
       const g = api.gesturesOn(), d = api.daw.setting();
       const def = isDefaultMap(api.map());
       return [
-        head('More PC pad settings'),
+        head('More PC pad settings', null, ui.help('pads.more')),
         h('div', { class: 'pd-body' },
           h('div', { class: 'pd-line' }, btn('pads.gesturesOnOff', g ? 'Pad feel from the Orba: on' : 'Pad feel from the Orba: off', { cls: g ? 'on' : '', pressed: g }),
             h('p', { class: 'pd-text' }, 'Pressing a pad harder makes ringing hits swell. Sliding your finger out on a pad makes them darker. Vibrato bends the next hits. (Not the same as the hands-free gestures in Settings.)')),
@@ -194,7 +195,7 @@ export default {
         parts.push(box);
       }
       return [
-        head('Send to a music program'),
+        head('Send to a music program', null, ui.help('pads.daw')),
         h('div', { class: 'pd-body' }, ...parts,
           h('div', { class: 'pd-row' }, d.on ? btn('pads.dawOnOff', 'Stop sending', { cls: 'on', pressed: true }) : null, btn('pads.dawLook', 'Look again'))),
         foot(btn('pads.back', 'Done', { cls: 'primary big pd-main', k: 'main' })),
@@ -203,7 +204,7 @@ export default {
     function learn() {
       const k = scr.learnAt;
       return [
-        head(`Tap pad ${k + 1} on your Orba`, `Pad ${k + 1} of 8. The app takes the note and the channel it sends. ${DRUM_ONLY}`),
+        head(`Tap pad ${k + 1} on your Orba`, `Pad ${k + 1} of 8. The app takes the note and the channel it sends. ${DRUM_ONLY}`, ui.help('pads.learn')),
         h('div', { class: 'pd-body' }, padGrid({ mark: k, pick: false })),
         foot(btn('pads.back', 'Done', { cls: 'primary big pd-main', k: 'main' }), btn('pads.learnSkip', 'Skip this pad', { cls: 'big' })),
       ];
@@ -223,7 +224,7 @@ export default {
       if (scr.step !== 'home') escOff = ui.pushEscape(() => run('pads.back'));
       const focusOn = had && wasStep === scr.step ? root.querySelector(`[data-k="${CSS.escape(had)}"]`) : null;
       if (focusOn) focusOn.focus({ preventScroll: false });
-      else if (wasStep && wasStep !== scr.step) (root.querySelector('.pd-main') || root.querySelector('button'))?.focus?.({ preventScroll: true });
+      else if (wasStep && wasStep !== scr.step) (root.querySelector('.pd-main') || root.querySelector('button:not(.help-q)'))?.focus?.({ preventScroll: true });
       if (scr.step === 'list' && scr.sel >= 0) root.querySelector(`[data-k="row${scr.sel}"]`)?.scrollIntoView?.({ block: 'nearest' });
     }
     // Device changes repaint only when what the screen shows changed (status, control, active part, mute).

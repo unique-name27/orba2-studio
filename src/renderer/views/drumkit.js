@@ -51,6 +51,9 @@ function pickList(d) {
   });
   return [row, box];
 }
+// Each screen's "?" button (ui.help), last in its title.
+const screenHelp = sc => (sc === 'pick' ? ctx.ui.help('drumkit.pick') : sc === 'kit' ? ctx.ui.help('drumkit.kit')
+  : sc === 'busy' ? ctx.ui.help('drumkit.busy') : sc === 'done' ? ctx.ui.help('drumkit.done') : ctx.ui.help('drumkit.screen'));
 function paint() {
   if (!el) return;
   const s = ctx.store.get(), d = s.drumKit || {};
@@ -77,7 +80,7 @@ function paint() {
     h('div', { class: 'dk-side' }, ...m.side.map(a => button(a, 'big'))),
     m.main ? button(m.main, 'primary big dk-main') : h('div', { class: 'dk-main dk-why', role: 'note' }, m.why || ''));
   clear(el).append(
-    h('div', { class: 'dk-head' }, h('h1', { class: 'h1', id: 'dk-title' }, m.title),
+    h('div', { class: 'dk-head' }, h('h1', { class: 'h1' }, h('span', { id: 'dk-title' }, m.title), screenHelp(m.screen)),   // the frame is named by the words, not the ?
       ctx.flags?.mock ? h('div', { class: 'dk-kick' }, h('span', { class: 'mock' }, 'Simulated Orba')) : null),
     h('div', { class: 'dk-text', id: 'dk-text', 'aria-live': m.screen === 'busy' ? 'polite' : null }, ...m.lines.filter(Boolean).map(t => h('p', {}, t)), m.honest ? h('p', { class: 'dk-honest' }, m.honest) : null),
     body, foot);
@@ -93,7 +96,7 @@ function paint() {
   const main = el.querySelector('button.dk-main');
   const settled = !(m.screen === 'pick' && (d.loading || d.busyPick));
   const keep = focusKey && !turned ? el.querySelector(`[data-k="${CSS.escape(focusKey)}"]`) : null;
-  if (wantMain && (main || settled)) { wantMain = false; (main || el.querySelector('button') || el).focus({ preventScroll: true }); }
+  if (wantMain && (main || settled)) { wantMain = false; (main || el.querySelector('button:not(.help-q)') || el).focus({ preventScroll: true }); }
   else if (keep) keep.focus({ preventScroll: keepTop != null });
   else if (hadFocus || wantMain) el.focus({ preventScroll: true });
   if (m.body === 'list' && d.sel >= 0 && keepTop == null) el.querySelector(`[data-k="row${d.sel}"]`)?.scrollIntoView?.({ block: 'nearest' });

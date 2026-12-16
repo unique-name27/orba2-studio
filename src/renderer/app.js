@@ -50,7 +50,7 @@ for (const s of stock.songs) { stockFiles.add(s.filename); stockByPart.song.add(
 
 const settings = {
   uiScale: 1, contrast: 'normal', motion: 'normal', speak: false, speakAll: false, earcons: true,
-  burstMs: 350, keymap: {}, favorites: [], recents: [], confirmedFiles: [], leadAllNotes: false,
+  burstMs: 350, keymap: {}, favorites: [], recents: [], confirmedFiles: [], leadAllNotes: false, showHelp: true,
   ...savedSettings,
 };
 const allowedFiles = new Set();
@@ -162,7 +162,7 @@ const actions = createActions({
   onError: t => ui?.status(t, 'error'),
   burstMs: () => store.get().settings.burstMs,
 });
-ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), getKeymap: keymap, speak });
+ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), getKeymap: keymap, speak, web });
 
 // P4b2a (plan 2.14): flush() writes the settings now, past the 300 ms wait, and resolves once main has written the
 // file (main's settings handler answers after writeSettings); the remove's start records are flushed before any delete.
@@ -400,6 +400,8 @@ paintPlay(true);
 const panicBtn = ui.actionButton('panic', { label: 'Stop all sound', cls: 'stop-all' });
 dock.append(...partBtns.map(([, b]) => b), h('div', { id: 'dockInfo', class: 'slot', 'aria-live': 'polite' }), recBtn, playBtn);
 $('#dockExtra')?.append(panicBtn);
+// The window's own "?" (top left): what the top bar, the screen list, the Control box and the bottom bar are.
+$('#brand')?.append(ui.help('app.window', { cls: 'help-brand' }));
 
 // Looper state names come from core/registers.js (seen on this unit: 0 stopped, 2 recording).
 // Every other value is shown as "State N" until it has been seen on hardware.
@@ -471,6 +473,9 @@ store.subscribe(s => {
 function applyAppearance(s) {
   document.documentElement.dataset.contrast = s.settings.contrast;
   document.documentElement.dataset.motion = s.settings.motion;
+  // The "?" buttons (help.js): shown unless Settings > Appearance hides them.
+  const helpOn = s.settings.showHelp !== false;
+  if (document.documentElement.dataset.help !== (helpOn ? 'on' : 'off')) { document.documentElement.dataset.help = helpOn ? 'on' : 'off'; if (!helpOn) ui.closeHelp(); }
   host.setZoom(s.settings.uiScale || 1);
 }
 store.subscribe(applyAppearance, ['settings']);

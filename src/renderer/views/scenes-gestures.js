@@ -19,7 +19,7 @@ export function mountGestureSettings(el, ctx) {
     return { g, chips, row };
   });
   // Class gx, not sg: the Songs screen's sheet (songs.css) styles .sg (merged 2026-12-08).
-  const section = h('div', { class: 'section gx' }, h('h2', {}, 'Hands-free gestures'),
+  const section = h('div', { class: 'section gx' }, h('h2', {}, 'Hands-free gestures', ui.help('scenes.gestures')),
     h('p', { class: 'set-note gx-note' }, `Let a gesture on the Orba press one button for you. Both are off at first. A gesture counts once, then only again after a pause of ${GESTURE_GAP_MS / 1000} seconds. It never runs while a question is open on the screen, and it can never run anything that erases or asks first.`),
     h('div', { class: 'card set-card' }, ...rows.map(r => r.row)),
     h('p', { class: 'set-note gx-note' }, 'Bump and Shake still play their sound on the Orba, and a loop that is recording records it. Not tried on a real Orba yet: if a gesture fires by itself while you play, set it to Off.'));

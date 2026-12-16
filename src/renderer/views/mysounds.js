@@ -50,7 +50,9 @@ body:has(.as) #statusLine { white-space: normal; display: -webkit-box; -webkit-b
 
 /* the header: My sounds (as the grid's Sounds), the kicker under it */
 .as-head { display: flex; flex-direction: column; justify-content: center; gap: 2px; overflow: hidden; container-type: inline-size; }
-.as-head .h1 { margin: 0; line-height: 32px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.as-head .h1 { margin: 0; line-height: 32px; display: flex; align-items: center; min-width: 0; }
+.as-head .h1 .as-hw { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }   /* the ? (help.js) stays in view */
+.as-head .help-q { width: 40px; height: 40px; min-width: 40px; margin-block: -4px; }   /* fits the 64px head, which clips */
 .as-kick { display: flex; align-items: center; gap: 8px; font-size: 15px; line-height: 20px; color: var(--text-2); white-space: nowrap; overflow: hidden; }
 .as-kick .k { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .as-kick .mock { flex: none; margin-left: auto; color: var(--text-3); }
@@ -937,7 +939,8 @@ async function runShotHook(el, ctx, want, view) {
   const report = () => {
     const main = document.getElementById('main'), nav = document.getElementById('nav'), navList = nav?.querySelector('.nav-list');
     const shown = b => !!b.offsetParent && getComputedStyle(b).visibility !== 'hidden';
-    const btns = [...el.querySelectorAll('button')].filter(shown);
+    // The ? beside the title (help.js) is 44px by design and has no name of its own: not one of the screen's buttons.
+    const btns = [...el.querySelectorAll('button:not(.help-q)')].filter(shown);
     const nameOf = b => visibleName(b.querySelector('.lab')?.textContent ?? b.querySelector('b')?.textContent ?? b.textContent);
     const names = btns.map(nameOf);
     const sc = view.screen();
@@ -1233,7 +1236,7 @@ const mySounds = {
     const boxes = Array.from({ length: 5 }, () => h('i'));
     const steps = h('span', { class: 'steps', 'aria-hidden': 'true' }, ...boxes);
     const mockTag = h('span', { class: 'mock' }, '');
-    const headEl = area('head', 'div', { class: 'as-head' }, h('div', { class: 'h1' }, 'My sounds'), h('div', { class: 'as-kick' }, kickText, kickSr, steps, mockTag));
+    const headEl = area('head', 'div', { class: 'as-head' }, h('div', { class: 'h1' }, h('span', { class: 'as-hw' }, 'My sounds'), ui.help('mysounds.screen')), h('div', { class: 'as-kick' }, kickText, kickSr, steps, mockTag));
     // The pager row: Previous page, the page line, Next page (Back is the spot at the row's right end).
     const pager = {};
     for (const n of ['prev', 'next']) { const b = mkBtn('as-x'); b.dataset.area = n; frame.append(b); pager[n] = b; }
@@ -1420,7 +1423,9 @@ const mySounds = {
       const cellAt = ae?.dataset?.cell == null ? null : tiles?.cells?.[Number(ae.dataset.cell)] || null;
       // MINE (SPEC 4.1): the marked cell is the focused one, and Enter presses it: it is named too.
       const other = !!ae && ae !== spot.main && ae !== spot.where && (ae.dataset?.cell == null || (!!cellAt && (!cellAt.current || cur?.id !== 'files'))) && frame.contains(ae) && ae.tagName === 'BUTTON' && !isGone(ae);
-      return other ? whereForFocus(line, vn(ae._lab?.textContent ?? ae._b?.textContent ?? ae.textContent), enterSentence(sc), '', mainSentence(sc)) : line;
+      // The ? beside the title (help.js) has no words of its own: say what it is.
+      const qName = ae?.classList?.contains('help-q') ? 'the ? button that explains My sounds' : null;
+      return other ? whereForFocus(line, vn(qName ?? ae._lab?.textContent ?? ae._b?.textContent ?? ae.textContent), enterSentence(sc), '', mainSentence(sc)) : line;
     };
 
     // ---- FILES: the folder filters. A folder is read only when its filter is pressed (§5.1). ----

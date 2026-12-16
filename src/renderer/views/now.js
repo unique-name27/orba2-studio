@@ -18,7 +18,7 @@ export default {
     const { h } = ui;
     const st = () => store.get().device.state;
 
-    el.append(h('h1', { class: 'h1' }, 'Play'), h('p', { class: 'sub' }, 'Pick a part, set the key and tempo, and run the looper. Every control has a key shown on it.'));
+    el.append(h('h1', { class: 'h1' }, 'Play', ui.help('play.screen')), h('p', { class: 'sub' }, 'Pick a part, set the key and tempo, and run the looper. Every control has a key shown on it.'));
 
     // ---- parts ----
     const tiles = {};
@@ -34,7 +34,7 @@ export default {
       tiles[p.key] = { t, name, meta, dot };
       partGrid.append(t);
     }
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Parts'), partGrid));
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Parts', ui.help('play.parts')), partGrid));
 
     // ---- key & scale ----
     const keyChips = ui.chips({ label: 'Key', options: NOTE_NAMES.map((n, i) => ({ label: n, value: i })), value: rootOf(st().key),
@@ -49,7 +49,7 @@ export default {
     const padNamesUi = padNamesBlock(ctx);
     offs.push(padNamesUi.off);
     // --- end practice ---
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Key and scale'),
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Key and scale', ui.help('play.key')),
       h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '12px' } }), leadChips.el, padNamesUi.el,
         h('p', { class: 'sub', style: { margin: '12px 0 0' } }, LEAD_NOTE),
         h('p', { class: 'sub', style: { margin: '8px 0 0' } }, 'Keys: K / Shift+K change the key, L / Shift+L change the scale.'))));
@@ -63,7 +63,7 @@ export default {
     const tap = ui.actionButton('tempo.tap', { label: 'Tap tempo', cls: 'big' });
     const metro = ui.chips({ label: 'Metronome', options: [{ label: 'Off', value: 0 }, { label: 'While recording', value: 1 }, { label: 'Always', value: 2 }], value: st().metronome,
       onChange: v => device.set('metronome', v).then(() => ui.status('Metronome changed.')).catch(e => ui.status(e.message, 'error')) });
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Tempo and metronome'),
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Tempo and metronome', ui.help('play.tempo')),
       h('div', { class: 'card row' }, tempo.el, tap, h('div', { style: { width: '20px' } }), metro.el)));
 
     // ---- quantize per part ----
@@ -75,10 +75,10 @@ export default {
       qRows[p.key] = c;
       qGrid.append(h('div', { class: `tname part-${p.key}`, style: { alignSelf: 'center', fontWeight: 600, color: `var(--${p.key})` } }, p.name), c.el);
     }
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Quantize (how the looper lines up your playing)'), h('div', { class: 'card' }, qGrid)));
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Quantize (how the looper lines up your playing)', ui.help('play.quantize')), h('div', { class: 'card' }, qGrid)));
 
     // ---- looper ----
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Looper'),
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Looper', ui.help('play.looper')),
       h('div', { class: 'card row' },
         ui.actionButton('looper.recordToggle', { label: '● Record / overdub', cls: 'rec big' }),
         ui.actionButton('transport.play', { label: '▶ Play', cls: 'big' }),

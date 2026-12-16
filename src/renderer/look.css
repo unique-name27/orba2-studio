@@ -344,3 +344,23 @@ table.data th { color: var(--text-3); font-weight: 600; }
 .btn.rec > span:first-child { display: inline-block; }
 .btn.rec > span:first-child::first-letter { color: var(--danger); }
 .btn.rec.on > span:first-child::first-letter { color: inherit; }
+
+/* ---- "?" buttons and their notes (help.js) -------------------------------------------------- */
+/* Square and flat like every control here: an outlined "?" beside a heading, a plain panel under it. The "?" is
+   drawn by CSS, so a heading's text stays its own words (the button's name is "What is …?"). 44px to hit easily; the
+   negative margins keep a heading's line as tall as its words. */
+.help-q { display: inline-flex; align-items: center; justify-content: center; flex: none; vertical-align: middle;
+  width: 44px; height: 44px; min-width: 44px; margin: -6px 0 -6px 10px; padding: 0; border: 1px solid var(--edge); border-radius: 0;
+  background: transparent; color: var(--text-2); font: 600 17px var(--font); line-height: 1; cursor: pointer; box-shadow: none; }
+.help-q::before { content: "?"; }
+.help-q:hover { background: var(--panel-2); color: var(--text); border-color: var(--text-3); }
+.help-q[aria-expanded="true"] { background: var(--lit); color: var(--lit-ink); border-color: var(--lit); }
+.h1 .help-q { margin-left: 14px; }
+#brand .help-q.help-brand { margin-left: auto; }
+:root[data-help="off"] .help-q { display: none; }
+.help-pop { position: fixed; z-index: 60; width: min(380px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto;
+  padding: 14px 16px; border: 1px solid var(--edge); border-radius: 0; background: var(--bg-2); color: var(--text);
+  font: 15px/1.45 var(--font); text-transform: none; letter-spacing: 0; text-align: left; box-shadow: none; }
+.help-pop .help-title { display: block; font-size: 16px; margin: 0 0 6px; }
+.help-pop p { margin: 0 0 8px; color: var(--text-2); font-weight: 400; }
+.help-pop p.help-close { margin: 10px 0 0; font-size: 13px; color: var(--text-3); }

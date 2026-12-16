@@ -167,6 +167,8 @@ export function installSettings(ctx, { play } = {}) {
   def({ id: 'settings.contrast.normal', label: 'High contrast: off', run: () => { save({ contrast: 'normal' }); ui.status('High contrast off.'); } });
   def({ id: 'settings.motion.reduced', label: 'Reduce motion: on', run: () => { save({ motion: 'reduced' }); ui.status('Reduced motion on: no animations.'); } });
   def({ id: 'settings.motion.normal', label: 'Reduce motion: off', run: () => { save({ motion: 'normal' }); ui.status('Reduced motion off.'); } });
+  def({ id: 'settings.showHelp.on', label: '? buttons: show', run: () => { save({ showHelp: true }); ui.status('The ? buttons are shown. Press one to learn what a thing is.'); } });
+  def({ id: 'settings.showHelp.off', label: '? buttons: hide', run: () => { save({ showHelp: false }); ui.status('The ? buttons are hidden. Settings > Appearance shows them again.'); } });
 
   // ---- feedback ---------------------------------------------------------------------------
   def({ id: 'settings.earcons.on', label: 'App sounds: on', run: () => { save({ earcons: true }); play?.('ok', { force: true }); ui.status('App sounds on.'); } });
@@ -341,7 +343,8 @@ async function runShotHook(el, ctx, shot) {
   const sections = [...el.querySelectorAll('.section')];
   const confirmYes = async () => { await wait(1000); const b = document.querySelector('.modal .btn.danger'); log('confirm:', document.querySelector('.modal h3')?.textContent); b?.click(); };
   if (/audit/.test(shot)) {
-    const small = [...el.querySelectorAll('button')].filter(b => b.offsetParent && !b.classList.contains('chip') && (b.offsetHeight < 64 || b.offsetWidth < 64));
+    // The ? buttons (help.js) are 44px by design: a small extra beside a heading, not a control of the screen.
+    const small = [...el.querySelectorAll('button')].filter(b => b.offsetParent && !b.classList.contains('chip') && !b.classList.contains('help-q') && (b.offsetHeight < 64 || b.offsetWidth < 64));
     log('buttons under 64px:', small.length, small.slice(0, 6).map(b => `${b.textContent.trim()} ${b.offsetWidth}x${b.offsetHeight}`).join(' | '));
     log('horizontal overflow:', main.scrollWidth > main.clientWidth, main.scrollWidth, main.clientWidth);
     log('library text:', sections.at(-1)?.innerText.replace(/\s+/g, ' ').slice(0, 300));
@@ -394,7 +397,7 @@ export default {
       options: [{ label: 'On', value: true }, { label: 'Off', value: false }],
       onChange: v => run(`settings.${key}.${v ? 'on' : 'off'}`) });
 
-    el.append(h('h1', { class: 'h1' }, 'Settings'),
+    el.append(h('h1', { class: 'h1' }, 'Settings', ui.help('settings.screen')),
       h('p', { class: 'sub' }, 'Changes save right away. Every control here is also an action you can give a key below.'));
 
     // ---- appearance ----
@@ -404,12 +407,15 @@ export default {
       options: [{ label: 'Normal', value: 'normal' }, { label: 'High contrast', value: 'high' }], onChange: v => run(`settings.contrast.${v}`) });
     const motion = ui.chips({ label: 'Motion', value: S().motion,
       options: [{ label: 'Normal', value: 'normal' }, { label: 'Reduced', value: 'reduced' }], onChange: v => run(`settings.motion.${v}`) });
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Appearance'), h('div', { class: 'card set-card' },
+    const showHelp = ui.chips({ label: '? buttons', value: S().showHelp !== false,
+      options: [{ label: 'Show', value: true }, { label: 'Hide', value: false }], onChange: v => run(`settings.showHelp.${v ? 'on' : 'off'}`) });
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Appearance', ui.help('settings.appearance')), h('div', { class: 'card set-card' },
       // The web version (docs/WEB.md): a page cannot set the browser's zoom, so the browser's own keys do it.
       ctx.flags?.web ? row('Screen size', 'Hold Ctrl and press + to make everything bigger, or − to make it smaller. Ctrl and 0 puts it back.', h('span', {}, ''))
         : row('Screen size', 'Makes everything bigger, buttons too. 100% to 250%.', size.el),
       row('Contrast', 'High contrast uses pure black and white with bright highlights.', contrast.el),
-      row('Motion', 'Reduced turns off animations and fades.', motion.el))));
+      row('Motion', 'Reduced turns off animations and fades.', motion.el),
+      row('? buttons', 'A ? beside a heading explains what it is. Hide them once you know your way around.', showHelp.el))));
 
     // ---- feedback ----
     const earcons = onOff('earcons', 'App sounds');
@@ -419,7 +425,7 @@ export default {
     const names = ctx.engines.earcons?.names || [];
     const labels = ctx.engines.earcons?.labels || {};
     const hear = h('div', { class: 'row' }, ...names.map(n => ui.actionButton('earcons.preview', { label: `Hear: ${labels[n] || n}`, args: { name: n }, showKey: false, title: `Play the “${labels[n] || n}” sound` })));
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Feedback'), h('div', { class: 'card set-card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Feedback', ui.help('settings.feedback')), h('div', { class: 'card set-card' },
       row('App sounds', 'Short quiet tones: done, refused, recording starts, loop closed, battery low, count-in.', earcons.el),
       row('Hear each sound', 'These play even when app sounds are off.', hear),
       row('Speak warnings and errors', 'Reads problems out loud with the Windows voice.', speak.el),
@@ -456,10 +462,10 @@ export default {
     const nextBtn = ui.actionButton('settings.keys.nextPage', { label: 'Next page ▶' });
     const kmTable = h('table', { class: 'data km-table', 'aria-label': 'Keyboard map' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Action'), h('th', {}, 'Key'), h('th', {}, h('span', { class: 'sr-only' }, 'Change key')), h('th', {}, h('span', { class: 'sr-only' }, 'Remove key')))), tbody);
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Input'), h('div', { class: 'card set-card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Input', ui.help('settings.input')), h('div', { class: 'card set-card' },
       row('Repeat-press guard', 'Ignores a second press of the same control that comes faster than this. Helps with auto-clickers and shaky presses. 0 turns it off.', burst.el)),
     h('div', { class: 'card', style: { marginTop: '14px' } },
-      h('h3', { style: { margin: '0 0 6px', font: '600 18px var(--font-display)' } }, 'Keyboard map'),
+      h('h3', { style: { margin: '0 0 6px', font: '600 18px var(--font-display)' } }, 'Keyboard map', ui.help('settings.keymap')),
       h('p', { class: 'set-note', style: { margin: '0 0 12px' } }, 'Pick a group, then press Change and the new key. F6 to F12, Home, End and Page Down stay free for your automation tools. Alt+0 to Alt+9 always switch screens and Esc cancels. Actions that ask before they run (like erasing) are click-only.'),
       groupChips.el, h('div', { style: { height: '12px' } }), kmTable,
       h('div', { class: 'km-pager' }, prevBtn, pageInfo, nextBtn),
@@ -479,7 +485,7 @@ export default {
       onChange: v => chooseDev('haptics', v, `orba.haptics.${v ? 'on' : 'off'}`, 'Haptics') });
     const midiHint = h('small', {});
     const devNote = h('p', { class: 'set-note' });
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Orba device settings (Advanced)'), h('div', { class: 'card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Orba device settings (Advanced)', ui.help('settings.device')), h('div', { class: 'card' },
       h('div', { class: 'set-warn', role: 'note' }, h('b', {}, 'These are saved on the Orba itself. '),
         'They stay changed after you unplug or turn off the Orba, and they change how it behaves with other apps too. Each change asks first. To undo one, pick the old setting here: U does not undo these.'),
       h('div', { class: 'set-card', style: { padding: 0 } },
@@ -494,7 +500,7 @@ export default {
     const diffTable = h('table', { class: 'data', 'aria-label': 'Settings that differ from the original' },
       h('thead', {}, h('tr', {}, h('th', {}, 'Setting'), h('th', {}, 'Original'), h('th', {}, 'Now'), h('th', {}, 'Restored by the button?'))), diffBody);
     const diffEmpty = h('div', { class: 'empty' }, 'Everything matches the original settings.');
-    el.append(h('div', { class: 'section' }, h('h2', {}, 'Safety'), h('div', { class: 'card' },
+    el.append(h('div', { class: 'section' }, h('h2', {}, 'Safety', ui.help('settings.safety')), h('div', { class: 'card' },
       baseInfo, diffTable, diffEmpty,
       h('div', { class: 'row', style: { marginTop: '14px' } }, ui.actionButton('safety.restoreBaseline', { label: 'Restore the Orba’s original settings…', cls: 'danger' })))));
 
@@ -504,7 +510,7 @@ export default {
     if (actions.get('vault.create')) libBtns.append(ui.actionButton('vault.create', { label: 'Make a safe copy of the sound library (the factory sounds and your own)' }));
     if (actions.get('vault.open')) libBtns.append(ui.actionButton('vault.open', { label: 'Open the safe copies folder' }));
     libBtns.append(ui.actionButton('capture.openFolder', { label: 'Open captures folder' }));
-    if (!ctx.flags?.web) el.append(h('div', { class: 'section' }, h('h2', {}, 'Library'), h('div', { class: 'card' },
+    if (!ctx.flags?.web) el.append(h('div', { class: 'section' }, h('h2', {}, 'Library', ui.help('settings.library')), h('div', { class: 'card' },
       libBox,
       actions.get('vault.create') ? h('p', { class: 'set-note' }, 'Artiphon is gone, so the library on this PC may be the last copy. The safe copy goes to Documents › Orba 2 Studio › Library Vault and is checked file by file. The original files are only read, never changed. If some of your files are online-only in OneDrive, the app tells you how to include them.') : null,
       libBtns)));
@@ -515,13 +521,13 @@ export default {
     for (const id of ocIds) if (actions.get(id)) ocBtns.append(ui.actionButton(id));
     const hkNote = h('p', { class: 'set-note', 'aria-live': 'polite' });
     const cmdBox = h('code', { class: 'oc-cmd' });
-    if (!ctx.flags?.web) el.append(h('div', { class: 'section' }, h('h2', {}, 'Outside control'), h('div', { class: 'card' },
+    if (!ctx.flags?.web) el.append(h('div', { class: 'section' }, h('h2', {}, 'Outside control', ui.help('settings.outside')), h('div', { class: 'card' },
       h('p', { class: 'set-note', style: { marginTop: 0 } }, 'Run the looper without this window in front: the Looper Remote (a small always-on-top window with big buttons), desktop shortcuts, global hotkeys, and a command for auto-run tools. Anything that could erase or change an Orba device setting only works from this window.'),
       ocBtns.childElementCount ? ocBtns : h('div', { class: 'empty' }, 'Outside control is not available in this run.'),
       h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Global hotkeys'),
       h('p', { class: 'set-note' }, 'Global hotkeys are off until you turn them on. When they are on, they work even while another program is in front. They only use F13 to F24 or Ctrl+Alt+letter, so they never clash with F6 to F12, Home, End or Page Down.'),
       hkNote,
-      h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Command for auto-run tools'),
+      h('h3', { style: { margin: '18px 0 0', font: '600 18px var(--font-display)' } }, 'Command for auto-run tools', ui.help('settings.command')),
       h('p', { class: 'set-note' }, 'This line sends one action to the running app. Put any action name from the keyboard map (the grey name under each action) in place of looper.recordToggle. Actions that ask first, like erasing, are refused from outside.'),
       cmdBox)));
 
@@ -636,6 +642,7 @@ export default {
       size.set(Math.round((st.uiScale || 1) * 100));
       contrast.set(st.contrast);
       motion.set(st.motion);
+      showHelp.set(st.showHelp !== false);
       earcons.set(st.earcons !== false);
       speak.set(!!st.speak);
       speakAll.set(!!st.speakAll);

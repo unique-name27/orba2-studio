@@ -456,7 +456,7 @@ function mountGrid(el, ctx) {
     const { ui, store, actions } = ctx;
     const { h, clear } = ui;
     const lib = ctx.engines.library;
-    if (!lib?.browse) { el.append(h('h1', { class: 'h1' }, 'Sounds'), h('div', { class: 'empty' }, 'The sound library did not start. See Diagnostics.')); return; }
+    if (!lib?.browse) { el.append(h('h1', { class: 'h1' }, 'Sounds', ui.help('sounds.screen')), h('div', { class: 'empty' }, 'The sound library did not start. See Diagnostics.')); return; }
     if (!document.getElementById(STYLE_ID)) document.head.append(h('style', { id: STYLE_ID }, CSS));
     const run = (id, args = {}) => actions.run(id, args, { source: 'click' });
     const A = () => store.get().addSound || {};
@@ -478,7 +478,7 @@ function mountGrid(el, ctx) {
     // own too). It opens My sounds, where the listing runs.
     const listBtn = button('sounds.listOrba', { label: LIST_ORBA_LABEL, cls: 'snd-list' });
     listBtn.dataset.g = 'list';
-    root.append(h('div', { class: 'snd-head', 'data-g': 'head' }, h('h1', { class: 'h1' }, 'Sounds'), libLine, listBtn));
+    root.append(h('div', { class: 'snd-head', 'data-g': 'head' }, h('h1', { class: 'h1' }, 'Sounds', ui.help('sounds.screen')), libLine, listBtn));
 
     // ---- row 1: part tabs + search ----
     const tabs = ui.chips({ label: 'Part', value: lib.browse().part, options: lib.TAB_PARTS.map(p => ({ label: PART_NAMES[p], value: p })),
@@ -574,7 +574,7 @@ function mountGrid(el, ctx) {
     // as a Connect sound it is Open in My sounds (Q3).
     const loadLabel = h('span', {}, 'Load');
     const loadBtn = h('button', { class: 'btn primary snd-load', 'data-g': 'load', type: 'button' }, loadLabel);
-    root.append(h('div', { class: 'snd-bar', 'data-g': 'row2' }, h('div', { class: 'snd-filters', 'data-g': 'filters', role: 'group', 'aria-label': 'Filters' }, fOrba, fFav), tagStrip, loadBtn));
+    root.append(h('div', { class: 'snd-bar', 'data-g': 'row2' }, h('div', { class: 'snd-filters', 'data-g': 'filters', role: 'group', 'aria-label': 'Filters' }, fOrba, fFav), ui.help('sounds.filters'), tagStrip, loadBtn));
 
     // ---- pager + grid ----
     // The page info: line 1 the page, line 2 why Load is hidden or the last load (P3 fix W: in words that fit the
@@ -638,11 +638,11 @@ function mountGrid(el, ctx) {
     const gNote = h('p', { class: 'snd-small' }, '');
     // Preview stays in its row and is hidden when it cannot run; .snd-why under the row says why (C1).
     const detail = h('aside', { class: 'card snd-detail', 'data-g': 'detail', 'aria-label': 'Chosen sound' },
-      h('div', { class: 'snd-dtop' }, h('div', { class: 'snd-dcover' }, dArt, dImg), h('div', {}, dName, dMeta, dBadge, dAka)),
+      h('div', { class: 'snd-dtop' }, h('div', { class: 'snd-dcover' }, dArt, dImg), h('div', {}, dName, dMeta, dBadge, ui.help('sounds.badge'), dAka)),
       h('div', { class: 'snd-drow' }, favBtn, previewBtn), why,
       dDesc,
-      h('h3', {}, 'How to play it'), gList, gNote,
-      h('h3', {}, 'Preview after loading'),
+      h('h3', {}, 'How to play it', ui.help('sounds.gestures')), gList, gNote,
+      h('h3', {}, 'Preview after loading', ui.help('sounds.preview')),
       auditionChips.el,
       h('p', { class: 'snd-small' }, 'When on, the Orba plays a short 2-second phrase after you load a sound, and ▶ Preview plays it again. It stops as soon as you play the Orba. Not tested on a real Orba yet.'));
     const detailEmpty = h('div', { class: 'empty', hidden: true }, 'No sound chosen.');

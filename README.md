@@ -60,6 +60,8 @@ Nothing touches a real Orba in this mode.
 
 There are thirteen screens. Each one's key is shown next to its name. **Alt+1** to **Alt+9** open the first nine screens, as they did in version 0.10, and **Alt+0** opens Pads.
 
+A square **?** sits beside each screen's title and most headings. Press it to read what that thing is and what it is for, in a few plain sentences; **Esc** or a press anywhere else closes the note. The **?** at the top left explains the window itself. Once you know your way around, **Settings > Appearance > ? buttons: Hide** hides them all.
+
 | Screen | Key | What it does |
 | --- | --- | --- |
 | Play | F1 | The four parts, the key and all 11 scales, tempo, quantize, metronome and the looper. Lead plays 5 notes of a scale, like the Orba's own Lead; choose **Lead: all 7 notes** to hear modes such as Dorian on Lead too. It also shows what each pad plays in the key and scale |
