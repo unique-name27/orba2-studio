@@ -19,7 +19,7 @@ const setup = device => {
 test('a part press with Control off says why in plain words, not "not available right now"', async () => {
   const { actions, said } = setup({ status: 'ready', mode: 'observe', modeReason: REPLIES_FAILED });
   assert.equal(await actions.run('part.chord'), false);
-  assert.equal(said.at(-1)[0], `Chord part can’t change your Orba right now: Control is off, so the app can only watch it. ${REPLIES_FAILED}`);
+  assert.equal(said.at(-1)[0], `Chord part can’t change your Orba right now: Orba Control is disabled, so the app can only watch it. ${REPLIES_FAILED}`);
   // An action that would stay off with Control on keeps the plain line.
   await actions.run('other');
   assert.equal(said.at(-1)[0], 'Other is not available right now.');

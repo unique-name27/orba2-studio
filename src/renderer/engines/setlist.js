@@ -250,7 +250,7 @@ export default {
     const whyNot = s => {
       if (!has(s)) return EMPTY;
       if (s.device?.status !== 'ready') return 'Connect your Orba 2 to apply scenes.';
-      if (s.device.mode !== 'control') return `Read-only mode: ${s.device.modeReason || 'control is paused'}.`;
+      if (s.device.mode !== 'control') return `Orba Control disabled: ${s.device.modeReason || 'control is paused'}.`;
       if (!idle(s)) return BUSY;
       return null;
     };

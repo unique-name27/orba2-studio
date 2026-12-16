@@ -237,7 +237,7 @@ test('speed trainer in the engine: writes the tempo register without journal ent
   r.clock.advance(60000); await flush();
   assert.equal(r.device.sets.length, n, 'nothing more after Stop');
   r.device.mode = 'observe';
-  await assert.rejects(r.eng.speedStart(), /Control on/);
+  await assert.rejects(r.eng.speedStart(), /Orba Control enabled/);
 });
 
 test('speed trainer: losing the Orba stops it and says the tempo was not put back', async () => {

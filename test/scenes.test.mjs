@@ -262,7 +262,7 @@ test('the set list actions: S / Shift+S keys, refused without control, open to t
   assert.notEqual(next.external, false, 'Next in set list may be pressed from the Remote');
   assert.ok(!next.danger);
   assert.equal(await t.actions.run('scenes.setlistNext', {}, { source: 'remote' }), false);
-  assert.match(t.last(), /Read-only mode: a test/);
+  assert.match(t.last(), /Orba Control disabled: a test/);
   assert.deepEqual(t.sc.recalls, []);
 
   t.store.set({ device: { status: 'ready', mode: 'control' } });

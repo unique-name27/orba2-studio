@@ -24,7 +24,7 @@ export const NOT_LISTED_SHORT = 'Not checked on your Orba yet.';
 export const LIB_BUSY = 'Wait until the current job on the Orba finishes.';
 const sentenceOf = s => { const t = String(s ?? '').trim().replace(/[.\s]+$/, ''); return t ? `${t}.` : ''; };
 /** The first sentence of the no-control reason (line 2 shows it alone only when no short reason fits, P3 fixes 2 L2). */
-export const CONTROL_ON = 'Sounds can be loaded when Control is on.';
+export const CONTROL_ON = 'Sounds can be loaded when Orba Control is enabled.';
 /** No control: the Orba's own reason for read-only (the device's mode reason, for example after a stop), as one sentence. */
 export const controlWhy = why => `${CONTROL_ON} ${sentenceOf(why) || 'Waiting for the Orba.'}`;
 /** The chosen sound is the one its part plays now: loading it again is not offered. */
@@ -199,7 +199,7 @@ export const FIT_NAMES = Object.freeze(['W'.repeat(NAME_MAX), `${'W'.repeat(13)}
  * a template's start is enough), each in short plain words for line 2, after
  * "Control is off.". The full reason stays in the cell's title, in what I says and on the status line.
  */
-export const CONTROL_OFF = 'Control is off.';
+export const CONTROL_OFF = 'Control disabled.';   // short: the grid's line 2 is narrow (the mode box says Orba Control Disabled)
 export const CONTROL_OFF_WORDS = Object.freeze([
   ['Waiting for the safety baseline', 'Waiting for the safety baseline.'],
   ['The saved safety baseline could not be read', 'The safety baseline could not be read.'],
@@ -208,7 +208,7 @@ export const CONTROL_OFF_WORDS = Object.freeze([
   ['Settings changed while the safety baseline was read', 'Settings changed. Trying again.'],
   ['The safety baseline could not be saved', 'The safety baseline could not be saved.'],
   [TRANSFER_STOPPED, 'A sound transfer stopped early.'],
-  [NO_ANSWER_AFTER_TRANSFER, 'The Orba did not answer after a transfer.'],
+  [NO_ANSWER_AFTER_TRANSFER, 'No answer after a transfer.'],
   ['Several replies from the Orba failed', 'Replies from the Orba failed.'],
   // core/device.js's _read: `The Orba answered ${label} with an unexpected reply. …` (any register's label).
   ['The Orba answered', 'The Orba gave an unexpected reply.'],

@@ -22,5 +22,5 @@ export function controlOffReason({ status, mode, modeReason, held } = {}) {
 export function controlRefusal(label, dev = {}) {
   if (dev.status !== 'ready') return `${label}: connect your Orba first.`;
   if (dev.mode === 'control') return null;
-  return `${label} can’t change your Orba right now: Control is off, so the app can only watch it. ${controlOffReason(dev)}`;
+  return `${label} can’t change your Orba right now: Orba Control is disabled, so the app can only watch it. ${controlOffReason(dev)}`;
 }

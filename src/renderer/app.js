@@ -214,7 +214,7 @@ def({ id: 'device.resumeControl', label: 'Try again', group: 'Orba', noKey: true
   run: async () => {
     const ok = await device.resumeControl();
     pushDevice();
-    ui.status(ok ? 'Control is back on: the app can change your Orba again.' : 'Your Orba still did not answer every time. Check the cable, or unplug the Orba and plug it in again.', ok ? 'info' : 'warn');
+    ui.status(ok ? 'Orba Control Enabled: the app can change your Orba again.' : 'Your Orba still did not answer every time. Check the cable, or unplug the Orba and plug it in again.', ok ? 'info' : 'warn');
   } });
 
 for (const p of PARTS_UI) {
@@ -400,7 +400,7 @@ const symLabel = (sym, word) => [h('span', { class: 'sym', 'aria-hidden': 'true'
 // The mode box's parts are made once (paintChrome only changes their text), so a press on Try again is never lost.
 const modeLabel = h('b', {}, '');
 const modeWhy = h('span', { class: 'why' }, '');
-const resumeBtn = ui.actionButton('device.resumeControl', { label: 'Try again (turn Control back on)', cls: 'resume', showKey: false });
+const resumeBtn = ui.actionButton('device.resumeControl', { label: 'Try again (enable Orba Control)', cls: 'resume', showKey: false });
 resumeBtn.hidden = true;
 const recBtn = ui.actionButton('looper.recordToggle', { label: symLabel('●', 'Record'), cls: 'rec' });
 recBtn.setAttribute('aria-label', 'Record / overdub');
@@ -437,12 +437,12 @@ function paintChrome(s) {
   // Plain words (feedback 2026-12-16): Control on = the app can change the Orba; Control off = it only watches.
   const why = d.mode === 'control' ? CONTROL_ON_WHY : held ? held : controlOffReason({ ...d, held });
   // The full text: short windows show the box on one line and cut it (look.css).
-  mode.title = d.mode === 'control' ? `Control on. ${why}` : held ? `Busy: ${why}` : `Control off: the app can only watch your Orba. ${why}`;
+  mode.title = d.mode === 'control' ? `Orba Control Enabled. ${why}` : held ? `Busy: ${why}` : `Orba Control Disabled: the app can only watch your Orba. ${why}`;
   mode.classList.toggle('ctl', d.mode === 'control');
   // Try again is made once and only shown or hidden: a button made again on every paint can lose a click.
   resumeBtn.hidden = !device.canResume;
   if (!modeLabel.isConnected) clear(mode).append(modeLabel, modeWhy);
-  modeLabel.textContent = d.mode === 'control' ? 'Control on' : held ? 'Busy:' : 'Control off';
+  modeLabel.textContent = d.mode === 'control' ? 'Orba Control Enabled' : held ? 'Busy:' : 'Orba Control Disabled';
   modeWhy.textContent = why;
   for (const [p, b] of partBtns) b.classList.toggle('on', ok && PART_KEYS[ds.activePart] === p.key);
   const ts = ds.transportState ?? 0;

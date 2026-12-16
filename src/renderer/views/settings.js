@@ -647,7 +647,7 @@ export default {
       const can = d.status === 'ready' && d.mode === 'control';
       // aria-disabled, not disabled, so focus never jumps; a click then gets a clear refusal.
       for (const c of [midi, bend, haptics]) for (const b of c.el.querySelectorAll('button')) b.setAttribute('aria-disabled', String(!can));
-      devNote.textContent = can ? '' : d.status !== 'ready' ? 'Connect the Orba to see and change these.' : `Read-only right now: ${d.modeReason || 'control is paused'}.`;
+      devNote.textContent = can ? '' : d.status !== 'ready' ? 'Connect the Orba to see and change these.' : `Orba Control disabled right now: ${d.modeReason || 'control is paused'}.`;
       paintSafety();
       paintLibrary(s.library);
       if (!changed || changed.has('settings')) paintKeys();   // not on every device poll

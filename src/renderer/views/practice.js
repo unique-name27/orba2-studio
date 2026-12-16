@@ -159,7 +159,7 @@ export default {
             + `Stop puts back the tempo you had before Start${tempo ? ` (now ${tempo} BPM)` : ''}.`;
           const problem = speedProblem(c);
           if (problem) return { main: null, why: problem };
-          if (!eng.control()) return { main: null, why: `The speed trainer changes your Orba’s tempo, so it needs Control on (the app able to change your Orba). ${controlOffReason({ ...(s.device || {}), held: ctx.device?.held })}` };
+          if (!eng.control()) return { main: null, why: `The speed trainer changes your Orba’s tempo, so it needs Orba Control enabled. ${controlOffReason({ ...(s.device || {}), held: ctx.device?.held })}` };
           return { main: { label: `Start at ${c.start} BPM`, id: 'practice.speedStart' }, why: '' };
         },
       };
