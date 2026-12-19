@@ -1,7 +1,7 @@
 // Play screen: the four parts, key + all 11 scales, tempo, quantize, metronome and the looper.
 import { PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
 import { rootOf } from '../../core/scales.js';
-import { LEAD_NOTE, LEAD_CHOICES } from '../leadwords.js';
+import { LEAD_NOTE, LEAD_CHOICES, PART_SCALE_KINDS, PART_SCALE_TITLE, PART_SCALE_NOTE, partScaleKind } from '../leadwords.js';
 import { PARTS_UI, setActionDisabled } from '../ui.js';
 // --- practice ---
 import { padNamesBlock } from '../padnames.js';
@@ -49,9 +49,20 @@ export default {
     const padNamesUi = padNamesBlock(ctx);
     offs.push(padNamesUi.off);
     // --- end practice ---
+    // Firmware 1.3 and later (partScale.set): each part's own scale on the Orba. Hidden, not greyed, on older firmware.
+    const fwRows = {};
+    const fwGrid = h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(0, 120px) minmax(0, 1fr)' } });
+    for (const p of PARTS_UI.filter(x => x.key !== 'drum')) {
+      const c = ui.chips({ label: `${p.name} scale on the Orba`, options: PART_SCALE_KINDS, value: partScaleKind(st()[`partScale.${p.key}`]),
+        onChange: kind => actions.run('partScale.set', { part: p.key, kind }, { source: 'click' }) });
+      fwRows[p.key] = c;
+      fwGrid.append(h('div', { class: `tname part-${p.key}`, style: { alignSelf: 'center', fontWeight: 600, color: `var(--${p.key})` } }, p.name), c.el);
+    }
+    const fwBox = h('div', { style: { margin: '16px 0 0' } }, h('h3', { style: { margin: '0 0 8px' } }, PART_SCALE_TITLE), fwGrid,
+      h('p', { class: 'sub', style: { margin: '8px 0 0' } }, PART_SCALE_NOTE));
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Key and scale', ui.help('play.key')),
       h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '12px' } }), leadChips.el, padNamesUi.el,
-        h('p', { class: 'sub', style: { margin: '12px 0 0' } }, LEAD_NOTE),
+        h('p', { class: 'sub', style: { margin: '12px 0 0' } }, LEAD_NOTE), fwBox,
         h('p', { class: 'sub', style: { margin: '8px 0 0' } }, 'Keys: K / Shift+K change the key, L / Shift+L change the scale.'))));
 
     // ---- tempo + timing ----
@@ -100,6 +111,9 @@ export default {
       keyChips.set(rootOf(ds.key));
       scaleChips.set(ds.scale);
       leadChips.set(leadAllNow());
+      const fwOn = ['lead', 'chord', 'bass'].some(k => device.supports?.(`partScale.${k}`));
+      fwBox.hidden = !fwOn;
+      if (fwOn) for (const [k, c] of Object.entries(fwRows)) c.set(partScaleKind(ds[`partScale.${k}`]));
       metro.set(ds.metronome);
       if (ds.tempo) tempo.set(Math.round(ds.tempo / 100));
       for (const b of el.querySelectorAll('button[data-action]')) setActionDisabled(b, !actions.isEnabled(b.dataset.action));

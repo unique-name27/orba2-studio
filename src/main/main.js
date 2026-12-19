@@ -33,8 +33,11 @@ const FLAGS = {
   screenshot: flag('screenshot'),      // output PNG path
   view: flag('view'),                  // initial view for screenshots
   wait: Number(flag('wait') || 2500),
+  scroll: Math.max(0, Math.min(20000, Math.floor(Number(flag('scroll')) || 0))),   // with --screenshot: scroll the screen down this many px first
   mock: !!flag('mock'),                // simulated Orba, for UI work without hardware
   mockLayout: flag('mock') === 'single' ? 'single' : 'multi',   // --mock=single: firmware 1.1.17+ (one shared port)
+  // --mock-firmware=1.3.1: the version the simulated Orba reports (GET 01@0001); default 1.1.17 (single) or 1.0.8 (multi).
+  mockFirmware: /^\d{1,2}\.\d{1,2}\.\d{1,2}$/.test(String(flag('mock-firmware') ?? '')) ? String(flag('mock-firmware')).split('.').map(Number) : null,
   theme: /^[a-z0-9-]{1,32}$/.test(String(flag('theme') || '')) ? flag('theme') : null,   // --theme=<name>: src/renderer/themes/<name>.css over styles.css
   real: !!flag('real'),                // with --screenshot: use the real Orba instead of the simulated one
   width: Number(flag('width') || 1360),
@@ -354,6 +357,8 @@ function createWindow() {
   if (FLAGS.screenshot) {
     win.webContents.once('did-finish-load', () => {
       setTimeout(async () => {
+        // Every area that scrolls (the screen's own scroller is not always the same element).
+        if (FLAGS.scroll) { try { await win.webContents.executeJavaScript(`for (const e of document.querySelectorAll('*')) if (e.scrollHeight > e.clientHeight + 8 && /auto|scroll/.test(getComputedStyle(e).overflowY)) e.scrollTop = ${FLAGS.scroll}; document.querySelector('#main')?.scrollTop`).then(v => process.stdout.write(`scrolled #main to ${v}\n`)); win.webContents.invalidate(); await new Promise(r => setTimeout(r, 1200)); } catch { /* screenshot anyway */ } }
         const img = await win.webContents.capturePage();
         await fsp.mkdir(path.dirname(path.resolve(FLAGS.screenshot)), { recursive: true });
         await fsp.writeFile(path.resolve(FLAGS.screenshot), img.toPNG());

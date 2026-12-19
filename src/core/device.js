@@ -1,5 +1,5 @@
 // OrbaDevice: the single, safety-checked path to an Orba 2 (see docs/ARCHITECTURE.md).
-import { REGISTERS, REG, decodeValue, encodeValue, TRANSPORT, TRANSPORT_ACTIONS, SELECT, SELECT_COMMIT, PAD_TABLES, SCALE_COMMIT, PART_KEYS } from './registers.js';
+import { REGISTERS, REG, decodeValue, encodeValue, TRANSPORT, TRANSPORT_ACTIONS, SELECT, SELECT_COMMIT, PAD_TABLES, SCALE_COMMIT, PART_KEYS, SYSTEM_INFO, decodeFirmware, firmwareAtLeast } from './registers.js';
 import { filenameBytes } from './vendor/orba-protocol.js';
 import { Emitter, OrbaTransport } from './transport.js';
 import { padTable, isValidPadTable, keyRegisterValue, PAD_TABLE_ADDR } from './scales.js';
@@ -84,6 +84,7 @@ export class OrbaDevice extends Emitter {
     this._reconnectPending = false;   // a 'connected' came while held: handled after the hold
     this._transferStopReason = null;  // the read-only reason after a stopped transfer (Check the Orba clears it)
     this.state = {};
+    this.firmware = null;        // { major, minor, patch, text } from GET 01@0001 at connect, or null (_readFirmware)
     this.status = 'searching';   // searching | connecting | ready | error
     this.mode = 'observe';       // observe (read-only) | control
     this.modeReason = BASELINE_WAIT;
@@ -97,7 +98,7 @@ export class OrbaDevice extends Emitter {
     this._crcWindow = [];
     this._pollPausedUntil = 0;
     this.t.on('connected', () => this._onConnected());
-    this.t.on('disconnected', () => this._setStatus('searching'));
+    this.t.on('disconnected', () => { this._forgetFirmware(); this._setStatus('searching'); });
     this.t.on('midi', (d, ts) => this._onMidi(d, ts));
   }
 
@@ -134,12 +135,18 @@ export class OrbaDevice extends Emitter {
 
   async _onConnected() {
     // A port change during a file transfer: nothing is read now; the release runs this afterwards.
+    // The ports changed, so this may be another Orba: its version is unknown until read again, and until then
+    // nothing gated on a version is read or written (the release read after a hold included).
+    this._forgetFirmware();
     if (this._hold) { this._reconnectPending = true; return; }
     this._reconnectPending = false;
     const seq = ++this._connSeq;
     this._setStatus('connecting');
     try {
+      await this._readFirmware();   // first: registers gated on a firmware version (minFirmware) depend on it
+      if (seq !== this._connSeq) return;   // a newer connect took over (its read swallows 'port changed')
       await this._readAll();
+      if (seq !== this._connSeq) return;   // the same, should the reads finish first
       this._setStatus('ready');
       await this.ensureBaseline();
       if (seq === this._connSeq && this.status === 'ready') this._startPolling();
@@ -460,6 +467,7 @@ export class OrbaDevice extends Emitter {
   async _read(id) {
     const r = REG[id];
     if (!r) throw new Error(`unknown register ${id}`);
+    if (!this.supports(id)) throw new Error(`${r.label} needs newer firmware on the Orba, so it is not read.`);
     // Held: only the release's own reads (calls that started before the hold finish while it drains).
     if (this._hold && !this._hold.draining && !this._hold.releasing) throw busy(this._hold.reason);
     const reply = await this._request([GET, r.domain, ...u16(r.addr)]);
@@ -471,9 +479,38 @@ export class OrbaDevice extends Emitter {
     if (this.state[id] !== v) { this.state[id] = v; this.emit('change', id, v); }
     return v;
   }
+  /**
+   * The main firmware version (registers.js SYSTEM_INFO): Connect sends this read to every Orba while it detects it.
+   * Any other answer, or none, leaves it unknown (null), which counts as older than every minFirmware, so nothing gated
+   * on a version is ever read or written. Kept as state.firmware ('1.3.1' or null) for the screens.
+   */
+  async _readFirmware() {
+    let fw = null;
+    try {
+      const reply = await this._request([GET, SYSTEM_INFO.domain, ...u16(SYSTEM_INFO.addr)]);
+      if (reply?.[0] === GET && reply[1] === SYSTEM_INFO.domain && ((reply[2] << 8) | reply[3]) === SYSTEM_INFO.addr) fw = decodeFirmware(reply.slice(4));
+    } catch { fw = null; }
+    this._setFirmware(fw);
+    return fw;
+  }
+  _forgetFirmware() { this._setFirmware(null); }
+  /** Sets the version, and drops values of registers this Orba is not known to have (read from an earlier Orba). */
+  _setFirmware(fw) {
+    this.firmware = fw;
+    const text = fw?.text ?? null;
+    if (this.state.firmware !== text) { this.state.firmware = text; this.emit('change', 'firmware', text); }
+    for (const r of REGISTERS) {
+      if (r.minFirmware && !this.supports(r.id) && r.id in this.state) { delete this.state[r.id]; this.emit('change', r.id, null); }
+    }
+  }
+  /** False for a register gated on a firmware version (minFirmware) this Orba is not known to have. */
+  supports(id) {
+    const r = REG[id];
+    return !!r && (!r.minFirmware || firmwareAtLeast(this.firmware, r.minFirmware));
+  }
   readAll() { return this._op(() => this._readAll()); }
   async _readAll() {
-    for (const r of REGISTERS) await this._read(r.id);
+    for (const r of REGISTERS) if (this.supports(r.id)) await this._read(r.id);
     this.emit('synced', { ...this.state });
     return { ...this.state };
   }
@@ -505,6 +542,7 @@ export class OrbaDevice extends Emitter {
     this._assertControl(id);
     const r = REG[id];
     if (!r) throw new Error(`unknown register ${id}`);
+    if (!this.supports(id)) throw new Error(`${r.label} needs firmware 1.3 or later on the Orba, so nothing was sent.`);
     const bytes = encodeValue(r, value);
     const before = this.state[id];
     const seq = (this._setSeq[id] = (this._setSeq[id] || 0) + 1);
@@ -551,7 +589,10 @@ export class OrbaDevice extends Emitter {
     if (e.newSound && !e.before) throw new Error(e.id === 'preset.drum' ? NEW_KIT_NO_UNDO : newSoundNoUndo(e.id.slice(7)));
     // A sound change whose earlier sound is not known cannot be put back. Drop the entry, so the
     // next undo reaches older changes, and report it as skipped (nothing was written).
-    if (e.id.startsWith('preset.') && !e.before) {
+    // A per-part scale (firmware 1.3) that cannot be put back: the Orba's own default (0, never written) was the
+    // earlier value, or this Orba is not known to have the setting (another Orba, or its version unknown).
+    const gated = REG[e.id]?.minFirmware && (!this.supports(e.id) || !REG[e.id].values.includes(e.before));
+    if ((e.id.startsWith('preset.') && !e.before) || gated) {
       this.journal.pop();
       this.emit('journal', null);
       return { ...e, skipped: true };

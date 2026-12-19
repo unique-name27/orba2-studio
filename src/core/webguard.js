@@ -2,16 +2,16 @@
 // session (device.holdForFiles refuses with noFiles, the first guard). This is the second guard, on the wire: every
 // SysEx request is checked against the documented registers in registers.js before it goes out, and anything else is
 // refused without being sent. Allowed:
-//   GET of every register in REGISTERS;
+//   GET of every register in REGISTERS, and the firmware version (SYSTEM_INFO, 01@0001);
 //   SET of the writable registers, the looper transport (07@0002), the pad tables and their commit, the sound select
 //   (03@0026-002a) and its commit (03@0022).
 // Refused: the file group (09), the bulk transfer registers, and every other address. No address here is new: all of
 // them come from registers.js.
-import { REGISTERS, TRANSPORT, PAD_TABLES, SCALE_COMMIT, SELECT, SELECT_COMMIT } from './registers.js';
+import { REGISTERS, TRANSPORT, PAD_TABLES, SCALE_COMMIT, SELECT, SELECT_COMMIT, SYSTEM_INFO } from './registers.js';
 
 const GET = 0x02, SET = 0x03;
 const key = (domain, addr) => `${domain}:${addr}`;
-const READS = new Set(REGISTERS.map(r => key(r.domain, r.addr)));
+const READS = new Set([...REGISTERS.map(r => key(r.domain, r.addr)), key(SYSTEM_INFO.domain, SYSTEM_INFO.addr)]);
 const WRITES = new Set([
   ...REGISTERS.filter(r => r.writable).map(r => key(r.domain, r.addr)),
   key(TRANSPORT.domain, TRANSPORT.addr),

@@ -107,6 +107,8 @@ export async function buildReport(ctx) {
   L.push('', '[Connection]');
   L.push(`Status: ${device.status}${device.lastError ? ` (last error: ${device.lastError})` : ''}`);
   L.push(`Mode: ${device.mode}${device.modeReason ? ` (${device.modeReason})` : ''}`);
+  // GET 01@0001 at connect (device.js _readFirmware); "not reported" when the Orba gave no version.
+  L.push(`Orba firmware: ${device.firmware?.text || (device.status === 'ready' ? 'not reported' : '—')}`);
   L.push(`Input port: ${ports?.input?.name || '—'}`, `Control port: ${ports?.control?.name || '—'}`);
   L.push(`Port layout: ${ports?.layout === 'single' ? 'one shared output (parts by channel)' : ports ? 'one output per part' : '—'}`);
   L.push(`Part outputs: ${PART_KEYS.map(k => `${PART_NAMES[k]} = ${ports?.parts?.[k]?.name || (ports?.parts?.[k] ? 'simulated' : 'missing')}${ports?.layout === 'single' ? ` ch${PART_CHANNELS[k]}` : ''}`).join(', ')}`);

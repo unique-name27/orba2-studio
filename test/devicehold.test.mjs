@@ -8,6 +8,10 @@ import { OrbaDevice, TRANSFER_STOPPED, NO_ANSWER_AFTER_TRANSFER, NEW_SOUND_NO_UN
 import { MockTransport, mockWav } from '../src/core/mock.js';
 import { FileSession } from '../src/core/files.js';
 import { REG, REGISTERS, PART_KEYS } from '../src/core/registers.js';
+// One full read on the simulated Orba (firmware 1.1.17 or 1.0.8): the registers gated on firmware 1.3 (minFirmware) are
+// never read. A (re)connect also reads the firmware version first (device.js _readFirmware, GET 01@0001).
+const READ_ALL = REGISTERS.filter(r => !r.minFirmware).length;
+const CONNECT_READS = READ_ALL + 1;
 
 const REASON = 'Sending a sound to the Orba';
 const CHECK = 'Checking the Orba';
@@ -180,7 +184,7 @@ test('release reads everything, restores control and polling, and is idempotent;
     await assert.rejects(dev.read('battery'), /The Orba is busy/);
     assert.deepEqual(await r1, { mode: 'control', modeReason: '' }, 'it resolves the mode afterwards');
     const gets = t.requests.slice(n);
-    assert.equal(gets.length, REGISTERS.length, 'one full read (spec R1)');
+    assert.equal(gets.length, READ_ALL, 'one full read (spec R1)');
     assert.ok(gets.every(p => p[0] === 0x02));
     assert.equal(dev.held, null);
     assert.equal(dev.mode, 'control');
@@ -287,7 +291,7 @@ test('release({ stopped }) keeps read-only with no reads; the health-check hold 
     await ro.getCounters();
     const m = t.requests.length;
     await c.release();
-    assert.equal(t.requests.slice(m).filter(p => p[0] === 0x02).length, REGISTERS.length, 'the R1 reads');
+    assert.equal(t.requests.slice(m).filter(p => p[0] === 0x02).length, READ_ALL, 'the R1 reads');
     assert.equal(dev.mode, 'control');
     assert.equal(dev._transferStopReason, null);
     assert.ok(dev._pollTimer);
@@ -349,7 +353,7 @@ test('a replug during the hold is read even when the transfer stopped: ready aga
     assert.equal(dev.status, 'ready', 'not left searching while the Orba is plugged in');
     assert.equal(dev._reconnectPending, false);
     const after = t.requests.slice(n);
-    assert.equal(after.filter(p => p[0] === 0x02).length, REGISTERS.length, 'only the reconnect read (a stop reads nothing of its own)');
+    assert.equal(after.filter(p => p[0] === 0x02).length, CONNECT_READS, 'only the reconnect read (a stop reads nothing of its own)');
     assert.equal(after.filter(p => p[0] !== 0x02).length, 0, 'nothing written');
     assert.ok(dev._pollTimer, 'polling as after any replug');
     assert.equal(t.sentToParts.length, 4 * 130, 'the panic pressed during the hold goes out');
@@ -445,7 +449,7 @@ test('a reconnect during the hold is read only after the release', async () => {
     assert.equal(t.requests.length, n, 'nothing read while held');
     assert.equal(dev._reconnectPending, true);
     await h.release();
-    assert.equal(t.requests.slice(n).filter(p => p[0] === 0x02).length, 2 * REGISTERS.length, 'the release read + the reconnect read');
+    assert.equal(t.requests.slice(n).filter(p => p[0] === 0x02).length, READ_ALL + CONNECT_READS, 'the release read + the reconnect read');
     assert.equal(dev._reconnectPending, false);
     assert.equal(dev.status, 'ready');
     assert.equal(dev.mode, 'control');

@@ -29,6 +29,8 @@ const BASELINE = {
   songName: 'Orba 2 Song', leadName: 'Orba 2 Lead', chordName: 'Orba 2 Chord', bassName: 'Orba 2 Bass', drumName: 'Orba 2 Drum',
   transportState: 0, tempo: 12000, loopPresent: 0,
   'quantize.lead': 1, 'quantize.chord': 1, 'quantize.bass': 1, 'quantize.drum': 1,
+  // Firmware 1.3 only (registers.js minFirmware): the tester's 1.3.1 Orba played pentatonic in every key.
+  'partScale.lead': 3, 'partScale.chord': 3, 'partScale.bass': 3,
 };
 for (const p of ['lead', 'chord', 'bass', 'drum']) {
   Object.assign(BASELINE, { [`fx.${p}.volume`]: 200, [`fx.${p}.pan`]: 0, [`fx.${p}.reverb`]: 100, [`fx.${p}.delay`]: 50 });
@@ -262,8 +264,12 @@ export class MockTransport extends Emitter {
    * lagReads: { <register id>: n }: after a SET of that register the next n GETs still answer the old value, as the
    *   real Orba 2 does for the active part (device.js LAGGING_READBACK). None by default.
    */
-  constructor({ autoplay = false, layout = 'multi', files = {}, lagReads = {} } = {}) {
+  constructor({ autoplay = false, layout = 'multi', files = {}, lagReads = {}, firmware = null } = {}) {
     super();
+    // The version GET 01@0001 reports: [major, minor, patch] (default 1.0.8 for 'multi', 1.1.17 for 'single'), or
+    // 'none' for an Orba that answers it InvalidParameterId. Registers with a minFirmware above it are refused, as an
+    // unknown address on older firmware would be (tests check the app never sends them).
+    this.firmware = firmware === 'none' ? null : Array.isArray(firmware) ? [...firmware] : layout === 'single' ? [1, 1, 17] : [1, 0, 8];
     this.regs = { ...BASELINE };
     this.lagReads = { ...lagReads };
     this._lagging = {};   // { <register id>: { old, left } } while a lagReads register still answers its old value
@@ -289,6 +295,14 @@ export class MockTransport extends Emitter {
     this.counters = { 0x002c: 8, 0x002d: 3, 0x002e: 40, 0x0032: 0 };
   }
   get connected() { return !!this.ports; }
+  /** False for a register gated on a firmware version above the one this simulated Orba reports. */
+  _fwHas(r) {
+    if (!r.minFirmware) return true;
+    const fw = this.firmware;
+    if (!fw) return false;
+    for (let i = 0; i < 3; i++) if (fw[i] !== r.minFirmware[i]) return fw[i] > r.minFirmware[i];
+    return true;
+  }
   async init() {
     setTimeout(() => this.emit('connected', this.ports), 30);
     if (this.autoplay) this._startAutoplay();
@@ -341,10 +355,12 @@ export class MockTransport extends Emitter {
     if (domain === 0x09) return this._fileOp(op, addr, val);
     if (domain === 0x01 && (op === 0x03 ? BULK_SET : BULK_GET).has(addr)) return this._bulkOp(op, addr, val);
     if (op === 0x02) {
+      if (domain === 0x01 && addr === 0x0001) return this.firmware ? [0x02, 0x01, 0x00, 0x01, ...this.firmware, 0, 0] : ACK(E.InvalidParameterId);
       if (domain === 0x01 && addr === 0x001e) return this.fopts.engineVersion ? [0x02, 0x01, 0x00, 0x1e, ...this.fopts.engineVersion] : ACK(E.InvalidParameterId);
       if (domain === 0x03 && addr === 0x0017) return [0x02, 0x03, 0x00, 0x17, ...this._presetCrcs()];
       if (domain === 0x03 && Object.hasOwn(COUNTER_AREA, addr)) { const v = this.counters[addr]; return [0x02, 0x03, aH, aL, (v >> 8) & 0xff, v & 0xff]; }
       const r = this.byAddr.get(`${domain}:${addr}`);
+      if (r && !this._fwHas(r)) { this.rejected.push({ op, domain, addr }); return ACK(E.InvalidParameterId); }
       if (!r && domain === 0x01) { this.rejected.push({ op, domain, addr }); return ACK(E.InvalidParameterId); }
       if (!r) return [0x02, domain, aH, aL];
       const lag = this._lagging[r.id];
@@ -364,6 +380,7 @@ export class MockTransport extends Emitter {
         this.regs[NAME_FOR_SELECT[addr]] = file.replace(/_[0-9a-f]{32}\.\w+$/i, '');
       } else {
         const r = this.byAddr.get(`${domain}:${addr}`);
+        if (r && !this._fwHas(r)) { this.rejected.push({ op, domain, addr }); return ACK(E.InvalidParameterId); }
         if (r) {
           const old = this.regs[r.id];
           this.regs[r.id] = r.kind === 'u16be' ? (val[0] << 8) | val[1] : val[0];

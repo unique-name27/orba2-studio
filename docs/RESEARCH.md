@@ -81,6 +81,26 @@ bootloader drive `ORBA2UPDATE` (Vol+ + Power). No 1.3.1 image is available anywh
 1.1.17 recovery image inside Connect.exe. **The app must never touch firmware, bootloader
 drives, the ESP32, or unknown registers.** Recovery: Vol− + Power 15 s = forced off.
 
+## Firmware 1.3 scale, the firmware version, and updates (Connect study, 2026-12-19)
+A static study of `Artiphon Connect.exe` 1.0.670 (nothing run, no device contacted), after a tester on firmware 1.3.1
+found every key came out pentatonic. Addresses are VAs in that exe.
+- **Firmware version: GET 01@0001 ("SystemInfo").** Connect sends it to every Orba during detection (request
+  1404F1380, parse 1404EA560). The reply has exactly 5 value bytes: major, minor, patch, then two unknown bytes. The app
+  reads it once per connect (`device.js _readFirmware`) and shows it in Diagnostics. Device type comes from the serial
+  (GET 01@0006): 10 characters with 'A' second = Orba 2.
+- **Each part's own scale (firmware 1.3.0 and later, Connect's feature 8):** one register per part, one value byte, no
+  commit. Lead **03@0038**, Chord **03@0039**, Bass **03@003A**; Drum has none (queueScaleInterval 1404CDD90; reads
+  1404C8DC0, decoded at 140470A5E). Values: 0 default, 1 Major diatonic, 2 Minor diatonic, 3 Major pentatonic, 4 Minor
+  pentatonic, 5 Chromatic. Connect's three buttons send 1/3/5, or 2/4/5 when the song scale is Natural Minor. Connect
+  reads them only on 1.3.0+ and shows the buttons only there; when a read fails it writes 3. Earlier notes calling
+  03@003A "the" scale register were wrong: it is Bass only. The app reads and writes them only when the Orba reports
+  1.3.0 or later (`registers.js minFirmware`), and never writes 0. Not yet tried on a real 1.3 Orba.
+- **Updates:** Connect embeds no main firmware newer than 1.1.17. It fetched Sparkle-style appcasts
+  (`https://storage.googleapis.com/orba2_firmware_updates/appcast_fw2.xml`, beta `orba2_beta_firmware_updates/
+  appcast_beta_fw2.xml`) listing files with SHA-256; the main MCU was updated by copying the `.bin` to the
+  ORBA2UPDATE drive. On 2026-12-19 both appcasts answered HTTP 403 "billing account ... closed": the official
+  update source is gone. ESP32 version: GET 05@0001 (text), shown only, no minimum enforced by Connect.
+
 ## User wish list (from community + the earlier session)
 Reliable USB connection, sound browser with art/search/favorites, all 11 scales and any key,
 per-part quantize/FX, looper control, custom samples, gesture sensitivity, MIDI clock sync (the

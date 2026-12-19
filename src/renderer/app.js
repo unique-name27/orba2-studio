@@ -5,7 +5,7 @@ import { MockTransport, applyMockFault, MOCK_FAULTS, REMOVE_MOCK_FAULTS } from '
 import { mockConnectSound, mockStoreSounds } from '../core/mockconnect.js';
 import { PART_KEYS, PART_NAMES, SCALES, TRANSPORT_STATE_NAMES, isRecordingState } from '../core/registers.js';
 import { keyName, rootOf } from '../core/scales.js';
-import { applyLeadAll } from './leadwords.js';
+import { applyLeadAll, partScaleValue, partScaleWords } from './leadwords.js';
 import stock from '../core/vendor/stock-library.json' with { type: 'json' };
 import { createStore } from './store.js';
 import { createActions } from './actions.js';
@@ -121,7 +121,7 @@ store.subscribe(s => {
 
 // P4b1 (SPEC 6.6): the simulated Orba also holds the remove seeds (the factory list, the songs, the saved state and the
 // user sound MockUsed1). Only the --mock transport: the real Orba is never seeded.
-const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, files: { latencyMs: flags.mockLatency ?? 2, removeSeeds: true } }) : new OrbaTransport();
+const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, firmware: flags.mockFirmware || undefined, files: { latencyMs: flags.mockLatency ?? 2, removeSeeds: true } }) : new OrbaTransport();
 // --mock --mock-fault=<name> (SPEC 5.1, 6.6): a load fault (core/mock.js MOCK_FAULTS) or a remove fault
 // (REMOVE_MOCK_FAULTS: song-unreadable, delete-noanswer[:k]) on the simulated Orba; a name in neither list is refused.
 const mockFaultKnown = n => MOCK_FAULTS.includes(n) || REMOVE_MOCK_FAULTS.includes(String(n).split(':')[0]);
@@ -263,6 +263,18 @@ def({ id: 'key.leadAll', label: 'Lead: all 7 notes or 5', group: 'Key', noKey: t
   run: ({ all } = {}) => inKeyOrder(() => applyLeadAll({ all, device, control: control(store.get()), save: saveSettings, status: t => ui.status(t) })) });
 def({ id: 'key.up', label: 'Key up', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 1) % 12, st().scale ?? 0) });
 def({ id: 'key.down', label: 'Key down', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 11) % 12, st().scale ?? 0) });
+// Firmware 1.3 and later: each part's own scale on the Orba (registers.js partScale.*, the official app's three choices).
+// device.set refuses it on older firmware before anything is sent; journaled, so U puts it back.
+def({ id: 'partScale.set', label: 'The Orba’s own scale for a part', group: 'Key', noKey: true,
+  enabled: s => control(s) && ['lead', 'chord', 'bass'].some(p => device.supports(`partScale.${p}`)),
+  whyNot: s => (control(s) ? 'Your Orba’s firmware does not have its own scale for each part (it came with firmware 1.3).' : null),
+  run: async ({ part, kind } = {}) => {
+    if (!['lead', 'chord', 'bass'].includes(part)) throw new Error('Pick Lead, Chord or Bass.');
+    const v = partScaleValue(kind, st().scale);
+    if (v == null) throw new Error('Pick Pentatonic, Diatonic or Chromatic.');
+    const back = await device.set(`partScale.${part}`, v);
+    ui.status(partScaleWords(part, back));
+  } });
 def({ id: 'key.set', label: 'Set key and scale', group: 'Key', enabled: control, noKey: true, run: ({ root, scale } = {}) => keyScale(root ?? rootOf(st().key), scale ?? st().scale ?? 0) });
 def({ id: 'scale.next', label: 'Next scale', group: 'Key', enabled: control, run: () => keyScale(rootOf(st().key), ((st().scale ?? 0) + 1) % 11) });
 def({ id: 'scale.prev', label: 'Previous scale', group: 'Key', enabled: control, run: () => keyScale(rootOf(st().key), ((st().scale ?? 0) + 10) % 11) });

@@ -5,6 +5,8 @@
 // back successfully from the user's unit (docs/device-baseline-2026-11-28.txt).
 // Writes are validated against `values`/`min`/`max` before anything is sent.
 // Never add an address you have not seen documented: blind reads have rebooted units.
+// The one exception: the firmware version read (SYSTEM_INFO) and partScale.* below, taken from what Artiphon Connect
+// itself sends (docs/RESEARCH.md "Firmware 1.3 scale"); partScale.* is only ever sent to an Orba on firmware 1.3.0+.
 
 export const PART_KEYS = ['lead', 'chord', 'bass', 'drum'];          // wire index order
 export const PART_NAMES = { lead: 'Lead', chord: 'Chord', bass: 'Bass', drum: 'Drum' };
@@ -54,6 +56,20 @@ for (const p of PART_KEYS) {
   }
 }
 
+// Each part's own scale on firmware 1.3.0 and later ("Select Your Scale"). Not in holofermes/orba-protocol: taken from
+// Artiphon Connect 1.0.670 (static study 2026-12-19, docs/RESEARCH.md "Firmware 1.3 scale"), which sends exactly these:
+// one register per part, one value byte, no commit; reads and writes only when the Orba reports firmware 1.3.0 or later
+// (Connect's feature 8). minFirmware: device.js never reads or writes such a register on older firmware, where the
+// address is unknown. Drum has none. Values: PART_SCALE_NAMES; Connect's buttons send 1/3/5, or 2/4/5 when the key's
+// scale is Natural Minor. 0 (the Orba's own default) can be read back but is never written: Connect never sends it.
+// Not in the snapshot set (device.js isSnapshotId), so scenes and Restore original settings never write it.
+export const PART_SCALE_MIN_FIRMWARE = Object.freeze([1, 3, 0]);
+export const PART_SCALE_PARTS = Object.freeze(['lead', 'chord', 'bass']);
+export const PART_SCALE_NAMES = Object.freeze({ 0: 'Default', 1: 'Major diatonic', 2: 'Minor diatonic', 3: 'Major pentatonic', 4: 'Minor pentatonic', 5: 'Chromatic' });
+for (const [p, addr] of [['lead', 0x0038], ['chord', 0x0039], ['bass', 0x003a]]) {
+  add(`partScale.${p}`, 0x03, addr, 'u8', { writable: true, values: [1, 2, 3, 4, 5], minFirmware: PART_SCALE_MIN_FIRMWARE, label: `${PART_NAMES[p]} scale on the Orba` });
+}
+
 export const REGISTERS = R;
 export const REG = Object.fromEntries(R.map(r => [r.id, r]));
 
@@ -72,6 +88,25 @@ export const SELECT = { drum: 0x0026, bass: 0x0027, chord: 0x0028, lead: 0x0029,
 export const PAD_TABLES = { domain: 0x03, addrs: [0x0008, 0x0009, 0x000a] };
 export const SCALE_COMMIT = { domain: 0x01, addr: 0x000b, value: 0x01 };
 export const SELECT_COMMIT = { domain: 0x03, addr: 0x0022 };
+
+// The main firmware version: GET 01@0001 ("SystemInfo"). Connect 1.0.670 sends this read to every Orba while it
+// detects it, before anything else; the reply has exactly 5 value bytes and the first three are major, minor, patch
+// (the last two are unknown). Read once per connect (device.js _readFirmware), never written.
+export const SYSTEM_INFO = Object.freeze({ domain: 0x01, addr: 0x0001 });
+/** The 5 value bytes of a SystemInfo reply -> { major, minor, patch, text }, or null for any other shape. */
+export function decodeFirmware(bytes) {
+  const b = Array.from(bytes ?? []);
+  if (b.length !== 5 || b.some(x => !Number.isInteger(x) || x < 0 || x > 0x7f)) return null;
+  return { major: b[0], minor: b[1], patch: b[2], text: `${b[0]}.${b[1]}.${b[2]}` };
+}
+/** True when fw ({ major, minor, patch }) is at least [major, minor, patch]; false for an unknown version. */
+export function firmwareAtLeast(fw, min) {
+  if (!fw || !Array.isArray(min)) return false;
+  const have = [fw.major, fw.minor, fw.patch];
+  if (have.some(n => !Number.isInteger(n))) return false;
+  for (let i = 0; i < 3; i++) if (have[i] !== min[i]) return have[i] > min[i];
+  return true;
+}
 
 export function decodeValue(reg, bytes) {
   switch (reg.kind) {
