@@ -9,7 +9,7 @@ import path from 'node:path';
 import * as M from '../src/renderer/padsmodel.js';
 import { BUILTIN, BUILTIN_IDS, BUILTIN_KIT, builtinSamples } from '../src/renderer/padsounds.js';
 import padsEngine, { createPads, SIM_PORT, FILE_NOT_FOUND, AREA, SETS_FILE, MUTE_BODY } from '../src/renderer/engines/pads.js';
-import { padsFor, DEFAULT_TABLES, DRUM_ALT } from '../src/renderer/engines/notes.js';
+import { padsFor, livePadsFor, DEFAULT_TABLES, DRUM_ALT } from '../src/renderer/engines/notes.js';
 import { Emitter } from '../src/core/transport.js';
 import { writeSmf, msToTicks } from '../src/core/smf.js';
 import { createActions } from '../src/renderer/actions.js';
@@ -580,6 +580,22 @@ test('Live view drum lights: the factory kit notes light pads 1-8 (36,38,42,49,4
   for (const [n, i] of [[36, 0], [38, 1], [42, 2], [49, 3], [43, 4], [45, 5], [51, 6], [70, 7]]) assert.deepEqual(padsFor('drum', n), [i], String(n));
   assert.deepEqual(padsFor('drum', 46), []);
   assert.deepEqual(padsFor('drum', 50), []);
+});
+
+test('livePadsFor: a note outside the app\'s key lights the nearest pad and says so; drums are never guessed (feedback 2026-12-19)', () => {
+  const t = { lead: [60, 62, 64, 65, 67, 69, 71, 72], bass: [36, 38, 40, 41, 43, 45, 47, 48], chord: [48, 50, 52, 53, 55, 57, 59, 60] };
+  assert.deepEqual(livePadsFor('lead', 64, t), { pads: [2], offKey: false }, 'a table note: its pad');
+  assert.deepEqual(livePadsFor('lead', 76, t), { pads: padsFor('lead', 76, t), offKey: false }, 'the same note an octave up: as padsFor');
+  assert.deepEqual(livePadsFor('lead', 63, t), { pads: [1], offKey: true }, 'D#4: D and E are as near, so the lower pad');
+  assert.deepEqual(livePadsFor('lead', 66, t), { pads: [3], offKey: true }, 'F#4 -> F (tie, lower pad)');
+  assert.deepEqual(livePadsFor('lead', 70, t), { pads: [5], offKey: true }, 'A#4 -> A (tie, lower pad)');
+  assert.deepEqual(livePadsFor('chord', 49, t), { pads: [0], offKey: true }, 'chord roots too');
+  assert.deepEqual(livePadsFor('bass', 30, t), { pads: [0], offKey: true }, 'below the table: the lowest pad');
+  assert.deepEqual(livePadsFor('lead', 102, t), { pads: [7], offKey: true }, 'F#7, above the table: the highest pad');
+  assert.deepEqual(livePadsFor('drum', 46, t), { pads: [], offKey: false }, 'a drum note with no pad stays dark');
+  assert.deepEqual(livePadsFor('drum', 36, t), { pads: [0], offKey: false });
+  assert.deepEqual(livePadsFor('lead', NaN, t), { pads: [], offKey: false });
+  assert.deepEqual(livePadsFor('nope', 60, t), { pads: [], offKey: false });
 });
 
 // ---- the main-process sample reader ------------------------------------------------------------------

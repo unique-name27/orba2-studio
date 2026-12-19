@@ -487,6 +487,69 @@ test('engine: Stop while the sounds are being set means its loops never start', 
   assert.match(x.statuses.map(s => s[0]).join('\n'), /stopped while its sounds were being set/);
 });
 
+test('engine: a sound the Orba does not take stops the song before its loops; the earlier sound is put back (feedback 2026-12-19)', async () => {
+  const x = engineRig();
+  const OLD = { drum: 'OldKit_00000000000000000000000000000001.artipreset', bass: null, chord: 'OldChord_00000000000000000000000000000002.artipreset' };
+  x.ctx.engines.library = { loadedFile: part => OLD[part] ?? null };
+  x.dev.state = { drumName: 'Old Kit', bassName: 'Old Bass', chordName: 'Old Chord' };
+  const chordName = parseArtisong(BEACH).parts.find(p => p.part === 'chord').preset.name;
+  assert.ok(chordName && chordName !== 'Old Chord');
+  // Drum and Bass keep reporting their old names (not taken); Chord reports a new one (taken).
+  x.dev.noteNotTaken = function (part, file) { if (this.loadedFiles[part] === file) this.loadedFiles[part] = null; };
+  x.dev.selectPreset = async function (part, file, opts) {
+    this.selects.push({ part, file, before: opts?.before ?? null, journal: opts?.journal ?? true });
+    this.loadedFiles[part] = file;
+    if (part === 'chord' && !Object.values(OLD).includes(file)) this.state.chordName = chordName;
+    return this.state[`${part}Name`];
+  };
+  const rows = await x.eng.rescan();
+  await x.actions.run('songs.open', { id: rows.find(r => r.title === 'Beach Day').id }, { source: 'key' });
+  assert.equal(await x.actions.run('songs.play', {}, { source: 'key' }), false);
+  assert.deepEqual(x.dev.selects.map(s => [s.part, s.file]),
+    [['drum', x.files.drum], ['bass', x.files.bass], ['chord', x.files.chord], ['drum', OLD.drum]], 'only Drum had an earlier sound to put back');
+  const err = x.errors.join(' ');
+  assert.match(err, /^Beach Day was not played: your Orba did not load the Drums and Bass sounds\./);
+  assert.match(err, /The earlier Drums sound was put back\. Load another Bass sound on the Sounds page\./);
+  assert.match(err, /List what is on my Orba/);
+  assert.match(err, /turn it off and on again/);
+  assert.equal(x.dev.sent.length, 0, 'no note was sent');
+  assert.equal(x.eng.isPlaying(), false);
+  assert.equal(x.store.get().songs.play, null);
+  assert.deepEqual(x.runs.filter(r => r[0] !== 'saveAuto'), [], 'no tempo or key change either');
+  assert.equal(x.dev.selects.at(-1).journal, false, 'the put-back is not journaled, so U never reloads the failed sound');
+  assert.equal(x.dev.loadedFiles.bass, null, 'a load the Orba did not take is forgotten');
+  assert.equal(x.dev.loadedFiles.drum, OLD.drum);
+  // Play again (review finding 1): the Bass is tried again and checked again, never skipped as "already loaded".
+  x.errors.length = 0;
+  await wait(550);   // songs.play's own burst guard (500 ms)
+  const n = x.dev.selects.length;
+  assert.equal(await x.actions.run('songs.play', {}, { source: 'key' }), false);
+  assert.ok(x.dev.selects.slice(n).some(s => s.part === 'bass' && s.file === x.files.bass), 'Bass loaded again');
+  assert.match(x.errors.join(' '), /did not load the Drums and Bass sounds/);
+  assert.equal(x.dev.sent.length, 0, 'still no note');
+});
+
+test('engine: the song file\'s own name for a sound counts as a good load (review finding 3)', async () => {
+  const x = engineRig();
+  const beach = parseArtisong(BEACH);
+  const want = Object.fromEntries(beach.parts.map(p => [p.part, p.preset?.name]));
+  x.dev.state = { drumName: 'Old Kit', bassName: 'Old Bass', chordName: 'Old Chord' };
+  // The library knows these files by other names: only the song's own name matches what the Orba reports.
+  x.ctx.engines.library = { loadedFile: () => null, get: f => ({ fileName: f, name: 'Library Name', stem: 'LibStem', _keys: ['libraryname'], source: 'stock' }) };
+  x.dev.selectPreset = async function (part, file, opts) { this.selects.push({ part, file }); this.loadedFiles[part] = file; this.state[`${part}Name`] = want[part]; return want[part]; };
+  const rows = await x.eng.rescan();
+  await x.actions.run('songs.open', { id: rows.find(r => r.title === 'Beach Day').id }, { source: 'key' });
+  assert.equal(await x.actions.run('songs.play', {}, { source: 'key' }), true, x.errors.join(' '));
+  x.eng.stop('Stopped.');
+});
+
+test('notLoadedWords: one sound, the web version, nothing to put back', async () => {
+  const { notLoadedWords } = await import('../src/renderer/engines/songs.js');
+  assert.equal(notLoadedWords('1981', ['Lead'], { notBack: ['Lead'], web: true }),
+    '1981 was not played: your Orba did not load the Lead sound. Your Orba may not have it (other firmware can carry other factory sounds). ' +
+    'Load another Lead sound on the Sounds page. The desktop app can list what is on your Orba. If your Orba stays silent, turn it off and on again.');
+});
+
 test('engine: Play is refused in plain words when the Orba is not ready, read-only or busy', async () => {
   const x = engineRig();
   const rows = await x.eng.rescan();
@@ -573,7 +636,10 @@ test('engine: Save my Orba\'s song reads it (only from the app window), keeps th
 test('source: Songs reaches the Orba only through sendToPart, panic and selectPreset; never the song select or a file write', () => {
   const eng = src('renderer/engines/songs.js'), view = src('renderer/views/songs.js'), play = src('renderer/songplay.js'), core = src('core/artisong.js');
   const calls = new Set([...eng.matchAll(/(?<![.\w?])device\.(\w+)/g)].map(m => m[1]));   // the device object, not the store's s.device
-  assert.deepEqual([...calls].sort(), ['held', 'loadedFiles', 'panic', 'selectPreset', 'sendToPart']);
+  // state: read only, the part's name before a load, so a load the Orba did not take is caught (feedback 2026-12-19).
+  // noteNotTaken only clears the app's own record of a load the Orba did not take.
+  assert.deepEqual([...calls].sort(), ['held', 'loadedFiles', 'noteNotTaken', 'panic', 'selectPreset', 'sendToPart', 'state']);
+  assert.ok([...eng.matchAll(/(?<![.\w?])device\.state\b(.{0,3})/g)].every(m => !/^\s*=[^=]/.test(m[1])), 'device.state is never assigned');
   for (const [name, text] of [['engine', eng], ['view', view], ['player', play], ['artisong', core]]) {
     for (const re of [/registers\.js'/, /\bSELECT\b/, /eraseSong/, /\bwriteFile\b/, /\bdeleteFile\b/, /\bmkdir\b/, /FileSession/, /holdForFiles/, /\bset(?:Register|Value)\(/, /sysex/i, /\bfiles\.js'/]) {
       assert.doesNotMatch(text, re, `${name}: ${re}`);

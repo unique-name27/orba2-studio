@@ -14,12 +14,29 @@ import { parseArtisong, songSmfPlan, loopNotes, loopParts, songBars, keyText, so
 import { writeSmf, keySignature } from '../../core/smf.js';
 import { createNotePlayer, readMidiForPlay, defaultRouting, midiPlayerLanes, msPerTickOf, TARGET_PARTS, LOOKAHEAD_MS } from '../songplay.js';
 import { savedPlace } from '../place.js';
+import { loadWords, norm } from './library.js';
 
 export const AREA_MIDI = 'Songs as MIDI';
 export const EAR_NOTE = "Playing on the Orba's sounds has not been checked by ear on firmware 1.1.17 yet. If a part plays the wrong sound, run the port check in Diagnostics.";
 export const NOTES_ONLY = 'Only the notes of the loops are played and saved. The knob and bend moves recorded in a loop are left out.';
 export const NOT_ON_ORBA_WORDS = 'not on your Orba';
 export const NOT_CHECKED_WORDS = 'not checked on your Orba yet';
+/**
+ * A song whose sounds the Orba did not take is not played (feedback 2026-12-19, firmware 1.3.1: the 1981 song left
+ * the Orba silent until a restart). names: the parts' names; putBack / notBack: the parts whose earlier sound was / was
+ * not put back. web: the web version cannot list the Orba's files.
+ */
+export function notLoadedWords(title, names, { putBack = [], notBack = [], web = false } = {}) {
+  const list = andList(names);
+  return [
+    `${title} was not played: your Orba did not load the ${list} sound${names.length === 1 ? '' : 's'}.`,
+    `Your Orba may not have ${names.length === 1 ? 'it' : 'them'} (other firmware can carry other factory sounds).`,
+    putBack.length ? `The earlier ${andList(putBack)} sound${putBack.length === 1 ? ' was' : 's were'} put back.` : '',
+    notBack.length ? `Load another ${andList(notBack)} sound on the Sounds page.` : '',
+    web ? 'The desktop app can list what is on your Orba.' : 'On the Sounds page, List what is on my Orba shows only the sounds it has.',
+    'If your Orba stays silent, turn it off and on again.',
+  ].filter(Boolean).join(' ');
+}
 /** Save my Orba's song has only read the simulated Orba so far. */
 export const SAVE_NOT_TRIED = 'Not tried on a real Orba yet.';
 export const MIDI_FOLDERS = Object.freeze([['music', 'Music'], ['documents', 'Documents'], ['downloads', 'Downloads'], ['desktop', 'Desktop']]);
@@ -249,7 +266,7 @@ export default {
       setupStopped = false;
       set({ play: { kind: 'setup', id: row.id, title: row.title, target: 'orba', at: Date.now() } });
       const song = row.song;
-      const skipped = [], failed = [], changed = [];
+      const skipped = [], failed = [], changed = [], notTaken = [];
       try {
         // The four sounds: only those the device allows for that part; never the song select.
         for (const p of song.parts) {
@@ -257,12 +274,39 @@ export default {
           if (!file) continue;
           const st = soundState(p.part, p.preset);
           if (!st.onOrba) { skipped.push(`${p.name} (${st.name}: ${st.onOrba === false ? NOT_ON_ORBA_WORDS : NOT_CHECKED_WORDS})`); continue; }
+          // Already loaded: only when the Orba took it (device.noteNotTaken forgets a load it did not take).
           if (device.loadedFiles?.[p.part] === file) continue;
           if (setupStopped) break;
           try {
-            await device.selectPreset(p.part, file, { before: ctx.engines.library?.loadedFile?.(p.part) ?? null });
-            changed.push(p.name);
+            const before = ctx.engines.library?.loadedFile?.(p.part) ?? null;
+            const nameBefore = device.state?.[`${p.part}Name`] ?? '';
+            const got = await device.selectPreset(p.part, file, { before });
+            // The name read back is the only sign the Orba took it (library.js loadWords, the Sounds page's rule).
+            // The song file's own name for the sound counts too; a file off the stock list may be named otherwise in
+            // its settings file, so it gets the Sounds page's looser rule for sounds only on the Orba.
+            const lib = ctx.engines.library?.get?.(file);
+            const songKey = norm(p.preset?.name);
+            const e = lib?._keys ? { ...lib, _keys: [...lib._keys, songKey].filter(Boolean) }
+              : { name: st.name, stem: file.replace(/_[0-9a-f]{32}\.artipreset$/i, ''), _keys: [norm(st.name), songKey].filter(Boolean), source: ctx.stockFiles?.has?.(file) ? 'stock' : 'orba' };
+            if (loadWords(e, p.part, nameBefore, got).ok) changed.push(p.name);
+            else {
+              device.noteNotTaken?.(p.part, file);
+              notTaken.push({ part: p.part, name: p.name, before: before && before !== file ? before : null });
+              log(`select ${p.part}: not taken (reports "${got ?? ''}")`);
+            }
           } catch (e) { failed.push(`${p.name} (${e?.message || 'it did not change'})`); log(`select ${p.part}: ${e?.message || e}`); }
+        }
+        if (notTaken.length) {
+          const putBack = [], notBack = [];
+          for (const t of notTaken) {
+            if (!t.before) { notBack.push(t.name); continue; }
+            // journal: false, so U never reloads the sound that failed (the failed load's own entry leads back here).
+            try { await device.selectPreset(t.part, t.before, { before: null, journal: false }); putBack.push(t.name); }
+            catch (e) { notBack.push(t.name); log(`put back ${t.part}: ${e?.message || e}`); }
+          }
+          set({ play: null });
+          // The action's error line shows it (actions.js onError), as for the other refusals here.
+          throw new Error(notLoadedWords(row.title, notTaken.map(t => t.name), { putBack, notBack, web: !!ctx.flags?.web }));
         }
         if (setupStopped) { set({ play: null }); status(`${row.title}: stopped while its sounds were being set${changed.length ? ` (changed: ${andList(changed)})` : ''}.`, 'warn'); return false; }
         const bpm = orbaBpmOf(song.tempo);

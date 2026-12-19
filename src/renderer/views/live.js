@@ -3,7 +3,7 @@
 // This screen only listens. Data comes from the "notes" engine (ctx.engines.notes).
 import { PART_KEYS, PART_NAMES, NOTE_NAMES } from '../../core/registers.js';
 import { PARTS_UI } from '../ui.js';
-import { GESTURES, noteName, chordName, padsFor } from '../engines/notes.js';
+import { GESTURES, noteName, chordName, padsFor, livePadsFor } from '../engines/notes.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const CSS_ID = 'live-view-css';
@@ -16,6 +16,12 @@ const LAMP_FADE_MS = 420;
 const STALE_MS = 3000;           // gesture bars dim when they have not changed for this long
 const CHORD_CLUSTER_MS = 40;     // notes of one chord pad arrive together
 const R_IN = 64, R_OUT = 158;
+const KEY_HINT = 'Pad positions are approximate. Pads follow the key this app last set, or C major. The outer ring flashes on a bump.';
+// Shown once a note arrived that no pad of the app's key plays (livePadsFor): on firmware 1.3 the Orba's own scale
+// setting for each part can override the key this app set.
+export const OFF_KEY_HINT = 'Your Orba is playing notes outside the key shown on the pads (the key this app last set, or C major), so those notes light the pad nearest in pitch. On firmware 1.3 the Orba’s own scale setting can do this. The outer ring flashes on a bump.';
+/** The pad tables' notes as one string: a new key (or the first one the app sets) starts the off-key hint over. */
+const tablesKey = t => ['lead', 'chord', 'bass'].map(k => (t?.[k] || []).join(',')).join('|');
 
 const CSS = `
 .lvw-grid { display: grid; grid-template-columns: minmax(320px, 1fr) minmax(380px, 1.15fr); gap: var(--gap); align-items: start; }
@@ -142,8 +148,9 @@ export default {
     lampRow.append(h('div', { class: 'lvw-lamp' }, bumpDot, h('span', {}, 'Bump')));
     const bumpLamp = { dot: bumpDot, shown: -1 };
 
+    const hintText = h('span', {}, KEY_HINT);
     const orbaCard = h('div', { class: 'card lvw-orba' }, drawing, lampRow,
-      h('p', { class: 'lvw-hint' }, 'Pad positions are approximate. Pads follow the key this app last set, or C major. The outer ring flashes on a bump.', ui.help('live.drawing')));
+      h('p', { class: 'lvw-hint' }, hintText, ui.help('live.drawing')));
 
     // ---- stats ----
     const stat = (k, s) => {
@@ -207,7 +214,7 @@ export default {
 
     // ---- frame loop: requestAnimationFrame only while mounted and visible ----
     let mounted = true, raf = 0, lastFrame = 0, bumpStart = -1e9;
-    let hitsQ = [], bumpFlag = false;
+    let hitsQ = [], bumpFlag = false, offKeySeen = false, shownTables = null;
     const shownText = new Map();
     const setText = (node, text) => { if (shownText.get(node) !== text) { shownText.set(node, text); node.textContent = text; } };
 
@@ -227,18 +234,22 @@ export default {
       lastFrame = now;
       const minOn = rm ? MIN_ON_REDUCED_MS : MIN_ON_MS;
       const tables = notes.tables();
+      const tk = tablesKey(tables);
+      if (tk !== shownTables) { shownTables = tk; offKeySeen = false; }
       const held = notes.held();
       let busy = false;
 
       // held notes -> target level per pad (brightest part wins)
       const target = new Array(8).fill(null);
       const light = (i, part, vel) => { const lv = velLevel(vel); if (!target[i] || lv > target[i].level) target[i] = { level: lv, part }; };
+      // A note no pad of the app's table plays still lights its nearest pad, and the hint says why (livePadsFor).
+      const padsOf = (part, note) => { const r = livePadsFor(part, note, tables); if (r.offKey) offKeySeen = true; return r.pads; };
       const chordHeld = [];
       for (const n of held) {
         if (n.part === 'chord') chordHeld.push(n);
-        else for (const i of padsFor(n.part, n.note, tables)) light(i, n.part, n.vel);
+        else for (const i of padsOf(n.part, n.note)) light(i, n.part, n.vel);
       }
-      for (const n of chordRoots(chordHeld)) for (const i of padsFor('chord', n.note, tables)) light(i, 'chord', n.vel);
+      for (const n of chordRoots(chordHeld)) for (const i of padsOf('chord', n.note)) light(i, 'chord', n.vel);
 
       // note-ons since the last frame: keep very short hits visible
       if (hitsQ.length) {
@@ -247,7 +258,7 @@ export default {
         const hit = n => {
           if (lamps[n.part]) lamps[n.part].start = Math.max(lamps[n.part].start, n.at);
           if (now - n.at > minOn + (rm ? 0 : FADE_MS)) return;   // already dark by now
-          for (const i of padsFor(n.part, n.note, tables)) {
+          for (const i of padsOf(n.part, n.note)) {
             const p = pads[i];
             p.peak = velLevel(n.vel); p.part = n.part; p.until = n.at + minOn; p.fadeAt = p.until; p.fadeFrom = p.peak;
           }
@@ -257,6 +268,7 @@ export default {
         for (const n of chordRoots(chordHits)) hit(n);
       }
       if (bumpFlag) { bumpFlag = false; bumpStart = now; }
+      setText(hintText, offKeySeen ? OFF_KEY_HINT : KEY_HINT);
 
       // pads
       for (let i = 0; i < 8; i++) {

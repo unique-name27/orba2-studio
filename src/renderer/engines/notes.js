@@ -59,6 +59,21 @@ export function padsFor(part, note, tables = DEFAULT_TABLES) {
   t.forEach((n, i) => { if (((n - note) % 12 + 12) % 12 === 0 && Math.abs(n - note) < dist) { best = i; dist = Math.abs(n - note); } });
   return best >= 0 ? [best] : [];
 }
+/**
+ * The live drawing's pads for a note: padsFor, and for a Lead, Chord or Bass note that no pad of the table plays
+ * (in any octave) the pad whose note is nearest in pitch, ties to the lower pad. offKey says the nearest pad was
+ * used. Feedback 2026-12-19 (firmware 1.3.1): the Orba's own scale setting played notes outside the key this app
+ * set, and padsFor alone dropped them, so the drawing showed only the app's scale. Drums are never guessed.
+ */
+export function livePadsFor(part, note, tables = DEFAULT_TABLES) {
+  const pads = padsFor(part, note, tables);
+  if (pads.length || part === 'drum') return { pads, offKey: false };
+  const t = tables?.[part] || DEFAULT_TABLES[part];
+  if (!t?.length || !Number.isFinite(note)) return { pads: [], offKey: false };
+  let best = 0, dist = Infinity;
+  t.forEach((n, i) => { const d = Math.abs(n - note); if (d < dist) { best = i; dist = d; } });
+  return { pads: [best], offKey: true };
+}
 const exactPad = (part, note, tables) => part === 'drum'
   ? DEFAULT_TABLES.drum.includes(note) || note in DRUM_ALT
   : (tables?.[part] || DEFAULT_TABLES[part] || []).includes(note);

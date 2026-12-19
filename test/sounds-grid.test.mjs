@@ -435,7 +435,7 @@ test('library: , . and Load say why they are refused (the device and the job), a
   answer = 'Something else';
   await lib.load('bass', STOCK_BASS_FILE);
   assert.equal(lib.lastResult().level, 'warn');
-  assert.match(lib.lastResult().text, /^Asked the Orba to load Orba 2 Bass into Bass; it now reports “Something else”\.$/);
+  assert.match(lib.lastResult().text, /^Asked the Orba to load Orba 2 Bass into Bass; it now reports “Something else”\. If your Orba goes silent, press U to undo, or turn the Orba off and on\.$/);
   assert.equal(G.lastLine(lib.lastResult()), 'The Orba reports another sound in Bass.');
   fail = 'The Orba did not answer.';
   await assert.rejects(lib.load('bass', STOCK_BASS_FILE));
@@ -455,17 +455,22 @@ test('feedback 2026-12-08: before a listing the count is a stock Orba\'s; a soun
   assert.equal(G.metaLine({ part: 'bass', source: 'user' }), 'Bass · your library');
   assert.match(G.LIST_TO_CHECK, /^To see what is on it, press List what is on my Orba…$/);
   // loadWords: the name read back decides.
-  const { loadWords } = await import('../src/renderer/engines/library.js');
+  const { loadWords, SILENT_HELP } = await import('../src/renderer/engines/library.js');
   const e = { name: 'Orba 2 Bass', stem: 'Orba2Bass', _keys: ['orba2bass'], source: 'stock' };
   assert.deepEqual(loadWords(e, 'bass', 'Other', 'Orba 2 Bass'), { ok: true, text: 'Loaded Orba 2 Bass into Bass.' });
   assert.deepEqual(loadWords(e, 'bass', '', ''), { ok: true, text: 'Loaded Orba 2 Bass into Bass.' }, 'an Orba that names no sound at all: as before');
-  assert.deepEqual(loadWords(e, 'bass', 'Other', 'Other'), { ok: false, text: `Orba 2 Bass did not load: Bass still reports “Other”. ${G.LIST_TO_CHECK}` });
-  assert.deepEqual(loadWords(e, 'bass', 'Other', ''), { ok: false, text: `Orba 2 Bass may not have loaded: your Orba now reports no Bass sound. ${G.LIST_TO_CHECK}` });
-  assert.deepEqual(loadWords(e, 'bass', 'Other', 'Third'), { ok: false, text: 'Asked the Orba to load Orba 2 Bass into Bass; it now reports “Third”.' });
+  assert.deepEqual(loadWords(e, 'bass', 'Other', 'Other'), { ok: false, text: `Orba 2 Bass did not load: Bass still reports “Other”. ${G.LIST_TO_CHECK} ${SILENT_HELP}` });
+  assert.deepEqual(loadWords(e, 'bass', 'Other', ''), { ok: false, text: `Orba 2 Bass may not have loaded: your Orba now reports no Bass sound. ${G.LIST_TO_CHECK} ${SILENT_HELP}` });
+  assert.deepEqual(loadWords(e, 'bass', 'Other', 'Third'), { ok: false, text: `Asked the Orba to load Orba 2 Bass into Bass; it now reports “Third”. ${SILENT_HELP}` });
+  // Every failed load says the way back (feedback 2026-12-19: a load the Orba did not take left it silent).
+  assert.equal(SILENT_HELP, 'If your Orba goes silent, press U to undo, or turn the Orba off and on.');
+  for (const [b4, got] of [['Other', 'Other'], ['Other', ''], ['Other', 'Third']]) assert.ok(loadWords(e, 'bass', b4, got).text.endsWith(SILENT_HELP), `${b4} -> ${got}`);
+  assert.ok(!loadWords(e, 'bass', 'Other', 'Orba 2 Bass').text.includes(SILENT_HELP), 'not on a load that worked');
+  assert.equal(loadWords(e, 'bass', 'Other', 'Other', { web: true }).text, `Orba 2 Bass did not load: Bass still reports “Other”. The desktop app can list what is on your Orba. ${SILENT_HELP}`);
   const own = { name: 'MyWob', stem: 'MyWob', _keys: ['mywob'], source: 'orba' };
   assert.equal(loadWords(own, 'bass', 'Other', 'My Wobble Bass').ok, true, 'a sound only on the Orba may be named otherwise in its file');
   assert.equal(loadWords(own, 'bass', 'Other', 'Other').ok, false);
-  assert.deepEqual(loadWords(own, 'bass', 'Other', 'Other'), { ok: false, text: `Bass still reports “Other”. If that is not MyWob, it did not load. ${G.LIST_TO_CHECK}` },
+  assert.deepEqual(loadWords(own, 'bass', 'Other', 'Other'), { ok: false, text: `Bass still reports “Other”. If that is not MyWob, it did not load. ${G.LIST_TO_CHECK} ${SILENT_HELP}` },
     'a sound only on the Orba may be the one playing already: the words say both');
   // again: this app loaded the same file into this part last, so an unchanged name is that sound still.
   assert.equal(loadWords(e, 'bass', 'Other', 'Other', { again: true }).ok, true);
@@ -509,7 +514,7 @@ test('feedback 2026-12-08: before a listing the count is a stock Orba\'s; a soun
   answer = 'Other';
   await lib.load('bass', OWN);
   assert.equal(said.at(-1)[1], 'warn');
-  assert.match(said.at(-1)[0], /^Bass still reports “Other”\. If that is not MyWob, it did not load\. To see what is on it, press List what is on my Orba…$/);
+  assert.match(said.at(-1)[0], /^Bass still reports “Other”\. If that is not MyWob, it did not load\. To see what is on it, press List what is on my Orba… If your Orba goes silent, press U to undo, or turn the Orba off and on\.$/);
 });
 
 test('feedback 2026-12-08, round 2: before a listing, library sounds off the stock list are "not checked yet", never "not on your Orba"; the header counts them', async () => {

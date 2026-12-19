@@ -30,17 +30,19 @@ const stemOf = f => String(f || '').replace(/_[0-9a-f]{32}\.\w+$/i, '').replace(
  * again: this app loaded this same file into this part last, so an unchanged name is that sound still. A sound only
  * on the Orba whose name did not change is not known to be another sound (it may be the one playing already).
  */
+export const SILENT_HELP = 'If your Orba goes silent, press U to undo, or turn the Orba off and on.';
 export function loadWords(e, part, nameBefore, got, { again = false, web = false } = {}) {
   const P = PART_NAMES[part] || 'the part';
-  // The web version cannot list the Orba's files (docs/WEB.md): the desktop app can.
-  const LIST_TO_CHECK = web ? 'The desktop app can list what is on your Orba.' : LIST_TO_CHECK_DESKTOP;
+  // The web version cannot list the Orba's files (docs/WEB.md): the desktop app can. A load the Orba did not take can
+  // leave it silent until a restart (feedback 2026-12-08 and 2026-12-19), so every failed load says the way back.
+  const LIST_TO_CHECK = `${web ? 'The desktop app can list what is on your Orba.' : LIST_TO_CHECK_DESKTOP} ${SILENT_HELP}`;
   const g = norm(got), b = norm(nameBefore);
   const named = !!g && ((e?._keys || []).includes(g) || g === norm(e?.stem));
   if (named || (!g && !b) || (e?.source === 'orba' && g && g !== b) || (again && g && g === b)) return { ok: true, text: `Loaded ${e.name} into ${P}.` };
   if (!g) return { ok: false, text: `${e.name} may not have loaded: your Orba now reports no ${P} sound. ${LIST_TO_CHECK}` };
   if (g === b && e?.source === 'orba') return { ok: false, text: `${P} still reports “${got}”. If that is not ${e.name}, it did not load. ${LIST_TO_CHECK}` };
   if (g === b) return { ok: false, text: `${e.name} did not load: ${P} still reports “${got}”. ${LIST_TO_CHECK}` };
-  return { ok: false, text: `Asked the Orba to load ${e.name} into ${P}; it now reports “${got}”.` };
+  return { ok: false, text: `Asked the Orba to load ${e.name} into ${P}; it now reports “${got}”. ${SILENT_HELP}` };
 }
 const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' });
 
@@ -305,6 +307,7 @@ export default {
           markRecent(fileName);
           const said = loadWords(e, part, nameBefore, got, { again, web: !!ctx.flags?.web });
           const ok = said.ok;
+          if (!ok) device.noteNotTaken?.(part, fileName);   // so the next Load of it is not called a good load (again)
           if (ok && got && e.source === 'orba' && !e._keys.includes(norm(got))) { orbaNames.set(fileName, got); e._keys.push(norm(got)); }
           ui.status(said.text, ok ? 'info' : 'warn');
           setResult(said.text, ok ? 'info' : 'warn', e, part);

@@ -413,6 +413,14 @@ export class OrbaDevice extends Emitter {
     this.loadedFiles = { ...(this.loadedFiles || {}), [part]: null };   // not an allowlisted file
     this._journal(`preset.${part}`, before, presetName, `${OWN_PARTS[part].word} sound (new)`, { newSound: true });
   }
+  /**
+   * A load whose name read-back says the Orba did not take it (library.js loadWords): selectPreset recorded the file
+   * as loaded once its writes were ACKed, so forget it, or the next Play or Load of the same file would skip the load
+   * or call an unchanged name a good load (feedback 2026-12-19). Only clears; never sends anything.
+   */
+  noteNotTaken(part, file) {
+    if (this.loadedFiles?.[part] === file) this.loadedFiles = { ...this.loadedFiles, [part]: null };
+  }
   /** noteSoundLoaded for the Bass (the same journal entry as before Lead and Chord sounds existed). */
   noteBassLoaded(o) { return this.noteSoundLoaded('bass', o); }
 

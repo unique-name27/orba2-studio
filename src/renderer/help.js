@@ -223,6 +223,7 @@ export const HELP = Object.freeze({
   'live.drawing': { label: 'the Orba drawing', text: [
     'This is a drawing of your Orba seen from above. A pad lights up in its part’s color when it plays, and the outer ring flashes on a bump.',
     'The middle shows the active part and the last note. The row under the drawing lights up for each part that plays, and for Bump.',
+    'Pads follow the key this app last set, or C major. A note outside it lights the nearest pad, and the line below says so. Firmware 1.3’s own scale setting can do this.',
   ] },
   'live.gestures': { label: 'the Gestures box', text: [
     'Each bar shows the value one gesture sends as you play, such as Tilt or Press. A longer bar is a bigger value, and the number is on the right. Vibrato goes left or right from the middle line.',
