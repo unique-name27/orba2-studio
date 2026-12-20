@@ -10,6 +10,7 @@ An unofficial app for the **Artiphon Orba 2**, for Windows or in a browser. Plug
 
 New in this version, and mostly not tried on a real Orba yet (see [New in this version](#new-in-this-version)):
 
+- on firmware 1.3, the Play screen sets the Orba's own scale for Lead, Chord and Bass (new in 0.13, not tried on a real Orba 2 on firmware 1.3 yet),
 - a square **?** beside each screen's title and headings explains what it is (new in 0.12),
 - the Orba's drum pads can play sounds on your PC,
 - play the Orba's songs, or save them as MIDI files,
@@ -94,7 +95,15 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 
 ## New in this version
 
-Everything in this section was tried with the simulated Orba only, with these exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. **My sounds** loaded one Lead sound and one Chord sound it made on that same Orba 2, and both played. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. The **?** buttons and the part switch fix below were tried with that same Orba 2 plugged in. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+Everything in this section was tried with the simulated Orba only, with these exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. **My sounds** loaded one Lead sound and one Chord sound it made on that same Orba 2, and both played. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. The **?** buttons and the part switch fix below were tried with that same Orba 2 plugged in. The changes new in 0.13 were tried with the simulated Orba only. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+
+**Firmware 1.3: the Orba's own scale for each part (new in 0.13).** A tester on firmware 1.3.1 found that every key came out pentatonic. Firmware 1.3 picks each part's notes with its own scale setting, which only the official app could change. The app now reads the Orba's firmware version when it connects. On firmware 1.3 or newer, the Play screen shows Pentatonic, Diatonic or Chromatic for Lead, Chord and Bass. See [Firmware](#firmware).
+
+**Songs check each sound (fixed in 0.13).** **Play it on my Orba** on the Songs screen now checks that the Orba loaded each of the song's sounds. If it did not, the song does not play, the app puts your earlier sound back when it knows which one it was, and it says what to do.
+
+**Live view shows every note (fixed in 0.13).** A note outside the key the app set now lights the nearest pad, and the line under the drawing says so. Before, those notes did not show.
+
+**Failed loads say how to get sound back (new in 0.13).** When a sound you load on the Sounds screen does not load, the message now says: press **U** to undo, or turn the Orba off and on.
 
 **? buttons (new in 0.12).** A square **?** beside each screen's title and most headings explains what it is, in a few plain sentences. See [What is in it](#what-is-in-it).
 
@@ -130,7 +139,7 @@ The Orba's 8 drum pads play 8 sounds you pick, on this PC. Nothing is sent to th
 
 One list of the Orba songs on this PC: copies saved from your Orba, your own songs, the factory songs and the songs in your Orba backups. Each one shows its tempo, key, sounds and loops.
 
-- **Play it on my Orba** (**Shift+G**): the app sets the song's sounds (only ones that are on your Orba), its tempo and key, and plays its loops until you press **Stop** or **Esc**. This changes your Orba's four sounds, tempo and key to the song's; **U** (Undo) puts them back, one change for each press.
+- **Play it on my Orba** (**Shift+G**): the app sets the song's sounds (only ones that are on your Orba), its tempo and key, and plays its loops until you press **Stop** or **Esc**. This changes your Orba's four sounds, tempo and key to the song's; **U** (Undo) puts them back, one change for each press. If the Orba does not load one of the song's sounds, the song does not play, and the app puts your earlier sound back when it knows which one it was.
 - **Save as MIDI file**: saves the song's loops in `Documents\Orba 2 Studio\Songs as MIDI`.
 - **Save my Orba's song**: reads the song on your Orba two times and keeps a copy on this PC when both reads are the same. It only reads. If your Orba has no saved song yet, it says so.
 - **Play a MIDI file**: pick a file from Music, Documents, Downloads or Desktop, choose a part for each track, then press **Play it**.
@@ -195,15 +204,20 @@ Do the same before you use **My drum kit**.
 
 ## Firmware
 
-The app was made and tested on Orba 2 firmware 1.1.17. The last Orba 2 firmware is 1.3.1, from July 2024. A tester on newer firmware reports that the app finds the Orba, changes its settings and loads sounds that are on it.
+The app was made and tested on Orba 2 firmware 1.1.17. The last Orba 2 firmware is 1.3.1, from July 2024. A tester on firmware 1.3.1 reports that the app finds the Orba, changes its settings and loads sounds that are on it.
+
+When it connects, the app reads the Orba's firmware version, as Artiphon Connect did, and **Diagnostics** shows it.
+
+**The Orba's own scale for each part (firmware 1.3, new in 0.13).** Firmware 1.3 added its own scale setting for Lead, Chord and Bass, so the pads may not follow the key and scale the app sets. On firmware 1.3 or newer, the Play screen shows **The Orba's own scale for each part** under Key and scale, with the official app's three choices: Pentatonic, Diatonic and Chromatic. The app sends the same messages Artiphon Connect sent; they come from a study of Connect, because no one had published them. Diatonic and Pentatonic are minor only when the scale above is Natural Minor, and major for every other scale, as in the official app, so press again after you change to or from Natural Minor. **U** (Undo) puts back the earlier choice, unless your Orba was on its own starting setting, which the app cannot set. Scenes do not save it. On older firmware, or when the Orba does not report its version, the app never reads or changes this setting, and the box is not shown. If the Orba does not answer when the app reads this setting, the box is hidden too, and Diagnostics says so.
 
 Not tried yet on firmware newer than 1.1.17:
 
+- The Orba's own scale for each part. It was tried with the simulated Orba only.
 - Sending and removing sounds in My sounds. If the Orba answers in a way the app does not expect, the transfer stops and the app goes read-only.
 - Sending and loading drum kits in My drum kit. One kit was loaded on firmware 1.1.17 only.
-- Key and scale. Firmware 1.3 added its own scale setting for each part (Chromatic, Diatonic or Pentatonic), so the pads may not follow the key and scale the app sets. The app sets scales the way the open [orba-protocol](https://github.com/holofermes/orba-protocol) notes describe: it writes the key and scale and the notes of each part's pads. No one has published how firmware 1.3's own scale setting is changed, so the app does not change it.
+- Key and scale. The app writes the key and scale and the notes of each part's pads, as the open [orba-protocol](https://github.com/holofermes/orba-protocol) notes describe. On firmware 1.3, the Orba's own scale setting above also decides which notes the pads play.
 
-The app does not read the Orba's firmware version, and it never changes the firmware.
+The app never changes the firmware. Artiphon's update server no longer gives out firmware, and no copy of 1.2 or 1.3 has been found, so there is no known way to update an Orba 2 to 1.3.
 
 ## Your data
 

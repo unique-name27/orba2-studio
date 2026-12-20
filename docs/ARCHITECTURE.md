@@ -8,7 +8,10 @@ The app you open every time you pick up the Orba 2: instant USB connect, a cover
 browser built from the factory library, mix / key / all 11 scales / tempo / quantize, a
 hands-free looper, always-on MIDI capture ("save what I just played"), scenes, a live view —
 all reachable by single keys, big fixed targets, a Looper Remote window and external triggers.
-It never touches firmware, storage, the serial port or undocumented registers.
+It never touches firmware, storage, the serial port or undocumented registers. The one exception (0.13): the
+firmware version read (`SYSTEM_INFO`, GET 01@0001, at every connect) and the firmware 1.3 per-part scale
+(`partScale.*`, 03@0038-003A, gated by `minFirmware` so it is never read or written below 1.3.0) come from a
+static study of Artiphon Connect 1.0.670, which sends exactly these (docs/RESEARCH.md "Firmware 1.3 scale").
 
 ## Safety rules (non-negotiable)
 1. The ONLY path to the device is `OrbaDevice` (`src/core/device.js`) → `REGISTERS` allowlist

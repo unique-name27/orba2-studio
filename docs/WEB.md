@@ -45,7 +45,9 @@ Three separate guards, each enough on its own:
    `holdForFiles` refuses at its first line. Every file session (send, load, check, list, remove, song read) needs
    a hold.
 2. **The wire** (`src/core/webguard.js`): every SysEx request is checked before it is sent. Allowed: GET of the
-   documented registers, SET of the writable ones, the looper transport, the pad tables and their commit, the sound
+   documented registers and of the firmware version (01@0001), SET of the writable ones (these include the firmware
+   1.3 per-part scale, 03@0038-003A, taken from a study of Artiphon Connect, not from orba-protocol; the wire guard does
+   not check the firmware, device.js `minFirmware` does), the looper transport, the pad tables and their commit, the sound
    select and its commit. Everything else (the file group 09, the bulk registers, any unknown address) is refused
    without being sent. The list is built only from `src/core/registers.js`.
 3. **The host** (`web/web-host.js`): it has no `transferState` and no `connectCheck`, so a sound transfer refuses
