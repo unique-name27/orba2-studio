@@ -26,8 +26,8 @@ export const partScaleKind = v => (v === 1 || v === 2 ? 'diatonic' : v === 3 || 
 export const partScaleWords = (part, v) => `${PART_NAMES[part]} on the Orba: ${PART_SCALE_NAMES[v] ?? `value ${v}`}.`;
 export const PART_SCALE_TITLE = 'The Orba’s own scale for each part (firmware 1.3)';
 export const PART_SCALE_NOTE = 'Your Orba has firmware 1.3 or later, which picks each part’s notes with its own setting. '
-  + 'These are the official app’s three choices. Diatonic and Pentatonic use Major or Natural Minor from the scale above '
-  + 'when you press them, so press again after changing between the two. '
+  + 'These are the official app’s three choices. Diatonic and Pentatonic are minor only when the scale above is Natural Minor '
+  + 'and major for every other scale, as in the official app, so press again after changing to or from Natural Minor. '
   + 'This app has not tried them on a real Orba yet.';
 export const LEAD_CHOICES = Object.freeze([{ label: 'Lead: 5 notes, like the Orba', value: false }, { label: 'Lead: all 7 notes', value: true }]);
 

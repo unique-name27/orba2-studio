@@ -46,6 +46,14 @@ export function decodeMidi(d) {
     default: return Array.from(d, b => b.toString(16).padStart(2, '0')).join(' ');
   }
 }
+/**
+ * The Orba's firmware version, read at connect (device.js _readFirmware): "not reported" when the Orba gave no
+ * version. A firmware 1.3 setting that did not answer (device.js _readGated) is named, since its box is then hidden.
+ */
+export const firmwareWords = device => {
+  const v = device.firmware?.text || (device.status === 'ready' ? 'not reported' : '—');
+  return device.gatedUnreadable?.().length ? `${v} (the Orba’s own scale for each part did not answer, so it is hidden)` : v;
+};
 const partOfMsg = (d, midiMode) => (d[0] < 0xf0 && (midiMode == null || midiMode === 0)) ? CH_PART[(d[0] & 0x0f) + 1] || null : null;
 const monList = () => (mon.filter === 'notes' ? mon.notes : mon.all);
 const monPages = () => Math.max(1, Math.ceil(monList().length / LINES));
@@ -107,8 +115,7 @@ export async function buildReport(ctx) {
   L.push('', '[Connection]');
   L.push(`Status: ${device.status}${device.lastError ? ` (last error: ${device.lastError})` : ''}`);
   L.push(`Mode: ${device.mode}${device.modeReason ? ` (${device.modeReason})` : ''}`);
-  // GET 01@0001 at connect (device.js _readFirmware); "not reported" when the Orba gave no version.
-  L.push(`Orba firmware: ${device.firmware?.text || (device.status === 'ready' ? 'not reported' : '—')}`);
+  L.push(`Orba firmware: ${firmwareWords(device)}`);
   L.push(`Input port: ${ports?.input?.name || '—'}`, `Control port: ${ports?.control?.name || '—'}`);
   L.push(`Port layout: ${ports?.layout === 'single' ? 'one shared output (parts by channel)' : ports ? 'one output per part' : '—'}`);
   L.push(`Part outputs: ${PART_KEYS.map(k => `${PART_NAMES[k]} = ${ports?.parts?.[k]?.name || (ports?.parts?.[k] ? 'simulated' : 'missing')}${ports?.layout === 'single' ? ` ch${PART_CHANNELS[k]}` : ''}`).join(', ')}`);
@@ -419,6 +426,7 @@ export default {
       const rows = [
         ['Status', `${STATUS[device.status] || device.status}${ctx.flags?.mock ? ' (simulated Orba)' : ''}`],
         ['Control', device.mode === 'control' ? 'On: changes are checked and journaled' : `Read-only${device.modeReason ? `: ${device.modeReason}` : ''}`],
+        ['Orba firmware', firmwareWords(device)],
         ['Input port (from the Orba)', ports?.input?.name || '—'],
         ['Control port (SysEx)', ports?.control?.name || '—'],
         ...PART_KEYS.map(k => [`${PART_NAMES[k]} output`, ports?.parts?.[k] ? `${ports.parts[k].name || 'Simulated output'}${ports.layout === 'single' ? `, channel ${PART_CHANNELS[k]}` : ''}` : 'Missing']),

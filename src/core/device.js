@@ -497,22 +497,52 @@ export class OrbaDevice extends Emitter {
   /** Sets the version, and drops values of registers this Orba is not known to have (read from an earlier Orba). */
   _setFirmware(fw) {
     this.firmware = fw;
+    this._gatedUnreadable = new Set();   // gated registers this Orba did not answer, for this version read only (_readGated)
     const text = fw?.text ?? null;
     if (this.state.firmware !== text) { this.state.firmware = text; this.emit('change', 'firmware', text); }
     for (const r of REGISTERS) {
       if (r.minFirmware && !this.supports(r.id) && r.id in this.state) { delete this.state[r.id]; this.emit('change', r.id, null); }
     }
   }
-  /** False for a register gated on a firmware version (minFirmware) this Orba is not known to have. */
+  /**
+   * False for a register gated on a firmware version (minFirmware) this Orba is not known to have, or that it did not
+   * answer since its version was read (_readGated).
+   */
   supports(id) {
     const r = REG[id];
-    return !!r && (!r.minFirmware || firmwareAtLeast(this.firmware, r.minFirmware));
+    return !!r && (!r.minFirmware || (firmwareAtLeast(this.firmware, r.minFirmware) && !this._gatedUnreadable?.has(id)));
   }
+  /** The gated registers this Orba did not answer since its version was read (for Diagnostics). */
+  gatedUnreadable() { return [...(this._gatedUnreadable ?? [])]; }
   readAll() { return this._op(() => this._readAll()); }
   async _readAll() {
-    for (const r of REGISTERS) if (this.supports(r.id)) await this._read(r.id);
+    for (const r of REGISTERS) {
+      if (!this.supports(r.id)) continue;
+      if (r.minFirmware) await this._readGated(r.id); else await this._read(r.id);
+    }
     this.emit('synced', { ...this.state });
     return { ...this.state };
+  }
+  /**
+   * A register gated on a firmware version is optional: its address comes from a study of Artiphon Connect, not from a
+   * real Orba (registers.js partScale.*). So a failed read (no answer, an error, an unexpected reply) is not an error:
+   * no observe, no failed reply counted, and the connect, resync, baseline and release reads carry on. The register
+   * then counts as not supported (hidden on the screens, never written) until the version is read again.
+   */
+  async _readGated(id) {
+    const r = REG[id];
+    if (this._hold && !this._hold.draining && !this._hold.releasing) throw busy(this._hold.reason);
+    const unreadable = this._gatedUnreadable;   // a newer version read replaces the set; a late failure stays in the old one
+    let reply = null;
+    try { reply = await this._request([GET, r.domain, ...u16(r.addr)]); } catch { reply = null; }
+    if (!reply || reply[0] !== GET || reply[1] !== r.domain || ((reply[2] << 8) | reply[3]) !== r.addr || reply.length < 5) {
+      unreadable?.add(id);
+      if (unreadable === this._gatedUnreadable && id in this.state) { delete this.state[id]; this.emit('change', id, null); }
+      return null;
+    }
+    const v = decodeValue(r, reply.slice(4));
+    if (this.state[id] !== v) { this.state[id] = v; this.emit('change', id, v); }
+    return v;
   }
 
   // ---- writes ----------------------------------------------------------------------------

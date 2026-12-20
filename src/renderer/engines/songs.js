@@ -308,6 +308,13 @@ export default {
           // The action's error line shows it (actions.js onError), as for the other refusals here.
           throw new Error(notLoadedWords(row.title, notTaken.map(t => t.name), { putBack, notBack, web: !!ctx.flags?.web }));
         }
+        // A sound change that failed after its select went out (no commit ACK, no name read-back: the 1981 symptom)
+        // pauses Control (the device's _selectPreset calls observe), so nothing can be put back. Do not play loops into an
+        // Orba that may be silent (review 2026-12-19).
+        if (failed.length && device.mode !== 'control') {
+          set({ play: null });
+          throw new Error(`${row.title} was not played: a sound change stopped halfway (${andList(failed)}), so the app paused Control to be safe. If your Orba is silent, turn it off and on again.`);
+        }
         if (setupStopped) { set({ play: null }); status(`${row.title}: stopped while its sounds were being set${changed.length ? ` (changed: ${andList(changed)})` : ''}.`, 'warn'); return false; }
         const bpm = orbaBpmOf(song.tempo);
         let tempoOk = true, keyOk = true;

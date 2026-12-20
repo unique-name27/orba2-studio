@@ -394,7 +394,7 @@ function engineRig({ allowed = null, select = null, readOrbaSong = null, saveOrb
   const files = Object.fromEntries(beach.parts.map(p => [p.part, p.preset.fileName]));
   const allowedByPart = allowed || { drum: new Set([files.drum]), bass: new Set([files.bass]), chord: new Set([files.chord]), lead: new Set() };
   const dev = {
-    held: null, loadedFiles: {}, sent: [], selects: [], panics: 0,
+    held: null, mode: 'control', loadedFiles: {}, sent: [], selects: [], panics: 0,
     sendToPart(part, bytes, at) { this.sent.push({ part, bytes: [...bytes], at }); return true; },
     panic() { this.panics++; },
     async selectPreset(part, file, opts) { if (select) await select(part, file); this.selects.push({ part, file, before: opts?.before ?? null }); this.loadedFiles[part] = file; },
@@ -529,6 +529,34 @@ test('engine: a sound the Orba does not take stops the song before its loops; th
   assert.equal(x.dev.sent.length, 0, 'still no note');
 });
 
+test('engine: a sound change that stops halfway (Control paused) never starts the loops; one that fails with Control on still plays (review 2026-12-19)', async () => {
+  for (const paused of [true, false]) {
+    const x = engineRig();
+    x.dev.selectPreset = async function (part, file) {
+      this.selects.push({ part, file });
+      if (part === 'drum') { if (paused) this.mode = 'observe'; throw new Error('timeout for 02 03 00 1c'); }
+      this.loadedFiles[part] = file;
+    };
+    const rows = await x.eng.rescan();
+    await x.actions.run('songs.open', { id: rows.find(r => r.title === 'Beach Day').id }, { source: 'key' });
+    const ok = await x.actions.run('songs.play', {}, { source: 'key' });
+    if (paused) {
+      assert.equal(ok, false);
+      assert.match(x.errors.join(' '), /^Beach Day was not played: a sound change stopped halfway \(Drums \(timeout for 02 03 00 1c\)\), so the app paused Control to be safe\. If your Orba is silent, turn it off and on again\.$/);
+      assert.deepEqual(x.runs.filter(r => r[0] !== 'saveAuto'), [], 'no tempo or key change');
+      await wait(100);
+      assert.equal(x.dev.sent.length, 0, 'no note was sent');
+      assert.equal(x.eng.isPlaying(), false);
+      assert.equal(x.store.get().songs.play, null);
+    } else {
+      assert.equal(ok, true, x.errors.join(' '));
+      assert.match(x.statuses.map(s => s[0]).join('\n'), /Could not change: Drums \(timeout for 02 03 00 1c\)/);
+      assert.equal(x.eng.isPlaying(), true);
+      x.eng.stop('Stopped.');
+    }
+  }
+});
+
 test('engine: the song file\'s own name for a sound counts as a good load (review finding 3)', async () => {
   const x = engineRig();
   const beach = parseArtisong(BEACH);
@@ -637,8 +665,9 @@ test('source: Songs reaches the Orba only through sendToPart, panic and selectPr
   const eng = src('renderer/engines/songs.js'), view = src('renderer/views/songs.js'), play = src('renderer/songplay.js'), core = src('core/artisong.js');
   const calls = new Set([...eng.matchAll(/(?<![.\w?])device\.(\w+)/g)].map(m => m[1]));   // the device object, not the store's s.device
   // state: read only, the part's name before a load, so a load the Orba did not take is caught (feedback 2026-12-19).
-  // noteNotTaken only clears the app's own record of a load the Orba did not take.
-  assert.deepEqual([...calls].sort(), ['held', 'loadedFiles', 'noteNotTaken', 'panic', 'selectPreset', 'sendToPart', 'state']);
+  // noteNotTaken only clears the app's own record of a load the Orba did not take. mode: read only, so a sound change
+  // that stopped halfway (Control paused) never starts the loops (review 2026-12-19).
+  assert.deepEqual([...calls].sort(), ['held', 'loadedFiles', 'mode', 'noteNotTaken', 'panic', 'selectPreset', 'sendToPart', 'state']);
   assert.ok([...eng.matchAll(/(?<![.\w?])device\.state\b(.{0,3})/g)].every(m => !/^\s*=[^=]/.test(m[1])), 'device.state is never assigned');
   for (const [name, text] of [['engine', eng], ['view', view], ['player', play], ['artisong', core]]) {
     for (const re of [/registers\.js'/, /\bSELECT\b/, /eraseSong/, /\bwriteFile\b/, /\bdeleteFile\b/, /\bmkdir\b/, /FileSession/, /holdForFiles/, /\bset(?:Register|Value)\(/, /sysex/i, /\bfiles\.js'/]) {

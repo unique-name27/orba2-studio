@@ -96,7 +96,9 @@ export const SYSTEM_INFO = Object.freeze({ domain: 0x01, addr: 0x0001 });
 /** The 5 value bytes of a SystemInfo reply -> { major, minor, patch, text }, or null for any other shape. */
 export function decodeFirmware(bytes) {
   const b = Array.from(bytes ?? []);
-  if (b.length !== 5 || b.some(x => !Number.isInteger(x) || x < 0 || x > 0x7f)) return null;
+  // The payload is already 7-bit decoded, so each byte may be 0-255. Only the version bytes are checked (as Connect
+  // does: it reads the first three and ignores the last two); the last two may hold anything, such as a build number.
+  if (b.length !== 5 || b.some(x => !Number.isInteger(x) || x < 0 || x > 0xff) || b.slice(0, 3).some(x => x > 0x7f)) return null;
   return { major: b[0], minor: b[1], patch: b[2], text: `${b[0]}.${b[1]}.${b[2]}` };
 }
 /** True when fw ({ major, minor, patch }) is at least [major, minor, patch]; false for an unknown version. */

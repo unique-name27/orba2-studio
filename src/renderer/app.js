@@ -302,8 +302,10 @@ def({ id: 'undo', label: 'Undo last change', group: 'General', enabled: s => con
     throw new Error(`The last change was an Orba device setting (${top.label || top.id}). Change it back on the Settings screen, under the Orba settings.`);
   }
   const e = await device.undo();
-  // skipped: the sound before that change is not known, so nothing was put back (device.undo).
-  if (e?.skipped) ui.status(`Could not undo ${e.label}: the sound before it is not known, so it was left as it is. Pick it on the Sounds screen.`, 'warn');
+  // skipped: the sound before that change is not known, so nothing was put back (device.undo). A per-part scale
+  // (firmware 1.3) is skipped when the earlier value was the Orba's own default, which is never written.
+  if (e?.skipped && String(e.id).startsWith('partScale.')) ui.status(`Could not undo ${e.label}: before that, the Orba used its own starting setting, which this app cannot set, so it was left as it is.`, 'warn');
+  else if (e?.skipped) ui.status(`Could not undo ${e.label}: the sound before it is not known, so it was left as it is. Pick it on the Sounds screen.`, 'warn');
   else ui.status(e ? `Undid: ${e.label}.` : 'Nothing to undo.');
 } });
 // Panic is always available: the part ports can still be open while the status is 'connecting'

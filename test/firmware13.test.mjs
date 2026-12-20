@@ -51,6 +51,9 @@ test('decodeFirmware and firmwareAtLeast', () => {
   assert.equal(decodeFirmware([1, 3, 1]), null, 'Connect wants exactly 5 bytes');
   assert.equal(decodeFirmware([1, 3, 1, 0, 0, 0]), null);
   assert.equal(decodeFirmware([1, 3, 0x80, 0, 0]), null);
+  // The last two bytes are not part of the version (Connect ignores them): any byte, such as a build number (review 2026-12-19).
+  assert.equal(decodeFirmware([1, 3, 1, 0x9c, 0xff])?.text, '1.3.1');
+  assert.equal(decodeFirmware([1, 3, 1, 0x100, 0]), null);
   assert.equal(decodeFirmware(null), null);
   const v = (major, minor, patch) => ({ major, minor, patch });
   for (const [fw, ok] of [[v(1, 3, 0), true], [v(1, 3, 1), true], [v(2, 0, 0), true], [v(1, 2, 3), false], [v(1, 1, 17), false], [v(0, 9, 9), false]]) {
@@ -173,4 +176,33 @@ test('a connect superseded by a newer one never says ready: only the newest run 
   assert.equal(seen.filter(s => s === 'ready').length, 1, seen.join(','));
   assert.equal(dev.status, 'ready');
   // (On the real transport the older run's reads are also refused with 'port changed'; the mock answers them.)
+});
+
+test('firmware 1.3.1 that refuses or ignores the per-part scale reads: it still connects in control, with the box hidden (review 2026-12-19)', { timeout: 60000 }, async () => {
+  for (const how of ['error reply', 'no reply']) {
+    const t = new MockTransport({ layout: 'single', firmware: [1, 3, 1] });
+    for (const a of SCALE_ADDRS) {
+      t.fault(MockTransport.match(0x02, 0x03, a), how === 'error reply' ? { mode: 'reply', reply: [0x01, 0x00, 0x02], times: Infinity } : { mode: 'drop-reply', times: Infinity });
+    }
+    const dev = new OrbaDevice(t);
+    const on = new Promise(r => { const off = dev.on('mode', m => { if (m === 'control') { off(); r(); } }); });
+    await dev.init();
+    await on;
+    await settle();
+    dev._stopPolling();
+    assert.equal(dev.status, 'ready', how);
+    assert.equal(dev.mode, 'control', how);
+    assert.equal(dev.firmware.text, '1.3.1');
+    for (const p of ['lead', 'chord', 'bass']) {
+      assert.equal(dev.supports(`partScale.${p}`), false, `${how}: ${p} hidden`);
+      assert.equal(dev.state[`partScale.${p}`], undefined);
+    }
+    assert.deepEqual(dev.gatedUnreadable().sort(), ['partScale.bass', 'partScale.chord', 'partScale.lead']);
+    const asked = t.requests.filter(touchesScale).length;
+    await dev.readAll();
+    assert.equal(t.requests.filter(touchesScale).length, asked, `${how}: not asked again until the version is read again`);
+    assert.equal(dev.mode, 'control', `${how}: a resync keeps Control on`);
+    await assert.rejects(dev.set('partScale.lead', 3), /nothing was sent/);
+    assert.equal(t.writes.filter(w => w.domain === 0x03 && SCALE_ADDRS.includes(w.addr)).length, 0);
+  }
 });
