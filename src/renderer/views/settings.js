@@ -5,7 +5,7 @@
 // screen is an action (keys, the Looper Remote, the named pipe and the CLI can run it) even
 // before the screen is opened. The view below only draws and calls those actions.
 import { REG, PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
-import { rootOf } from '../../core/scales.js';
+import { rootOf, isDefaultPartNotes, DEFAULT_PART_NOTES } from '../../core/scales.js';
 import { RESERVED, prettyKey } from '../input.js';
 import { mountGestureSettings } from './scenes-gestures.js';   // --- scenes ---
 
@@ -123,10 +123,11 @@ async function restoreBaseline(ctx) {
   const snap = {};
   for (const [id, v] of Object.entries(b)) if (v != null && isSnapRestorable(id)) snap[id] = v;
   const todo = Object.keys(snap).filter(id => device.state[id] !== snap[id]);
-  // Lead's 7-note choice (Play) is the app's, not the Orba's: the original Lead pads are the Orba's 5 notes, so a restore
-  // with it on sends the key and scale again with Lead's 5 and turns the choice off (review 2026-12-08).
-  const leadOn = device.leadAllNotes === true;
-  const keyDiff = b.key != null && b.scale != null && (leadOn || rootOf(device.state.key) !== rootOf(b.key) || device.state.scale !== b.scale);
+  // Each part's choice of notes (Play) is the app's, not the Orba's: the original pads are the Orba's own (Lead 5 notes,
+  // Chord and Bass every note), so a restore with another choice sends the key and scale again with those and puts every
+  // part's choice back (review 2026-12-08, for the Lead choice it grew from).
+  const notesOn = !isDefaultPartNotes(device.partNotes);
+  const keyDiff = b.key != null && b.scale != null && (notesOn || rootOf(device.state.key) !== rootOf(b.key) || device.state.scale !== b.scale);
   const n = todo.length + (keyDiff ? 1 : 0);
   if (!n) { ui.status('Nothing to restore: tempo, key, scale, quantize, metronome and part effects already match the original settings.'); return; }
   ui.status(`Restoring ${n} setting${n === 1 ? '' : 's'}…`);
@@ -136,10 +137,10 @@ async function restoreBaseline(ctx) {
     if (now - last > 500) { last = now; ui.status(`Restoring the original settings: ${i} of ${total}…`); }
   } });
   if (keyDiff) {
-    if (leadOn) { ctx.settings.save({ leadAllNotes: false }); device.leadAllNotes = false; }
-    await device.setKeyScale(rootOf(b.key), b.scale, { leadAll: false });
+    if (notesOn) { ctx.settings.save({ partNotes: { ...DEFAULT_PART_NOTES }, leadAllNotes: false }); device.partNotes = { ...DEFAULT_PART_NOTES }; }
+    await device.setKeyScale(rootOf(b.key), b.scale, { notes: DEFAULT_PART_NOTES });
   }
-  ui.status(`Restored ${n} setting${n === 1 ? '' : 's'} to the original baseline.${leadOn ? ' Lead plays 5 notes again.' : ''} Each change can be undone with U. Sounds and the Advanced settings were not touched.`);
+  ui.status(`Restored ${n} setting${n === 1 ? '' : 's'} to the original baseline.${notesOn ? ' Each part’s pads play the Orba’s own notes again.' : ''} Each change can be undone with U. Sounds and the Advanced settings were not touched.`);
 }
 
 /** Define every Settings action. Called once at startup (from the earcons engine). */

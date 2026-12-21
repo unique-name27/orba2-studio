@@ -10,6 +10,7 @@ An unofficial app for the **Artiphon Orba 2**, for Windows or in a browser. Plug
 
 New in this version, and mostly not tried on a real Orba yet (see [New in this version](#new-in-this-version)):
 
+- the Play screen picks Pentatonic, Diatonic or Chromatic notes for Lead, Chord and Bass without needing firmware 1.3 (new since 0.13.0, heard on one real Orba 2 on firmware 1.1.17),
 - on firmware 1.3, the Play screen sets the Orba's own scale for Lead, Chord and Bass (new in 0.13, not tried on a real Orba 2 on firmware 1.3 yet),
 - a square **?** beside each screen's title and headings explains what it is (new in 0.12),
 - the Orba's drum pads can play sounds on your PC,
@@ -66,7 +67,7 @@ A square **?** sits beside each screen's title and most headings. Press it to re
 
 | Screen | Key | What it does |
 | --- | --- | --- |
-| Play | F1 | The four parts, the key and all 11 scales, tempo, quantize, metronome and the looper. Lead plays 5 notes of a scale, like the Orba's own Lead; choose **Lead: all 7 notes** to hear modes such as Dorian on Lead too. It also shows what each pad plays in the key and scale |
+| Play | F1 | The four parts, the key and all 11 scales, tempo, quantize, metronome and the looper. Each of Lead, Chord and Bass can play **Pentatonic** (5 notes of the scale, like the Orba's own Lead), **Diatonic** (every note, like the Orba's own Chord and Bass; pick it on Lead to hear modes such as Dorian) or **Chromatic** (every note from the key note up). It also shows what each pad plays in the key and scale |
 | Sounds | F2 | All the factory sounds (with their covers if Artiphon Connect's sound library is on this PC). Pick one and press Load. **My sounds** is here too. Press **List what is on my Orba…** once: the app then offers exactly the sounds on your Orba, your own ones too. Your own sounds' names and covers come from `Documents\Artiphon\Common\Presets`, where Artiphon Connect keeps them. Until the listing, they and any sound pack sounds show as "Not checked". |
 | Mix | F3 | Volume, reverb and delay for each part |
 | Looper | F4 | Play, pause, record and erase loops (erasing always asks first) |
@@ -95,9 +96,11 @@ Press **My sounds** on the Sounds screen, or the **A** key.
 
 ## New in this version
 
-Everything in this section was tried with the simulated Orba only, with these exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. **My sounds** loaded one Lead sound and one Chord sound it made on that same Orba 2, and both played. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. The **?** buttons and the part switch fix below were tried with that same Orba 2 plugged in. The changes new in 0.13 were tried with the simulated Orba only. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
+Everything in this section was tried with the simulated Orba only, with these exceptions. **Play from the PC** on the Practice screen sounded very quiet on a real Orba, so it now plays at full strength. **My drum kit** loaded a kit with all 8 pads changed on one real Orba 2 (firmware 1.1.17), and every pad played its new sound. **My sounds** loaded one Lead sound and one Chord sound it made on that same Orba 2, and both played. The check that the Orba names the kit after the load (new in 0.11.1) was tried on the simulated Orba only. The **?** buttons and the part switch fix below were tried with that same Orba 2 plugged in. The changes new in 0.13 were tried with the simulated Orba only. The Pentatonic, Diatonic or Chromatic choice (new since 0.13.0) was heard on that same Orba 2. Apart from that, sending notes to the Orba has not been checked by ear on firmware 1.1.17.
 
 **Firmware 1.3: the Orba's own scale for each part (new in 0.13).** A tester on firmware 1.3.1 found that every key came out pentatonic. Firmware 1.3 picks each part's notes with its own scale setting, which only the official app could change. The app now reads the Orba's firmware version when it connects. On firmware 1.3 or newer, the Play screen shows Pentatonic, Diatonic or Chromatic for Lead, Chord and Bass. See [Firmware](#firmware).
+
+**Pentatonic, Diatonic or Chromatic for each part (new since 0.13.0).** Firmware 1.3 added a choice like this for Lead, Chord and Bass on the Orba itself. The Play screen now offers Pentatonic, Diatonic or Chromatic for each of them, made with the pad notes this app already sends with every key and scale change, so it does not need firmware 1.3. Unlike firmware 1.3's, its Diatonic and Pentatonic follow the scale you pick, modes such as Dorian included. It replaces the Lead choice: **Lead: all 7 notes** is now Diatonic on Lead. On Chord, each pad still plays the chord shape its sound gives it, so Pentatonic and Chromatic chords may sound unusual. On firmware 1.3, the Orba's own setting may decide the notes instead (see [Firmware](#firmware)). On one real Orba 2 on firmware 1.1.17, in A Major, Lead Chromatic, Lead Diatonic, Bass Pentatonic and Chord Chromatic each played as expected by ear, and Chord Chromatic sounded good. The other scales and choices, and firmware 1.3, have not been tried.
 
 **Songs check each sound (fixed in 0.13).** **Play it on my Orba** on the Songs screen now checks that the Orba loaded each of the song's sounds. If it did not, the song does not play, the app puts your earlier sound back when it knows which one it was, and it says what to do.
 

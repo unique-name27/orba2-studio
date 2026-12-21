@@ -37,7 +37,11 @@ export function padNamesBlock(ctx) {
         : 'Chord names are what most factory Chord sounds play.';
     note.textContent = `${from} Not checked on a real Orba yet.`;
   }
-  const off = store.subscribe(paint, ['device', 'settings', 'practice', 'library']);
+  // Also after new pad tables are written: a part's choice (Play) sends the same key and scale again, so no device value
+  // changes and the store alone would leave the table one choice behind (review 2026-12-20).
+  const offStore = store.subscribe(paint, ['device', 'settings', 'practice', 'library']);
+  const offTables = ctx.device?.on?.('padTables', () => paint());
+  const off = () => { offStore?.(); offTables?.(); };
   paint();
   // Simulated runs only (--practice=padnames): scroll the block into view for its screenshot.
   if (ctx.flags?.mock && ctx.flags.practice === 'padnames') setTimeout(() => { try { el.scrollIntoView({ block: 'end' }); } catch { /* gone */ } }, 2500);

@@ -100,6 +100,11 @@ test('chord names: the Play screen rows; other scales show the note each chord p
   assert.equal(d.chordKnown, false);
   assert.deepEqual(d.chord, ['D', 'E', 'F', 'G', 'A', 'B', 'C', 'D']);
   assert.deepEqual(padNames({ root: 2, scale: 6, leadAll: true }).lead, ['D', 'E', 'F', 'G', 'A', 'B', 'C', 'D']);
+  // Each part's choice (2026-12-20): the names follow it when no table was written this session; a written table wins.
+  assert.deepEqual(padNames({ root: 0, scale: 0, notes: { lead: 'chromatic' } }).lead, ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G']);
+  assert.deepEqual(padNames({ root: 0, scale: 0, notes: { bass: 'pentatonic' } }).bass, ['C', 'D', 'E', 'G', 'A', 'C', 'D', 'E']);
+  assert.deepEqual(padNames({ root: 0, scale: 0, notes: { lead: 'chromatic' }, tables: { lead: [60, 62, 64, 67, 69, 72, 74, 76] } }).lead, ['C', 'D', 'E', 'G', 'A', 'C', 'D', 'E']);
+  assert.deepEqual(padNames({ root: 0, scale: 0, notes: {} }).lead, padNames({ root: 0, scale: 0 }).lead, 'no Lead choice: the Orba\'s own 5');
   assert.deepEqual(padNames({ root: 0, scale: 4 }).chord, ['C', 'D', 'E', 'G', 'A', 'C', 'D', 'E'], 'Major Pentatonic: notes only');
 });
 

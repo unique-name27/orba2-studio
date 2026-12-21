@@ -5,7 +5,7 @@
 //   - the arpeggiator and the simple beats (a step clock that sends timed notes)
 // The engine (engines/practice.js) owns the timers, the Web Audio tones and device.sendToPart.
 import { NOTE_NAMES } from '../core/registers.js';
-import { padTable } from '../core/scales.js';
+import { padTable, resolvePartNotes } from '../core/scales.js';
 
 /** The Drum pads' notes, pads 1-8: the tuning of every factory kit (research: 32 of 32 kits on the Orba, 48 of 48 on the PC). */
 export const KIT_NOTES = Object.freeze([36, 38, 42, 49, 43, 45, 51, 70]);
@@ -84,11 +84,12 @@ export const pcsKey = notes => [...new Set((notes || []).map(n => ((n % 12) + 12
  * The 8 notes a part's pads play. Drum: the kit tuning. Lead, Chord, Bass: the tables this app wrote to the Orba
  * this session (tables), else the ones it would write for the key and scale the Orba reports.
  */
-export function padNotes(part, { root = 0, scale = 0, leadAll = false, tables = null, drumNotes = null } = {}) {
+export function padNotes(part, { root = 0, scale = 0, leadAll = false, notes = null, tables = null, drumNotes = null } = {}) {
   if (part === 'drum') return [...(goodDrumNotes(drumNotes) || KIT_NOTES)];
   const t = tables?.[part];
   if (Array.isArray(t) && t.length === 8 && t.every(Number.isInteger)) return [...t];
-  return padTable(part, root, scale, { leadAll });
+  // notes: each part's choice (scales.js resolvePartNotes); without it, the older Lead choice (leadAll).
+  return notes ? padTable(part, root, scale, { kind: resolvePartNotes(notes)[part] }) : padTable(part, root, scale, { leadAll });
 }
 
 /**
@@ -96,11 +97,11 @@ export function padNotes(part, { root = 0, scale = 0, leadAll = false, tables = 
  * chords of this scale are not known (shapeKindFor). shapes: a sound's own lists (parseChordShapes), else the
  * lists most factory Chord sounds share.
  */
-export function chordPads({ root = 0, scale = 0, tables = null, shapes: own = null } = {}) {
+export function chordPads({ root = 0, scale = 0, notes = null, tables = null, shapes: own = null } = {}) {
   const kind = shapeKindFor(scale);
   if (!kind) return null;
   const list = (own && own[kind]) || STANDARD_SHAPES[kind];
-  return padNotes('chord', { root, scale, tables }).map((note, pad) => {
+  return padNotes('chord', { root, scale, notes, tables }).map((note, pad) => {
     const notes = chordNotes(note, list[pad]);
     return { pad, note, notes, symbol: chordSymbol(notes) || notes.map(pcName).join(' '), key: pcsKey(notes) };
   });
@@ -110,9 +111,9 @@ export function chordPads({ root = 0, scale = 0, tables = null, shapes: own = nu
  * What the Play screen shows for each melodic part: { lead, chord, bass }, each 8 short labels, plus
  * chordKnown (false: the Chord row shows each pad's own note, because the chords of this scale are not known).
  */
-export function padNames({ root = 0, scale = 0, leadAll = false, tables = null, shapes: own = null } = {}) {
-  const names = part => padNotes(part, { root, scale, leadAll, tables }).map(pcName);
-  const chords = chordPads({ root, scale, tables, shapes: own });
+export function padNames({ root = 0, scale = 0, leadAll = false, notes = null, tables = null, shapes: own = null } = {}) {
+  const names = part => padNotes(part, { root, scale, leadAll, notes, tables }).map(pcName);
+  const chords = chordPads({ root, scale, notes, tables, shapes: own });
   return { lead: names('lead'), bass: names('bass'), chord: chords ? chords.map(c => c.symbol) : names('chord'), chordKnown: !!chords };
 }
 

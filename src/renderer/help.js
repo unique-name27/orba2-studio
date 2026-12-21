@@ -28,7 +28,7 @@ export const HELP = Object.freeze({
   ] },
   'play.key': { label: 'Key and scale', text: [
     'The key is the note the scale starts on. The scale picks which notes the pads play. Pick a key and a scale, and the app sends them to the Orba.',
-    'The Lead choice sets whether Lead plays 5 notes of a 7-note scale, like the Orba, or all 7. The table under it shows what each Lead, Chord and Bass pad plays.',
+    'Under them, pick the notes for each part: Pentatonic (5 notes of the scale), Diatonic (every note) or Chromatic (every note from the key note up). The table below shows what each pad plays.',
     'K and Shift+K change the key. L and Shift+L change the scale.',
   ] },
   'play.tempo': { label: 'Tempo and metronome', text: [

@@ -1,7 +1,7 @@
 // Play screen: the four parts, key + all 11 scales, tempo, quantize, metronome and the looper.
 import { PART_KEYS, PART_NAMES, SCALES, NOTE_NAMES } from '../../core/registers.js';
-import { rootOf } from '../../core/scales.js';
-import { LEAD_NOTE, LEAD_CHOICES, PART_SCALE_KINDS, PART_SCALE_TITLE, PART_SCALE_NOTE, partScaleKind } from '../leadwords.js';
+import { rootOf, resolvePartNotes } from '../../core/scales.js';
+import { PART_NOTES_NOTE, PART_NOTES_TITLE, PART_SCALE_KINDS, PART_SCALE_TITLE, PART_SCALE_NOTE, partScaleKind } from '../leadwords.js';
 import { PARTS_UI, setActionDisabled } from '../ui.js';
 // --- practice ---
 import { padNamesBlock } from '../padnames.js';
@@ -41,10 +41,18 @@ export default {
       onChange: v => actions.run('key.set', { root: v }, { source: 'click' }) });
     const scaleChips = ui.chips({ label: 'Scale', options: SCALES.map((n, i) => ({ label: n, value: i })), value: st().scale,
       onChange: v => actions.run('key.set', { scale: v }, { source: 'click' }) });
-    // The Lead choice (key.leadAll, leadwords.js): saved at once; with a 7-note scale and Control on, also sent now.
-    const leadAllNow = () => ctx.settings.get().leadAllNotes === true;
-    const leadChips = ui.chips({ label: 'Lead pads', options: LEAD_CHOICES, value: leadAllNow(),
-      onChange: all => actions.run('key.leadAll', { all }, { source: 'click' }) });
+    // Each part's choice of notes (key.partNotes, leadwords.js): saved at once; with Control on, also sent now. Works on
+    // any firmware (the pad tables), so it is always shown.
+    const notesNow = () => { const s = ctx.settings.get(); return resolvePartNotes(s.partNotes, typeof s.leadAllNotes === 'boolean' ? s.leadAllNotes : undefined); };
+    const noteRows = {};
+    const noteGrid = h('div', { class: 'grid', style: { gridTemplateColumns: 'minmax(0, 120px) minmax(0, 1fr)' } });
+    for (const p of PARTS_UI.filter(x => x.key !== 'drum')) {
+      const c = ui.chips({ label: `${p.name} pads`, options: PART_SCALE_KINDS, value: notesNow()[p.key],
+        onChange: kind => actions.run('key.partNotes', { part: p.key, kind }, { source: 'click' }) });
+      noteRows[p.key] = c;
+      noteGrid.append(h('div', { class: `tname part-${p.key}`, style: { alignSelf: 'center', fontWeight: 600, color: `var(--${p.key})` } }, p.name), c.el);
+    }
+    const notesBox = h('div', {}, h('h3', { style: { margin: '0 0 8px' } }, PART_NOTES_TITLE), noteGrid);
     // --- practice --- : what each pad plays (chord names on Chord, note names on Lead and Bass), under the choices.
     const padNamesUi = padNamesBlock(ctx);
     offs.push(padNamesUi.off);
@@ -61,8 +69,8 @@ export default {
     const fwBox = h('div', { style: { margin: '16px 0 0' } }, h('h3', { style: { margin: '0 0 8px' } }, PART_SCALE_TITLE), fwGrid,
       h('p', { class: 'sub', style: { margin: '8px 0 0' } }, PART_SCALE_NOTE));
     el.append(h('div', { class: 'section' }, h('h2', {}, 'Key and scale', ui.help('play.key')),
-      h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '12px' } }), leadChips.el, padNamesUi.el,
-        h('p', { class: 'sub', style: { margin: '12px 0 0' } }, LEAD_NOTE), fwBox,
+      h('div', { class: 'card' }, keyChips.el, h('div', { style: { height: '12px' } }), scaleChips.el, h('div', { style: { height: '16px' } }), notesBox, padNamesUi.el,
+        h('p', { class: 'sub', style: { margin: '12px 0 0' } }, PART_NOTES_NOTE), fwBox,
         h('p', { class: 'sub', style: { margin: '8px 0 0' } }, 'Keys: K / Shift+K change the key, L / Shift+L change the scale.'))));
 
     // ---- tempo + timing ----
@@ -110,7 +118,8 @@ export default {
       }
       keyChips.set(rootOf(ds.key));
       scaleChips.set(ds.scale);
-      leadChips.set(leadAllNow());
+      const notes = notesNow();
+      for (const [k, c] of Object.entries(noteRows)) c.set(notes[k]);
       const fwOn = ['lead', 'chord', 'bass'].some(k => device.supports?.(`partScale.${k}`));
       fwBox.hidden = !fwOn;
       if (fwOn) for (const [k, c] of Object.entries(fwRows)) c.set(partScaleKind(ds[`partScale.${k}`]));

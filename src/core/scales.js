@@ -32,18 +32,58 @@ export function leadSet(ivals) {
 /** True for the scales with 7 notes (the ones Lead thins to 5). */
 export const isSevenNote = scale => SCALE_INTERVALS[scale]?.length === 7;
 
+// ---- which notes of the scale each part's pads play (the Play screen's choice, 2026-12-20) -------------------------
+// The three choices firmware 1.3 has on the Orba itself (registers.js partScale.*), made here with the pad tables this
+// app has always written, so they work on any firmware: Pentatonic = 5 notes of the scale (leadSet), Diatonic = every
+// note of the scale, Chromatic = every semitone from the key note up (8 pads: the key note and the 7 above it).
+export const PART_NOTE_KINDS = Object.freeze(['pentatonic', 'diatonic', 'chromatic']);
+/** What the Orba's own pads play: Lead 5 notes of a 7-note scale, Chord and Bass all 7 (SPEC 4.6). */
+export const DEFAULT_PART_NOTES = Object.freeze({ lead: 'pentatonic', chord: 'diatonic', bass: 'diatonic' });
+const CHROMATIC = Object.freeze([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+const isKind = k => PART_NOTE_KINDS.includes(k);
+
 /**
- * 8 MIDI notes for a part's pads. root 0-11, scale index 0-10. leadAll: Lead plays every note of a 7-note scale
- * instead of the thinned 5 (feedback 2026-12-08: on Lead, the modes sounded like plain pentatonic). The same register
- * and the same 8-note table shape as holofermes's custom scales, which reach Lead unthinned.
+ * Each part's choice: { lead, chord, bass }, each one of PART_NOTE_KINDS. raw: the saved choices (anything else, or a
+ * part missing, takes the default). leadAll: the older saved Lead choice (true = all 7; leave it out when there is
+ * none). This version saves both together (leadAll = Lead is Diatonic), and an earlier version changes leadAll only
+ * and keeps raw as it was, so when the two disagree the earlier version changed it last, and leadAll wins for Lead.
  */
-export function padTable(part, root, scale, { leadAll = false } = {}) {
+export function resolvePartNotes(raw, leadAll) {
+  const r = raw && typeof raw === 'object' ? raw : {};
+  let lead = isKind(r.lead) ? r.lead : leadAll === true ? 'diatonic' : 'pentatonic';
+  if (leadAll === true && lead !== 'diatonic') lead = 'diatonic';
+  else if (leadAll === false && lead === 'diatonic') lead = 'pentatonic';
+  return {
+    lead,
+    chord: isKind(r.chord) ? r.chord : DEFAULT_PART_NOTES.chord,
+    bass: isKind(r.bass) ? r.bass : DEFAULT_PART_NOTES.bass,
+  };
+}
+/** True when every part plays what the Orba's own pads play. */
+export const isDefaultPartNotes = notes => ['lead', 'chord', 'bass'].every(p => resolvePartNotes(notes)[p] === DEFAULT_PART_NOTES[p]);
+
+/**
+ * 8 MIDI notes for a part's pads. root 0-11, scale index 0-10. kind: one of PART_NOTE_KINDS; without one, Lead plays
+ * the thinned 5 and Chord and Bass every note, and leadAll: true makes Lead play every note of a 7-note scale too
+ * (feedback 2026-12-08: on Lead, the modes sounded like plain pentatonic). The same register and the same 8-note table
+ * shape as holofermes's custom scales, which reach Lead unthinned.
+ */
+export function padTable(part, root, scale, { leadAll = false, kind = null } = {}) {
   const iv = SCALE_INTERVALS[scale];
   if (!iv) throw new Error(`bad scale ${scale}`);
   if (!(root >= 0 && root <= 11)) throw new Error(`bad root ${root}`);
-  const set = part === 'lead' && leadAll !== true ? leadSet(iv) : iv;
+  if (!Object.hasOwn(BASE, part)) throw new Error(`bad part ${part}`);
+  const set = kind === 'chromatic' ? CHROMATIC : kind === 'pentatonic' ? leadSet(iv) : kind === 'diatonic' ? iv
+    : part === 'lead' && leadAll !== true ? leadSet(iv) : iv;
   const out = [];
   for (let i = 0; i < 8; i++) out.push(BASE[part] + root + set[i % set.length] + 12 * Math.floor(i / set.length));
+  return out;
+}
+/** The three melodic parts' tables for a key and scale, each with its own choice (resolvePartNotes). */
+export function padTables(root, scale, notes) {
+  const kinds = resolvePartNotes(notes);
+  const out = {};
+  for (const part of ['lead', 'chord', 'bass']) out[part] = padTable(part, root, scale, { kind: kinds[part] });
   return out;
 }
 

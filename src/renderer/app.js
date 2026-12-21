@@ -4,8 +4,8 @@ import { OrbaTransport } from '../core/transport.js';
 import { MockTransport, applyMockFault, MOCK_FAULTS, REMOVE_MOCK_FAULTS } from '../core/mock.js';
 import { mockConnectSound, mockStoreSounds } from '../core/mockconnect.js';
 import { PART_KEYS, PART_NAMES, SCALES, TRANSPORT_STATE_NAMES, isRecordingState } from '../core/registers.js';
-import { keyName, rootOf } from '../core/scales.js';
-import { applyLeadAll, partScaleValue, partScaleWords } from './leadwords.js';
+import { keyName, rootOf, resolvePartNotes } from '../core/scales.js';
+import { applyPartNotes, partScaleValue, partScaleWords } from './leadwords.js';
 import stock from '../core/vendor/stock-library.json' with { type: 'json' };
 import { createStore } from './store.js';
 import { createActions } from './actions.js';
@@ -134,9 +134,11 @@ const device = new OrbaDevice(transport, {
   allowedByPart,
   noFiles: web,
 });
-// The Play screen's Lead choice: every key or scale change (keys, Play, scenes, undo) writes Lead's pads with it.
-device.leadAllNotes = settings.leadAllNotes === true;
-store.subscribe(s => { device.leadAllNotes = s.settings.leadAllNotes === true; }, ['settings']);
+// The Play screen's choice of notes for each part: every key or scale change (keys, Play, scenes, undo) writes the pads
+// with it. A Lead choice saved by an earlier version (leadAllNotes) is kept (scales.js resolvePartNotes).
+const partNotesOf = s => resolvePartNotes(s.partNotes, typeof s.leadAllNotes === 'boolean' ? s.leadAllNotes : undefined);
+device.partNotes = partNotesOf(settings);
+store.subscribe(s => { device.partNotes = partNotesOf(s.settings); }, ['settings']);
 
 // ---- settings persistence -----------------------------------------------------------------
 let saveTimer = null;
@@ -257,10 +259,14 @@ def({ id: 'tempo.tap', label: 'Tap tempo', group: 'Tempo', enabled: control, bur
 let keyChain = Promise.resolve();
 const inKeyOrder = fn => { const run = keyChain.then(fn, fn); keyChain = run.catch(() => {}); return run; };
 const keyScale = (root, scale) => inKeyOrder(async () => { await device.setKeyScale(root, scale); ui.status(`${keyName(root)} ${SCALES[scale]}.`); });
-// The Play screen's Lead choice: saved even with the Orba away; sent now only with Control on (it reads the key and scale
-// the device holds when its turn comes).
-def({ id: 'key.leadAll', label: 'Lead: all 7 notes or 5', group: 'Key', noKey: true,
-  run: ({ all } = {}) => inKeyOrder(() => applyLeadAll({ all, device, control: control(store.get()), save: saveSettings, status: t => ui.status(t) })) });
+// The Play screen's choice of notes for each part (Pentatonic, Diatonic, Chromatic): saved even with the Orba away; sent
+// now only with Control on (it reads the key and scale the device holds when its turn comes).
+const partNotes = (part, kind) => inKeyOrder(() => applyPartNotes({ part, kind, device, control: control(store.get()), save: saveSettings, status: t => ui.status(t) }));
+// No repeat-press guard (burstMs 0): the three rows share this one action, so the guard dropped a press on another row
+// right after the last (tried on the real Orba 2026-12-21). Every press is sent in order (inKeyOrder), the last one wins.
+def({ id: 'key.partNotes', label: 'Notes on a part’s pads', group: 'Key', noKey: true, burstMs: 0, run: ({ part, kind } = {}) => partNotes(part, kind) });
+// The older Lead choice (pipe and keymaps from earlier versions): all 7 notes = Diatonic, 5 = Pentatonic.
+def({ id: 'key.leadAll', label: 'Lead: all 7 notes or 5', group: 'Key', noKey: true, run: ({ all } = {}) => partNotes('lead', all === true ? 'diatonic' : 'pentatonic') });
 def({ id: 'key.up', label: 'Key up', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 1) % 12, st().scale ?? 0) });
 def({ id: 'key.down', label: 'Key down', group: 'Key', enabled: control, run: () => keyScale((rootOf(st().key) + 11) % 12, st().scale ?? 0) });
 // Firmware 1.3 and later: each part's own scale on the Orba (registers.js partScale.*, the official app's three choices).

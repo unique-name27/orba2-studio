@@ -2,7 +2,7 @@
 import { REGISTERS, REG, decodeValue, encodeValue, TRANSPORT, TRANSPORT_ACTIONS, SELECT, SELECT_COMMIT, PAD_TABLES, SCALE_COMMIT, PART_KEYS, SYSTEM_INFO, decodeFirmware, firmwareAtLeast } from './registers.js';
 import { filenameBytes } from './vendor/orba-protocol.js';
 import { Emitter, OrbaTransport } from './transport.js';
-import { padTable, isValidPadTable, keyRegisterValue, PAD_TABLE_ADDR } from './scales.js';
+import { padTables, isValidPadTable, keyRegisterValue, PAD_TABLE_ADDR, DEFAULT_PART_NOTES, resolvePartNotes } from './scales.js';
 import { OWN_PARTS, partOrBass } from './ownparts.js';
 
 const GET = 0x02, SET = 0x03;
@@ -75,8 +75,9 @@ export class OrbaDevice extends Emitter {
     this.readBackGapMs = Math.max(0, Number(readBackGapMs) || 0);
     this.readBackTries = Math.max(1, readBackTries | 0);
     this._setSeq = Object.create(null);   // per register: how many _setValue calls started (a newer one supersedes)
-    // Lead plays all 7 notes of a 7-note scale (the Play screen's choice, kept in the app's settings).
-    this.leadAllNotes = false;
+    // Which notes of the scale each part's pads play (the Play screen's choice, kept in the app's settings):
+    // { lead, chord, bass }, each 'pentatonic', 'diatonic' or 'chromatic' (scales.js resolvePartNotes).
+    this.partNotes = { ...DEFAULT_PART_NOTES };
     // A file transfer holds the port: { reason, draining, releasing, anomaly, ... } (holdForFiles).
     this._hold = null;
     this._ops = 0;                // public calls running now (a hold waits for them to finish)
@@ -661,15 +662,18 @@ export class OrbaDevice extends Emitter {
    * is journaled (before -> attempted) and control is paused.
    */
   setKeyScale(root, scale, opts) { return this._op(() => this._setKeyScale(root, scale, opts)); }
-  async _setKeyScale(root, scale, { journal = true, leadAll = this.leadAllNotes === true } = {}) {
+  /** The older Lead choice: true when Lead plays every note of the scale (partNotes.lead 'diatonic'). */
+  get leadAllNotes() { return this.partNotes?.lead === 'diatonic'; }
+  set leadAllNotes(on) { this.partNotes = { ...resolvePartNotes(this.partNotes), lead: on === true ? 'diatonic' : 'pentatonic' }; }
+  /** opts.notes: each part's choice for this call (default: this.partNotes); opts.leadAll (true/false) sets Lead's only. */
+  async _setKeyScale(root, scale, { journal = true, notes = this.partNotes, leadAll } = {}) {
     this._assertControl('key/scale');
     if (!Number.isInteger(root) || root < 0 || root > 11) throw new Error(`The key must be 0-11 (got ${root}).`);
     if (!Number.isInteger(scale) || scale < 0 || scale > 10) throw new Error(`The scale must be 0-10 (got ${scale}).`);
-    const tables = {};
-    for (const part of ['lead', 'chord', 'bass']) {
-      tables[part] = padTable(part, root, scale, { leadAll });
-      if (!isValidPadTable(tables[part])) throw new Error('internal: bad pad table');
-    }
+    const kinds = resolvePartNotes(notes);
+    if (typeof leadAll === 'boolean') kinds.lead = leadAll ? 'diatonic' : 'pentatonic';
+    const tables = padTables(root, scale, kinds);
+    for (const part of ['lead', 'chord', 'bass']) if (!isValidPadTable(tables[part])) throw new Error('internal: bad pad table');
     const keyVal = keyRegisterValue(this.state.key, root);
     encodeValue(REG.key, keyVal);     // range checks for both labels, before anything is sent
     encodeValue(REG.scale, scale);

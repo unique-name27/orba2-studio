@@ -86,6 +86,55 @@ async function readyDevice() {
   return { dev, t };
 }
 
+
+test('2026-12-20: Pentatonic, Diatonic or Chromatic for each part, with the pad tables, on any firmware', async () => {
+  const { resolvePartNotes, isDefaultPartNotes, padTables, DEFAULT_PART_NOTES, PART_NOTE_KINDS } = await import('../src/core/scales.js');
+  // The three kinds on C major: 5 notes, every note, every semitone from the key note (8 pads).
+  assert.equal(hex(padTable('chord', 0, 0, { kind: 'pentatonic' })), '30 32 34 37 39 3c 3e 40');
+  assert.equal(hex(padTable('lead', 0, 0, { kind: 'diatonic' })), hex(padTable('lead', 0, 0, { leadAll: true })));
+  assert.equal(hex(padTable('bass', 0, 0, { kind: 'chromatic' })), '30 31 32 33 34 35 36 37');
+  assert.equal(hex(padTable('lead', 2, 6, { kind: 'chromatic' })), '3e 3f 40 41 42 43 44 45', 'D up, whatever the scale');
+  // The defaults are what the Orba's own pads play (and what the app sent before this choice).
+  for (let s = 0; s < 11; s++) for (let k = 0; k < 12; k++) {
+    const t = padTables(k, s, DEFAULT_PART_NOTES);
+    for (const p of ['lead', 'chord', 'bass']) assert.equal(hex(t[p]), hex(padTable(p, k, s)), `${p} ${k} ${s}`);
+    for (const p of ['lead', 'chord', 'bass']) for (const kind of PART_NOTE_KINDS) assert.ok(isValidPadTable(padTable(p, k, s, { kind })), `${p} ${kind} ${k} ${s}`);
+  }
+  for (const s of [4, 5]) assert.equal(hex(padTable('chord', 0, s, { kind: 'pentatonic' })), hex(padTable('chord', 0, s, { kind: 'diatonic' })), 'a 5-note scale: the same');
+  assert.throws(() => padTable('drum', 0, 0), /bad part/);
+  // The saved choices: anything odd takes the default; the older Lead setting counts only when Lead has no choice.
+  assert.deepEqual(resolvePartNotes(undefined), DEFAULT_PART_NOTES);
+  assert.deepEqual(resolvePartNotes(null, true), { ...DEFAULT_PART_NOTES, lead: 'diatonic' });
+  assert.deepEqual(resolvePartNotes({ lead: 'chromatic', chord: 'blues', bass: 'chromatic' }), { lead: 'chromatic', chord: 'diatonic', bass: 'chromatic' });
+  assert.deepEqual(resolvePartNotes({ lead: 'chromatic' }, false), { ...DEFAULT_PART_NOTES, lead: 'chromatic' }, 'saved together: Chromatic with leadAll false');
+  assert.deepEqual(resolvePartNotes({ lead: 'diatonic' }, true), { ...DEFAULT_PART_NOTES, lead: 'diatonic' });
+  // An earlier version changed only leadAllNotes after this one saved: the earlier version's Lead choice wins.
+  assert.equal(resolvePartNotes({ lead: 'pentatonic' }, true).lead, 'diatonic');
+  assert.equal(resolvePartNotes({ lead: 'chromatic' }, true).lead, 'diatonic');
+  assert.equal(resolvePartNotes({ lead: 'diatonic' }, false).lead, 'pentatonic');
+  assert.equal(resolvePartNotes({ lead: 'diatonic' }).lead, 'diatonic', 'no older choice given: the saved one');
+  assert.equal(isDefaultPartNotes({ ...DEFAULT_PART_NOTES }), true);
+  assert.equal(isDefaultPartNotes(null), true);
+  assert.equal(isDefaultPartNotes({ chord: 'chromatic' }), false);
+  // The device writes each part's pads with its partNotes, or with the call's own notes; nothing else changes.
+  const r = await readyDevice();
+  r.dev.partNotes = { lead: 'chromatic', chord: 'pentatonic', bass: 'diatonic' };
+  await r.dev.setKeyScale(2, 6);
+  assert.equal(hex(r.t.padTables[0x0008]), hex(padTable('lead', 2, 6, { kind: 'chromatic' })));
+  assert.equal(hex(r.t.padTables[0x0009]), hex(padTable('chord', 2, 6, { kind: 'pentatonic' })));
+  assert.equal(hex(r.t.padTables[0x000a]), hex(padTable('bass', 2, 6)));
+  assert.equal(hex(r.dev.padTables.chord), hex(padTable('chord', 2, 6, { kind: 'pentatonic' })));
+  assert.equal(r.dev.leadAllNotes, false);
+  r.dev.leadAllNotes = true;
+  assert.deepEqual(r.dev.partNotes, { lead: 'diatonic', chord: 'pentatonic', bass: 'diatonic' }, 'the older Lead setter changes Lead only');
+  await r.dev.setKeyScale(2, 6, { journal: false, notes: DEFAULT_PART_NOTES });
+  for (const [a, p] of [[0x0008, 'lead'], [0x0009, 'chord'], [0x000a, 'bass']]) assert.equal(hex(r.t.padTables[a]), hex(padTable(p, 2, 6)));
+  await r.dev.setKeyScale(2, 6, { journal: false, notes: { chord: 'chromatic' }, leadAll: true });
+  assert.equal(hex(r.t.padTables[0x0008]), hex(padTable('lead', 2, 6, { kind: 'diatonic' })), 'leadAll still sets Lead');
+  assert.equal(hex(r.t.padTables[0x0009]), hex(padTable('chord', 2, 6, { kind: 'chromatic' })));
+  await assert.rejects(r.dev.setKeyScale(12, 0), /key must be 0-11/);
+  r.dev._stopPolling();
+});
 test('no writes before the baseline; key/scale writes labels and committed tables (mock)', async () => {
   const t = new MockTransport();
   const dev = new OrbaDevice(t);

@@ -564,42 +564,83 @@ test('feedback 2026-12-08, round 2: before a listing, library sounds off the sto
   assert.equal(lib.notChecked('lead'), 0);
 });
 
-test('feedback 2026-12-08, round 2: the Lead choice is saved at once and sent only with Control on and a 7-note scale, from the key and scale the device holds then', async () => {
-  const { applyLeadAll, leadWords, LEAD_NOTE, LEAD_CHOICES } = await import('../src/renderer/leadwords.js');
-  const { padTable } = await import('../src/core/scales.js');
+test('2026-12-20: each part\'s choice of notes is saved at once and sent only with Control on, from the key and scale the device holds then', async () => {
+  const { applyPartNotes, partNotesWords, PART_NOTES_NOTE, PART_SCALE_KINDS } = await import('../src/renderer/leadwords.js');
+  const { padTable, DEFAULT_PART_NOTES } = await import('../src/core/scales.js');
   const sent = [], saved = [], said = [];
-  const device = { state: { key: 26, scale: 6 }, leadAllNotes: false, setKeyScale: async (root, scale, opts) => { sent.push([root, scale, opts]); } };
+  const device = { state: { key: 26, scale: 6 }, partNotes: { ...DEFAULT_PART_NOTES }, setKeyScale: async (root, scale, opts) => { sent.push([root, scale, opts]); } };
   const io = { device, save: p => saved.push(p), status: t => said.push(t) };
-  assert.equal(await applyLeadAll({ all: true, control: true, ...io }), true);
-  assert.deepEqual(sent.at(-1), [2, 6, { journal: false, leadAll: true }], 'D Dorian again, not journaled');
-  assert.deepEqual(saved.at(-1), { leadAllNotes: true });
-  assert.equal(device.leadAllNotes, true);
-  assert.equal(said.at(-1), 'Lead plays all 7 notes of Dorian now.');
+  assert.equal(await applyPartNotes({ part: 'lead', kind: 'diatonic', control: true, ...io }), true);
+  const all7 = { lead: 'diatonic', chord: 'diatonic', bass: 'diatonic' };
+  assert.deepEqual(sent.at(-1), [2, 6, { journal: false, notes: all7 }], 'D Dorian again, every part\'s choice, not journaled');
+  assert.deepEqual(saved.at(-1), { partNotes: all7, leadAllNotes: true }, 'the older Lead setting agrees');
+  assert.deepEqual(device.partNotes, all7);
+  assert.equal(said.at(-1), 'Lead plays every note of Dorian now.');
+  assert.equal(await applyPartNotes({ part: 'chord', kind: 'chromatic', control: true, ...io }), true);
+  assert.deepEqual(sent.at(-1)[2].notes, { lead: 'diatonic', chord: 'chromatic', bass: 'diatonic' }, 'the Lead choice stays');
+  assert.equal(said.at(-1), 'Chord plays every note from the key note up now.');
   device.state = { key: 24, scale: 4 };
-  assert.equal(await applyLeadAll({ all: false, control: true, ...io }), false, 'a 5-note scale: nothing to send');
-  assert.equal(said.at(-1), 'Saved. Major Pentatonic has 5 notes, so Lead sounds the same either way.');
+  assert.equal(await applyPartNotes({ part: 'bass', kind: 'pentatonic', control: true, ...io }), true);
+  assert.equal(said.at(-1), 'Bass plays 5 notes of Major Pentatonic now. Major Pentatonic has 5 notes, so Pentatonic and Diatonic sound the same.');
   device.state = { key: 24, scale: 0 };
-  assert.equal(await applyLeadAll({ all: true, control: false, ...io }), false, 'Control off: saved only');
-  assert.equal(said.at(-1), 'Saved. Lead plays all 7 notes from the next key or scale change.');
-  assert.equal(sent.length, 1);
-  assert.equal(device.leadAllNotes, true);
+  assert.equal(await applyPartNotes({ part: 'lead', kind: 'pentatonic', control: false, ...io }), false, 'Control off: saved only');
+  assert.equal(said.at(-1), 'Saved. Lead plays 5 notes of Major from the next key or scale change.');
+  assert.deepEqual(saved.at(-1), { partNotes: { lead: 'pentatonic', chord: 'chromatic', bass: 'pentatonic' }, leadAllNotes: false });
+  device.state = {};
+  assert.equal(await applyPartNotes({ part: 'lead', kind: 'chromatic', control: true, ...io }), false, 'no key known yet: saved only');
+  assert.equal(said.at(-1), 'Saved. Lead plays every note from the key note up from the next key or scale change.');
+  assert.equal(sent.length, 3);
+  const before = saved.length;
+  await assert.rejects(applyPartNotes({ part: 'drum', kind: 'diatonic', control: true, ...io }), /Pick Lead, Chord or Bass/);
+  await assert.rejects(applyPartNotes({ part: 'lead', kind: 'blues', control: true, ...io }), /Pick Pentatonic, Diatonic or Chromatic/);
+  assert.equal(saved.length, before, 'a bad choice saves nothing');
+  device.state = { key: 24, scale: 0 };
   device.setKeyScale = async () => { throw new Error('The Orba did not answer.'); };
-  await assert.rejects(applyLeadAll({ all: false, control: true, ...io }), /did not answer/, 'a failed send reaches the action, which says it');
-  assert.equal(leadWords({ all: false, scale: 6, sent: true }), 'Lead plays 5 notes of Dorian now.');
-  assert.match(LEAD_NOTE, /have not been checked by ear yet/);
-  assert.doesNotMatch(LEAD_NOTE, /tried on firmware/, 'no hint that older firmware was checked');
-  assert.deepEqual(LEAD_CHOICES.map(c => c.value), [false, true]);
-  assert.notEqual(padTable('lead', 2, 6, { leadAll: true }).join(), padTable('lead', 2, 6).join());
-  // The wiring: Play runs the action; app.js keeps key changes and the Lead choice in one order and hands the device the setting.
+  await assert.rejects(applyPartNotes({ part: 'lead', kind: 'pentatonic', control: true, ...io }), /did not answer/, 'a failed send reaches the action, which says it');
+  assert.equal(partNotesWords({ part: 'lead', kind: 'pentatonic', scale: 6, sent: true }), 'Lead plays 5 notes of Dorian now.');
+  assert.match(PART_NOTES_NOTE, /have not been checked by ear yet/);
+  assert.match(PART_NOTES_NOTE, /chord shape/, 'says what Chord does with these');
+  assert.doesNotMatch(PART_NOTES_NOTE, /tried on firmware/, 'no hint that older firmware was checked');
+  assert.deepEqual(PART_SCALE_KINDS.map(c => c.value), ['pentatonic', 'diatonic', 'chromatic']);
+  assert.notEqual(padTable('lead', 2, 6, { kind: 'diatonic' }).join(), padTable('lead', 2, 6).join());
+  // The wiring: Play runs the action; app.js keeps key changes and the choices in one order and hands the device the setting.
   const now = readFileSync(new URL('../src/renderer/views/now.js', import.meta.url), 'utf8');
-  assert.match(now, /actions\.run\('key\.leadAll', \{ all \}, \{ source: 'click' \}\)/);
+  assert.match(now, /actions\.run\('key\.partNotes', \{ part: p\.key, kind \}, \{ source: 'click' \}\)/);
   assert.doesNotMatch(now, /device\.setKeyScale/, 'Play never writes the key itself');
+  assert.doesNotMatch(now, /notesBox\.hidden|noteGrid\.hidden/, 'the choices are shown on every firmware');
   const app = readFileSync(new URL('../src/renderer/app.js', import.meta.url), 'utf8');
   assert.match(app, /const keyScale = \(root, scale\) => inKeyOrder\(/);
-  assert.match(app, /run: \(\{ all \} = \{\}\) => inKeyOrder\(\(\) => applyLeadAll\(/);
-  assert.match(app, /store\.subscribe\(s => \{ device\.leadAllNotes = s\.settings\.leadAllNotes === true; \}, \['settings'\]\)/);
+  assert.match(app, /const partNotes = \(part, kind\) => inKeyOrder\(\(\) => applyPartNotes\(/);
+  assert.match(app, /id: 'key\.partNotes'[^\n]*burstMs: 0,/, 'a press on another row right after the last is not dropped');
+  assert.match(app, /id: 'key\.leadAll'[^\n]*partNotes\('lead', all === true \? 'diatonic' : 'pentatonic'\)/, 'the older Lead action still works');
+  assert.match(app, /store\.subscribe\(s => \{ device\.partNotes = partNotesOf\(s\.settings\); \}, \['settings'\]\)/);
   const set = readFileSync(new URL('../src/renderer/views/settings.js', import.meta.url), 'utf8');
-  assert.match(set, /await device\.setKeyScale\(rootOf\(b\.key\), b\.scale, \{ leadAll: false \}\)/, 'a restore puts back the Orba\'s own 5 Lead notes');
+  assert.match(set, /await device\.setKeyScale\(rootOf\(b\.key\), b\.scale, \{ notes: DEFAULT_PART_NOTES \}\)/, 'a restore puts back the Orba\'s own notes on every part');
+  // The chips and the pad table follow the choice: the chips read the same setting as the device (older Lead choice
+  // included), the table's notes get each part's choice, and the table repaints when new tables are written.
+  assert.match(now, /const notesNow = \(\) => \{ const s = ctx\.settings\.get\(\); return resolvePartNotes\(s\.partNotes, typeof s\.leadAllNotes === 'boolean' \? s\.leadAllNotes : undefined\); \};/);
+  assert.match(app, /const partNotesOf = s => resolvePartNotes\(s\.partNotes, typeof s\.leadAllNotes === 'boolean' \? s\.leadAllNotes : undefined\);/);
+  const prac = readFileSync(new URL('../src/renderer/engines/practice.js', import.meta.url), 'utf8');
+  assert.match(prac, /const music = \(\) => \(\{[^\n]*notes: device\.partNotes \|\| null,[^\n]*tables: device\.padTables \|\| null/);
+});
+
+test('review 2026-12-20: the pad table repaints when new pad tables are written, though no device value changed', async () => {
+  const { padNamesBlock } = await import('../src/renderer/padnames.js');
+  const listeners = {}, subs = [];
+  let calls = 0;
+  const device = { on: (ev, fn) => { (listeners[ev] ||= []).push(fn); return () => { listeners[ev] = listeners[ev].filter(f => f !== fn); }; } };
+  const names = { lead: Array(8).fill('C'), chord: Array(8).fill('C'), bass: Array(8).fill('C'), root: 0, scale: 0, chordKnown: true, shapesFrom: 'standard' };
+  const el = () => ({ textContent: '', hidden: false, append() {} });
+  const ui = { h: () => el() };
+  const store = { subscribe: (fn) => { subs.push(fn); return () => subs.splice(subs.indexOf(fn), 1); } };
+  const ctx = { ui, store, device, engines: { practice: { padNames: () => { calls++; return names; } } } };
+  const b = padNamesBlock(ctx);
+  const first = calls;
+  for (const fn of listeners.padTables || []) fn({});
+  assert.equal(calls, first + 1, 'a padTables event repaints');
+  b.off();
+  assert.equal((listeners.padTables || []).length, 0, 'off() stops listening');
+  assert.equal(subs.length, 0);
 });
 
 test('views/sounds.js (3.3, 3.4): hidden, never greyed; the grid\'s buttons never take aria-disabled; flat and square; one Load', () => {

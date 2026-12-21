@@ -6,7 +6,7 @@
 // keys, the Looper Remote, the pipe and the CLI can drive the Sounds screen through actions.
 import stock from '../../core/vendor/stock-library.json' with { type: 'json' };
 import { PART_KEYS, PART_NAMES } from '../../core/registers.js';
-import { padTable, rootOf } from '../../core/scales.js';
+import { padTable, rootOf, resolvePartNotes } from '../../core/scales.js';
 import { NOT_ON_ORBA, NOT_LISTED, LIST_TO_CHECK as LIST_TO_CHECK_DESKTOP, deviceReason, mineRowFor } from '../soundsgrid.js';
 
 export const PAGE_SIZE = 12;
@@ -358,7 +358,7 @@ export default {
       const tables = ctx.engines.notes?.tables?.() || device.padTables || {};
       let t = tables[part];
       if (!Array.isArray(t) || t.length !== 8) {
-        try { t = padTable(part, rootOf(st().key ?? 24), st().scale ?? 0, { leadAll: device.leadAllNotes === true }); } catch { t = [60, 62, 64, 65, 67, 69, 71, 72]; }
+        try { t = padTable(part, rootOf(st().key ?? 24), st().scale ?? 0, { kind: resolvePartNotes(device.partNotes)[part] }); } catch { t = [60, 62, 64, 65, 67, 69, 71, 72]; }
       }
       return [0, 2, 4, 7].map((idx, i) => ({ n: t[idx], at: i * 450, len: i === 3 ? AUDITION_MS - 1350 - 60 : 400, v: 96 }));
     };

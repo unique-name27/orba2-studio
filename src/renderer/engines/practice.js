@@ -121,7 +121,7 @@ export function createPractice(ctx, deps = {}) {
   const orbaBpm = () => (ds().tempo || 12000) / 100;
   // A kit made on My drum kit plays its pads on notes 48-60 (the stock kits 36-70): the Drum notes follow the Orba's Drum sound.
   const drumNotes = () => drumPadNotes(ds().drumName, settings().drumKit?.kitNames);
-  const music = () => ({ root: rootOf(ds().key ?? 24), scale: ds().scale ?? 0, leadAll: settings().leadAllNotes === true, tables: device.padTables || null, drumNotes: drumNotes() });
+  const music = () => ({ root: rootOf(ds().key ?? 24), scale: ds().scale ?? 0, leadAll: settings().leadAllNotes === true, notes: device.partNotes || null, tables: device.padTables || null, drumNotes: drumNotes() });
   const partFor = ch => {
     try { const p = ctx.engines?.notes?.partFor?.(ch); if (p) return p; } catch { /* the notes engine is not there */ }
     return CH_TO_PART[ch] || activePart();
