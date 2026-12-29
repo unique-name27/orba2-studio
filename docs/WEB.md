@@ -6,6 +6,9 @@ Orba 2 over USB (Web MIDI). It **never reads or changes the files on the Orba**:
 
 It is published at **https://unique-name27.github.io/orba2-studio/** (`?demo` for the simulated Orba).
 
+The first Orba works here too (`ORBA1.md`): after **Connect my Orba**, press **Connect an Orba 1** at the bottom of
+the window; the browser then asks for its serial port (Web Serial). `?demo=orba1` opens a simulated one.
+
 ## Running it
 
 ```

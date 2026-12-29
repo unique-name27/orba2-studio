@@ -367,3 +367,10 @@ table.data th { color: var(--text-3); font-weight: 600; }
 .help-pop .help-title { display: block; font-size: 16px; margin: 0 0 6px; }
 .help-pop p { margin: 0 0 8px; color: var(--text-2); font-weight: 400; }
 .help-pop p.help-close { margin: 10px 0 0; font-size: 13px; color: var(--text-3); }
+
+/* The first Orba (docs/ORBA1.md): Orba 2-only buttons are not shown while an Orba 1 is connected (app.js sets data-model). */
+:root[data-model="orba1"] button[data-action="sounds.mine"],
+:root[data-model="orba1"] button[data-action="sounds.listOrba"],
+:root[data-model="orba1"] button[data-action="songs.saveFromOrba"] { display: none !important; }
+.model-note { margin: 0 0 14px; padding: 12px 16px; border: 1px solid var(--edge); background: var(--bg-2); color: var(--text); font-size: 16px; }
+.model-note[hidden] { display: none; }

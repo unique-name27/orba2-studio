@@ -25,10 +25,11 @@ const AREA_RE = /^[\w-]+$/;
 const NAME_RE = /^[\w.-]+$/;
 
 /** The flags app.js reads (src/main/main.js builds them from the command line in the desktop app). */
-export function webFlags(mode, { view = null } = {}) {
+export function webFlags(mode, { view = null, model = null } = {}) {
   const demo = mode === 'demo';
   return {
     web: true, mock: demo, mockLayout: demo ? 'single' : undefined, mockLatency: demo ? 2 : undefined,
+    mockModel: demo && model === 'orba1' ? 'orba1' : null,   // ?demo=orba1: a simulated first Orba
     view, theme: null, screenshot: null, selftest: null, wait: 2500, real: false, width: null, height: null,
     allowDeviceWrite: false, allowSoundLoad: false,
   };
@@ -37,7 +38,7 @@ export function webFlags(mode, { view = null } = {}) {
 export function readAddress(search = '') {
   const q = new URLSearchParams(String(search || ''));
   const v = q.get('view');
-  return { demo: q.has('demo'), view: v && /^[a-z][a-z-]{0,23}$/.test(v) ? v : null };
+  return { demo: q.has('demo'), model: q.get('demo') === 'orba1' ? 'orba1' : null, view: v && /^[a-z][a-z-]{0,23}$/.test(v) ? v : null };
 }
 export function chordOf(e) {
   const mods = [];
@@ -404,7 +405,7 @@ const validBaseline = b => !!b && typeof b === 'object' && !Array.isArray(b) && 
  * deps: { chooseMode() -> Promise<'real'|'demo'>, storage, memoryStorage, persistentData(), dropped, download,
  *         timers, view }
  */
-export function createWebHost({ chooseMode, storage, persistentData, dropped, download, timers = null, view = null }) {
+export function createWebHost({ chooseMode, storage, persistentData, dropped, download, timers = null, view = null, model = null }) {
   let mode = null;
   const demo = () => mode === 'demo';
   let memSettings = {};
@@ -417,7 +418,7 @@ export function createWebHost({ chooseMode, storage, persistentData, dropped, do
     return download(safe, toBytes(data, encoding));   // a string, or a promise of one (batchDownloads)
   };
   const host = {
-    async flags() { mode = await chooseMode(); return webFlags(mode, { view }); },
+    async flags() { mode = await chooseMode(); return webFlags(mode, { view, model }); },
     version: async () => WEB_VERSION,
     async getSettings() {
       if (demo()) return { ...memSettings };
@@ -532,6 +533,7 @@ export function startScreen(win, { midiAvailable, takeLock, keepsNothing = false
       el(doc, 'h1', { class: 'ws-title', id: 'wsTitle', text: 'Orba 2 Studio' }),
       el(doc, 'p', { class: 'ws-lead', text: 'Play and control your Orba 2 from this page.' }),
       el(doc, 'p', { text: 'Plug your Orba 2 into this computer with its USB cable and turn it on.' }),
+      el(doc, 'p', { class: 'ws-note', text: 'The first Orba works too: after this step, press Connect an Orba 1 at the bottom of the window.' }),
       el(doc, 'p', { text: 'Close the Orba 2 Studio desktop app and Artiphon Connect first: only one program can use the Orba at a time.' }),
       keepsNothing ? el(doc, 'p', { class: 'ws-note', text: START_WORDS.keepsNothing }) : null,
       msg, main, demoBtn,
@@ -636,7 +638,7 @@ export function installWebHost(win) {
   };
   const host = createWebHost({
     chooseMode, storage, persistentData, dropped, download: batchDownloads(downloader(doc, win)),
-    timers: workerTimers(win, new URL('./web-timers.js', import.meta.url)), view: address.view,
+    timers: workerTimers(win, new URL('./web-timers.js', import.meta.url)), view: address.view, model: address.model,
   });
   win.host = host;
   return host;

@@ -160,8 +160,11 @@ const hostWith = (mode, extra = {}) => {
 };
 
 test('web host: flags come from the start screen choice, never from the address alone for the real Orba', async () => {
-  assert.deepEqual(readAddress('?demo&view=songs'), { demo: true, view: 'songs' });
-  assert.deepEqual(readAddress('?view=../x'), { demo: false, view: null });
+  assert.deepEqual(readAddress('?demo&view=songs'), { demo: true, model: null, view: 'songs' });
+  assert.deepEqual(readAddress('?view=../x'), { demo: false, model: null, view: null });
+  assert.deepEqual(readAddress('?demo=orba1'), { demo: true, model: 'orba1', view: null });
+  assert.equal(webFlags('demo', { model: 'orba1' }).mockModel, 'orba1');
+  assert.equal(webFlags('real', { model: 'orba1' }).mockModel, null, 'the real Orba is never simulated from the address');
   const real = webFlags('real');
   assert.equal(real.web, true); assert.equal(real.mock, false);
   for (const k of ['screenshot', 'selftest', 'theme']) assert.equal(real[k], null);

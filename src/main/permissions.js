@@ -5,11 +5,32 @@
 // - media: AUDIO capture only (a microphone or a line in, for the Note history sound recorder; user OK 2026-12-08).
 //   A request counts only when every type it asks for is 'audio' (never 'video', never an empty list); a check
 //   counts only when its media type is 'audio' (not 'video', not 'unknown').
+// - serial: only so the app can open the first Orba's control link (docs/ORBA1.md). The permission alone opens
+//   nothing: the port chooser (pickOrba1Port) and the device check (deviceAllowed) accept one device only, the
+//   Orba 1's USB serial interface (USB ids 0000:5740). The Orba 2's serial port and every other port stay refused.
 // - Everything else is refused, and so is all of it for a --mock run: a simulated run never reaches the real Orba
 //   or a real microphone, even through a bug.
 'use strict';
 
 const MIDI_PERMISSIONS = new Set(['midi', 'midiSysex']);
+const ORBA1_USB = Object.freeze({ vendorId: 0x0000, productId: 0x5740 });   // src/core/orba1.js ORBA1_USB
+
+/** True for the Orba 1's serial port (Electron's SerialPort: ids as numbers or as decimal strings). */
+function isOrba1SerialPort(port) {
+  if (!port || port.productId == null || port.productId === '') return false;
+  return Number(port.productId) === ORBA1_USB.productId && Number(port.vendorId || 0) === ORBA1_USB.vendorId;
+}
+/** The chooser's answer (select-serial-port): the Orba 1's port id, or '' (nothing is opened). */
+function pickOrba1Port(portList, { mock = false } = {}) {
+  if (mock) return '';
+  const port = (Array.isArray(portList) ? portList : []).find(isOrba1SerialPort);
+  return port?.portId ? String(port.portId) : '';
+}
+/** setDevicePermissionHandler: the Orba 1's serial port for the app's own pages; no HID, no USB, nothing else. */
+function deviceAllowed(details, { mock = false } = {}) {
+  if (mock || details?.deviceType !== 'serial') return false;
+  return onlyAppUrls([details.origin]) && isOrba1SerialPort(details.device);
+}
 const isAppUrl = u => typeof u === 'string' && u.startsWith('file://');
 
 /** True when the page is the app's own: at least one URL is known and every known URL is a file:// URL. */
@@ -39,8 +60,9 @@ function permissionAllowed(perm, { mock = false, kind = 'request', details = nul
   if (mock) return false;
   if (!onlyAppUrls(urls)) return false;
   if (MIDI_PERMISSIONS.has(perm)) return true;
+  if (perm === 'serial') return true;   // which port: pickOrba1Port and deviceAllowed (the Orba 1 only)
   if (perm === 'media') return audioOnly(kind, details);
   return false;
 }
 
-module.exports = { permissionAllowed, audioOnly, onlyAppUrls, isAppUrl, MIDI_PERMISSIONS };
+module.exports = { isOrba1SerialPort, pickOrba1Port, deviceAllowed, ORBA1_USB, permissionAllowed, audioOnly, onlyAppUrls, isAppUrl, MIDI_PERMISSIONS };

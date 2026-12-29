@@ -4,6 +4,7 @@ import { filenameBytes } from './vendor/orba-protocol.js';
 import { Emitter, OrbaTransport } from './transport.js';
 import { padTable, isValidPadTable, keyRegisterValue, PAD_TABLE_ADDR } from './scales.js';
 import { OWN_PARTS, partOrBass } from './ownparts.js';
+import { ORBA1, ORBA2, modelRegisters, modelHas, modelName, notOnModel, isOrba1SoundId, ORBA1_SOUND_RE, orba1SoundPayload, orba1NamePayload } from './orba1.js';
 
 const GET = 0x02, SET = 0x03;
 /** holdForFiles with noFiles (the web version): nothing is read from or written to the Orba's files. */
@@ -12,6 +13,13 @@ const u16 = a => [(a >> 8) & 0xff, a & 0xff];
 // SET acknowledgement. The spec documents `30 20 00 00 00`; the user's unit (verified
 // 2026-11-28) answers `01 00 00` and applies the value. Read-back remains the real check.
 const isAck = p => Array.isArray(p) && (p[0] === 0x30 || (p.length === 3 && p[0] === 0x01 && p[1] === 0x00 && p[2] === 0x00));
+// Orba 1 (docs/ORBA1.md: SETs were acknowledged on one real Orba 1; the exact bytes were not recorded): any reply to a SET counts, except a register value (02 …)
+// and an error code (01 with a code that is not zero). The read-back is the real check there too.
+const isAckOrba1 = p => Array.isArray(p) && p.length > 0 && p[0] !== 0x02 && !(p[0] === 0x01 && p.slice(1).some(b => b !== 0));
+/** Shown when a file feature is asked of an Orba 1 (it has no sound files this app can send). */
+export const ORBA1_NO_FILES = 'Your own sounds, drum kits and the Orba\'s files are for the Orba 2 only. The Orba 1 has no sound files to send.';
+export const ORBA1_NO_SONGS = 'The Orba 1 does not load songs from this app.';
+export const ORBA1_OTHER_SOUND = 'That sound is for the Orba 2. Pick one from the Orba 1 list on the Sounds screen.';
 const VOLATILE = new Set(['battery', 'transportState', 'loopPresent']);
 const FILE_RE = { preset: /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artipreset$/i, song: /^[\w .()'&!,+-]+_[0-9a-f]{32}\.artisong$/i };
 const ERASE = new Set(['eraseActiveLoop', 'eraseSong']);
@@ -59,9 +67,16 @@ export class OrbaDevice extends Emitter {
    * @param opts.holdDrainMs  how long holdForFiles waits for running calls to finish (5 s)
    * @param opts.readBackGapMs / opts.readBackTries  the read-back of a LAGGING_READBACK register after its SET:
    *                            up to readBackTries reads, readBackGapMs apart (100 ms, 15 reads)
+   * @param opts.orba1Sounds  the Orba 1's sound table (orba1.js createOrba1Sounds); without it an Orba 1 loads no sound
    */
-  constructor(transport = new OrbaTransport(), { host = null, allowedFiles = null, allowedByPart = null, baselineRetryMs = 3000, baselineTries = 3, holdDrainMs = 5000, readBackGapMs = 100, readBackTries = 15, noFiles = false } = {}) {
+  constructor(transport = new OrbaTransport(), { host = null, allowedFiles = null, allowedByPart = null, baselineRetryMs = 3000, baselineTries = 3, holdDrainMs = 5000, readBackGapMs = 100, readBackTries = 15, noFiles = false, orba1Sounds = null } = {}) {
     super();
+    this.orba1Sounds = orba1Sounds;
+    // The model of the Orba connected now (orba1.js): set at every connect from the transport. Registers the model
+    // does not have are never read or written. _absent: Orba 1 registers that did not answer at this connect.
+    this.model = ORBA2;
+    this._absent = new Set();
+    this._baselines = {};        // model -> baseline (an Orba 1 and an Orba 2 never share one)
     // The web version (docs/WEB.md): no file session ever runs, so holdForFiles refuses before anything happens. Fixed
     // for the life of the device (not writable).
     Object.defineProperty(this, 'noFiles', { value: noFiles === true, writable: false, configurable: false, enumerable: true });
@@ -98,6 +113,7 @@ export class OrbaDevice extends Emitter {
     this._pollPausedUntil = 0;
     this.t.on('connected', () => this._onConnected());
     this.t.on('disconnected', () => this._setStatus('searching'));
+    this.t.on('orba1', waiting => this.emit('orba1', waiting));
     this.t.on('midi', (d, ts) => this._onMidi(d, ts));
   }
 
@@ -137,9 +153,11 @@ export class OrbaDevice extends Emitter {
     if (this._hold) { this._reconnectPending = true; return; }
     this._reconnectPending = false;
     const seq = ++this._connSeq;
+    this._useModel(this.t.model === ORBA1 ? ORBA1 : ORBA2);
+    this._absent = new Set();
     this._setStatus('connecting');
     try {
-      await this._readAll();
+      await this._readAll({ probe: this.model === ORBA1 });
       this._setStatus('ready');
       await this.ensureBaseline();
       if (seq === this._connSeq && this.status === 'ready') this._startPolling();
@@ -148,6 +166,22 @@ export class OrbaDevice extends Emitter {
       if (seq === this._connSeq) this._setStatus('error', e.message);
     }
   }
+
+  /** Another model than before: nothing read from the other one is kept (values, loaded sounds, baseline in use). */
+  _useModel(model) {
+    if (model === this.model) return;
+    this._baselines[this.model] = this.baseline;
+    this.model = model;
+    this.baseline = this._baselines[model] || null;
+    this.state = {};
+    this.loadedFiles = {};
+    this.padTables = null;
+    this.emit('model', model);
+  }
+  get modelName() { return modelName(this.model); }
+  /** True when the connected Orba has this register (and, on an Orba 1, it answered at this connect). */
+  has(id) { return modelHas(this.model, id) && !this._absent.has(id); }
+  _registers() { return modelRegisters(this.model).filter(r => !this._absent.has(r.id)); }
 
   // ---- baseline ------------------------------------------------------------------------
   /**
@@ -165,7 +199,8 @@ export class OrbaDevice extends Emitter {
       if (got && got.corrupt) {
         return wait(`The saved safety baseline file was damaged, so it was moved aside${got.movedTo ? ` to ${got.movedTo}` : ''}. Control stays off. Restart the app or reconnect the Orba to take a new baseline.`);
       }
-      if (got && typeof got === 'object' && got.state && typeof got.state === 'object') this.baseline = got;
+      // A baseline taken from the other model is left alone: this Orba gets its own, for this session.
+      if (got && typeof got === 'object' && got.state && typeof got.state === 'object' && (got.model || ORBA2) === this.model) this.baseline = got;
     }
     if (!this.baseline) {
       let taken = null;
@@ -173,7 +208,7 @@ export class OrbaDevice extends Emitter {
         const a = await this._readAll();
         const b = await this._readAll();
         const diffs = Object.keys(a).filter(k => !VOLATILE.has(k) && a[k] !== b[k]);
-        if (!diffs.length) { taken = { savedAt: new Date().toISOString(), state: b }; break; }
+        if (!diffs.length) { taken = { savedAt: new Date().toISOString(), model: this.model, state: b }; break; }
         if (attempt === this.baselineTries) {
           return wait(`Settings kept changing while the safety baseline was read (${diffs.join(', ')}). Control stays off. Leave the Orba idle, then reconnect it to try again.`);
         }
@@ -182,8 +217,11 @@ export class OrbaDevice extends Emitter {
         if (seq !== this._connSeq || this.status !== 'ready') return null;   // reconnected or gone: that run takes over
       }
       if (this.host?.saveBaseline) {
-        try { this.baseline = (await this.host.saveBaseline(taken)) || taken; }
-        catch (e) { return wait(`The safety baseline could not be saved (${e.message}). Control stays off.`); }
+        try {
+          // The host never replaces a saved baseline: when it hands back the other model's, this one stays in memory.
+          const saved = (await this.host.saveBaseline(taken)) || taken;
+          this.baseline = (saved.model || ORBA2) === this.model ? saved : taken;
+        } catch (e) { return wait(`The safety baseline could not be saved (${e.message}). Control stays off.`); }
       } else this.baseline = taken;
     }
     // A sound transfer stopped early: control stays off until Check the Orba passes (its release).
@@ -221,10 +259,11 @@ export class OrbaDevice extends Emitter {
       n++;
       this._ops++;   // a tick that has started finishes before a hold begins
       try {
-        await this._read('transportState');
-        await this._read('loopPresent');
-        if (n % 5 === 0) await this._read('activePart');
-        if (n % 60 === 1) await this._read('battery');
+        // An Orba 1 has no looper state to read: its active part is read every second instead.
+        if (this.has('transportState')) await this._read('transportState');
+        if (this.has('loopPresent')) await this._read('loopPresent');
+        if (this.has('activePart') && (n % 5 === 0 || !this.has('transportState'))) await this._read('activePart');
+        if (this.has('battery') && n % 60 === 1) await this._read('battery');
       } catch (e) { this._noteError(e); }
       finally { this._ops--; }
     }, 1000);
@@ -292,6 +331,7 @@ export class OrbaDevice extends Emitter {
    */
   async holdForFiles(reason, { forHealthCheck = false } = {}) {
     if (this.noFiles) throw Object.assign(new Error(NO_FILES_TEXT), { kind: 'refused' });
+    if (this.model === ORBA1) throw Object.assign(new Error(ORBA1_NO_FILES), { kind: 'refused' });
     if (typeof reason !== 'string' || !reason.trim()) throw new Error('internal: a hold needs a reason');
     if (this._hold) throw busy(this._hold.reason);
     // A health check brings control back, so it also needs the safety baseline.
@@ -452,6 +492,7 @@ export class OrbaDevice extends Emitter {
   async _read(id) {
     const r = REG[id];
     if (!r) throw new Error(`unknown register ${id}`);
+    if (!this.has(id)) throw Object.assign(new Error(notOnModel(this.model, r.label)), { kind: 'refused' });
     // Held: only the release's own reads (calls that started before the hold finish while it drains).
     if (this._hold && !this._hold.draining && !this._hold.releasing) throw busy(this._hold.reason);
     const reply = await this._request([GET, r.domain, ...u16(r.addr)]);
@@ -464,8 +505,21 @@ export class OrbaDevice extends Emitter {
     return v;
   }
   readAll() { return this._op(() => this._readAll()); }
-  async _readAll() {
-    for (const r of REGISTERS) await this._read(r.id);
+  /**
+   * probe (the first read of an Orba 1 after a connect): a register that does not answer is left out for this
+   * connection instead of failing it, since this list was not checked on every Orba 1 firmware. At least one must answer.
+   */
+  async _readAll({ probe = false } = {}) {
+    let answered = 0;
+    for (const r of this._registers()) {
+      try { await this._read(r.id); answered++; }
+      catch (e) {
+        if (!probe || !/^timeout/.test(e?.message || '')) throw e;
+        this._absent.add(r.id);
+        this.emit('log', `The ${this.modelName} did not answer "${r.label}", so the app leaves it alone.`);
+        if (!answered && this._absent.size >= 3) throw new Error(`the ${this.modelName} does not answer`);
+      }
+    }
     this.emit('synced', { ...this.state });
     return { ...this.state };
   }
@@ -480,7 +534,7 @@ export class OrbaDevice extends Emitter {
     if (this._hold && !this._hold.draining) throw busy(this._hold.reason);
     try {
       const reply = await this._request([SET, domain, ...u16(addr), ...bytes], opts);
-      if (!isAck(reply)) throw new Error('no ACK from the Orba');
+      if (!(this.model === ORBA1 ? isAckOrba1(reply) : isAck(reply))) throw new Error('no ACK from the Orba');
     } catch (e) { this._noteFail(e); throw e; }
   }
   _journal(id, before, after, label, extra = null) {
@@ -497,6 +551,7 @@ export class OrbaDevice extends Emitter {
     this._assertControl(id);
     const r = REG[id];
     if (!r) throw new Error(`unknown register ${id}`);
+    if (!this.has(id)) throw Object.assign(new Error(notOnModel(this.model, r.label)), { kind: 'refused' });
     const bytes = encodeValue(r, value);
     const before = this.state[id];
     const seq = (this._setSeq[id] = (this._setSeq[id] || 0) + 1);
@@ -573,7 +628,7 @@ export class OrbaDevice extends Emitter {
     this.pausePolling(400);
     await this._setRaw(TRANSPORT.domain, TRANSPORT.addr, [v], { priority: true, retries: 0, timeout: 800 });
     this.emit('transport', action);
-    setTimeout(() => { this.read('transportState').catch(() => {}); this.read('loopPresent').catch(() => {}); }, 250);
+    if (this.has('transportState')) setTimeout(() => { this.read('transportState').catch(() => {}); this.read('loopPresent').catch(() => {}); }, 250);
   }
 
   /**
@@ -623,6 +678,7 @@ export class OrbaDevice extends Emitter {
   selectPreset(target, filename, opts) { return this._op(() => this._selectPreset(target, filename, opts)); }
   /** The same checks selectPreset makes: a file it would refuse is never journaled as 'before', so an undo can never get stuck on it. */
   _loadable(target, f) {
+    if (this.model === ORBA1) return target !== 'song' && isOrba1SoundId(f) && ORBA1_SOUND_RE.exec(f)[2] === target && !!this.orba1Sounds?.get(f);
     const fileRe = target === 'song' ? FILE_RE.song : FILE_RE.preset;
     return typeof f === 'string' && fileRe.test(f) && (!this.allowedFiles || this.allowedFiles.has(f)) &&
       (!this.allowedByPart || this.allowedByPart[target]?.has?.(f) === true);
@@ -630,6 +686,7 @@ export class OrbaDevice extends Emitter {
   async _selectPreset(target, filename, { journal = true, before = null } = {}) {
     this._assertControl('sound');
     if (!Object.hasOwn(SELECT, target)) throw new Error(`unknown target ${target}`);
+    if (this.model === ORBA1) return this._applyOrba1Sound(target, filename, { journal, before });
     const fileRe = target === 'song' ? FILE_RE.song : FILE_RE.preset;
     const loadable = f => this._loadable(target, f);
     if (!fileRe.test(filename)) throw new Error(`refusing odd filename ${filename}`);
@@ -660,6 +717,42 @@ export class OrbaDevice extends Emitter {
     }
     this.emit('synced', { ...this.state });
     return this.state[nameId];
+  }
+
+  /**
+   * Orba 1: a sound is not a file. Its values (the vendored table, orba1Sounds) go to the audio engine in one
+   * message, then its name goes to the part's name register, which is read back as the check. Only sounds of the
+   * table, and only into their own part.
+   */
+  async _applyOrba1Sound(target, id, { journal = true, before = null } = {}) {
+    if (target === 'song') throw Object.assign(new Error(ORBA1_NO_SONGS), { kind: 'refused' });
+    if (!isOrba1SoundId(id)) throw Object.assign(new Error(ORBA1_OTHER_SOUND), { kind: 'refused' });
+    const sound = this.orba1Sounds?.get(id);
+    if (!sound) throw new Error('That sound is not in the Orba 1 list, so it is not loaded.');
+    if (sound.part !== target) throw new Error('That sound does not belong to this part.');
+    const nameId = `${target}Name`;
+    const beforeId = this.loadedFiles?.[target] || (this._loadable(target, before) ? before : null);
+    const sent = orba1SoundPayload(this.orba1Sounds.writes(id)), name = orba1NamePayload(target, sound.key);
+    let wrote = false;
+    try {
+      if (this._hold && !this._hold.draining) throw busy(this._hold.reason);
+      const ack = await this._request(sent, { timeout: 2000, retries: 0 });
+      wrote = true;
+      if (!isAckOrba1(ack)) throw new Error('no ACK from the Orba');
+      await this._setRaw(0x03, (name[2] << 8) | name[3], name.slice(4), { timeout: 1500 });
+      this.loadedFiles = { ...(this.loadedFiles || {}), [target]: id };
+      await sleep(150);
+      // The name the Orba 1 reports afterwards is shown as it is; a different one is said, not treated as a failure.
+      if (this.has(nameId) && (await this._read(nameId)) !== sound.key) this.emit('log', `${sound.name} was sent; the Orba 1 reports "${this.state[nameId]}" as the ${target} sound.`);
+    } catch (e) {
+      this._noteFail(e);
+      if (wrote) this.observe('A sound change stopped halfway. Control is paused to be safe; check the sound on the Orba.');
+      throw e;
+    } finally {
+      if (journal && wrote) this._journal(`preset.${target}`, beforeId, id, `${target} sound`);
+    }
+    this.emit('synced', { ...this.state });
+    return this.state[nameId] ?? sound.key;
   }
 
   /**
@@ -700,7 +793,7 @@ export class OrbaDevice extends Emitter {
   /** Snapshot of the safe set only (see isSnapshotId): scenes and restore. */
   snapshot() {
     const out = {};
-    for (const r of REGISTERS) if (r.writable && isSnapshotId(r.id)) out[r.id] = this.state[r.id];
+    for (const r of this._registers()) if (r.writable && isSnapshotId(r.id)) out[r.id] = this.state[r.id];
     return out;
   }
   /**
@@ -709,7 +802,7 @@ export class OrbaDevice extends Emitter {
    */
   applySnapshot(snap, opts) { return this._op(() => this._applySnapshot(snap, opts)); }
   async _applySnapshot(snap, { onProgress } = {}) {
-    const ids = Object.keys(snap || {}).filter(id => isSnapshotId(id) && REG[id]?.writable && snap[id] != null);
+    const ids = Object.keys(snap || {}).filter(id => isSnapshotId(id) && REG[id]?.writable && this.has(id) && snap[id] != null);
     for (const id of ids) encodeValue(REG[id], snap[id]);
     let i = 0, wrote = 0;
     for (const id of ids) {

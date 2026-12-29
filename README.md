@@ -19,6 +19,8 @@ New in this version, and mostly not tried on a real Orba yet (see [New in this v
 - put **your own drum kit** on the Orba (loaded and played on one real Orba 2 so far),
 - My sounds now makes your own sounds for **Bass, Lead and Chord** (one Lead sound and one Chord sound loaded and played on one real Orba 2 so far).
 
+**The first Orba** also connects, with fewer features (sounds, key and scale, tempo, quantize, the looper keys): press **Connect an Orba 1** at the bottom of the window. It is new: tried on one real Orba 1, in the web version only; see [docs/ORBA1.md](docs/ORBA1.md).
+
 Artiphon closed in 2025, so there is no official app support any more. An Orba owner made this app. Artiphon did not make it and does not support it.
 
 **This is a beta version. Use it at your own risk.** It has been tested on one Orba 2, on firmware 1.1.17. Please read [Before you use My sounds](#before-you-use-my-sounds) and [Firmware](#firmware).

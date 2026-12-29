@@ -254,7 +254,7 @@ test('permissions: MIDI and SysEx for the app’s own pages; audio capture only,
   assert.equal(ok('media', { kind: 'check', details: { mediaType: 'video' } }), false);
   assert.equal(ok('media', { kind: 'check', details: { mediaType: 'unknown' } }), false);
   assert.equal(ok('media', { kind: 'other', details: { mediaType: 'audio', mediaTypes: ['audio'] } }), false);
-  for (const p of ['display-capture', 'notifications', 'geolocation', 'clipboard-read', 'hid', 'serial', 'usb', 'openExternal', 'fullscreen', 'pointerLock', 'speaker-selection', 'unknown', '']) {
+  for (const p of ['display-capture', 'notifications', 'geolocation', 'clipboard-read', 'hid', 'usb', 'openExternal', 'fullscreen', 'pointerLock', 'speaker-selection', 'unknown', '']) {
     assert.equal(ok(p, { kind: 'request', details: { mediaTypes: ['audio'] } }), false, p);
     assert.equal(ok(p, { kind: 'check', details: { mediaType: 'audio' } }), false, p);
   }
@@ -281,7 +281,9 @@ test('main.js: both permission handlers go through permissions.permissionAllowed
   assert.match(main, /const allowed = \(kind, wc, perm, details, \.\.\.urls\) => permissions\.permissionAllowed\(perm, \{ mock: FLAGS\.mock, kind, details, urls: pageUrls\(wc, \.\.\.urls\) \}\);/);
   assert.match(main, /ses\.setPermissionRequestHandler\(\(wc, perm, cb, details\) => cb\(allowed\('request', wc, perm, details, details\?\.requestingUrl\)\)\);/);
   assert.match(main, /ses\.setPermissionCheckHandler\(\(wc, perm, origin, details\) => allowed\('check', wc, perm, details, details\?\.requestingUrl, origin\)\);/);
-  assert.match(main, /ses\.setDevicePermissionHandler\(\(\) => false\);/);
+  // Devices: only the first Orba's serial port (docs/ORBA1.md; test/orba1.test.mjs checks the rule itself).
+  assert.match(main, /ses\.setDevicePermissionHandler\(details => permissions\.deviceAllowed\(details, \{ mock: FLAGS\.mock \}\)\);/);
+  assert.match(main, /callback\(permissions\.pickOrba1Port\(portList, \{ mock: FLAGS\.mock \}\)\)/);
   for (const ev of ['select-serial-port', 'select-hid-device', 'select-usb-device']) assert.ok(main.includes(`ses.on('${ev}'`), ev);
   assert.doesNotMatch(main, /midiAllowed|ALLOWED_PERMISSIONS/, 'the old rule is gone, not kept beside the new one');
   // The rule file itself: no electron, no I/O.

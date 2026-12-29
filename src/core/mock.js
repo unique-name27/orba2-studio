@@ -6,6 +6,7 @@ import { Emitter, onPartChannel } from './transport.js';
 import { REGISTERS, PART_KEYS, SCALE_COMMIT } from './registers.js';
 import { crc16arc, le32, readLe32, ATTR, joinPath } from './files.js';
 import { OWN_PARTS } from './ownparts.js';
+import { ORBA1, modelHas, orba1SoundKind, ORBA1_MODE_LABELS } from './orba1.js';
 
 /**
  * The device's listing entries, written out here on purpose instead of using files.js's
@@ -261,18 +262,26 @@ export class MockTransport extends Emitter {
    *     as 1.0.8 answered), latencyMs 2, removeSeeds false, usedParts [] (MockFs) }
    * lagReads: { <register id>: n }: after a SET of that register the next n GETs still answer the old value, as the
    *   real Orba 2 does for the active part (device.js LAGGING_READBACK). None by default.
+   * model 'orba1': a simulated first Orba (docs/ORBA1.md). It answers only its own registers (any other request gets
+   *   no answer, as a real serial link gives none), refuses nothing by code, takes the two Orba 1 sound messages
+   *   (engine: address -> value) and has no files. silent: register ids it does not answer either.
    */
-  constructor({ autoplay = false, layout = 'multi', files = {}, lagReads = {} } = {}) {
+  constructor({ autoplay = false, layout = 'multi', files = {}, lagReads = {}, model = 'orba2', silent = [] } = {}) {
     super();
+    this.model = model === ORBA1 ? ORBA1 : 'orba2';
+    this.silent = new Set(silent);
+    this.engine = new Map();   // Orba 1: audio-engine address -> value, as the sound messages wrote them
     this.regs = { ...BASELINE };
+    if (this.model === ORBA1) Object.assign(this.regs, { usbPortLayout: 1, drumName: ORBA1_MODE_LABELS[0], bassName: ORBA1_MODE_LABELS[1], chordName: ORBA1_MODE_LABELS[2], leadName: ORBA1_MODE_LABELS[3], songName: '' });
     this.lagReads = { ...lagReads };
     this._lagging = {};   // { <register id>: { old, left } } while a lagReads register still answers its old value
     this.byAddr = new Map(REGISTERS.map(r => [`${r.domain}:${r.addr}`, r]));
-    const control = { name: 'Simulated Orba 2' };
+    const label = this.model === ORBA1 ? 'Simulated Orba' : 'Simulated Orba 2';
+    const control = { name: label };
     const parts = layout === 'single'
       ? Object.fromEntries(PART_KEYS.map(k => [k, control]))
       : { lead: control, chord: {}, bass: {}, drum: {} };
-    this.ports = { input: { name: 'Simulated Orba 2' }, control, parts, layout };
+    this.ports = { input: { name: label }, control, parts, layout, model: this.model, ...(this.model === ORBA1 ? { serial: true } : {}) };
     this.stats = { sent: 0, replies: 0, timeouts: 0, crcErrors: 0 };
     this.autoplay = autoplay;
     this.sentToParts = [];
@@ -324,7 +333,7 @@ export class MockTransport extends Emitter {
       const lost = () => { this.stats.timeouts++; lastErr = new Error(`timeout for ${p.slice(0, 4).map(b => b.toString(16).padStart(2, '0')).join(' ')}`); return sleep(timeout); };
       if (f?.mode === 'drop-request') { await lost(); continue; }
       const reply = f?.mode === 'reply' ? Array.from(f.reply) : this._handle(p);
-      if (f?.mode === 'drop-reply') { await lost(); continue; }
+      if (f?.mode === 'drop-reply' || reply == null) { await lost(); continue; }
       this.stats.replies++;
       return reply;
     }
@@ -337,6 +346,15 @@ export class MockTransport extends Emitter {
     if (op === 0x03) {
       this.writes.push({ domain, addr, bytes: [...val] });
       if (this.writes.length > 2000) this.writes.splice(0, this.writes.length - 2000);
+    }
+    if (this.model === ORBA1) {
+      // No files, no bulk transfer, no sound select, and only its own registers: anything else gets no answer.
+      const kind = op === 0x03 ? orba1SoundKind(payload) : null;
+      if (kind === 'sound') { for (let i = 0; i < val.length + 2; i += 3) this.engine.set((payload[2 + i] << 8) | payload[3 + i], payload[4 + i]); return [0x01, 0x00, 0x00]; }
+      if (kind === 'name') { const end = val.indexOf(0); this.regs[{ 0x19: 'leadName', 0x1a: 'chordName', 0x1b: 'bassName', 0x1c: 'drumName' }[addr]] = String.fromCharCode(...val.slice(0, end < 0 ? val.length : end)); return [0x01, 0x00, 0x00]; }
+      const reg = this.byAddr.get(`${domain}:${addr}`);
+      const shared = op === 0x03 && ((domain === 0x07 && addr === 0x0002) || (domain === 0x03 && addr >= 0x0008 && addr <= 0x000a) || (domain === 0x01 && addr === 0x000b));
+      if (!shared && (!reg || !modelHas(ORBA1, reg.id) || this.silent.has(reg.id) || (op === 0x03 && !reg.writable))) { this.rejected.push({ op, domain, addr }); return null; }
     }
     if (domain === 0x09) return this._fileOp(op, addr, val);
     if (domain === 0x01 && (op === 0x03 ? BULK_SET : BULK_GET).has(addr)) return this._bulkOp(op, addr, val);

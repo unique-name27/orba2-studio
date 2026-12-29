@@ -7,6 +7,8 @@ import { PART_KEYS, PART_NAMES, SCALES, TRANSPORT_STATE_NAMES, isRecordingState 
 import { keyName, rootOf } from '../core/scales.js';
 import { applyLeadAll } from './leadwords.js';
 import stock from '../core/vendor/stock-library.json' with { type: 'json' };
+import orba1Data from '../core/vendor/orba1-sounds.json' with { type: 'json' };
+import { createOrba1Sounds } from '../core/orba1.js';
 import { createStore } from './store.js';
 import { createActions } from './actions.js';
 import { createInput, DEFAULT_KEYS, prettyKey } from './input.js';
@@ -121,7 +123,9 @@ store.subscribe(s => {
 
 // P4b1 (SPEC 6.6): the simulated Orba also holds the remove seeds (the factory list, the songs, the saved state and the
 // user sound MockUsed1). Only the --mock transport: the real Orba is never seeded.
-const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, files: { latencyMs: flags.mockLatency ?? 2, removeSeeds: true } }) : new OrbaTransport();
+const orba1Sounds = createOrba1Sounds(orba1Data);
+// --mock --mock-model=orba1 (the web version: ?demo=orba1): a simulated first Orba (docs/ORBA1.md).
+const transport = flags.mock ? new MockTransport({ autoplay: true, layout: flags.mockLayout, model: flags.mockModel || 'orba2', files: { latencyMs: flags.mockLatency ?? 2, removeSeeds: true } }) : new OrbaTransport();
 // --mock --mock-fault=<name> (SPEC 5.1, 6.6): a load fault (core/mock.js MOCK_FAULTS) or a remove fault
 // (REMOVE_MOCK_FAULTS: song-unreadable, delete-noanswer[:k]) on the simulated Orba; a name in neither list is refused.
 const mockFaultKnown = n => MOCK_FAULTS.includes(n) || REMOVE_MOCK_FAULTS.includes(String(n).split(':')[0]);
@@ -133,6 +137,7 @@ const device = new OrbaDevice(transport, {
   allowedFiles,
   allowedByPart,
   noFiles: web,
+  orba1Sounds,
 });
 // The Play screen's Lead choice: every key or scale change (keys, Play, scenes, undo) writes Lead's pads with it.
 device.leadAllNotes = settings.leadAllNotes === true;
@@ -170,7 +175,7 @@ ui = createUI({ actions, store, statusEl: $('#statusLine'), liveEl: $('#live'), 
 // P4b2a (plan 2.14): flush() writes the settings now, past the 300 ms wait, and resolves once main has written the
 // file (main's settings handler answers after writeSettings); the remove's start records are flushed before any delete.
 const flushSettings = async () => { clearTimeout(saveTimer); saveTimer = null; await host.setSettings(store.get().settings); };
-const ctx = { store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings, flush: flushSettings }, engines: {}, stockFiles, stockByPart, allowedFiles, allowedByPart, keymap,
+const ctx = { orba1Sounds, store, device, actions, host, ui, flags, settings: { get: () => store.get().settings, save: saveSettings, flush: flushSettings }, engines: {}, stockFiles, stockByPart, allowedFiles, allowedByPart, keymap,
   // allowVersion: counts every change of the allowed sets (a cache key). orbaListed: the listed sounds (syncAllowed).
   get allowVersion() { return allowVersion; }, get orbaListed() { return orbaListed; } };
 actions.setContext(ctx);
@@ -178,7 +183,9 @@ ctx.input = createInput({ actions, getKeymap: keymap, isTyping: e => /^(INPUT|TE
 ctx.refreshActionKeys = () => refreshActionKeys();
 
 // ---- device → store -------------------------------------------------------------------------
-const pushDevice = () => store.set({ device: { status: device.status, mode: device.mode, modeReason: device.modeReason, state: { ...device.state }, journal: device.journal.length, error: device.lastError } });
+// model: 'orba2' | 'orba1' (docs/ORBA1.md). orba1Waiting: an Orba 1 is plugged in but its control link is not open yet.
+const pushDevice = () => store.set({ device: { status: device.status, mode: device.mode, modeReason: device.modeReason, state: { ...device.state }, journal: device.journal.length, error: device.lastError, model: device.model, orba1Waiting: transport.orba1Waiting === true } });
+const ORBA1_FOUND = 'An Orba 1 is plugged in. Press Connect an Orba 1 (bottom of the window) and pick it in the list the browser shows.';
 // Feedback 2026-12-08: an older Windows tablet never found the Orba. After a while of looking, the status says what
 // to try; Diagnostics lists every MIDI port Windows shows.
 const NOT_FOUND_HINT = web
@@ -190,7 +197,8 @@ device.on('status', (s, err) => {
   pushDevice();
   if (s !== 'searching') { clearTimeout(notFoundTimer); notFoundTimer = null; }
   else if (!notFoundTimer && !flags.mock) notFoundTimer = setTimeout(() => { notFoundTimer = null; if (device.status === 'searching') ui.status(NOT_FOUND_HINT, 'warn'); }, NOT_FOUND_MS);
-  if (s === 'ready') ui.status('Orba 2 connected.');
+  if (s === 'ready') ui.status(device.model === 'orba1' ? 'Orba 1 connected. Sounds, key, tempo and the looper work; the mix and your own sounds are for the Orba 2.' : 'Orba 2 connected.');
+  else if (s === 'searching' && transport.orba1Waiting) ui.status(ORBA1_FOUND, 'warn');
   else if (s === 'searching') ui.status('Looking for your Orba 2. Plug it in with USB and turn it on.', 'warn');
   else if (s === 'error') ui.status(`Could not talk to the Orba: ${err}. If ${web ? 'the Orba 2 Studio desktop app or ' : ''}Artiphon Connect is open, close it.`, 'error');
 });
@@ -202,12 +210,26 @@ device.on('change', pushSoon);
 device.on('synced', pushSoon);
 device.on('journal', pushSoon);
 device.on('log', m => ui.status(m));
+device.on('model', pushDevice);
+device.on('orba1', waiting => { pushDevice(); if (waiting && device.status !== 'ready') ui.status(ORBA1_FOUND, 'warn'); });
 
 // ---- core actions -------------------------------------------------------------------------
 const st = () => store.get().device.state;
 const ready = s => s.device.status === 'ready';
 const control = s => ready(s) && s.device.mode === 'control';
 const def = d => actions.define(d);
+
+// The first Orba (docs/ORBA1.md): its control link is a serial port, which a browser opens only after a click and its
+// own chooser. Offered while no Orba is connected; never from a key, the Remote or outside control.
+def({ id: 'device.connectOrba1', label: 'Connect an Orba 1', group: 'Orba', noKey: true, external: false,
+  enabled: s => !flags.mock && s.device.status !== 'ready' && transport.orba1Possible === true,
+  run: async () => {
+    try { await transport.connectOrba1(); }
+    catch (e) {
+      if (e?.name === 'NotFoundError') { ui.status('No Orba 1 was picked. Plug it in with USB, turn it on, and press Connect an Orba 1 again.', 'warn'); return; }
+      throw new Error(`The Orba 1 could not be opened: ${e?.message || e}. Close other programs that use it, then try again.`);
+    }
+  } });
 
 // Control off after several failed replies: Try again reads the Orba once and turns Control back on when it answers.
 def({ id: 'device.resumeControl', label: 'Try again', group: 'Orba', noKey: true, enabled: () => device.canResume,
@@ -340,6 +362,21 @@ window.addEventListener('beforeunload', e => {
 const nav = $('#nav');
 const main = $('#main');
 let current = null;
+// The first Orba (docs/ORBA1.md): what a screen cannot do with it, said above the screen while one is connected.
+const ORBA1_NOTES = Object.freeze({
+  mix: 'The mix (volume, reverb and delay for each part) is for the Orba 2. The Orba 1 is not mixed from this app.',
+  looper: 'On an Orba 1 the app can press Record, Play and Pause, but it cannot read the looper\'s state: watch the Orba itself.',
+  scenes: 'Factory scenes use Orba 2 sounds, so they do not load on an Orba 1. Your own scenes keep tempo and quantize.',
+  songs: 'Songs made for the Orba 2 use its sounds: on an Orba 1 the notes play with the sounds loaded now.',
+  drumkit: 'Making your own drum kit is for the Orba 2. The Orba 1 has no sound files.',
+});
+const modelNote = h('p', { class: 'model-note', role: 'note', hidden: true });
+function paintModelNote() {
+  const words = store.get().device.model === 'orba1' && store.get().device.status === 'ready' ? ORBA1_NOTES[current?.id] : null;
+  modelNote.hidden = !words;
+  modelNote.textContent = words || '';
+  if (words && modelNote.parentNode !== main) main.prepend(modelNote);
+}
 function showView(id) {
   const v = VIEWS.find(x => x.id === id) || VIEWS[0];
   if (current?.unmount) { try { current.unmount(); } catch (e) { console.error(e); } }
@@ -352,6 +389,8 @@ function showView(id) {
   const el = h('section', { class: 'view', 'aria-label': v.title });
   main.append(el);
   try { v.mount(el, ctx); } catch (e) { console.error(e); el.append(h('div', { class: 'empty' }, `This screen failed to load: ${e.message}`)); }
+  main.prepend(modelNote);
+  paintModelNote();
   main.scrollTop = 0;
   if (!flags.screenshot) saveSettings({ lastView: v.id });
 }
@@ -402,6 +441,8 @@ const modeLabel = h('b', {}, '');
 const modeWhy = h('span', { class: 'why' }, '');
 const resumeBtn = ui.actionButton('device.resumeControl', { label: 'Try again (enable Orba Control)', cls: 'resume', showKey: false });
 resumeBtn.hidden = true;
+const orba1Btn = ui.actionButton('device.connectOrba1', { label: 'Connect an Orba 1', cls: 'resume', showKey: false });
+orba1Btn.hidden = true;
 const recBtn = ui.actionButton('looper.recordToggle', { label: symLabel('●', 'Record'), cls: 'rec' });
 recBtn.setAttribute('aria-label', 'Record / overdub');
 const playBtn = ui.actionButton('transport.playPause', { label: symLabel('▶', 'Play') });
@@ -415,7 +456,7 @@ const paintPlay = paused => {
 paintPlay(true);
 const panicBtn = ui.actionButton('panic', { label: 'Stop all sound', cls: 'stop-all' });
 dock.append(...partBtns.map(([, b]) => b), h('div', { id: 'dockInfo', class: 'slot', 'aria-live': 'polite' }), recBtn, playBtn);
-$('#dockExtra')?.append(resumeBtn, panicBtn);
+$('#dockExtra')?.append(orba1Btn, resumeBtn, panicBtn);
 // The window's own "?" (top left): what the top bar, the screen list, the Control box and the bottom bar are.
 $('#brand')?.append(ui.help('app.window', { cls: 'help-brand' }));
 
@@ -426,7 +467,11 @@ function paintChrome(s) {
   const d = s.device, ds = d.state;
   const conn = $('#slotConn');
   const ok = d.status === 'ready';
-  const connText = ok ? (flags.mock ? 'Simulated Orba' : 'Orba 2 · USB') : d.status === 'connecting' ? 'Connecting…' : d.status === 'error' ? 'Connection problem' : 'Not connected';
+  const one = d.model === 'orba1';
+  // look.css hides the Orba 2-only buttons (My sounds, List what is on my Orba) while an Orba 1 is connected.
+  if (one && ok) document.documentElement.dataset.model = 'orba1'; else delete document.documentElement.dataset.model;
+  paintModelNote();
+  const connText = ok ? (flags.mock ? (one ? 'Simulated Orba 1' : 'Simulated Orba') : one ? 'Orba 1 · USB' : 'Orba 2 · USB') : d.status === 'connecting' ? 'Connecting…' : d.status === 'error' ? 'Connection problem' : 'Not connected';
   conn.title = connText;   // the narrowest layout shows only the dot
   clear(conn).append(h('span', { class: `dot ${ok ? (d.mode === 'control' ? 'ok' : 'warn') : d.status === 'error' ? 'bad' : ''}` }),
     h('span', { class: 'v' }, connText));
@@ -443,6 +488,7 @@ function paintChrome(s) {
   mode.classList.toggle('ctl', d.mode === 'control');
   // Try again is made once and only shown or hidden: a button made again on every paint can lose a click.
   resumeBtn.hidden = !device.canResume;
+  orba1Btn.hidden = !actions.isEnabled('device.connectOrba1');
   if (!modeLabel.isConnected) clear(mode).append(modeLabel, modeWhy);
   modeLabel.textContent = d.mode === 'control' ? 'Orba Control Enabled' : held ? 'Busy:' : 'Orba Control Disabled';
   modeWhy.textContent = why;
@@ -450,7 +496,7 @@ function paintChrome(s) {
   const ts = ds.transportState ?? 0;
   recBtn.classList.toggle('on', ok && isRecordingState(ts));
   paintPlay(ts === 0);
-  clear($('#dockInfo')).append(h('span', { class: 'k' }, 'Looper'), h('span', { class: 'v' }, ok ? `${transportName(ts)}${ds.loopPresent ? ' · loop saved' : ''}` : '—'));
+  clear($('#dockInfo')).append(h('span', { class: 'k' }, 'Looper'), h('span', { class: 'v' }, !ok ? '—' : ds.transportState == null ? 'not shown by this Orba' : `${transportName(ts)}${ds.loopPresent ? ' · loop saved' : ''}`));
   // aria-disabled, never the native disabled property: a focused button must keep the focus. C1 (SPEC 3.3): never
   // in the My sounds frame (.wz) or the Sounds grid (.snd): they hide a press they cannot run and say why, and
   // are never dimmed.
@@ -520,6 +566,21 @@ const WEB_DESKTOP_ONLY = Object.freeze({
   'settings.uiScale.down': 'Hold Ctrl and press − to make this page smaller.',
   'settings.uiScale.reset': 'Hold Ctrl and press 0 to put this page back to its usual size.',
 });
+// While an Orba 1 is connected, the actions that need the Orba 2's sound files say so instead of running.
+const ORBA1_ONLY_ORBA2 = Object.freeze({
+  'sounds.mine': 'My sounds puts sound files on an Orba 2. The Orba 1 has no sound files.',
+  'sounds.listOrba': 'Listing reads the files on an Orba 2. The Orba 1 has none: its stock sounds are all in the list.',
+  'view.drumkit': 'Making your own drum kit is for the Orba 2.',
+  'songs.saveFromOrba': 'Saving the Orba\'s song reads a file on an Orba 2. The Orba 1 has no such file.',
+});
+function installOrba1Words() {
+  const one = () => device.model === 'orba1' && device.status === 'ready';
+  for (const [id, words] of Object.entries(ORBA1_ONLY_ORBA2)) {
+    const had = actions.get(id);
+    if (!had) continue;
+    def({ ...had, enabled: s => one() || (had.enabled ? had.enabled(s) : true), run: (args, c) => (one() ? ui.status(words, 'warn') : had.run(args, c)) });
+  }
+}
 function installWebOnly() {
   for (const [id, words] of Object.entries(WEB_DESKTOP_ONLY)) {
     const had = actions.get(id);
@@ -569,6 +630,7 @@ for (const eng of ENGINES) {
   try { ctx.engines[eng.id] = await eng.install(ctx); } catch (e) { console.error('engine', eng.id, e); }
 }
 if (web) installWebOnly();
+installOrba1Words();
 refreshActionKeys();
 showView(store.get().ui.view);
 paintChrome(store.get());

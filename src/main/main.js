@@ -1,7 +1,7 @@
 // Orba 2 Studio — Electron main process.
 // Owns: window, permissions (Web MIDI + SysEx, and audio capture only for the Note history sound recorder,
-// for the app's own pages only, src/main/permissions.js; video, serial, HID and USB device access are always
-// refused), read-only access to the local Artiphon library, settings persistence, file export, the My sounds
+// for the app's own pages only, src/main/permissions.js; one serial port, the first Orba's control link,
+// docs/ORBA1.md; video, every other serial port, HID and USB device access are always refused), read-only access to the local Artiphon library, settings persistence, file export, the My sounds
 // PC store, transfer guards, close question and problem reports, and test hooks (--selftest, --screenshot,
 // --mock and its --mock-* flags).
 const { app, BrowserWindow, ipcMain, protocol, net, session, dialog, shell, powerSaveBlocker } = require('electron');
@@ -34,6 +34,7 @@ const FLAGS = {
   view: flag('view'),                  // initial view for screenshots
   wait: Number(flag('wait') || 2500),
   mock: !!flag('mock'),                // simulated Orba, for UI work without hardware
+  mockModel: flag('mock-model') === 'orba1' ? 'orba1' : null,   // --mock --mock-model=orba1: a simulated first Orba (docs/ORBA1.md)
   mockLayout: flag('mock') === 'single' ? 'single' : 'multi',   // --mock=single: firmware 1.1.17+ (one shared port)
   theme: /^[a-z0-9-]{1,32}$/.test(String(flag('theme') || '')) ? flag('theme') : null,   // --theme=<name>: src/renderer/themes/<name>.css over styles.css
   real: !!flag('real'),                // with --screenshot: use the real Orba instead of the simulated one
@@ -141,8 +142,8 @@ function writeSettings(obj) {
 }
 
 // Only the app's own pages (file://) may use Web MIDI, and audio capture (never video) for the Note history sound
-// recorder. Every other permission is refused, and so is every device chooser: v1 never opens the Orba's serial
-// port (safety rule 1), HID or USB devices. The rule itself is permissions.permissionAllowed (a pure function).
+// recorder. Every other permission is refused, and so is every device chooser but one: the first Orba's serial
+// port (docs/ORBA1.md). The app never opens the Orba 2's serial port (safety rule 1), HID or USB devices. The rule itself is permissions.permissionAllowed (a pure function).
 // A --mock run never needs Web MIDI (the simulated Orba replaces it) or a microphone (the recorder simulates its
 // input), so it gets neither: a mock run, including a mock self-test, cannot reach the real Orba even through a bug.
 // --- history ---
@@ -156,8 +157,10 @@ function setupPermissions(ses) {
   ses.setPermissionRequestHandler((wc, perm, cb, details) => cb(allowed('request', wc, perm, details, details?.requestingUrl)));
   ses.setPermissionCheckHandler((wc, perm, origin, details) => allowed('check', wc, perm, details, details?.requestingUrl, origin));
   // --- end history ---
-  ses.setDevicePermissionHandler(() => false);
-  ses.on('select-serial-port', (event, _portList, _wc, callback) => { event.preventDefault(); callback(''); });
+  // The one device the app opens besides MIDI: the first Orba's serial port (docs/ORBA1.md). No chooser is shown:
+  // the Orba 1's port is picked by its USB ids, and any other port is never offered.
+  ses.setDevicePermissionHandler(details => permissions.deviceAllowed(details, { mock: FLAGS.mock }));
+  ses.on('select-serial-port', (event, portList, _wc, callback) => { event.preventDefault(); callback(permissions.pickOrba1Port(portList, { mock: FLAGS.mock })); });
   ses.on('select-hid-device', (event, _details, callback) => { event.preventDefault(); callback(''); });
   ses.on('select-usb-device', (event, _details, callback) => { event.preventDefault(); callback(''); });
 }

@@ -766,7 +766,7 @@ function mountGrid(el, ctx) {
       previewBtn.title = `Play a 2-second preview of the sound loaded in ${part}`;
       why.textContent = pWhy || '';
       why.hidden = !pWhy;
-      dDesc.textContent = e.description || (e.inLibrary ? '' : e.source === 'orba' ? ORBA_ONLY_DESC : 'This sound is on a stock Orba 2, but its details and cover are not in the sound library on this PC.');
+      dDesc.textContent = e.description || (e.orba1Key ? 'A stock Orba 1 sound. The Orba 1 has no sound files: the app sends this sound\'s settings to it.' : e.inLibrary ? '' : e.source === 'orba' ? ORBA_ONLY_DESC : 'This sound is on a stock Orba 2, but its details and cover are not in the sound library on this PC.');
       dDesc.hidden = !dDesc.textContent;
       auditionChips.set(!!ctx.settings.get().audition);
       paintGestures(e);
@@ -841,7 +841,7 @@ function mountGrid(el, ctx) {
       // L3: while a search or a tag is set, the header says how many match (the tab's counts are not that number).
       // The tab's part now ("Lead now: Wob, one of your sounds."), from that part's name register; none on the Drum tab.
       const nowName = Object.hasOwn(OWN_PARTS, b.part) ? store.get().device?.state?.[OWN_PARTS[b.part].nameKey] || '' : '';
-      libLine.textContent = !lib.libraryLoaded() ? LIBRARY_READING : !lib.libraryCount() ? (ctx.flags?.web ? NO_LIBRARY_WEB : NO_LIBRARY)
+      libLine.textContent = ctx.device.model === 'orba1' ? 'The stock Orba 1 sounds, by name.' : !lib.libraryLoaded() ? LIBRARY_READING : !lib.libraryCount() ? (ctx.flags?.web ? NO_LIBRARY_WEB : NO_LIBRARY)
         : partNowLine({ part: b.part, name: nowName, rows: mineRows(), all: c.all, onOrba: c.onOrba, match: matchOf(b), checked: !!store.get().addSound?.orbaFiles,
           hidden: b.onlyOnOrba ? lib.notChecked(b.part, mineRows()) : 0 });
       libLine.title = libLine.textContent;

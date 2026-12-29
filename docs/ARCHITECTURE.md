@@ -19,6 +19,10 @@ It never touches firmware, storage, the serial port or undocumented registers.
    them; everything else is denied; the rule is `permissionAllowed` in `src/main/permissions.js`; it
    also denies device permissions and cancels the serial, HID and USB choosers). Changed with the
    user's OK on 2026-12-08 for the sound recorder.
+   One exception, proposed with first-Orba support (`ORBA1.md`): `src/core/serial.js` opens one serial port, the
+   Orba 1's control link, and only a port with the Orba 1's USB ids (0000:5740); `permissions.js` grants `serial`
+   and picks that port only (`pickOrba1Port`, `deviceAllowed`). The Orba 2's serial port is still never opened, and
+   `transport.js` is the only caller of `serial.js`.
 2. No SET before the **Original Baseline** exists: a double read, CRC-clean, saved once to
    `userData/baseline.json` and never overwritten (`device.ensureBaseline()`).
 3. Every SET: validate → send → ACK → read back → journal entry with the before value (undo).
@@ -119,7 +123,8 @@ It never touches firmware, storage, the serial port or undocumented registers.
 |---|---|
 | `core/device.js`, `core/transport.js`, `core/registers.js` | device link, allowlist, safety |
 | `core/scales.js` | scale intervals, pad-table generation, key encoding |
-| `core/mock.js` | simulated Orba (`--mock`) |
+| `core/mock.js` | simulated Orba (`--mock`; `--mock-model=orba1` for a first Orba) |
+| `core/orba1.js`, `core/serial.js`, `core/vendor/orba1-sounds.json` | the first Orba (`ORBA1.md`): its register list, raw serial frames, sound table, and the Web Serial link |
 | `renderer/store.js` | observable app state |
 | `renderer/actions.js` | action registry: every user-triggerable thing has an id |
 | `renderer/input.js` | keyboard map, burst guard, remapping |

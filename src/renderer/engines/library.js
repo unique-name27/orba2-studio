@@ -169,7 +169,18 @@ export default {
 
     const rebuild = lib => {
       const out = new Map();
-      for (const p of lib?.presets || []) {
+      // An Orba 1 (docs/ORBA1.md) has its own short list: the sounds the app can apply to it (ctx.orba1Sounds). The
+      // Orba 2's library, stock list and listed files do not apply to it.
+      const one = device.model === 'orba1';
+      if (one) {
+        for (const part of TAB_PARTS) for (const s of ctx.orba1Sounds?.list(part) || []) {
+          out.set(s.id, {
+            fileName: s.id, part, name: s.name, stockName: s.key !== s.name ? s.key : '', description: '', tags: [], artist: '',
+            cover: null, usesSamples: false, isKit: part === 'drum', tuning: null, source: 'stock', inLibrary: false, stock: true, orba1Key: s.key,
+          });
+        }
+      }
+      for (const p of one ? [] : lib?.presets || []) {
         if (!p?.fileName || !TAB_PARTS.includes(p.part) || out.has(p.fileName)) continue;
         const s = stockByFile.get(p.fileName);
         out.set(p.fileName, {
@@ -180,7 +191,7 @@ export default {
           source: p.source || 'factory', inLibrary: true, stock: !!s,
         });
       }
-      for (const [fileName, s] of stockByFile) {
+      for (const [fileName, s] of one ? [] : stockByFile) {
         if (out.has(fileName)) continue;
         out.set(fileName, {
           fileName, part: s.part, name: s.name || stemOf(fileName), stockName: '', description: '', tags: [], artist: '',
@@ -189,7 +200,7 @@ export default {
       }
       // The sounds a listing found on the Orba that neither this PC's library nor the stock list has (the user's own,
       // made elsewhere): by the name in their file name, loadable like any other sound on the Orba.
-      for (const [fileName, part] of ctx.orbaListed || []) {
+      for (const [fileName, part] of one ? [] : ctx.orbaListed || []) {
         if (out.has(fileName) || !TAB_PARTS.includes(part)) continue;
         out.set(fileName, {
           fileName, part, name: orbaNames.get(fileName) || stemOf(fileName), stockName: '', description: '', tags: [], artist: '',
@@ -198,7 +209,7 @@ export default {
       }
       entries = [...out.values()];
       for (const e of entries) {
-        e.stem = stemOf(e.fileName);
+        e.stem = e.orba1Key || stemOf(e.fileName);
         e._w = { name: [...words(e.name), ...words(e.stockName)], tags: e.tags.flatMap(words), desc: words(e.description), artist: words(e.artist) };
         e._keys = [norm(e.name), norm(e.stockName)].filter(Boolean);
       }
@@ -216,7 +227,7 @@ export default {
 
     // The same set the device checks before every preset select (stock list + confirmed files),
     // so Load is never offered for a file the device would refuse.
-    const isOnOrba = f => (ctx.allowedFiles ? ctx.allowedFiles.has(f) : ctx.stockFiles.has(f));
+    const isOnOrba = f => (device.model === 'orba1' ? !!ctx.orba1Sounds?.ids.has(f) : ctx.allowedFiles ? ctx.allowedFiles.has(f) : ctx.stockFiles.has(f));
     const isFavorite = f => (S().favorites || []).includes(f);
 
     /** The file the device currently has in `part`, matched by the reported PresetEntry name. */
@@ -540,6 +551,8 @@ export default {
       if (!confChanged && !(favsChanged && browse.onlyFavorites)) return;
       recompute(); ensureSelection(); emit();
     }, ['settings']);
+    // Another model connected: its own list of sounds.
+    device.on?.('model', () => { rebuild(libSeen); gestureCache.clear(); recompute(); ensureSelection(); revealSelected(); emit(); });
     libSeen = store.get().library;
     rebuild(libSeen);
     recompute(); ensureSelection(); revealSelected();
